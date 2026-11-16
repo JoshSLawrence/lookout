@@ -35,6 +35,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -87,6 +88,10 @@ type harness struct {
 	// hooks run in the middle of the rotator's calls to Entra and Key
 	// Vault.
 	hooks *hooks
+	// recorder records notification events, as the api and worker do, and
+	// lifecycle fires the scheduled ones, as the worker does.
+	recorder  *notify.Recorder
+	lifecycle *lifecycle.Scheduler
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -248,6 +253,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
 		selfRotator: selfRotator,
 		keyVault:    fakeVault, rotator: rotator, hooks: hk,
+		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
 	}
 }
 

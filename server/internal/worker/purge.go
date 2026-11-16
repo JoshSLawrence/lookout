@@ -9,6 +9,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
@@ -56,7 +57,8 @@ func (PurgeNotificationsArgs) Kind() string { return "purge_notifications" }
 
 // PurgeNotificationsWorker marks deliveries claimed for longer than
 // notify.InterruptedAfter as unknown, then deletes notification events, and
-// their deliveries, once they're older than notify.RetentionPeriod.
+// their deliveries, once they're older than notify.RetentionPeriod, and the
+// scheduled-event occurrences lifecycle.Purge deletes.
 type PurgeNotificationsWorker struct {
 	river.WorkerDefaults[PurgeNotificationsArgs]
 	Queries *dbq.Queries
@@ -77,5 +79,10 @@ func (w *PurgeNotificationsWorker) Work(ctx context.Context, _ *river.Job[PurgeN
 		return err
 	}
 	w.Log.DebugContext(ctx, "purged old notification events", "deleted", n)
+	occurrences, err := lifecycle.Purge(ctx, w.Queries, time.Now())
+	if err != nil {
+		return err
+	}
+	w.Log.DebugContext(ctx, "purged old scheduled notification occurrences", "deleted", occurrences)
 	return nil
 }

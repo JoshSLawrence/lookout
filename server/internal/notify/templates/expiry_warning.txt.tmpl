@@ -1,0 +1,26 @@
+Expiry warning: a client secret of {{.AppRegistrationName}}
+
+A client secret of the app registration {{.AppRegistrationName}} in
+{{.OrganizationName}}{{if .TeamName}}, claimed by the {{.TeamName}} Team,{{end}} expires on
+{{date .ExpiresAt}}.
+
+Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
+Key ID: {{.KeyID}}
+{{if .Hint}}Hint: {{.Hint}}
+{{end}}Expiry: {{date .ExpiresAt}}
+
+What happens next: it's unmanaged, so Lookout won't replace it, and anything
+still using it can't sign in with it once it expires.
+{{- if .TeamName}} A Team owner of
+{{.TeamName}} can create a Rotation binding for it, so that Lookout rotates it
+into Key Vault, or replace it in Entra before then.
+{{- else}} The app registration
+is unclaimed: a Team can claim it and create a Rotation binding for it, so
+that Lookout rotates it into Key Vault, or someone can replace it in Entra
+before then.
+{{- end}}
+{{if .AppRegistrationURL}}
+Open the app registration:
+
+{{.AppRegistrationURL}}
+{{end}}

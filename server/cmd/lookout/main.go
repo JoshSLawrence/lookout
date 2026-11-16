@@ -30,6 +30,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
@@ -207,27 +208,29 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	syncer := entra.NewSyncer(pool, cfg.MasterKey, set.Azure.Graph, syncMetrics, log)
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log, notify.Resolvers(pool)...)
-	// Rotations record notification events through an insert-only client,
-	// in their own transactions.
+	// Rotations and scheduled notification events record notification
+	// events through an insert-only client, in their own transactions.
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: log})
 	if err != nil {
 		return fmt.Errorf("create River client: %w", err)
 	}
+	recorder := notify.NewRecorder(jobs)
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
-		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: notify.NewRecorder(jobs),
+		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: recorder,
 		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, Metrics: reg, Log: log,
 	})
 	if err != nil {
 		return err
 	}
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
-		Keys: cfg.MasterKey, Graph: set.Azure.Graph, Recorder: notify.NewRecorder(jobs),
+		Keys: cfg.MasterKey, Graph: set.Azure.Graph, Recorder: recorder,
 		PublicBaseURL: cfg.PublicBaseURL, Metrics: reg, Log: log,
 	})
 	if err != nil {
 		return err
 	}
-	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator)
+	scheduler := lifecycle.New(pool, recorder, cfg.PublicBaseURL, log)
+	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler)
 	if err != nil {
 		return err
 	}

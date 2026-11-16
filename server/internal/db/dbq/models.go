@@ -25,18 +25,19 @@ type Account struct {
 }
 
 type AppRegistration struct {
-	ID               uuid.UUID
-	OrganizationID   uuid.UUID
-	EntraTenantID    uuid.UUID
-	ObjectID         uuid.UUID
-	AppID            uuid.UUID
-	DisplayName      string
-	CreatedInEntraAt *time.Time
-	OwnerObjectIds   []uuid.UUID
-	DeletedInEntraAt *time.Time
-	FirstSyncedAt    time.Time
-	LastSyncedAt     time.Time
-	RefreshedAt      *time.Time
+	ID                   uuid.UUID
+	OrganizationID       uuid.UUID
+	EntraTenantID        uuid.UUID
+	ObjectID             uuid.UUID
+	AppID                uuid.UUID
+	DisplayName          string
+	CreatedInEntraAt     *time.Time
+	OwnerObjectIds       []uuid.UUID
+	DeletedInEntraAt     *time.Time
+	FirstSyncedAt        time.Time
+	LastSyncedAt         time.Time
+	RefreshedAt          *time.Time
+	ConnectionReleasedAt *time.Time
 }
 
 type AppRegistrationRotationDefault struct {
@@ -238,6 +239,17 @@ type Invitation struct {
 	ExpiresAt      time.Time
 	RespondedAt    *time.Time
 	RespondedBy    *uuid.UUID
+}
+
+type LifecycleOccurrence struct {
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	Kind              string
+	OffsetDays        int32
+	DueAt             time.Time
+	FiredAt           time.Time
+	EventID           *uuid.UUID
 }
 
 type MailConnection struct {

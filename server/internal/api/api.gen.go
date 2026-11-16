@@ -237,6 +237,10 @@ const (
 	NotificationDeliveryEventKindConnectionRotationFailed NotificationDeliveryEventKind = "connection_rotation_failed"
 	NotificationDeliveryEventKindDeleted                  NotificationDeliveryEventKind = "deleted"
 	NotificationDeliveryEventKindDeletedInEntra           NotificationDeliveryEventKind = "deleted_in_entra"
+	NotificationDeliveryEventKindDeletionWarning          NotificationDeliveryEventKind = "deletion_warning"
+	NotificationDeliveryEventKindExpired                  NotificationDeliveryEventKind = "expired"
+	NotificationDeliveryEventKindExpiryWarning            NotificationDeliveryEventKind = "expiry_warning"
+	NotificationDeliveryEventKindHeadsUp                  NotificationDeliveryEventKind = "heads_up"
 	NotificationDeliveryEventKindInvitation               NotificationDeliveryEventKind = "invitation"
 	NotificationDeliveryEventKindMailConnectionTest       NotificationDeliveryEventKind = "mail_connection_test"
 	NotificationDeliveryEventKindRotated                  NotificationDeliveryEventKind = "rotated"
@@ -263,6 +267,14 @@ func (e NotificationDeliveryEventKind) Valid() bool {
 	case NotificationDeliveryEventKindDeleted:
 		return true
 	case NotificationDeliveryEventKindDeletedInEntra:
+		return true
+	case NotificationDeliveryEventKindDeletionWarning:
+		return true
+	case NotificationDeliveryEventKindExpired:
+		return true
+	case NotificationDeliveryEventKindExpiryWarning:
+		return true
+	case NotificationDeliveryEventKindHeadsUp:
 		return true
 	case NotificationDeliveryEventKindInvitation:
 		return true

@@ -162,6 +162,20 @@ after 90 days, and each Organization can send 5 test emails a minute. In
 fake mode, email goes to Mailpit
 instead of Graph.
 
+Some events come from the passage of time rather than a change. Every 5
+minutes the worker fires those that are due: **Heads-up**, the heads-up
+offset before a binding's current client secret expires, ahead of its
+rotation; **Deletion warning**, the deletion-warning offset before a
+superseded client secret expires and is cleaned up; and, for unmanaged client
+secrets, an **Expiry warning** at each of the Organization's offsets and
+**Expired**. Each fires once per client secret, event and offset, even across
+worker restarts and several workers, and none fires for an offset that passed
+more than a day before Lookout first saw the client secret, so connecting an
+Entra tenant, or upgrading an existing install, doesn't flood anyone. Events
+about a binding go to the Team's members and the binding's extra recipients;
+unmanaged ones go to the claiming Team's members, if any. Each email
+links to the app registration's page under `LOOKOUT_PUBLIC_BASE_URL`.
+
 Every Organization's API lives under `/api/v1/orgs/{orgSlug}/`. One
 authorization layer resolves the signed-in Account's membership for each of
 those requests, and answers 404 to anyone who isn't a member, so an

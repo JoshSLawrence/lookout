@@ -70,6 +70,10 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   connection_rotation_failed: "Connection rotation failed",
   connection_expiry_warning: "Connection expiry warning",
   connection_expiry_unknown: "Connection expiry unknown",
+  heads_up: "Heads-up",
+  deletion_warning: "Deletion warning",
+  expiry_warning: "Expiry warning",
+  expired: "Expired",
 };
 
 /** How the UI names what Lookout is doing about a connection's client secret. */

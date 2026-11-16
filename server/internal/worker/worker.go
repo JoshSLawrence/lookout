@@ -8,8 +8,9 @@
 //   - delivering notification events (package notify), which domain code
 //     queues in the transaction that records them;
 //   - notification maintenance, every hour: deliveries left claimed by an
-//     interrupted attempt become unknown, and events and deliveries older
-//     than 90 days are deleted;
+//     interrupted attempt become unknown, events and deliveries older than
+//     90 days are deleted, and so are the old scheduled-event occurrences of
+//     client secrets Lookout no longer mirrors;
 //   - every ScheduleEntraSyncsInterval, a job that queues a sync of each
 //     Entra tenant whose Organization's sync interval has passed, and the
 //     sync jobs themselves (entrasync.go);
@@ -29,7 +30,10 @@
 //     OnSynced);
 //   - every selfrotation.ScheduleInterval, a job that queues a look at each
 //     connection's client secret that's due one, and those jobs
-//     themselves, which rotate it (package selfrotation).
+//     themselves, which rotate it (package selfrotation);
+//   - every lifecycle.Interval, firing the scheduled notification events
+//     that are due: Heads-up, Deletion warning, Expiry warning and Expired
+//     (package lifecycle).
 package worker
 
 import (
@@ -47,6 +51,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
@@ -77,11 +82,12 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 // New returns a River client that runs every Lookout job, delivering
 // notifications with deliverer. Start it with Start and stop it with Stop.
 // syncer syncs Entra tenants, rotator rotates Rotation bindings and cleans
-// up their superseded client secrets, and selfRotator rotates connection
-// client secrets; with nil, they don't. With syncer and rotator, each sync
-// reconciles the Entra tenant's bindings' states.
+// up their superseded client secrets, selfRotator rotates connection
+// client secrets, and scheduler fires the scheduled notification events;
+// with nil, they don't. With syncer and rotator, each sync reconciles the
+// Entra tenant's bindings' states.
 func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer,
-	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator,
+	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator, scheduler *lifecycle.Scheduler,
 ) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
@@ -185,6 +191,17 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		periodic = append(periodic, river.NewPeriodicJob(
 			river.PeriodicInterval(selfrotation.ScheduleInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return selfrotation.ScheduleArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+
+	if scheduler != nil {
+		if err := river.AddWorkerSafely(workers, &lifecycle.Worker{Scheduler: scheduler}); err != nil {
+			return nil, fmt.Errorf("register scheduled notification worker: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(lifecycle.Interval),
+			func() (river.JobArgs, *river.InsertOpts) { return lifecycle.Args{}, nil },
 			&river.PeriodicJobOpts{RunOnStart: true},
 		))
 	}

@@ -209,6 +209,42 @@ type DeletedInEntraData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// ManagedClientSecretData is what the Heads-up and Deletion warning emails
+// about one of a Rotation binding's client secrets say. They name it by
+// display name, key ID and hint; its value never reaches an event.
+type ManagedClientSecretData struct {
+	OrganizationName    string    `json:"organizationName"`
+	TeamName            string    `json:"teamName"`
+	AppRegistrationName string    `json:"appRegistrationName"`
+	VaultURI            string    `json:"vaultUri"`
+	KeyVaultSecretName  string    `json:"keyVaultSecretName"`
+	KeyID               string    `json:"keyId"`
+	DisplayName         string    `json:"displayName,omitempty"`
+	Hint                string    `json:"hint,omitempty"`
+	ExpiresAt           time.Time `json:"expiresAt"`
+	// RotatesAt is when the rotation threshold trips and Lookout rotates
+	// it: set for a Heads-up only.
+	RotatesAt *time.Time `json:"rotatesAt,omitempty"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
+// UnmanagedClientSecretData is what the Expiry warning and Expired emails
+// about an unmanaged client secret say. They name it by display name, key
+// ID and hint; its value never reaches an event.
+type UnmanagedClientSecretData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	// TeamName is the Team that claims the app registration, if one does.
+	TeamName    string    `json:"teamName,omitempty"`
+	KeyID       string    `json:"keyId"`
+	DisplayName string    `json:"displayName,omitempty"`
+	Hint        string    `json:"hint,omitempty"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -225,6 +261,7 @@ type kind struct {
 
 var funcs = map[string]any{
 	"date": func(t time.Time) string { return t.UTC().Format("2 January 2006 at 15:04 UTC") },
+	"day":  func(t time.Time) string { return t.UTC().Format("2 January 2006") },
 }
 
 func parse(name string, data func() any) kind {
@@ -253,6 +290,10 @@ var kinds = map[Kind]kind{
 	KindDeleted:                 parse("deleted", func() any { return &DeletedData{} }),
 	KindBrokenBinding:           parse("broken_binding", func() any { return &BrokenBindingData{} }),
 	KindDeletedInEntra:          parse("deleted_in_entra", func() any { return &DeletedInEntraData{} }),
+	KindHeadsUp:                 parse("heads_up", func() any { return &ManagedClientSecretData{} }),
+	KindDeletionWarning:         parse("deletion_warning", func() any { return &ManagedClientSecretData{} }),
+	KindExpiryWarning:           parse("expiry_warning", func() any { return &UnmanagedClientSecretData{} }),
+	KindExpired:                 parse("expired", func() any { return &UnmanagedClientSecretData{} }),
 }
 
 // render renders an event of kind k, whose data is raw, for one recipient.
