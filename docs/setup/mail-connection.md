@@ -203,16 +203,27 @@ az ad app owner add --id <mail-client-id> --owner-object-id "$sp"
 ```
 
 Lookout finds out which of the mail app registration's client secrets you
-entered by its hint, the first three characters Entra shows. Once it's within
-the Organization default rotation threshold, Lookout creates a new client
-secret with the Organization default Lifetime, checks that Entra issues a
-token for it, and only then switches to it. It removes the old one once that
+entered by its hint, the first three characters Entra shows, reading them
+through the Entra connection of the same Entra tenant (from its mirror, or
+live if it doesn't mirror the mail app registration). Once it's within the
+Organization default rotation threshold, Lookout creates a new client secret
+with the Organization default Lifetime, and switches to it only once Entra has
+issued tokens for it three times in a row. It removes the old one once that
 expires. Organization admins are emailed when it rotates, and if it keeps
 failing.
 
-If no Entra connection can write to the mail app registration, or an
-Organization admin turns self-rotation off on the Mail connection page,
-Lookout emails Organization admins Expiry warnings at the Organization
-default offsets instead. Then, before the client secret expires, create a new
-one on the app registration, enter it here, send a test email, and delete the
-old one in Entra.
+Whenever Lookout won't rotate, it emails Organization admins instead:
+
+- If the Entra connection can't write to the mail app registration, or an
+  Organization admin turns self-rotation off on the Mail connection page:
+  Expiry warnings at the Organization default offsets. Turning it off
+  mid-rotation removes the new client secret instead of switching to it.
+- If several client secrets share the stored one's hint: Expiry warnings for
+  the soonest of them to expire, saying Lookout can't tell which it is.
+- If no Entra connection of the Organization can read the mail app
+  registration, or no client secret matches: an "Expiry unknown" reminder
+  every week, since Lookout can't see when the client secret expires.
+
+Then, before the client secret expires, create a new one on the app
+registration, enter it here, send a test email, and delete the old one in
+Entra.

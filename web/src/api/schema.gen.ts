@@ -2042,10 +2042,13 @@ export interface components {
              * @description How Lookout knows which of the app registration's client secrets
              *     is the stored one: `known` once Lookout created it or matched it
              *     by its hint, `unchecked` until it has looked, `ambiguous` when
-             *     several match, and `not_found` when none does.
+             *     several match (`expiresAt` is then the soonest of their
+             *     expiries), `not_found` when none does, and `unseen` when no Entra
+             *     connection of the Organization can read the app registration's
+             *     client secrets.
              * @enum {string}
              */
-            expiryStatus: "unchecked" | "known" | "ambiguous" | "not_found";
+            expiryStatus: "unchecked" | "known" | "ambiguous" | "not_found" | "unseen";
             /**
              * Format: uuid
              * @description The key ID of the stored client secret, once known.
@@ -2053,7 +2056,7 @@ export interface components {
             clientSecretKeyId: string | null;
             /**
              * Format: date-time
-             * @description When the stored client secret expires, once known.
+             * @description When the stored client secret expires, once known; with several candidates, the soonest of them.
              */
             expiresAt: string | null;
             /** Format: date-time */

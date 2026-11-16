@@ -17,8 +17,8 @@
 //     admins Expiry warnings instead.
 //
 // A rotation creates the client secret with Graph's addPassword, seals it
-// into the database at once, checks that Entra issues a token for it, and
-// only then switches the connection to it. The value never reaches a log,
+// into the database at once, checks that Entra issues tokens for it three
+// times in a row, and only then switches the connection to it. The value never reaches a log,
 // a job's arguments, an error, an event or an HTTP response; in the
 // database it's only ever sealed.
 package selfrotation
@@ -80,6 +80,9 @@ const (
 	ExpiryKnown     = "known"
 	ExpiryAmbiguous = "ambiguous"
 	ExpiryNotFound  = "not_found"
+	// ExpiryUnseen means no Entra connection of the Organization can read
+	// the app registration's client secrets.
+	ExpiryUnseen = "unseen"
 )
 
 // Blocked is why Lookout can't create client secrets on a connection's app
@@ -125,13 +128,13 @@ func (c adviceContext) app() string {
 
 // Advice says why Lookout can't rotate, and what to do.
 func (b Blocked) advice(c adviceContext) string {
-	fallback := " Until then, Lookout sends Organization admins Expiry warnings before the client secret expires."
+	fallback := " Until then, Lookout emails Organization admins Expiry warnings before the client secret expires, or, while it can't see when it expires, a weekly reminder."
 	switch b {
 	case BlockedNoEntraConnection:
 		return fmt.Sprintf("Lookout rotates the Mail connection's client secret through the Entra connection of the same Entra tenant, and this Organization has no Entra tenant %s registered. "+
 			"Register it, with an Entra connection that may write to the Mail connection's app registration (Tenant-wide, or Owned-only and one of its Entra owners), to let Lookout rotate it.", c.tenantID) + fallback
 	case BlockedNotMirrored:
-		return fmt.Sprintf("Lookout doesn't see %s (client ID %s) in the Entra tenant yet. Wait for the next sync, and check that the client ID is right.", c.app(), c.clientID) + fallback
+		return fmt.Sprintf("Lookout doesn't mirror %s (client ID %s) from the Entra tenant. Wait for the next sync, and check that the client ID is right.", c.app(), c.clientID) + fallback
 	case BlockedDeletedInEntra:
 		return fmt.Sprintf("%s (client ID %s) was deleted in Entra. Restore it, or set up the connection with another app registration.", upper(c.app()), c.clientID) + fallback
 	case BlockedNotOwner:
@@ -166,11 +169,15 @@ func upper(s string) string {
 func expiryAdvice(status string, c adviceContext) string {
 	switch status {
 	case ExpiryAmbiguous:
-		return fmt.Sprintf("Several client secrets of %s (client ID %s) start with the same characters as the stored one, so Lookout can't tell which it is, nor when it expires. "+
-			"Enter a new client secret for the connection in Lookout, or remove the client secrets it no longer uses in Entra, and Lookout looks again.", c.app(), c.clientID)
+		return fmt.Sprintf("Several client secrets of %s (client ID %s) start with the same characters as the stored one, so Lookout can't tell which it is, and doesn't rotate it. "+
+			"It warns before the soonest of them expires. Enter a new client secret for the connection in Lookout, or remove the client secrets it no longer uses in Entra, and Lookout looks again.", c.app(), c.clientID)
 	case ExpiryNotFound:
 		return fmt.Sprintf("None of the client secrets of %s (client ID %s) matches the stored one, so Lookout can't tell when it expires. "+
-			"Check that the connection's client ID is right, and enter a current client secret for the connection in Lookout.", c.app(), c.clientID)
+			"Check that the connection's client ID is right, and enter a current client secret for the connection in Lookout. Lookout reminds Organization admins weekly until it can tell.", c.app(), c.clientID)
+	case ExpiryUnseen:
+		return fmt.Sprintf("Lookout can't see this credential: no Entra connection of this Organization can read the client secrets of %s (client ID %s) in Entra tenant %s, so Lookout can't tell when the stored one expires. "+
+			"Register that Entra tenant with an Entra connection granted Application.Read.All or more, with admin consent, and check the client ID. Lookout reminds Organization admins weekly until it can see it.",
+			c.app(), c.clientID, c.tenantID)
 	}
 	return ""
 }
@@ -232,7 +239,7 @@ func viewOf(row dbq.ConnectionSelfRotation, superseded []dbq.ConnectionSupersede
 		v.Status = StatusBlocked
 	case row.FailingSince != nil:
 		v.Status = StatusRotationFailing
-	case row.ExpiryStatus == ExpiryAmbiguous || row.ExpiryStatus == ExpiryNotFound:
+	case row.ExpiryStatus == ExpiryAmbiguous || row.ExpiryStatus == ExpiryNotFound || row.ExpiryStatus == ExpiryUnseen:
 		v.Status = StatusExpiryUnknown
 	case row.ExpiryStatus == ExpiryUnchecked:
 		v.Status = StatusPending
@@ -240,9 +247,11 @@ func viewOf(row dbq.ConnectionSelfRotation, superseded []dbq.ConnectionSupersede
 		v.Status = StatusScheduled
 	}
 	switch {
+	case row.Blocked != nil && row.ExpiryStatus != ExpiryKnown && row.ExpiryStatus != ExpiryUnchecked:
+		problem = Blocked(*row.Blocked).advice(c) + " " + expiryAdvice(row.ExpiryStatus, c)
 	case row.Blocked != nil:
 		problem = Blocked(*row.Blocked).advice(c)
-	case row.ExpiryStatus == ExpiryAmbiguous || row.ExpiryStatus == ExpiryNotFound:
+	case row.ExpiryStatus == ExpiryAmbiguous || row.ExpiryStatus == ExpiryNotFound || row.ExpiryStatus == ExpiryUnseen:
 		problem = expiryAdvice(row.ExpiryStatus, c)
 	}
 	if problem != "" {
@@ -269,9 +278,12 @@ func New(pool *pgxpool.Pool) *Service {
 }
 
 // ForOrganization returns the self-rotation of every connection of the
-// Organization, by its app registration, for the master list. Any
-// Organization member can read it.
-func (s *Service) ForOrganization(ctx context.Context, orgID uuid.UUID) (map[AppKey]View, error) {
+// Organization, by its app registration, for the master list and the Entra
+// tenants page. Any Organization member can read it, but only Organization
+// admins, who alone may see the Mail connection, see what's wrong with
+// its self-rotation.
+func (s *Service) ForOrganization(ctx context.Context, m tenancy.Membership) (map[AppKey]View, error) {
+	orgID := m.OrgID
 	tenants, err := s.q.ListEntraTenants(ctx, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list Entra tenants: %w", err)
@@ -313,6 +325,11 @@ func (s *Service) ForOrganization(ctx context.Context, orgID uuid.UUID) (map[App
 				out[AppKey{mail.TenantID, mail.ClientID}] = viewOf(r, superseded, adviceContext{
 					connection: ConnectionMail, tenantID: mail.TenantID, clientID: mail.ClientID, servicePrincipalID: spOf[mail.TenantID],
 				})
+				if !m.IsAdmin() {
+					v := out[AppKey{mail.TenantID, mail.ClientID}]
+					v.Problem, v.LastError = nil, nil
+					out[AppKey{mail.TenantID, mail.ClientID}] = v
+				}
 			}
 		}
 	}

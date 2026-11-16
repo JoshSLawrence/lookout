@@ -83,7 +83,7 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 		out.AppRegistrations[i] = appRegistrationJSON(a)
 		apps[i] = &out.AppRegistrations[i]
 	}
-	if err := s.withSelfRotation(ctx, m.OrgID, apps...); err != nil {
+	if err := s.withSelfRotation(ctx, m, apps...); err != nil {
 		return nil, err
 	}
 	if page.Next != "" {
@@ -219,7 +219,7 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		AppRegistrationDefault: appDefaultJSON(rotation.Default),
 		CanManageBindings:      rotation.CanManage,
 	}
-	if err := s.withSelfRotation(ctx, m.OrgID, &out.AppRegistration); err != nil {
+	if err := s.withSelfRotation(ctx, m, &out.AppRegistration); err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
 	for i, r := range requests {

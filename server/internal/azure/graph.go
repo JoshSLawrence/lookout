@@ -52,6 +52,9 @@ type TenantGraph interface {
 	ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error)
 	// Application reads one app registration, or fails with ErrNotFound.
 	Application(ctx context.Context, objectID uuid.UUID) (Application, error)
+	// ApplicationByAppID reads one app registration by its application
+	// (client) ID, or fails with ErrNotFound.
+	ApplicationByAppID(ctx context.Context, appID uuid.UUID) (Application, error)
 	// Owners reads the object IDs of an app registration's Entra owners, or
 	// fails with ErrNotFound.
 	Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UUID, error)

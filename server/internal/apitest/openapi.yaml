@@ -3910,12 +3910,16 @@ components:
             How Lookout knows which of the app registration's client secrets
             is the stored one: `known` once Lookout created it or matched it
             by its hint, `unchecked` until it has looked, `ambiguous` when
-            several match, and `not_found` when none does.
+            several match (`expiresAt` is then the soonest of their
+            expiries), `not_found` when none does, and `unseen` when no Entra
+            connection of the Organization can read the app registration's
+            client secrets.
           enum:
             - unchecked
             - known
             - ambiguous
             - not_found
+            - unseen
         clientSecretKeyId:
           type: string
           format: uuid
@@ -3925,7 +3929,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When the stored client secret expires, once known.
+          description: When the stored client secret expires, once known; with several candidates, the soonest of them.
         lastRotatedAt:
           type: string
           format: date-time

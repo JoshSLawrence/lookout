@@ -397,6 +397,7 @@ const (
 	SelfRotationExpiryStatusKnown     SelfRotationExpiryStatus = "known"
 	SelfRotationExpiryStatusNotFound  SelfRotationExpiryStatus = "not_found"
 	SelfRotationExpiryStatusUnchecked SelfRotationExpiryStatus = "unchecked"
+	SelfRotationExpiryStatusUnseen    SelfRotationExpiryStatus = "unseen"
 )
 
 // Valid indicates whether the value is a known member of the SelfRotationExpiryStatus enum.
@@ -409,6 +410,8 @@ func (e SelfRotationExpiryStatus) Valid() bool {
 	case SelfRotationExpiryStatusNotFound:
 		return true
 	case SelfRotationExpiryStatusUnchecked:
+		return true
+	case SelfRotationExpiryStatusUnseen:
 		return true
 	default:
 		return false
@@ -1758,13 +1761,16 @@ type SelfRotation struct {
 	// Enabled Whether self-rotation is on. It's on unless an Organization admin turns it off.
 	Enabled bool `json:"enabled"`
 
-	// ExpiresAt When the stored client secret expires, once known.
+	// ExpiresAt When the stored client secret expires, once known; with several candidates, the soonest of them.
 	ExpiresAt *time.Time `json:"expiresAt"`
 
 	// ExpiryStatus How Lookout knows which of the app registration's client secrets
 	// is the stored one: `known` once Lookout created it or matched it
 	// by its hint, `unchecked` until it has looked, `ambiguous` when
-	// several match, and `not_found` when none does.
+	// several match (`expiresAt` is then the soonest of their
+	// expiries), `not_found` when none does, and `unseen` when no Entra
+	// connection of the Organization can read the app registration's
+	// client secrets.
 	ExpiryStatus  SelfRotationExpiryStatus `json:"expiryStatus"`
 	FailingSince  *time.Time               `json:"failingSince"`
 	LastAttemptAt *time.Time               `json:"lastAttemptAt"`
@@ -1800,7 +1806,10 @@ type SelfRotation struct {
 // SelfRotationExpiryStatus How Lookout knows which of the app registration's client secrets
 // is the stored one: `known` once Lookout created it or matched it
 // by its hint, `unchecked` until it has looked, `ambiguous` when
-// several match, and `not_found` when none does.
+// several match (`expiresAt` is then the soonest of their
+// expiries), `not_found` when none does, and `unseen` when no Entra
+// connection of the Organization can read the app registration's
+// client secrets.
 type SelfRotationExpiryStatus string
 
 // SelfRotationStatus What Lookout is doing about the client secret:

@@ -74,7 +74,8 @@ export function SelfRotationStatus({
         <Item term="Client secret expires">
           {sr.expiresAt ? (
             <>
-              <Time at={sr.expiresAt} /> ({describeExpiry(sr.expiresAt).toLowerCase()})
+              <Time at={sr.expiresAt} /> ({describeExpiry(sr.expiresAt).toLowerCase()}
+              {sr.expiryStatus === "ambiguous" && ", the soonest of several that may be it"})
             </>
           ) : sr.expiryStatus === "unchecked" ? (
             "Not checked yet"

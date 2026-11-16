@@ -137,9 +137,22 @@ SET key_id = @key_id, end_at = @end_at, expiry_status = @expiry_status, blocked 
 WHERE id = @id AND generation = @generation;
 
 -- name: RecordExpiryUnknownNotified :execrows
+-- Records telling Organization admins the expiry is unknown, unless they
+-- were told already: ever, or with renotify_secs set, that recently.
 UPDATE connection_self_rotations
 SET expiry_unknown_notified_at = now()
-WHERE id = @id AND generation = @generation AND expiry_unknown_notified_at IS NULL;
+WHERE id = @id AND generation = @generation
+  AND (expiry_unknown_notified_at IS NULL
+    OR (sqlc.narg(renotify_secs)::integer IS NOT NULL
+      AND expiry_unknown_notified_at <= now() - make_interval(secs => sqlc.narg(renotify_secs)::integer)));
+
+-- name: RecordSelfRotationStuck :execrows
+-- Records that a rotation left a client secret pending that Lookout can't
+-- finish or remove, once: it counts as failing at once.
+UPDATE connection_self_rotations
+SET consecutive_failures = consecutive_failures + 1, failing_since = now(), last_error = @last_error,
+    last_attempt_at = now(), updated_at = now()
+WHERE id = @id AND generation = @generation AND failing_since IS NULL;
 
 -- name: ClearExpiryUnknownNotified :exec
 UPDATE connection_self_rotations
@@ -249,7 +262,7 @@ ON CONFLICT (self_rotation_id, key_id) DO NOTHING;
 DELETE FROM connection_superseded_client_secrets
 WHERE self_rotation_id = @self_rotation_id AND key_id = @key_id;
 
--- name: DeleteMirroredClientSecret :exec
+-- name: DeleteMirroredClientSecretByObject :exec
 -- Removes a client secret Lookout deleted in Entra from the mirror at once.
 DELETE FROM client_secrets c
 USING app_registrations a

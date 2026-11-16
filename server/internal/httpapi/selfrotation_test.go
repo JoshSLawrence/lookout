@@ -594,7 +594,7 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotator.VerifyFor, rotator.VerifyEvery, rotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 10*time.Millisecond
+	rotator.VerifyFor, rotator.VerifyEvery, rotator.VerifySpacing, rotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
 	rotator.Now = func() time.Time { return time.Now().AddDate(0, 0, 160) }
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &selfrotation.CheckWorker{Rotator: rotator})

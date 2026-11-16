@@ -4,10 +4,9 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // The self-rotation handlers, and the self-rotation status that Entra
@@ -41,13 +40,13 @@ func (s *Server) SetMailSelfRotation(ctx context.Context, req api.SetMailSelfRot
 
 // selfRotations returns the self-rotation of each of the Organization's
 // connections, by app registration.
-func (s *Server) selfRotations(ctx context.Context, orgID uuid.UUID) (map[selfrotation.AppKey]selfrotation.View, error) {
-	return s.SelfRotation.ForOrganization(ctx, orgID)
+func (s *Server) selfRotations(ctx context.Context, m tenancy.Membership) (map[selfrotation.AppKey]selfrotation.View, error) {
+	return s.SelfRotation.ForOrganization(ctx, m)
 }
 
 // withSelfRotation fills in the self-rotation of each connection app
 // registration among apps.
-func (s *Server) withSelfRotation(ctx context.Context, orgID uuid.UUID, apps ...*api.AppRegistration) error {
+func (s *Server) withSelfRotation(ctx context.Context, m tenancy.Membership, apps ...*api.AppRegistration) error {
 	connections := false
 	for _, a := range apps {
 		connections = connections || a.IsEntraConnection || a.IsMailConnection
@@ -55,7 +54,7 @@ func (s *Server) withSelfRotation(ctx context.Context, orgID uuid.UUID, apps ...
 	if !connections {
 		return nil
 	}
-	views, err := s.selfRotations(ctx, orgID)
+	views, err := s.selfRotations(ctx, m)
 	if err != nil {
 		return err
 	}

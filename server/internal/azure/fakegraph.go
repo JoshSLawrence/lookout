@@ -427,6 +427,21 @@ func (f *fakeTenantGraph) Application(_ context.Context, objectID uuid.UUID) (Ap
 	return cloneApp(a.app), nil
 }
 
+// ApplicationByAppID implements TenantGraph.
+func (f *fakeTenantGraph) ApplicationByAppID(_ context.Context, appID uuid.UUID) (Application, error) {
+	t, err := f.tenant(true)
+	if err != nil {
+		return Application{}, err
+	}
+	defer f.g.mu.Unlock()
+	for _, id := range sortedIDs(t.apps) {
+		if a := t.apps[id]; !a.deleted && a.app.AppID == appID {
+			return cloneApp(a.app), nil
+		}
+	}
+	return Application{}, ErrNotFound
+}
+
 // Owners implements TenantGraph.
 func (f *fakeTenantGraph) Owners(_ context.Context, objectID uuid.UUID) ([]uuid.UUID, error) {
 	t, err := f.tenant(true)
@@ -559,6 +574,21 @@ func (g *FakeGraph) AddClientSecret(tenantID, objectID uuid.UUID, c FakeCredenti
 	a.app.ClientSecrets = append(a.app.ClientSecrets, s)
 	t.changed(a)
 	return s
+}
+
+// SetClientSecretHint changes the hint Entra shows for a client secret, so
+// tests can give two client secrets the same one.
+func (g *FakeGraph) SetClientSecretHint(tenantID, objectID, keyID uuid.UUID, hint string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	for i := range a.app.ClientSecrets {
+		if a.app.ClientSecrets[i].KeyID == keyID {
+			a.app.ClientSecrets[i].Hint = &hint
+		}
+	}
+	t.changed(a)
 }
 
 // RemoveClientSecret deletes a client secret from an app registration.

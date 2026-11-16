@@ -26,7 +26,7 @@ func (s *Server) ListEntraTenants(ctx context.Context, _ api.ListEntraTenantsReq
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	views, err := s.selfRotations(ctx, m.OrgID)
+	views, err := s.selfRotations(ctx, m)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func (s *Server) RegisterEntraTenant(ctx context.Context, req api.RegisterEntraT
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	views, err := s.selfRotations(ctx, m.OrgID)
+	views, err := s.selfRotations(ctx, m)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (s *Server) GetEntraTenant(ctx context.Context, req api.GetEntraTenantReque
 	if err != nil {
 		return failure(err, entraTenantNotFound)
 	}
-	views, err := s.selfRotations(ctx, m.OrgID)
+	views, err := s.selfRotations(ctx, m)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func (s *Server) UpdateEntraTenant(ctx context.Context, req api.UpdateEntraTenan
 	if err != nil {
 		return failure(err, entraTenantNotFound)
 	}
-	views, err := s.selfRotations(ctx, m.OrgID)
+	views, err := s.selfRotations(ctx, m)
 	if err != nil {
 		return nil, err
 	}

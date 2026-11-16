@@ -215,7 +215,7 @@ func TestLiveSelfRotation(t *testing.T) {
 	live := azure.NewGraphClient(azure.GraphOptions{})
 
 	h := newHarness(t, harnessOptions{liveGraph: live})
-	h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait = selfrotation.VerifyFor, selfrotation.VerifyEvery, 3*time.Second
+	h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait = selfrotation.VerifyFor, selfrotation.VerifyEvery, selfrotation.VerifySpacing, 3*time.Second
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Live", "live")
 	secret := cred.SecretText.Reveal()

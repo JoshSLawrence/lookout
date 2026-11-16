@@ -46,22 +46,22 @@ func (q *Queries) ClearPendingClientSecret(ctx context.Context, arg ClearPending
 	return err
 }
 
-const deleteMirroredClientSecret = `-- name: DeleteMirroredClientSecret :exec
+const deleteMirroredClientSecretByObject = `-- name: DeleteMirroredClientSecretByObject :exec
 DELETE FROM client_secrets c
 USING app_registrations a
 WHERE c.app_registration_id = a.id AND a.entra_tenant_id = $1 AND a.object_id = $2
   AND c.key_id = $3
 `
 
-type DeleteMirroredClientSecretParams struct {
+type DeleteMirroredClientSecretByObjectParams struct {
 	TenantID uuid.UUID
 	ObjectID uuid.UUID
 	KeyID    uuid.UUID
 }
 
 // Removes a client secret Lookout deleted in Entra from the mirror at once.
-func (q *Queries) DeleteMirroredClientSecret(ctx context.Context, arg DeleteMirroredClientSecretParams) error {
-	_, err := q.db.Exec(ctx, deleteMirroredClientSecret, arg.TenantID, arg.ObjectID, arg.KeyID)
+func (q *Queries) DeleteMirroredClientSecretByObject(ctx context.Context, arg DeleteMirroredClientSecretByObjectParams) error {
+	_, err := q.db.Exec(ctx, deleteMirroredClientSecretByObject, arg.TenantID, arg.ObjectID, arg.KeyID)
 	return err
 }
 
@@ -688,16 +688,22 @@ func (q *Queries) LockSelfRotation(ctx context.Context, arg LockSelfRotationPara
 const recordExpiryUnknownNotified = `-- name: RecordExpiryUnknownNotified :execrows
 UPDATE connection_self_rotations
 SET expiry_unknown_notified_at = now()
-WHERE id = $1 AND generation = $2 AND expiry_unknown_notified_at IS NULL
+WHERE id = $1 AND generation = $2
+  AND (expiry_unknown_notified_at IS NULL
+    OR ($3::integer IS NOT NULL
+      AND expiry_unknown_notified_at <= now() - make_interval(secs => $3::integer)))
 `
 
 type RecordExpiryUnknownNotifiedParams struct {
-	ID         uuid.UUID
-	Generation int32
+	ID           uuid.UUID
+	Generation   int32
+	RenotifySecs *int32
 }
 
+// Records telling Organization admins the expiry is unknown, unless they
+// were told already: ever, or with renotify_secs set, that recently.
 func (q *Queries) RecordExpiryUnknownNotified(ctx context.Context, arg RecordExpiryUnknownNotifiedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordExpiryUnknownNotified, arg.ID, arg.Generation)
+	result, err := q.db.Exec(ctx, recordExpiryUnknownNotified, arg.ID, arg.Generation, arg.RenotifySecs)
 	if err != nil {
 		return 0, err
 	}
@@ -817,6 +823,29 @@ func (q *Queries) RecordSelfRotationFailed(ctx context.Context, arg RecordSelfRo
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const recordSelfRotationStuck = `-- name: RecordSelfRotationStuck :execrows
+UPDATE connection_self_rotations
+SET consecutive_failures = consecutive_failures + 1, failing_since = now(), last_error = $1,
+    last_attempt_at = now(), updated_at = now()
+WHERE id = $2 AND generation = $3 AND failing_since IS NULL
+`
+
+type RecordSelfRotationStuckParams struct {
+	LastError  *string
+	ID         uuid.UUID
+	Generation int32
+}
+
+// Records that a rotation left a client secret pending that Lookout can't
+// finish or remove, once: it counts as failing at once.
+func (q *Queries) RecordSelfRotationStuck(ctx context.Context, arg RecordSelfRotationStuckParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordSelfRotationStuck, arg.LastError, arg.ID, arg.Generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordSelfRotationSucceeded = `-- name: RecordSelfRotationSucceeded :exec

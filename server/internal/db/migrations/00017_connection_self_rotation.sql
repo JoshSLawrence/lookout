@@ -22,8 +22,10 @@
 -- the Entra password credential it is and when it expires. expiry_status
 -- is how Lookout knows: unchecked until it has looked, known once it
 -- created the client secret itself or matched it by its hint, ambiguous
--- when several of the app registration's client secrets match, and
--- not_found when none does.
+-- when several of the app registration's client secrets match (end_at is
+-- then the soonest of their expiries), not_found when none does, and
+-- unseen when no Entra connection of the Organization can read the app
+-- registration's client secrets.
 --
 -- A rotation seals the new client secret into pending_* before it checks
 -- that a token can be obtained with it, then switches the connection to it
@@ -52,8 +54,9 @@ CREATE TABLE connection_self_rotations (
     key_id uuid,
     end_at timestamptz,
     expiry_status text NOT NULL DEFAULT 'unchecked'
-        CHECK (expiry_status IN ('unchecked', 'known', 'ambiguous', 'not_found')),
-    -- When Organization admins were told Lookout doesn't know the expiry.
+        CHECK (expiry_status IN ('unchecked', 'known', 'ambiguous', 'not_found', 'unseen')),
+    -- When Organization admins were last told Lookout doesn't know the
+    -- expiry.
     expiry_unknown_notified_at timestamptz,
     expiry_warned_offset integer CHECK (expiry_warned_offset >= 0),
 
