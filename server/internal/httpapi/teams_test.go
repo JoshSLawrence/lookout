@@ -12,6 +12,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
 
 func (h *harness) createTeam(b *browser, slug, name string) api.Team {
@@ -368,6 +369,64 @@ func TestRemovingAMemberFromTheOrganizationReplacesTheirTeamOwnership(t *testing
 	}
 }
 
+// The replacementOwner values are parsed in full before anything changes.
+func TestRemoveMemberRejectsBadReplacements(t *testing.T) {
+	o := newTeamOrg(t)
+	team := o.h.createTeam(o.blake, "contoso", "Payments").Id
+	// These break the spec, so send them through a harness that allows it,
+	// to show the handler refuses them too.
+	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
+	avery := h.signedIn("operator")
+	remove := "/api/v1/orgs/contoso/members/" + o.blake.accountID.String() + "?"
+	before := h.count(`SELECT count(*) FROM audit_entries`)
+
+	for name, tc := range map[string]struct{ query, says string }{
+		"malformed":       {"replacementOwner=not-a-team:" + avery.accountID.String(), "isn't <teamId>:<accountId>"},
+		"missing a colon": {"replacementOwner=" + team.String() + avery.accountID.String(), "isn't <teamId>:<accountId>"},
+		"duplicate Team": {"replacementOwner=" + team.String() + ":" + avery.accountID.String() +
+			"&replacementOwner=" + team.String() + ":" + o.dana.accountID.String(), "more than once"},
+	} {
+		res := h.call(avery, http.MethodDelete, remove+tc.query, nil)
+		wantError(t, res, http.StatusBadRequest, "bad_request")
+		if e := decode[api.Error](t, res); !strings.Contains(e.Message, tc.says) {
+			t.Errorf("%s: message %q, want it to say %q", name, e.Message, tc.says)
+		}
+		if n := h.count(`SELECT count(*) FROM audit_entries`); n != before {
+			t.Errorf("%s: wrote %d audit entries", name, n-before)
+		}
+	}
+	wantRoles(t, h, team, map[uuid.UUID]string{o.blake.accountID: "owner"})
+	if len(h.members(avery, "contoso")) != 3 {
+		t.Error("a refused removal removed the member")
+	}
+}
+
+// Removing a member is all or nothing: when the second replacement fails,
+// the first, already made inside the transaction, is undone too.
+func TestRemoveMemberIsAtomic(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	alpha := h.createTeam(o.blake, "contoso", "Alpha").Id
+	bravo := h.createTeam(o.blake, "contoso", "Bravo").Id
+	before := h.count(`SELECT count(*) FROM audit_entries`)
+
+	// Teams are handled by name, so Alpha's valid replacement is made
+	// before Bravo's, an Account outside the Organization, fails.
+	res := h.call(o.avery, http.MethodDelete, "/api/v1/orgs/contoso/members/"+o.blake.accountID.String()+
+		"?replacementOwner="+alpha.String()+":"+o.avery.accountID.String()+
+		"&replacementOwner="+bravo.String()+":"+uuid.NewString(), nil)
+	wantError(t, res, http.StatusConflict, "replacement_not_member")
+
+	wantRoles(t, h, alpha, map[uuid.UUID]string{o.blake.accountID: "owner"})
+	wantRoles(t, h, bravo, map[uuid.UUID]string{o.blake.accountID: "owner"})
+	if n := h.count(`SELECT count(*) FROM audit_entries`); n != before {
+		t.Errorf("wrote %d audit entries", n-before)
+	}
+	if len(h.members(o.avery, "contoso")) != 3 {
+		t.Error("the member was removed")
+	}
+}
+
 func TestDeleteTeam(t *testing.T) {
 	o := newTeamOrg(t)
 	h := o.h
@@ -560,8 +619,18 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 	wantStatus(t, h.removeTeamMember(mallory, "contoso", teamB, mallory.accountID, nil), http.StatusNoContent)
 }
 
-// TestTeamIsolationCoversEveryTeamChange fails when an operation that
-// changes a Team isn't attacked by TestTeamIsolationWithinAnOrganization.
+// teamRoutesOpenToEveryMember are the TeamRoutes that any Organization
+// member may use on purpose, so TestTeamIsolationWithinAnOrganization
+// doesn't attack them. Each says why. Think twice before adding to it.
+var teamRoutesOpenToEveryMember = map[string]string{
+	"POST " + httpapi.OrgPrefix + "{orgSlug}/teams": "creating a Team needs only Organization membership, and touches no existing Team",
+}
+
+// TestTeamIsolationCoversEveryTeamChange fails when a route in
+// httpapi.TeamRoutes, which authorize opens to every member, or any other
+// operation that changes a Team, isn't attacked by
+// TestTeamIsolationWithinAnOrganization or listed in
+// teamRoutesOpenToEveryMember.
 func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
 	spec, err := apitest.Spec()
 	if err != nil {
@@ -569,7 +638,26 @@ func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
 	}
 	attacked := map[string]bool{}
 	for _, a := range teamManagementAttacks(uuid.New(), uuid.New(), uuid.New(), "") {
-		attacked[a.method+" /api/v1/orgs/{orgSlug}"+a.pattern] = true
+		attacked[a.method+" "+httpapi.OrgPrefix+"{orgSlug}"+a.pattern] = true
+	}
+	for route := range httpapi.TeamRoutes {
+		_, open := teamRoutesOpenToEveryMember[route]
+		switch {
+		case attacked[route] && open:
+			t.Errorf("%s is both attacked and in teamRoutesOpenToEveryMember: pick one", route)
+		case !attacked[route] && !open:
+			t.Errorf("TeamRoutes opens %s to every member, but TestTeamIsolationWithinAnOrganization doesn't attack it: add it to teamManagementAttacks, or to teamRoutesOpenToEveryMember with the reason any member may use it", route)
+		}
+	}
+	for route := range teamRoutesOpenToEveryMember {
+		if !httpapi.TeamRoutes[route] {
+			t.Errorf("teamRoutesOpenToEveryMember lists %s, which isn't in TeamRoutes", route)
+		}
+	}
+	for route := range attacked {
+		if !httpapi.TeamRoutes[route] {
+			t.Errorf("teamManagementAttacks attacks %s, which isn't in TeamRoutes", route)
+		}
 	}
 	for path, item := range spec.Paths.Map() {
 		if !strings.Contains(path, "{teamId}") {
