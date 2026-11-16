@@ -35,6 +35,22 @@ WHERE entra_tenant_id = @entra_tenant_id
   AND deleted_in_entra_at IS NULL
   AND NOT (object_id = ANY (@seen::uuid[]));
 
+-- name: UpdateAppRegistrationOwners :execrows
+-- Sets the Entra owners of the Entra tenant's app registrations from owners,
+-- a JSON object of object ID to an array of owner object IDs, changing only
+-- those that differ. Delta queries don't report owner changes, so every
+-- sync reads all owners and applies them this way.
+UPDATE app_registrations
+SET owner_object_ids = given.owners, last_synced_at = now()
+FROM (
+    SELECT o.key::uuid AS object_id,
+        ARRAY(SELECT e.value::uuid FROM jsonb_array_elements_text(o.value) WITH ORDINALITY AS e(value, n) ORDER BY e.n) AS owners
+    FROM jsonb_each(sqlc.arg(owners)::jsonb) AS o
+) AS given
+WHERE app_registrations.entra_tenant_id = sqlc.arg(entra_tenant_id)::uuid
+  AND app_registrations.object_id = given.object_id
+  AND app_registrations.owner_object_ids IS DISTINCT FROM given.owners;
+
 -- name: UpsertClientSecret :exec
 INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)
 VALUES (@app_registration_id, @key_id, @display_name, @hint, @start_at, @end_at)

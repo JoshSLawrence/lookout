@@ -139,3 +139,21 @@ SET last_sync_finished_at = now(),
     last_sync_error_at = now(),
     delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE delta_link END
 WHERE tenant_id = @tenant_id;
+
+-- name: ListEntraConnectionsToReseal :many
+-- Connection client secrets sealed with a master key version other than
+-- the current one.
+SELECT tenant_id, client_secret_key_version, client_secret_ciphertext
+FROM entra_tenants
+WHERE client_secret_key_version <> sqlc.arg(current_version)::integer;
+
+-- name: ResealEntraConnectionSecret :execrows
+-- Replaces a sealed client secret with the same value sealed under the
+-- current master key, unless it has changed since it was read. It leaves
+-- client_secret_set_at alone: the connection itself is unchanged.
+UPDATE entra_tenants
+SET client_secret_key_version = sqlc.arg(new_version)::integer,
+    client_secret_ciphertext = sqlc.arg(new_ciphertext)::bytea
+WHERE tenant_id = sqlc.arg(tenant_id)::uuid
+  AND client_secret_key_version = sqlc.arg(old_version)::integer
+  AND client_secret_ciphertext = sqlc.arg(old_ciphertext)::bytea;

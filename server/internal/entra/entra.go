@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -39,7 +40,15 @@ import (
 // to do. tenancy.ErrNotFound and tenancy.ErrForbidden mean what they mean
 // there.
 var (
-	ErrAlreadyRegistered     = errors.New("the Entra tenant is already registered to an Organization")
+	// ErrAlreadyRegistered means the Entra tenant is already registered to
+	// this Organization.
+	ErrAlreadyRegistered = errors.New("the Entra tenant is already registered to this Organization")
+	// ErrCannotRegister means the Entra tenant can't be registered here. It
+	// says no more, so it never reveals that another Organization has it.
+	ErrCannotRegister = errors.New("the Entra tenant can't be registered")
+	// ErrConnectionChanged means the Entra connection changed while it was
+	// being checked.
+	ErrConnectionChanged     = errors.New("the Entra connection changed meanwhile")
 	ErrInvalidDisplayName    = errors.New("invalid Entra tenant display name")
 	ErrInvalidTenantID       = errors.New("invalid tenant ID")
 	ErrInvalidClientID       = errors.New("invalid client ID")
@@ -56,19 +65,88 @@ const (
 	MaxClientSecretLength = 1024
 )
 
+// ConnectionRejectedError means Entra wouldn't issue a token for the
+// connection being saved, in the Entra tenant being saved, so Lookout can't
+// confirm the Organization admin holds a credential there.
+type ConnectionRejectedError struct {
+	Problem azure.ConnectionProblem
+}
+
+func (e *ConnectionRejectedError) Error() string {
+	return "Entra rejected the connection: " + string(e.Problem)
+}
+
+// RateLimitedError means Test connection ran too recently for the Entra
+// tenant.
+type RateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("Test connection ran less than %s ago", TestInterval)
+}
+
+// TestInterval is how often Test connection may run for one Entra tenant.
+const TestInterval = 10 * time.Second
+
 // Service manages Entra tenants for the API.
+//
+// It reaches Entra only in two bounded ways, both for Organization admins
+// (ADR-0001): to prove a connection works when one is saved, and for Test
+// connection.
 type Service struct {
 	pool  *pgxpool.Pool
 	q     *dbq.Queries
 	keys  *secretbox.Keyring
 	graph azure.Graph
 	log   *slog.Logger
+	// Now is the clock; tests replace it.
+	Now func() time.Time
+
+	mu         sync.Mutex
+	lastTested map[uuid.UUID]time.Time
 }
 
 // New returns a Service. keys seals connection client secrets; graph
-// reaches Entra for Test connection.
+// reaches Entra to check connections.
 func New(pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), keys: keys, graph: graph, log: log}
+	return &Service{
+		pool: pool, q: dbq.New(pool), keys: keys, graph: graph, log: log,
+		Now: time.Now, lastTested: map[uuid.UUID]time.Time{},
+	}
+}
+
+// checkConnection asks Entra for a new token with the connection, in the
+// Entra tenant. Getting one proves the credentials belong to an app
+// registration there, so an Organization admin can't register, or point a
+// registration at, a tenant they hold no credential in.
+func (s *Service) checkConnection(ctx context.Context, c azure.Credentials) error {
+	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	err := s.graph.Tenant(c).CheckToken(ctx)
+	if err == nil {
+		return nil
+	}
+	s.log.InfoContext(ctx, "refused an Entra connection that can't get a token", "tenant_id", c.TenantID, "error", err)
+	return &ConnectionRejectedError{Problem: azure.ProblemOf(err)}
+}
+
+// allowTest reports whether Test connection may run for the Entra tenant
+// now, and records that it did. The limit is per API process.
+func (s *Service) allowTest(tenantID uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.Now()
+	if last, ok := s.lastTested[tenantID]; ok && now.Sub(last) < TestInterval {
+		return &RateLimitedError{RetryAfter: TestInterval - now.Sub(last)}
+	}
+	for id, at := range s.lastTested {
+		if now.Sub(at) >= TestInterval {
+			delete(s.lastTested, id)
+		}
+	}
+	s.lastTested[tenantID] = now
+	return nil
 }
 
 // Tenant is a registered Entra tenant, with how many app registrations the
@@ -215,6 +293,11 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 	if err != nil {
 		return Tenant{}, err
 	}
+	// Prove the admin holds a credential in this tenant before claiming it:
+	// a tenant ID alone is public.
+	if err := s.checkConnection(ctx, azure.Credentials{TenantID: r.TenantID, ClientID: r.ClientID, ClientSecret: secret}); err != nil {
+		return Tenant{}, err
+	}
 	sealed, err := s.seal(r.TenantID, secret)
 	if err != nil {
 		return Tenant{}, err
@@ -237,7 +320,7 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 			CreatedBy:              &m.AccountID,
 		})
 		if isUniqueViolation(err, "entra_tenants_pkey") {
-			return ErrAlreadyRegistered
+			return errTenantTaken
 		}
 		if err != nil {
 			return fmt.Errorf("register Entra tenant: %w", err)
@@ -255,11 +338,34 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 			},
 		})
 	})
+	if errors.Is(err, errTenantTaken) {
+		return Tenant{}, s.whyTaken(ctx, m, r.TenantID)
+	}
 	if err != nil {
 		return Tenant{}, err
 	}
 	s.log.InfoContext(ctx, "registered an Entra tenant", "organization_id", m.OrgID, "tenant_id", row.TenantID)
 	return Tenant{EntraTenant: row}, nil
+}
+
+// errTenantTaken means the Entra tenant is already registered somewhere.
+var errTenantTaken = errors.New("the Entra tenant is already registered")
+
+// whyTaken says why an Entra tenant that's already registered can't be:
+// ErrAlreadyRegistered if this Organization has it, which its admins can
+// see anyway, and otherwise only ErrCannotRegister, so that whether
+// another Organization has it shows up in the log alone.
+func (s *Service) whyTaken(ctx context.Context, m tenancy.Membership, tenantID uuid.UUID) error {
+	_, err := s.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
+	switch {
+	case err == nil:
+		return ErrAlreadyRegistered
+	case !errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("read Entra tenant: %w", err)
+	}
+	s.log.WarnContext(ctx, "refused to register an Entra tenant that another Organization has registered",
+		"organization_id", m.OrgID, "account_id", m.AccountID, "tenant_id", tenantID)
+	return ErrCannotRegister
 }
 
 // Update changes an Entra tenant's display name, sign-in setting or Entra
@@ -283,6 +389,31 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 		var err error
 		if secret, err = cleanSecret(*u.ClientSecret); err != nil {
 			return Tenant{}, err
+		}
+	}
+
+	// A new connection must get a token in this tenant before it's saved,
+	// as when registering. checked is the client ID that was proven.
+	var checked uuid.UUID
+	if u.ClientID != nil || u.ClientSecret != nil {
+		current, err := s.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Tenant{}, tenancy.ErrNotFound
+		}
+		if err != nil {
+			return Tenant{}, fmt.Errorf("read Entra tenant: %w", err)
+		}
+		checked = current.ClientID
+		if u.ClientID != nil {
+			checked = *u.ClientID
+		}
+		if checked != current.ClientID && u.ClientSecret == nil {
+			return Tenant{}, ErrClientSecretRequired
+		}
+		if u.ClientSecret != nil {
+			if err := s.checkConnection(ctx, azure.Credentials{TenantID: tenantID, ClientID: checked, ClientSecret: secret}); err != nil {
+				return Tenant{}, err
+			}
 		}
 	}
 
@@ -327,6 +458,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 			return ErrClientSecretRequired
 		}
 		if u.ClientSecret != nil {
+			if clientID != checked {
+				return ErrConnectionChanged
+			}
 			sealed, err := s.seal(tenantID, secret)
 			if err != nil {
 				return err
@@ -440,11 +574,16 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 	if err != nil {
 		return TestResult{}, fmt.Errorf("read Entra tenant: %w", err)
 	}
+	if err := s.allowTest(tenantID); err != nil {
+		return TestResult{}, err
+	}
 	creds, err := credentials(s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		return TestResult{}, err
 	}
 
+	// CheckToken asks for a new token, so this proves the connection works
+	// now, not when a cached token was issued.
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	tg := s.graph.Tenant(creds)

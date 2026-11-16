@@ -82,7 +82,7 @@ export const writeModeLabel: Record<WriteMode, string> = {
   tenant_wide: "Tenant-wide",
   owned_only: "Owned-only",
   read_only: "Read-only",
-  insufficient: "Can't sync",
+  insufficient: "Insufficient",
 };
 
 /** What each write mode lets Lookout do. */

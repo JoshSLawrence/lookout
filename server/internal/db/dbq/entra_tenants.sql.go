@@ -271,6 +271,40 @@ func (q *Queries) GetEntraTenantForUpdate(ctx context.Context, arg GetEntraTenan
 	return i, err
 }
 
+const listEntraConnectionsToReseal = `-- name: ListEntraConnectionsToReseal :many
+SELECT tenant_id, client_secret_key_version, client_secret_ciphertext
+FROM entra_tenants
+WHERE client_secret_key_version <> $1::integer
+`
+
+type ListEntraConnectionsToResealRow struct {
+	TenantID               uuid.UUID
+	ClientSecretKeyVersion int32
+	ClientSecretCiphertext []byte
+}
+
+// Connection client secrets sealed with a master key version other than
+// the current one.
+func (q *Queries) ListEntraConnectionsToReseal(ctx context.Context, currentVersion int32) ([]ListEntraConnectionsToResealRow, error) {
+	rows, err := q.db.Query(ctx, listEntraConnectionsToReseal, currentVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEntraConnectionsToResealRow
+	for rows.Next() {
+		var i ListEntraConnectionsToResealRow
+		if err := rows.Scan(&i.TenantID, &i.ClientSecretKeyVersion, &i.ClientSecretCiphertext); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntraTenantSyncTimes = `-- name: ListEntraTenantSyncTimes :many
 SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants
 `
@@ -506,6 +540,40 @@ func (q *Queries) RecordWriteMode(ctx context.Context, arg RecordWriteModeParams
 		arg.ConnectionSetAt,
 	)
 	return err
+}
+
+const resealEntraConnectionSecret = `-- name: ResealEntraConnectionSecret :execrows
+UPDATE entra_tenants
+SET client_secret_key_version = $1::integer,
+    client_secret_ciphertext = $2::bytea
+WHERE tenant_id = $3::uuid
+  AND client_secret_key_version = $4::integer
+  AND client_secret_ciphertext = $5::bytea
+`
+
+type ResealEntraConnectionSecretParams struct {
+	NewVersion    int32
+	NewCiphertext []byte
+	TenantID      uuid.UUID
+	OldVersion    int32
+	OldCiphertext []byte
+}
+
+// Replaces a sealed client secret with the same value sealed under the
+// current master key, unless it has changed since it was read. It leaves
+// client_secret_set_at alone: the connection itself is unchanged.
+func (q *Queries) ResealEntraConnectionSecret(ctx context.Context, arg ResealEntraConnectionSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resealEntraConnectionSecret,
+		arg.NewVersion,
+		arg.NewCiphertext,
+		arg.TenantID,
+		arg.OldVersion,
+		arg.OldCiphertext,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setEntraConnection = `-- name: SetEntraConnection :one

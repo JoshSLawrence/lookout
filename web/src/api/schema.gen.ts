@@ -423,8 +423,15 @@ export interface paths {
          *     registration there. Lookout stores the client secret encrypted and
          *     never returns it. The worker syncs the Entra tenant within seconds.
          *
-         *     An Entra tenant can belong to only one Organization, so registering
-         *     one that's already registered answers 409.
+         *     Lookout first asks Entra for a token with the connection in that
+         *     tenant, which proves the admin holds a credential there; if Entra
+         *     refuses, it answers 400 `connection_failed` and says why.
+         *
+         *     An Entra tenant can belong to only one Organization. Registering one
+         *     this Organization already has answers 409 `entra_tenant_registered`;
+         *     one that can't be registered for any other reason answers 409
+         *     `entra_tenant_unavailable`, which never says whether another
+         *     Organization has it.
          */
         post: operations["registerEntraTenant"];
         delete?: never;
@@ -461,8 +468,10 @@ export interface paths {
          * Change an Entra tenant or its Entra connection
          * @description Organization admins only. Leave out what stays the same. A new client
          *     secret replaces the stored one; a new client ID needs its client
-         *     secret too. Changing the Entra connection makes the next sync, due at
-         *     once, a full sync, and checks the write mode again.
+         *     secret too. A new client secret must get a token in the tenant
+         *     first, or it answers 400 `connection_failed`. Changing the Entra
+         *     connection makes the next sync, due at once, a full sync, and checks
+         *     the write mode again.
          */
         patch: operations["updateEntraTenant"];
         trace?: never;
@@ -478,11 +487,12 @@ export interface paths {
         put?: never;
         /**
          * Test an Entra connection
-         * @description Organization admins only. Acquires a token through the Entra
+         * @description Organization admins only. Acquires a new token through the Entra
          *     connection and reads the Microsoft Graph permissions granted to it,
          *     then stores the write mode they give. It answers 200 whether or not
          *     the connection works: `ok` says which, and `message` says what to do
-         *     about a problem.
+         *     about a problem. It runs at most once every 10 seconds per Entra
+         *     tenant; sooner answers 429.
          */
         post: operations["testEntraConnection"];
         delete?: never;
@@ -1108,6 +1118,15 @@ export interface components {
         };
         /** @description The request conflicts with the current state, as the message explains. */
         Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Too soon after the last request of this kind. The message says when to try again. */
+        TooManyRequests: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1787,6 +1806,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     testEntraConnection: {
@@ -1816,6 +1836,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     listAppRegistrations: {

@@ -2,10 +2,13 @@ package entra
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +40,9 @@ const (
 // errTenantGone means the Entra tenant was removed while it synced.
 var errTenantGone = errors.New("the Entra tenant was removed")
 
+// errStopped means the sync's context ended before it finished.
+var errStopped = errors.New("the sync was stopped before it finished")
+
 // Kind is a full sync or a delta sync.
 type Kind string
 
@@ -52,6 +58,8 @@ type SyncResult struct {
 	// Upserted counts app registrations written; Deleted those newly found
 	// deleted in Entra.
 	Upserted, Deleted int
+	// OwnersChanged counts app registrations whose Entra owners changed.
+	OwnersChanged int
 }
 
 // SyncMetrics are the sync's Prometheus metrics.
@@ -182,10 +190,13 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if syncErr == nil {
 		return res, nil
 	}
+	// Record the failure even when the sync ran out of time or the worker
+	// is stopping: otherwise the Entra tenant would look due again at once,
+	// and admins would never see why.
 	if ctx.Err() != nil {
-		return res, syncErr
+		syncErr = fmt.Errorf("%w: %w", errStopped, syncErr)
 	}
-	if err := s.q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{
+	if err := s.q.RecordSyncFailed(context.WithoutCancel(ctx), dbq.RecordSyncFailedParams{
 		TenantID:        tenantID,
 		Error:           new(describe(syncErr)),
 		ForgetDeltaLink: errors.Is(syncErr, azure.ErrDeltaExpired),
@@ -200,7 +211,10 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 func describe(err error) string {
 	msg := err.Error()
 	var ce *azure.ConnectionError
-	if errors.As(err, &ce) {
+	switch {
+	case errors.Is(err, errStopped):
+		msg = "The sync was stopped before it finished: it took too long, or the worker shut down. The next sync starts again; if this keeps happening, check Lookout's logs and Microsoft Graph throttling."
+	case errors.As(err, &ce):
 		msg = ce.Problem.Advice()
 	}
 	if len(msg) > maxErrorLength {
@@ -266,9 +280,15 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			return SyncResult{Kind: kind}, err
 		}
 	}
+	// Delta queries don't report owner changes, so read every app
+	// registration's owners each time: a few paged requests.
 	owners, err := s.owners(ctx, tg, apps)
 	if err != nil {
 		return SyncResult{Kind: kind}, err
+	}
+	ownersJSON, err := json.Marshal(owners)
+	if err != nil {
+		return SyncResult{Kind: kind}, fmt.Errorf("encode owners: %w", err)
 	}
 
 	res := SyncResult{Kind: kind}
@@ -299,7 +319,12 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			}
 			res.Deleted += int(n)
 		}
-		_, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
+		n, err := q.UpdateAppRegistrationOwners(ctx, dbq.UpdateAppRegistrationOwnersParams{EntraTenantID: row.TenantID, Owners: ownersJSON})
+		if err != nil {
+			return fmt.Errorf("update Entra owners: %w", err)
+		}
+		res.OwnersChanged = int(n)
+		_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
 			TenantID: row.TenantID, DeltaLink: &delta.DeltaLink, FullSync: kind == KindFull, ConnectionSetAt: row.ClientSecretSetAt,
 		})
 		if err != nil {
@@ -369,17 +394,29 @@ func (s *Syncer) refetch(ctx context.Context, tg azure.TenantGraph, d azure.Delt
 	return found, removed, nil
 }
 
-// owners reads the Entra owners of each app registration. One deleted
-// meanwhile keeps no owners; the next sync notices it's gone.
+// owners reads the Entra owners of every app registration, each sorted.
+// An app registration in apps that the listing missed, because it was
+// created meanwhile, has its owners read on their own; one deleted
+// meanwhile keeps none, and the next sync notices it's gone.
 func (s *Syncer) owners(ctx context.Context, tg azure.TenantGraph, apps []azure.Application) (map[uuid.UUID][]uuid.UUID, error) {
-	got := make([][]uuid.UUID, len(apps))
+	all, err := tg.AllOwners(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read Entra owners: %w", err)
+	}
+	var missing []uuid.UUID
+	for _, a := range apps {
+		if _, ok := all[a.ObjectID]; !ok {
+			missing = append(missing, a.ObjectID)
+		}
+	}
+	got := make([][]uuid.UUID, len(missing))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(ownerFetches)
-	for i, a := range apps {
+	for i, id := range missing {
 		g.Go(func() error {
-			o, err := tg.Owners(gctx, a.ObjectID)
+			o, err := tg.Owners(gctx, id)
 			if err != nil && !errors.Is(err, azure.ErrNotFound) {
-				return fmt.Errorf("read the Entra owners of app registration %s: %w", a.ObjectID, err)
+				return fmt.Errorf("read the Entra owners of app registration %s: %w", id, err)
 			}
 			got[i] = o
 			return nil
@@ -388,11 +425,17 @@ func (s *Syncer) owners(ctx context.Context, tg azure.TenantGraph, apps []azure.
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
-	out := make(map[uuid.UUID][]uuid.UUID, len(apps))
-	for i, a := range apps {
-		out[a.ObjectID] = got[i]
+	for i, id := range missing {
+		all[id] = got[i]
 	}
-	return out, nil
+	for id, o := range all {
+		if o == nil {
+			o = []uuid.UUID{}
+		}
+		slices.SortFunc(o, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+		all[id] = o
+	}
+	return all, nil
 }
 
 // mirror writes one app registration, its client secrets and its

@@ -47,6 +47,12 @@ type harness struct {
 	graph *azure.FakeGraph
 	// syncer syncs Entra tenants from graph, as the worker does.
 	syncer *entra.Syncer
+	// entra is the API's Entra tenant service.
+	entra *entra.Service
+	// masterKey is the master key, as configured, and keys the keyring
+	// parsed from it.
+	masterKey string
+	keys      *secretbox.Keyring
 }
 
 type harnessOptions struct {
@@ -89,7 +95,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 
 	log := slog.New(slog.DiscardHandler)
-	keys, err := secretbox.Parse(testMasterKey(t))
+	masterKey := testMasterKey(t)
+	keys, err := secretbox.Parse(masterKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +134,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	return &harness{
 		t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv),
 		graph: graph, syncer: entra.NewSyncer(pool, keys, graph, nil, log),
+		entra: entraTenants, masterKey: masterKey, keys: keys,
 	}
 }
 

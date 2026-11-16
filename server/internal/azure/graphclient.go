@@ -111,7 +111,7 @@ func (g *GraphClient) Tenant(c Credentials) TenantGraph {
 		AuthStyle:    oauth2.AuthStyleInParams,
 	}
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, g.opts.HTTPClient)
-	t := &graphTenant{g: g, creds: c, tokens: cc.TokenSource(ctx)}
+	t := &graphTenant{g: g, creds: c, cc: cc, tokens: cc.TokenSource(ctx)}
 	// Replaced connections leave stale entries behind; start afresh now and
 	// then rather than let them pile up.
 	if len(g.tenants) >= maxCachedConnections {
@@ -127,6 +127,7 @@ const maxCachedConnections = 1000
 type graphTenant struct {
 	g      *GraphClient
 	creds  Credentials
+	cc     clientcredentials.Config
 	tokens oauth2.TokenSource
 
 	mu      sync.Mutex
@@ -136,16 +137,29 @@ type graphTenant struct {
 // aadsts finds the AADSTS error code in an Entra error description.
 var aadsts = regexp.MustCompile(`AADSTS(\d+)`)
 
-// CheckToken implements TenantGraph.
-func (t *graphTenant) CheckToken(context.Context) error {
-	_, err := t.token()
-	return err
+// CheckToken implements TenantGraph. It always asks Entra for a new token,
+// within ctx, and never uses or replaces the cached one.
+func (t *graphTenant) CheckToken(ctx context.Context) error {
+	_, err := t.cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.g.opts.HTTPClient))
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return tokenError(err)
 }
 
+// token returns the cached token, or a new one once it's near expiry.
 func (t *graphTenant) token() (*oauth2.Token, error) {
 	tok, err := t.tokens.Token()
+	if err != nil {
+		return nil, tokenError(err)
+	}
+	return tok, nil
+}
+
+// tokenError turns a failed token request into a *ConnectionError.
+func tokenError(err error) error {
 	if err == nil {
-		return tok, nil
+		return nil
 	}
 	var re *oauth2.RetrieveError
 	if errors.As(err, &re) {
@@ -158,22 +172,22 @@ func (t *graphTenant) token() (*oauth2.Token, error) {
 		detail := fmt.Errorf("token request: %s AADSTS%s", re.ErrorCode, code)
 		switch code {
 		case "7000215":
-			return nil, &ConnectionError{ProblemInvalidSecret, detail}
+			return &ConnectionError{ProblemInvalidSecret, detail}
 		case "7000222":
-			return nil, &ConnectionError{ProblemSecretExpired, detail}
+			return &ConnectionError{ProblemSecretExpired, detail}
 		case "90002", "900023", "90072":
-			return nil, &ConnectionError{ProblemTenantNotFound, detail}
+			return &ConnectionError{ProblemTenantNotFound, detail}
 		case "700016":
-			return nil, &ConnectionError{ProblemAppNotFound, detail}
+			return &ConnectionError{ProblemAppNotFound, detail}
 		case "65001", "500011", "7000112":
-			return nil, &ConnectionError{ProblemConsentMissing, detail}
+			return &ConnectionError{ProblemConsentMissing, detail}
 		}
 		if re.Response != nil && re.Response.StatusCode >= 500 {
-			return nil, &ConnectionError{ProblemUnreachable, detail}
+			return &ConnectionError{ProblemUnreachable, detail}
 		}
-		return nil, &ConnectionError{ProblemFailed, detail}
+		return &ConnectionError{ProblemFailed, detail}
 	}
-	return nil, &ConnectionError{ProblemUnreachable, fmt.Errorf("token request: %w", unwrapURLError(err))}
+	return &ConnectionError{ProblemUnreachable, fmt.Errorf("token request: %w", unwrapURLError(err))}
 }
 
 // unwrapURLError drops the URL from a *url.Error, which for token requests
@@ -446,6 +460,52 @@ func (t *graphTenant) Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UU
 		next = page.NextLink
 	}
 	return owners, nil
+}
+
+// expandedOwnersLimit is the most owners Graph returns for one app
+// registration through $expand. One with that many may have more, so its
+// owners are read in full.
+const expandedOwnersLimit = 20
+
+// AllOwners implements TenantGraph.
+func (t *graphTenant) AllOwners(ctx context.Context) (map[uuid.UUID][]uuid.UUID, error) {
+	out := map[uuid.UUID][]uuid.UUID{}
+	var truncated []uuid.UUID
+	next := "/applications?$select=id&$expand=owners($select=id)&$top=999"
+	for next != "" {
+		var page graphPage[struct {
+			ID     uuid.UUID `json:"id"`
+			Owners []struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"owners"`
+		}]
+		if err := t.get(ctx, next, &page); err != nil {
+			return nil, err
+		}
+		for _, a := range page.Value {
+			ids := make([]uuid.UUID, len(a.Owners))
+			for i, o := range a.Owners {
+				ids[i] = o.ID
+			}
+			out[a.ID] = ids
+			if len(ids) >= expandedOwnersLimit {
+				truncated = append(truncated, a.ID)
+			}
+		}
+		next = page.NextLink
+	}
+	for _, id := range truncated {
+		owners, err := t.Owners(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			delete(out, id)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[id] = owners
+	}
+	return out, nil
 }
 
 // Permissions implements TenantGraph.

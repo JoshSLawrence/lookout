@@ -34,7 +34,9 @@ type Graph interface {
 // connection. Every method fails with a *ConnectionError when the
 // connection itself is the problem.
 type TenantGraph interface {
-	// CheckToken acquires an access token for Microsoft Graph.
+	// CheckToken asks Entra for a new access token for Microsoft Graph,
+	// within ctx, ignoring any cached one. Getting one proves the
+	// connection's credentials belong to an app registration in the tenant.
 	CheckToken(ctx context.Context) error
 	// Permissions reads the Microsoft Graph app roles granted to the
 	// connection's service principal, and the write mode they give.
@@ -52,6 +54,10 @@ type TenantGraph interface {
 	// Owners reads the object IDs of an app registration's Entra owners, or
 	// fails with ErrNotFound.
 	Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UUID, error)
+	// AllOwners reads the Entra owners of every app registration, by object
+	// ID, in a few paged requests. Delta queries don't report owner
+	// changes, so the sync reads owners this way every time.
+	AllOwners(ctx context.Context) (map[uuid.UUID][]uuid.UUID, error)
 	// PasswordLifetime reads the passwordLifetime restriction of the
 	// tenant's default app management policy.
 	PasswordLifetime(ctx context.Context) (PasswordLifetime, error)

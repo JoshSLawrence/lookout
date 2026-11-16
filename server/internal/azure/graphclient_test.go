@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,19 +149,77 @@ func TestTokenErrorsBecomeConnectionProblems(t *testing.T) {
 
 func TestTokensAreCachedPerConnection(t *testing.T) {
 	f := newFakeMicrosoft(t)
+	f.json("/policies/defaultAppManagementPolicy", 200, `{"isEnabled":false}`)
 	g := NewGraphClient(GraphOptions{AuthorityURL: f.srv.URL, GraphURL: f.srv.URL + "/v1.0"})
 	c := Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: "one"}
 	for range 3 {
-		if err := g.Tenant(c).CheckToken(t.Context()); err != nil {
+		if _, err := g.Tenant(c).PasswordLifetime(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	c.ClientSecret = "two"
-	if err := g.Tenant(c).CheckToken(t.Context()); err != nil {
+	if _, err := g.Tenant(c).PasswordLifetime(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if f.tokens != 2 {
 		t.Errorf("token requests = %d, want 2: one per connection", f.tokens)
+	}
+}
+
+// CheckToken proves the connection works now, so it never uses the cached
+// token, and gives up when its context does.
+func TestCheckTokenAsksForANewToken(t *testing.T) {
+	f := newFakeMicrosoft(t)
+	f.json("/policies/defaultAppManagementPolicy", 200, `{"isEnabled":false}`)
+	g := NewGraphClient(GraphOptions{AuthorityURL: f.srv.URL, GraphURL: f.srv.URL + "/v1.0"})
+	tg := g.Tenant(Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: "one"})
+	if _, err := tg.PasswordLifetime(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := tg.CheckToken(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.tokens != 3 {
+		t.Errorf("token requests = %d, want 3: the cached one, then one per CheckToken", f.tokens)
+	}
+	// The cached token is still the first.
+	if _, err := tg.PasswordLifetime(t.Context()); err != nil || f.tokens != 3 {
+		t.Errorf("after CheckToken the cache was replaced: %d token requests, %v", f.tokens, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := tg.CheckToken(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("CheckToken with a cancelled context: %v", err)
+	}
+}
+
+func TestAllOwners(t *testing.T) {
+	f := newFakeMicrosoft(t)
+	small, big, gone := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	owner := func(id string) string { return `{"id":"` + id + `"}` }
+	many := make([]string, expandedOwnersLimit)
+	for i := range many {
+		many[i] = owner(uuid.NewString())
+	}
+	f.json("/applications?$select=id&$expand=owners($select=id)&$top=999", 200,
+		`{"value":[{"id":"`+small+`","owners":[`+owner(uuid.NewString())+`]},{"id":"`+big+`","owners":[`+strings.Join(many, ",")+`]}],
+		  "@odata.nextLink":"{base}/applications?$skiptoken=2"}`)
+	f.json("/applications?$skiptoken=2", 200, `{"value":[{"id":"`+gone+`","owners":[`+strings.Join(many, ",")+`]}]}`)
+	// Those with as many owners as $expand returns are read in full.
+	all := append(slices.Clone(many), owner(uuid.NewString()))
+	f.json("/applications/"+big+"/owners?$select=id&$top=999", 200, `{"value":[`+strings.Join(all, ",")+`]}`)
+	f.json("/applications/"+gone+"/owners?$select=id&$top=999", 404, `{"error":{"code":"Request_ResourceNotFound","message":"gone"}}`)
+
+	tg, _ := f.client(t, GraphOptions{})
+	got, err := tg.AllOwners(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || len(got[uuid.MustParse(small)]) != 1 || len(got[uuid.MustParse(big)]) != expandedOwnersLimit+1 {
+		t.Errorf("owners = %d apps, %d and %d owners", len(got), len(got[uuid.MustParse(small)]), len(got[uuid.MustParse(big)]))
 	}
 }
 

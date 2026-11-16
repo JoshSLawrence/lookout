@@ -38,12 +38,13 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants", nil),
 	{
-		// Registering another Organization's Entra tenant is refused, and
-		// the refusal names nothing of that Organization.
+		// Registering another Organization's Entra tenant is refused, even
+		// with a working connection there, and the refusal names nothing of
+		// that Organization, not even that it has the tenant.
 		method: http.MethodPost, path: "/api/v1/orgs/{orgSlug}/entra-tenants",
 		attacks: func(from, to *orgFixture) []attack {
 			body := api.RegisterEntraTenantRequest{
-				TenantId: to.tenantID, DisplayName: "Attacker", ClientId: uuid.New(), ClientSecret: new("attacker-secret"),
+				TenantId: to.tenantID, DisplayName: "Attacker", ClientId: to.connectionClientID, ClientSecret: new(to.connectionSecret),
 			}
 			return []attack{
 				{path: "/api/v1/orgs/" + to.slug + "/entra-tenants", body: body, want: []int{http.StatusNotFound}},
@@ -186,6 +187,7 @@ type orgFixture struct {
 	tenantID            uuid.UUID
 	tenantName, appName string
 	connectionClientID  uuid.UUID
+	connectionSecret    string
 	admin, member       *browser
 }
 
@@ -240,6 +242,7 @@ func TestOrganizationIsolation(t *testing.T) {
 	} {
 		f := reg.f
 		f.tenantID, f.connectionClientID, f.appName = reg.seed.TenantID, reg.seed.ClientID, reg.app
+		f.connectionSecret = reg.seed.ClientSecret
 		f.tenantName = reg.seed.DisplayName + " tenant of " + f.slug
 		h.registerFakeTenant(f.admin, f.slug, reg.seed, f.tenantName)
 		h.sync(f.tenantID)

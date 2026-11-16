@@ -214,11 +214,87 @@ func TestEntraTenantBelongsToOneOrganization(t *testing.T) {
 	h.createOrg(avery, "Contoso", "contoso")
 	h.createOrg(avery, "Fabrikam", "fabrikam")
 	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+
+	// Even with a working connection, another Organization can't have it,
+	// and isn't told that one does.
 	res := h.call(avery, http.MethodPost, "/api/v1/orgs/fabrikam/entra-tenants", register(contosoSeed, "Contoso again"))
-	wantError(t, res, http.StatusConflict, "entra_tenant_registered")
-	// Not even twice in the same Organization.
+	wantError(t, res, http.StatusConflict, "entra_tenant_unavailable")
+	if msg := decode[api.Error](t, res).Message; strings.Contains(msg, "Organization") || strings.Contains(msg, "registered") {
+		t.Errorf("the refusal reveals another Organization has the tenant: %q", msg)
+	}
+	// The Organization that has it is told plainly.
 	wantError(t, h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/entra-tenants", register(contosoSeed, "Contoso again")),
 		http.StatusConflict, "entra_tenant_registered")
+}
+
+// Registering an Entra tenant needs a connection that gets a token there:
+// its public tenant ID alone can't claim it, and opening sign-in to its
+// users takes a credential in it.
+func TestRegisteringNeedsAWorkingConnection(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.createOrg(avery, "Fabrikam", "fabrikam")
+	base := "/api/v1/orgs/contoso/entra-tenants"
+	for _, tc := range []struct {
+		name string
+		req  api.RegisterEntraTenantRequest
+	}{
+		{"wrong secret", api.RegisterEntraTenantRequest{TenantId: contosoSeed.TenantID, DisplayName: "A", ClientId: contosoSeed.ClientID, ClientSecret: new("wrong")}},
+		{"another tenant's connection", api.RegisterEntraTenantRequest{TenantId: contosoSeed.TenantID, DisplayName: "B", ClientId: fabrikamSeed.ClientID, ClientSecret: new(fabrikamSeed.ClientSecret)}},
+		{"wrong client ID", api.RegisterEntraTenantRequest{TenantId: fabrikamSeed.TenantID, DisplayName: "C", ClientId: uuid.New(), ClientSecret: new("x")}},
+		{"unknown tenant", api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "D", ClientId: uuid.New(), ClientSecret: new("x")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.req.UsersMaySignIn = new(true)
+			res := h.call(avery, http.MethodPost, base, tc.req)
+			wantError(t, res, http.StatusBadRequest, "connection_failed")
+		})
+	}
+	if n := h.count(`SELECT count(*) FROM entra_tenants`); n != 0 {
+		t.Fatalf("%d Entra tenants registered without a working connection", n)
+	}
+	// So nobody from them can sign in.
+	wantSignInError(t, h, h.signIn(newBrowser(t, h.srv), "member"), signin.ReasonTenantNotRegistered)
+
+	// Without a working connection, a tenant another Organization has looks
+	// the same as one nobody has.
+	h.registerFakeTenant(avery, "fabrikam", contosoSeed, "Contoso")
+	wantError(t, h.call(avery, http.MethodPost, base, api.RegisterEntraTenantRequest{
+		TenantId: contosoSeed.TenantID, DisplayName: "A", ClientId: contosoSeed.ClientID, ClientSecret: new("wrong"),
+	}), http.StatusBadRequest, "connection_failed")
+
+	// Changing the connection is checked the same way, and a refused one
+	// leaves the stored one alone.
+	one := "/api/v1/orgs/fabrikam/entra-tenants/" + contosoSeed.TenantID.String()
+	before := h.entraTenant(avery, "fabrikam", contosoSeed.TenantID)
+	wantError(t, h.call(avery, http.MethodPatch, one, api.UpdateEntraTenantRequest{ClientSecret: new("wrong")}),
+		http.StatusBadRequest, "connection_failed")
+	wantError(t, h.call(avery, http.MethodPatch, one, api.UpdateEntraTenantRequest{ClientId: new(fabrikamSeed.ClientID), ClientSecret: new(fabrikamSeed.ClientSecret)}),
+		http.StatusBadRequest, "connection_failed")
+	if after := h.entraTenant(avery, "fabrikam", contosoSeed.TenantID); !after.Connection.ClientSecretSetAt.Equal(before.Connection.ClientSecretSetAt) {
+		t.Error("a refused connection replaced the stored one")
+	}
+	// Renaming or opening sign-in needs no new check.
+	wantStatus(t, h.call(avery, http.MethodPatch, one, api.UpdateEntraTenantRequest{DisplayName: new("Renamed"), UsersMaySignIn: new(true)}), http.StatusOK)
+}
+
+func TestTestConnectionIsRateLimited(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	h.registerFakeTenant(avery, "contoso", fabrikamSeed, "Fabrikam")
+	now := time.Now()
+	h.entra.Now = func() time.Time { return now }
+
+	path := "/api/v1/orgs/contoso/entra-tenants/" + contosoSeed.TenantID.String() + "/test"
+	h.testConnection(avery, "contoso", contosoSeed.TenantID)
+	wantError(t, h.call(avery, http.MethodPost, path, nil), http.StatusTooManyRequests, "rate_limited")
+	// Per Entra tenant.
+	h.testConnection(avery, "contoso", fabrikamSeed.TenantID)
+	now = now.Add(entra.TestInterval)
+	h.testConnection(avery, "contoso", contosoSeed.TenantID)
 }
 
 func TestOnlyAdminsManageEntraTenants(t *testing.T) {
@@ -256,30 +332,29 @@ func TestConnectionTestReportsProblems(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
-	unknownTenant := uuid.New()
-	for _, tc := range []struct {
-		name string
-		req  api.RegisterEntraTenantRequest
-		want string
-	}{
-		{"wrong secret", api.RegisterEntraTenantRequest{TenantId: contosoSeed.TenantID, DisplayName: "A", ClientId: contosoSeed.ClientID, ClientSecret: new("wrong")}, "invalid_secret"},
-		{"wrong client ID", api.RegisterEntraTenantRequest{TenantId: fabrikamSeed.TenantID, DisplayName: "B", ClientId: uuid.New(), ClientSecret: new("x")}, "app_not_found"},
-		{"unknown tenant", api.RegisterEntraTenantRequest{TenantId: unknownTenant, DisplayName: "C", ClientId: uuid.New(), ClientSecret: new("x")}, "tenant_not_found"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/entra-tenants", tc.req), http.StatusCreated)
-			got := h.testConnection(avery, "contoso", tc.req.TenantId)
-			if got.Ok || got.Problem == nil || string(*got.Problem) != tc.want || got.Message == "" {
-				t.Errorf("test = %+v, want problem %s", got, tc.want)
-			}
-		})
+
+	// The client secret was rotated outside Lookout after registering.
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	h.graph.SetClientSecret(contosoSeed.TenantID, "rotated elsewhere")
+	got := h.testConnection(avery, "contoso", contosoSeed.TenantID)
+	if got.Ok || got.Problem == nil || *got.Problem != "invalid_secret" || got.Message == "" {
+		t.Errorf("test with a stale client secret = %+v", got)
+	}
+
+	// Registering already says why a connection is refused.
+	res := h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/entra-tenants", api.RegisterEntraTenantRequest{
+		TenantId: uuid.New(), DisplayName: "C", ClientId: uuid.New(), ClientSecret: new("x"),
+	})
+	wantError(t, res, http.StatusBadRequest, "connection_failed")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, azure.ProblemTenantNotFound.Advice()) {
+		t.Errorf("message = %q, want the tenant-not-found advice", msg)
 	}
 
 	// Signed in, but without the Graph permissions Lookout needs.
 	tailspin := azure.FakeTenants[2]
 	h.graph.SetWriteMode(tailspin.TenantID, azure.WriteModeInsufficient)
 	h.registerFakeTenant(avery, "contoso", tailspin, "Tailspin")
-	got := h.testConnection(avery, "contoso", tailspin.TenantID)
+	got = h.testConnection(avery, "contoso", tailspin.TenantID)
 	if got.Ok || got.Problem == nil || *got.Problem != "consent_missing" || !strings.Contains(got.Message, "Application.ReadWrite.All") {
 		t.Errorf("test without consent = %+v", got)
 	}
@@ -418,6 +493,21 @@ func TestSyncMirrorsEntraTenant(t *testing.T) {
 	}
 	if n := h.entraTenant(avery, "contoso", tid).AppRegistrationCount; n != len(apps)-1 {
 		t.Errorf("appRegistrationCount = %d, want %d: deleted ones don't count", n, len(apps)-1)
+	}
+
+	// Delta queries don't report owner changes, but every sync reads all
+	// owners, so an app registration whose owners alone changed is caught.
+	export := findApp(apps, "Contoso Data Export")
+	newOwner := uuid.New()
+	h.graph.SetOwners(tid, export.ObjectId, []uuid.UUID{newOwner})
+	if res := h.sync(tid); res.Kind != entra.KindDelta || res.Upserted != 0 || res.OwnersChanged != 1 {
+		t.Errorf("delta sync after an owner change = %+v, want only 1 owner change", res)
+	}
+	if a := findApp(h.appRegistrations(avery, "contoso", ""), "Contoso Data Export"); a == nil || !slices.Equal(a.OwnerObjectIds, []uuid.UUID{newOwner}) {
+		t.Errorf("Data Export owners = %+v, want the new owner", a)
+	}
+	if res := h.sync(tid); res.OwnersChanged != 0 {
+		t.Errorf("an unchanged sync changed %d app registrations' owners", res.OwnersChanged)
 	}
 
 	// Restored within 30 days, it's back.

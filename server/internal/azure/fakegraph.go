@@ -274,7 +274,10 @@ func (g *FakeGraph) copyTenant(c Credentials) (*fakeTenant, bool) {
 }
 
 // CheckToken implements TenantGraph.
-func (f *fakeTenantGraph) CheckToken(context.Context) error {
+func (f *fakeTenantGraph) CheckToken(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	_, err := f.tenant(false)
 	if err == nil {
 		f.g.mu.Unlock()
@@ -372,6 +375,22 @@ func (f *fakeTenantGraph) Owners(_ context.Context, objectID uuid.UUID) ([]uuid.
 		return nil, ErrNotFound
 	}
 	return slices.Clone(a.owners), nil
+}
+
+// AllOwners implements TenantGraph.
+func (f *fakeTenantGraph) AllOwners(context.Context) (map[uuid.UUID][]uuid.UUID, error) {
+	t, err := f.tenant(true)
+	if err != nil {
+		return nil, err
+	}
+	defer f.g.mu.Unlock()
+	out := map[uuid.UUID][]uuid.UUID{}
+	for id, a := range t.apps {
+		if !a.deleted {
+			out[id] = slices.Clone(a.owners)
+		}
+	}
+	return out, nil
 }
 
 // PasswordLifetime implements TenantGraph.
@@ -488,14 +507,13 @@ func (g *FakeGraph) RemoveClientSecret(tenantID, objectID, keyID uuid.UUID) {
 	t.changed(a)
 }
 
-// SetOwners replaces an app registration's Entra owners.
+// SetOwners replaces an app registration's Entra owners. Like real Graph,
+// delta queries don't report it: only AllOwners and Owners see it.
 func (g *FakeGraph) SetOwners(tenantID, objectID uuid.UUID, owners []uuid.UUID) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	t := g.mustTenant(tenantID)
-	a := g.mustApp(t, objectID)
+	a := g.mustApp(g.mustTenant(tenantID), objectID)
 	a.owners = slices.Clone(owners)
-	t.changed(a)
 }
 
 // SetWriteMode changes the permissions granted to a tenant's connection.

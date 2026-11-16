@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -35,6 +36,17 @@ func unauthorized() apiError {
 // notFound explains a tenancy.ErrNotFound. Any other error is returned for
 // the generic 500.
 func failure(err error, notFound string) (apiError, error) {
+	var rejected *entra.ConnectionRejectedError
+	if errors.As(err, &rejected) {
+		return apiError{http.StatusBadRequest, "connection_failed",
+			"Entra wouldn't issue a token for this connection in this Entra tenant, so Lookout can't confirm it belongs there. " + rejected.Problem.Advice()}, nil
+	}
+	var limited *entra.RateLimitedError
+	if errors.As(err, &limited) {
+		return apiError{http.StatusTooManyRequests, "rate_limited",
+			fmt.Sprintf("Test connection runs at most once every %d seconds per Entra tenant. Try again in %d seconds.",
+				int(entra.TestInterval.Seconds()), int(limited.RetryAfter.Seconds())+1)}, nil
+	}
 	type known struct {
 		err     error
 		status  int
@@ -57,7 +69,9 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrOperatorFromConfig, http.StatusConflict, "platform_operator_from_config", "This Platform operator is listed in " + config.EnvPlatformOperators + ", so only deployment config can take the role away. Remove them there and restart Lookout."},
 		{tenancy.ErrRevokeSelf, http.StatusConflict, "cannot_revoke_self", "You can't revoke your own Platform operator role. Ask another Platform operator to."},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
-		{entra.ErrAlreadyRegistered, http.StatusConflict, "entra_tenant_registered", "This Entra tenant is already registered to an Organization, and an Entra tenant can belong to only one. Remove it from the other Organization first."},
+		{entra.ErrAlreadyRegistered, http.StatusConflict, "entra_tenant_registered", "This Organization already has this Entra tenant. Edit it in the list instead."},
+		{entra.ErrCannotRegister, http.StatusConflict, "entra_tenant_unavailable", "Lookout can't register this Entra tenant. Check the tenant ID; if it's right, ask whoever runs Lookout."},
+		{entra.ErrConnectionChanged, http.StatusConflict, "connection_changed", "Someone changed this Entra connection while you were saving yours. Reload, check it, and save again."},
 		{entra.ErrInvalidDisplayName, http.StatusBadRequest, "invalid_display_name", "Give the Entra tenant a display name of 1 to 100 characters."},
 		{entra.ErrInvalidTenantID, http.StatusBadRequest, "invalid_tenant_id", "Enter the Entra tenant's ID, the GUID on its Overview page in the Entra admin center."},
 		{entra.ErrInvalidClientID, http.StatusBadRequest, "invalid_client_id", "Enter the client (application) ID of the connection's app registration, from its Overview page."},

@@ -175,6 +175,10 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	// Retire old master keys: reseal what they sealed under the current one.
+	if _, err := entra.ResealSecrets(ctx, pool, cfg.MasterKey, log); err != nil {
+		return fmt.Errorf("%w: check that %s still lists every master key version in use", err, config.EnvMasterKey)
+	}
 	syncMetrics, err := entra.NewSyncMetrics(reg)
 	if err != nil {
 		return err
