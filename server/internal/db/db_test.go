@@ -1,12 +1,45 @@
 package db_test
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 )
+
+// CheckSchema tells a database `lookout migrate` never ran against, or
+// hasn't run against since a release added a migration, from one that's up
+// to date.
+func TestCheckSchema(t *testing.T) {
+	pool := dbtest.EmptyPool(t)
+	ctx := t.Context()
+	wantOutOfDate := func(when, detail string) {
+		t.Helper()
+		err := db.CheckSchema(ctx, pool)
+		if !errors.Is(err, db.ErrSchemaOutOfDate) || !strings.Contains(err.Error(), "run `lookout migrate`") || !strings.Contains(err.Error(), detail) {
+			t.Errorf("%s: CheckSchema = %v, want ErrSchemaOutOfDate saying %q", when, err, detail)
+		}
+	}
+
+	wantOutOfDate("before any migration", "no Lookout tables")
+	if err := db.Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if err := db.CheckSchema(ctx, pool); err != nil {
+		t.Fatalf("after Migrate: CheckSchema = %v", err)
+	}
+
+	// As if this release added the latest migration.
+	var latest int64
+	if err := pool.QueryRow(ctx, "DELETE FROM goose_db_version WHERE version_id = (SELECT max(version_id) FROM goose_db_version) RETURNING version_id").Scan(&latest); err != nil {
+		t.Fatal(err)
+	}
+	wantOutOfDate("with the latest migration unapplied", fmt.Sprintf("this release needs %d", latest))
+}
 
 func TestMigrateIsIdempotentAndInstallsRiver(t *testing.T) {
 	pool := dbtest.EmptyPool(t)

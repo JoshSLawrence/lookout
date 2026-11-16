@@ -38,6 +38,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
@@ -202,9 +203,13 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	// Everything below needs the schema `lookout migrate` creates.
+	if err := db.CheckSchema(ctx, pool); err != nil {
+		return err
+	}
 	// Retire old master keys: reseal what they sealed under the current one.
-	if err := resealSecrets(ctx, pool, cfg.MasterKey, log); err != nil {
-		return fmt.Errorf("%w: check that %s still lists every master key version in use", err, config.EnvMasterKey)
+	if err := reseal.Secrets(ctx, pool, cfg.MasterKey, log); err != nil {
+		return err
 	}
 	syncMetrics, err := entra.NewSyncMetrics(reg)
 	if err != nil {
@@ -253,19 +258,6 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.WorkerListenAddr, mux, log)
-}
-
-// resealSecrets seals every connection client secret, those of Entra
-// connections and of Mail connections, again under the current master key
-// if an older one sealed it.
-func resealSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) error {
-	if _, err := entra.ResealSecrets(ctx, pool, keys, log); err != nil {
-		return err
-	}
-	if _, err := mailconn.ResealSecrets(ctx, pool, keys, log); err != nil {
-		return err
-	}
-	return nil
 }
 
 func readiness(pool *pgxpool.Pool) ops.ReadyFunc {

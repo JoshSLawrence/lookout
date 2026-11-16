@@ -76,6 +76,42 @@ func migrateSchema(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) er
 	return nil
 }
 
+// ErrSchemaOutOfDate means `lookout migrate` hasn't run against the
+// database, or hasn't since this release added migrations.
+var ErrSchemaOutOfDate = errors.New("database schema is missing or out of date: run `lookout migrate`")
+
+// CheckSchema checks that every migration this release has is applied. It
+// takes no lock and changes nothing, so the api and worker can run it at
+// start while `lookout migrate` runs elsewhere. A database migrated by a
+// newer release passes.
+func CheckSchema(ctx context.Context, pool *pgxpool.Pool) error {
+	var exists bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('goose_db_version') IS NOT NULL").Scan(&exists); err != nil {
+		return fmt.Errorf("check the database schema: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("%w (the database has no Lookout tables)", ErrSchemaOutOfDate)
+	}
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer func() { _ = sqlDB.Close() }()
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	if err != nil {
+		return fmt.Errorf("load migrations: %w", err)
+	}
+	pending, err := provider.HasPending(ctx)
+	if err != nil {
+		return fmt.Errorf("check the database schema version: %w", err)
+	}
+	if !pending {
+		return nil
+	}
+	current, target, err := provider.GetVersions(ctx)
+	if err != nil {
+		return ErrSchemaOutOfDate
+	}
+	return fmt.Errorf("%w (the database is at version %d, and this release needs %d)", ErrSchemaOutOfDate, current, target)
+}
+
 func migrateRiver(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	migrator, err := rivermigrate.New(riverpgxv5.New(pool), &rivermigrate.Config{Logger: log})
 	if err != nil {

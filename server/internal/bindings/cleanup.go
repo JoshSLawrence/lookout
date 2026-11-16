@@ -257,7 +257,7 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 			if t.err != nil {
 				res.Failed++
 				failure = errors.Join(failure, t.err)
-				message := describeCleanup(t.err)
+				message := describeCleanup(t.err, r.keys.Source())
 				if err := q.RecordCleanupFailed(ctx, dbq.RecordCleanupFailedParams{BindingID: cur.ID, KeyID: t.KeyID, CleanupError: &message}); err != nil {
 					return fmt.Errorf("record the failed cleanup: %w", err)
 				}
@@ -326,12 +326,12 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 
 // describeCleanup says, for the client secret's cleanupError, why Entra
 // wouldn't delete it and what to do. It never holds a value.
-func describeCleanup(err error) string {
+func describeCleanup(err error, keySource string) string {
 	var message string
 	var ce *azure.ConnectionError
 	switch {
 	case errors.Is(err, errMasterKey):
-		message = "Lookout can't open the Entra connection's client secret with its master key. Check that LOOKOUT_MASTER_KEY lists every key version in use."
+		message = "Lookout can't open the Entra connection's client secret with its master key. Check that " + keySource + " lists every key version in use."
 	case errors.Is(err, ErrDeletedInEntra), errors.Is(err, ErrConnectionApp), errors.Is(err, ErrNotClaimed):
 		message = describe(err)
 	case errors.As(err, new(*WriteModeError)):

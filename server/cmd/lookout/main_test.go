@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
@@ -48,6 +49,24 @@ func TestStartupWarnsInFakeModeOnly(t *testing.T) {
 		if gotWarn != tc.wantWarn {
 			t.Errorf("LOOKOUT_AZURE=%s: fake-mode warning logged = %v, want %v\n%s", tc.mode, gotWarn, tc.wantWarn, buf.String())
 		}
+	}
+}
+
+// A worker started before `lookout migrate` says to run it, rather than
+// blaming the master key.
+func TestWorkerWithoutMigrationsSaysToMigrate(t *testing.T) {
+	pool := dbtest.EmptyPool(t)
+	env := map[string]string{
+		config.EnvDatabaseURL: pool.Config().ConnString(),
+		config.EnvAzure:       string(config.AzureFake),
+		// Port 0: any free port, should it ever get as far as listening.
+		config.EnvWorkerListenAddr: "127.0.0.1:0",
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"worker"}, func(name string) string { return env[name] }, &stdout, &stderr)
+	out := stdout.String() + stderr.String()
+	if code != 1 || !strings.Contains(out, "database schema is missing or out of date: run `lookout migrate`") || strings.Contains(out, "MASTER_KEY") {
+		t.Errorf("worker without migrations: exit %d, output:\n%s\nwant exit 1 saying to run `lookout migrate`, and nothing about the master key", code, out)
 	}
 }
 

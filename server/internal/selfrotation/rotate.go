@@ -772,7 +772,7 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 	}
 	writerCreds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
-		return r.fail(ctx, log, t, lease, "Lookout can't open the Entra connection's client secret with its master key. Check that LOOKOUT_MASTER_KEY lists every key version in use.", err)
+		return r.fail(ctx, log, t, lease, "Lookout can't open the Entra connection's client secret with its master key. Check that "+r.keys.Source()+" lists every key version in use.", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, RotateTimeout)
 	defer cancel()
@@ -784,7 +784,7 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 		// An interrupted rotation stored this one: finish it.
 		value, err = t.open(r.keys, *t.row.PendingKeyVersion, t.row.PendingCiphertext)
 		if err != nil {
-			return r.fail(ctx, log, t, lease, "Lookout can't open the client secret an interrupted rotation stored. Check that LOOKOUT_MASTER_KEY lists every key version in use.", err)
+			return r.fail(ctx, log, t, lease, "Lookout can't open the client secret an interrupted rotation stored. Check that "+r.keys.Source()+" lists every key version in use.", err)
 		}
 		created = azure.ClientSecret{KeyID: *t.row.PendingKeyID, End: t.row.PendingEndAt}
 		if i := slices.IndexFunc(t.secrets, func(s dbq.ClientSecretView) bool { return s.KeyID == created.KeyID }); i >= 0 {
@@ -1011,15 +1011,24 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 			return errTurnedOff
 		}
 		old = row
+		// A worker with an older master key may have sealed it, after this
+		// one's start-up reseal. Seal it under the current key, so the
+		// connection never goes back to a key that may be retired.
+		version, ciphertext := *row.PendingKeyVersion, row.PendingCiphertext
+		if int(version) < r.keys.CurrentVersion() {
+			if version, ciphertext, err = t.reseal(r.keys, version, ciphertext); err != nil {
+				return fmt.Errorf("reseal the new client secret under the current master key: %w", err)
+			}
+		}
 		var n int64
 		if t.connection == ConnectionEntra {
 			n, err = q.SwitchEntraConnectionSecret(ctx, dbq.SwitchEntraConnectionSecretParams{
-				TenantID: t.tenantID, ClientID: t.clientID, KeyVersion: *row.PendingKeyVersion, Ciphertext: row.PendingCiphertext,
+				TenantID: t.tenantID, ClientID: t.clientID, KeyVersion: version, Ciphertext: ciphertext,
 			})
 		} else {
 			n, err = q.SwitchMailConnectionSecret(ctx, dbq.SwitchMailConnectionSecretParams{
 				OrganizationID: t.row.OrganizationID, TenantID: t.tenantID, ClientID: t.clientID,
-				KeyVersion: *row.PendingKeyVersion, Ciphertext: row.PendingCiphertext,
+				KeyVersion: version, Ciphertext: ciphertext,
 			})
 		}
 		if err != nil {
