@@ -257,25 +257,23 @@ export function OrganizationDigestSection({ me }: { me: Me }) {
       title="Organization digest"
       description="A summary email of a whole Organization, sent only to you: what happened since the last one, and what’s due before the next. It’s off until you opt in. An empty digest isn’t sent."
     >
-      {me.organizations.length > 1 && (
-        <label htmlFor={id} className="flex flex-col gap-1 text-sm text-stone-700">
-          Digest of
-          <select
-            id={id}
-            value={slug}
-            onChange={(e) => {
-              setSlug(e.target.value);
-            }}
-            className={`w-64 ${inputStyles}`}
-          >
-            {me.organizations.map((o) => (
-              <option key={o.slug} value={o.slug}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <label htmlFor={id} className="flex flex-col gap-1 text-sm text-stone-700">
+        Digest of
+        <select
+          id={id}
+          value={slug}
+          onChange={(e) => {
+            setSlug(e.target.value);
+          }}
+          className={`w-64 ${inputStyles}`}
+        >
+          {me.organizations.map((o) => (
+            <option key={o.slug} value={o.slug}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </label>
       <OrganizationDigestSettings key={slug} orgSlug={slug} />
     </Section>
   );
