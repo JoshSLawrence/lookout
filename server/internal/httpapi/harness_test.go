@@ -76,12 +76,17 @@ type harness struct {
 	// logs is everything the API logged, through the redacting logger.
 	logs *lockedBuffer
 	// keyVault is the fake Key Vault behind the API and rotator, and
-	// rotator the worker's rotations, which rotateAll runs.
+	// rotator the worker's rotations, which rotateAll runs, and cleanups,
+	// which cleanAll runs. Each sync reconciles binding states, as the
+	// worker's do.
 	keyVault *azure.FakeKeyVault
 	rotator  *bindings.Rotator
 	// selfRotator looks after connection client secrets, as the worker
 	// does; checkSelfRotations runs it.
 	selfRotator *selfrotation.Rotator
+	// hooks run in the middle of the rotator's calls to Entra and Key
+	// Vault.
+	hooks *hooks
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -186,12 +191,16 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if opts.liveKeyVault != nil {
 		vault = opts.liveKeyVault
 	}
+	hk := &hooks{}
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
-		Keys: keys, Graph: reach, KeyVault: vault, Recorder: recorder, PublicBaseURL: base, Log: log,
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: hookKeyVault{KeyVault: vault, h: hk},
+		Recorder: recorder, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	syncer := entra.NewSyncer(pool, keys, reach, nil, log)
+	syncer.OnSynced = rotator.Reconcile
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
 		Keys: keys, Graph: reach, Recorder: recorder, PublicBaseURL: base, Log: log,
@@ -235,9 +244,10 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	return &harness{
 		t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv),
 		mail: fakeMail, deliverer: deliverer, logs: logs,
-		graph: graph, syncer: entra.NewSyncer(pool, keys, reach, nil, log),
+		graph: graph, syncer: syncer,
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
-		keyVault: fakeVault, rotator: rotator, selfRotator: selfRotator,
+		selfRotator: selfRotator,
+		keyVault:    fakeVault, rotator: rotator, hooks: hk,
 	}
 }
 
@@ -263,6 +273,33 @@ func (h *harness) rotateAll() map[uuid.UUID]error {
 		_, out[id] = h.rotator.Rotate(h.t.Context(), id)
 	}
 	return out
+}
+
+// cleanAll does the worker's part of cleanup: it runs every cleanup job
+// queued so far, once each, and returns what each did, by binding.
+func (h *harness) cleanAll() map[uuid.UUID]cleanupOutcome {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT DISTINCT (args->>'bindingId')::uuid FROM river_job WHERE kind = $1`,
+		bindings.CleanupArgs{}.Kind())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.CleanupArgs{}.Kind())
+	out := map[uuid.UUID]cleanupOutcome{}
+	for _, id := range ids {
+		res, err := h.rotator.Cleanup(h.t.Context(), id)
+		out[id] = cleanupOutcome{res, err}
+	}
+	return out
+}
+
+type cleanupOutcome struct {
+	bindings.CleanupResult
+	err error
 }
 
 // testMasterKey is a fresh master key for one test.

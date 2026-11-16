@@ -1,0 +1,65 @@
+package httpapi_test
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+)
+
+// hooks let a test act in the middle of a rotation or cleanup, as another
+// request or job might: each runs, if set, just before the call it names.
+// Tests set them from the goroutine that then runs the rotation or
+// cleanup.
+type hooks struct {
+	// beforeSetSecret runs before each Key Vault write.
+	beforeSetSecret func()
+	// beforeRemovePassword runs before each removePassword, with the key
+	// ID.
+	beforeRemovePassword func(keyID uuid.UUID)
+}
+
+type hookGraph struct {
+	azure.Graph
+	h *hooks
+}
+
+func (g hookGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return hookTenantGraph{TenantGraph: g.Graph.Tenant(c), h: g.h}
+}
+
+type hookTenantGraph struct {
+	azure.TenantGraph
+	h *hooks
+}
+
+func (t hookTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uuid.UUID) error {
+	if f := t.h.beforeRemovePassword; f != nil {
+		f(keyID)
+	}
+	return t.TenantGraph.RemovePassword(ctx, objectID, keyID)
+}
+
+type hookKeyVault struct {
+	azure.KeyVault
+	h *hooks
+}
+
+func (v hookKeyVault) Tenant(c azure.Credentials) azure.TenantKeyVault {
+	return hookTenantKeyVault{TenantKeyVault: v.KeyVault.Tenant(c), h: v.h}
+}
+
+type hookTenantKeyVault struct {
+	azure.TenantKeyVault
+	h *hooks
+}
+
+func (t hookTenantKeyVault) SetSecret(ctx context.Context, vault azure.VaultURI, name string, value logging.Secret, expires time.Time, tags map[string]string) error {
+	if f := t.h.beforeSetSecret; f != nil {
+		f()
+	}
+	return t.TenantKeyVault.SetSecret(ctx, vault, name, value, expires, tags)
+}

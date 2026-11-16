@@ -490,6 +490,38 @@ export const handlers = {
       onRequest,
     ),
 
+  forceCleanup: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup",
+      "post",
+      202
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup",
+      202,
+      body,
+      onRequest,
+    ),
+
+  repairRotationBinding: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair",
+      200,
+      body,
+      onRequest,
+    ),
+
   setAppRegistrationDefault: (
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default",

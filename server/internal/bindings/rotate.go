@@ -112,7 +112,9 @@ func (e *RotationError) Error() string { return e.Message + " (" + e.Err.Error()
 
 func (e *RotationError) Unwrap() error { return e.Err }
 
-// Rotator rotates Rotation bindings' client secrets.
+// Rotator is the worker's part of Rotation bindings: it rotates their
+// client secrets (Rotate), cleans up their superseded ones (Cleanup), and
+// reconciles their states with each sync (Reconcile).
 type Rotator struct {
 	pool     *pgxpool.Pool
 	q        *dbq.Queries
@@ -133,7 +135,8 @@ type RotatorOptions struct {
 	Keys     *secretbox.Keyring
 	Graph    azure.Graph
 	KeyVault azure.KeyVault
-	// Recorder records Rotated and Rotation failed events.
+	// Recorder records Rotated, Rotation failed, Deleted, Broken binding
+	// and Deleted in Entra events.
 	Recorder Recorder
 	// ExtraSuffixes are the Key Vault DNS suffixes allowed besides
 	// vault.azure.net.
@@ -210,7 +213,10 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			return fmt.Errorf("lock the Rotation binding: %w", err)
 		}
 		if row.LeaseActive {
-			// Another rotation of it is in progress.
+			// Another rotation, or a cleanup, of it is in progress.
+			return nil
+		}
+		if !mayRotate(pausedAt(row), row.BrokenAt, row.RotationRequestedAt) {
 			return nil
 		}
 		now := r.Now().UTC()
@@ -292,7 +298,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// Record it as pending, in its own transaction, before its value goes
 	// anywhere: if the rotation is interrupted from here on, the next one
 	// finds it.
-	err = r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{BindingID: row.ID, KeyID: newSecret.KeyID, EndAt: newSecret.End})
+	err = r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{
+		BindingID: row.ID, AppRegistrationID: row.AppRegistrationID, KeyID: newSecret.KeyID, EndAt: newSecret.End,
+	})
 	if err != nil {
 		created.Value = ""
 		r.remove(ctx, log, tg, row, newSecret.KeyID)
@@ -385,7 +393,9 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	}
 	removed := 0
 	for _, s := range found {
-		if err := r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{BindingID: row.ID, KeyID: s.KeyID, EndAt: s.End}); err != nil {
+		if err := r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{
+			BindingID: row.ID, AppRegistrationID: row.AppRegistrationID, KeyID: s.KeyID, EndAt: s.End,
+		}); err != nil {
 			log.WarnContext(ctx, "couldn't record a rotation's client secret as pending", "key_id", s.KeyID, "error", err)
 			continue
 		}
@@ -472,8 +482,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			}
 			return err
 		}
-		if _, err := q.SupersedeCurrentClientSecret(ctx, cur.ID); err != nil {
-			return fmt.Errorf("supersede the current client secret: %w", err)
+		superseded, err := retireCurrent(ctx, q, cur.ID, cur.AppRegistrationID, cur.CurrentKeyID, cur.BrokenAt != nil)
+		if err != nil {
+			return err
 		}
 		pending, err := q.ListPendingClientSecrets(ctx, cur.ID)
 		if err != nil {
@@ -515,8 +526,12 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
 			"newKeyId": secret.KeyID.String(), "expiresAt": secret.End, "forced": forced,
 		}
-		if cur.CurrentKeyID != nil {
+		if superseded {
 			d["supersededKeyId"] = cur.CurrentKeyID.String()
+		}
+		if cur.BrokenAt != nil {
+			// A rotation of a Broken binding repairs it.
+			d["repaired"] = true
 		}
 		if cur.TeamName != nil {
 			d["team"] = *cur.TeamName
@@ -535,7 +550,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		if secret.End != nil {
 			data.ExpiresAt = *secret.End
 		}
-		if cur.CurrentKeyID != nil {
+		if superseded {
 			data.SupersededKeyID = cur.CurrentKeyID.String()
 		}
 		_, err = r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
@@ -567,7 +582,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		}
 		failures := cur.ConsecutiveFailures + 1
 		failing := failures >= MaxFailures || (cur.CurrentEndAt != nil && cur.CurrentEndAt.Before(r.Now().Add(FailingWithin)))
-		failure.Failing = failing || cur.State == stateFailing
+		failure.Failing = failing || cur.FailingSince != nil
 		updated, err := q.RecordRotationFailed(ctx, dbq.RecordRotationFailedParams{ID: cur.ID, LastError: &message, Failing: failing})
 		if err != nil {
 			return fmt.Errorf("record the failed rotation: %w", err)
@@ -583,7 +598,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		}); err != nil {
 			return err
 		}
-		if !failing || cur.State == stateFailing {
+		if !failing || cur.FailingSince != nil {
 			return nil
 		}
 		// It's become failing: tell its recipients and every Organization
@@ -606,10 +621,55 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 	return OutcomeFailed, failure
 }
 
-// Binding states.
-const (
-	stateFailing = "failing"
-)
+// mayRotate reports whether a binding in its state may rotate at all: not
+// while it's paused, and while it's broken only once a rotation has been
+// asked for since it broke, as a repair.
+func mayRotate(pausedAt, brokenAt, requestedAt *time.Time) bool {
+	switch {
+	case pausedAt != nil:
+		return false
+	case brokenAt != nil:
+		return requestedAt != nil && requestedAt.After(*brokenAt)
+	}
+	return true
+}
+
+// pausedAt is when the binding was paused. An app registration that a sync
+// has just found deleted in Entra pauses its bindings at once, before the
+// sync's reconcile records it.
+func pausedAt(row dbq.LockBindingForRotationRow) *time.Time {
+	if row.PausedAt != nil {
+		return row.PausedAt
+	}
+	return row.DeletedInEntraAt
+}
+
+// retireCurrent ends the turn of a binding's current client secret, for a
+// rotation or a repair that replaces it: it's superseded, valid until it
+// expires, unless the binding is broken and it's gone from the mirror,
+// when it's forgotten. It reports whether it was superseded.
+func retireCurrent(ctx context.Context, q *dbq.Queries, bindingID, appRegistrationID uuid.UUID, current *uuid.UUID, broken bool) (bool, error) {
+	if current == nil {
+		return false, nil
+	}
+	if broken {
+		there, err := q.IsClientSecretMirrored(ctx, dbq.IsClientSecretMirroredParams{AppRegistrationID: appRegistrationID, KeyID: *current})
+		if err != nil {
+			return false, fmt.Errorf("look for the current client secret in the mirror: %w", err)
+		}
+		if !there {
+			if _, err := q.DeleteCurrentClientSecret(ctx, bindingID); err != nil {
+				return false, fmt.Errorf("forget the missing current client secret: %w", err)
+			}
+			return false, nil
+		}
+	}
+	n, err := q.SupersedeCurrentClientSecret(ctx, bindingID)
+	if err != nil {
+		return false, fmt.Errorf("supersede the current client secret: %w", err)
+	}
+	return n > 0, nil
+}
 
 func (r *Rotator) count(o Outcome) {
 	if r.outcomes != nil {

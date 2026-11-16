@@ -20,24 +20,24 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
-// hookGraph is a Graph whose token requests a test can intercept: onToken
+// tokenHookGraph is a Graph whose token requests a test can intercept: onToken
 // runs before each one, and its error, if any, is Entra's answer.
-type hookGraph struct {
+type tokenHookGraph struct {
 	azure.Graph
 	onToken func(c azure.Credentials) error
 }
 
-func (g *hookGraph) Tenant(c azure.Credentials) azure.TenantGraph {
-	return &hookTenant{TenantGraph: g.Graph.Tenant(c), g: g, c: c}
+func (g *tokenHookGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return &tokenHookTenant{TenantGraph: g.Graph.Tenant(c), g: g, c: c}
 }
 
-type hookTenant struct {
+type tokenHookTenant struct {
 	azure.TenantGraph
-	g *hookGraph
+	g *tokenHookGraph
 	c azure.Credentials
 }
 
-func (t *hookTenant) CheckToken(ctx context.Context) error {
+func (t *tokenHookTenant) CheckToken(ctx context.Context) error {
 	if t.g.onToken != nil {
 		if err := t.g.onToken(t.c); err != nil {
 			return err
@@ -255,7 +255,7 @@ func TestSelfRotationTurnedOffMidRotation(t *testing.T) {
 	wantStatus(t, h.call(o.avery, http.MethodPut, path, api.SetSelfRotationRequest{Enabled: true}), http.StatusOK)
 	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
 	keys := clientSecretKeyIDs(h.fakeApp(contoso, conn))
-	r := h.selfRotatorWith(&hookGraph{Graph: h.graph, onToken: func(c azure.Credentials) error {
+	r := h.selfRotatorWith(&tokenHookGraph{Graph: h.graph, onToken: func(c azure.Credentials) error {
 		if c.ClientSecret != oldCreds.ClientSecret {
 			h.exec(`UPDATE connection_self_rotations SET enabled = false WHERE id = $1`, id)
 		}
@@ -312,7 +312,7 @@ func TestSelfRotationNeedsTokensInARow(t *testing.T) {
 
 	// Refused once among the first, then three in a row: it switches.
 	calls := 0
-	r := h.selfRotatorWith(&hookGraph{Graph: h.graph, onToken: func(c azure.Credentials) error {
+	r := h.selfRotatorWith(&tokenHookGraph{Graph: h.graph, onToken: func(c azure.Credentials) error {
 		if c.ClientSecret == oldCreds.ClientSecret {
 			return nil
 		}
@@ -332,7 +332,7 @@ func TestSelfRotationNeedsTokensInARow(t *testing.T) {
 	// Never three in a row: it keeps the old client secret.
 	_, current := h.entraConnection(contoso)
 	calls = 0
-	r = h.selfRotatorWith(&hookGraph{Graph: h.graph, onToken: func(c azure.Credentials) error {
+	r = h.selfRotatorWith(&tokenHookGraph{Graph: h.graph, onToken: func(c azure.Credentials) error {
 		if c.ClientSecret == current.ClientSecret {
 			return nil
 		}

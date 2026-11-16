@@ -1,0 +1,17 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">Deleted in Entra: {{.AppRegistrationName}}</h1>
+<p>The app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}, which the <strong>{{.TeamName}}</strong> Team claims, was deleted in Entra. Lookout has paused its Rotation bindings:</p>
+<ul>
+{{- range .Bindings}}
+  <li>{{.}}</li>
+{{- end}}
+</ul>
+<p>Nothing rotates or is cleaned up while it’s deleted. If it’s restored in Entra by <strong>{{date .RestoreBy}}</strong>, the bindings resume, with its claim and Notes. After that, Lookout drops it, with its bindings.</p>
+{{if .AppRegistrationURL -}}
+<p style="margin:24px 0;">
+  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{- end}}
+{{- end}}
+{{template "layout" .}}

@@ -2,6 +2,7 @@ package entra
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -209,8 +210,9 @@ const DeletedRetention = 30 * 24 * time.Hour
 const dropBatch = 500
 
 // DropDeleted drops every app registration deleted in Entra more than
-// DeletedRetention ago, with its client secrets, certificates and Notes,
-// writing an audit entry for each as the system. It returns how many it
+// DeletedRetention ago, with its client secrets, certificates, Notes and
+// Rotation bindings, writing an audit entry for each as the system, which
+// names the bindings deleted. It returns how many it
 // dropped.
 func (s *Syncer) DropDeleted(ctx context.Context) (int, error) {
 	before := s.Now().Add(-DeletedRetention)
@@ -237,6 +239,9 @@ func (s *Syncer) DropDeleted(ctx context.Context) (int, error) {
 						"objectId":         r.ObjectID.String(),
 						"appId":            r.AppID.String(),
 						"deletedInEntraAt": r.DeletedInEntraAt,
+						// Its Rotation bindings, which had been paused, go
+						// with it, with the client secrets they tracked.
+						"bindingsDeleted": json.RawMessage(r.Bindings),
 					},
 				})
 				if err != nil {

@@ -87,16 +87,18 @@ var NoteRoutes = map[string]bool{
 }
 
 // BindingRoutes are the Organization-scoped routes, as ServeMux patterns,
-// that create and edit Rotation bindings and app registration defaults and
-// force rotations. Any Organization member may reach them, because Team
+// that create and edit Rotation bindings and app registration defaults,
+// force rotations and cleanups, and repair Broken bindings. Any Organization member may reach them, because Team
 // owners needn't be Organization admins: package bindings authorizes each
 // one, reading the Account's Organization role and Team role inside the
 // transaction that makes the change, under the Organization's lock.
 var BindingRoutes = map[string]bool{
-	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings":                    true,
-	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}":         true,
-	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": true,
-	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":             true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings":                                            true,
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}":                                 true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate":                         true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": true,
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":                                     true,
 }
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,

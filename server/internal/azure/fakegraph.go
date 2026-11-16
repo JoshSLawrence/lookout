@@ -745,6 +745,10 @@ func (f *fakeTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uu
 		t.failRemove--
 		return &ConnectionError{ProblemUnreachable, &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: removePassword failed"}}
 	}
+	if !slices.ContainsFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID }) {
+		// As Graph answers for a key ID it doesn't know.
+		return &GraphError{Status: 400, Code: "Request_BadRequest", Message: "fake: No password credential found with keyId."}
+	}
 	a.app.ClientSecrets = slices.DeleteFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID })
 	t.changed(a)
 	t.removed++

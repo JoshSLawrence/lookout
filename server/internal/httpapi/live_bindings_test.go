@@ -91,6 +91,14 @@ type liveVault struct {
 	tokens oauth2.TokenSource
 }
 
+// newLiveVault reaches the vault with the Entra connection's credentials.
+func newLiveVault(uri azure.VaultURI, tenantID, clientID uuid.UUID, secret string) liveVault {
+	return liveVault{uri: uri, tokens: (&clientcredentials.Config{
+		ClientID: clientID.String(), ClientSecret: secret, Scopes: []string{"https://vault.azure.net/.default"},
+		TokenURL: "https://login.microsoftonline.com/" + tenantID.String() + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams,
+	}).TokenSource(context.Background())}
+}
+
 func (v liveVault) do(ctx context.Context, method, name string) (*http.Response, error) {
 	tok, err := v.tokens.Token()
 	if err != nil {
@@ -156,10 +164,7 @@ func TestLiveRotation(t *testing.T) {
 	conn := azure.Credentials{TenantID: tenantID, ClientID: clientID, ClientSecret: logging.Secret(secret)}
 	var liveGraph azure.Graph = azure.NewGraphClient(azure.GraphOptions{})
 	graph := &recordingGraph{Graph: liveGraph, created: map[uuid.UUID]uuid.UUID{}}
-	vault := liveVault{uri: vaultURI, tokens: (&clientcredentials.Config{
-		ClientID: clientID.String(), ClientSecret: secret, Scopes: []string{"https://vault.azure.net/.default"},
-		TokenURL: "https://login.microsoftonline.com/" + tenantID.String() + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams,
-	}).TokenSource(context.Background())}
+	vault := newLiveVault(vaultURI, tenantID, clientID, secret)
 	suffix := make([]byte, 4)
 	if _, err := rand.Read(suffix); err != nil {
 		t.Fatal(err)

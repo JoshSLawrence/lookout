@@ -614,6 +614,49 @@ export async function forceRotation(orgSlug: string, appRegistrationId: string, 
   );
 }
 
+/**
+ * Forces the cleanup of one of a binding's superseded client secrets, by
+ * key ID: the worker deletes it from Entra within a minute.
+ * confirmAppRegistrationName is the app registration's name, as typed.
+ */
+export async function forceCleanup(
+  orgSlug: string,
+  appRegistrationId: string,
+  bindingId: string,
+  keyId: string,
+  confirmAppRegistrationName: string,
+) {
+  return unwrap(
+    "Forcing the cleanup",
+    await api.POST(
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup",
+      {
+        params: { path: { orgSlug, appRegistrationId, bindingId, keyId } },
+        body: { confirmAppRegistrationName },
+      },
+    ),
+  );
+}
+
+/** Repairs a Broken binding by adopting another client secret as current. */
+export async function repairRotationBinding(
+  orgSlug: string,
+  appRegistrationId: string,
+  bindingId: string,
+  clientSecretId: string,
+) {
+  return unwrap(
+    "Repairing the Rotation binding",
+    await api.POST(
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair",
+      {
+        params: { path: { orgSlug, appRegistrationId, bindingId } },
+        body: { clientSecretId },
+      },
+    ),
+  );
+}
+
 /** Saves the app registration default, which pre-fills new Rotation bindings. */
 export async function setAppRegistrationDefault(
   orgSlug: string,

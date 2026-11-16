@@ -89,13 +89,16 @@ type AuditEntry struct {
 }
 
 type BindingClientSecret struct {
-	BindingID         uuid.UUID
-	AppRegistrationID uuid.UUID
-	KeyID             uuid.UUID
-	Role              string
-	EndAt             *time.Time
-	AddedAt           time.Time
-	SupersededAt      *time.Time
+	BindingID          uuid.UUID
+	AppRegistrationID  uuid.UUID
+	KeyID              uuid.UUID
+	Role               string
+	EndAt              *time.Time
+	AddedAt            time.Time
+	SupersededAt       *time.Time
+	CleanupRequestedAt *time.Time
+	CleanupAttemptedAt *time.Time
+	CleanupError       *string
 }
 
 type Certificate struct {
@@ -152,7 +155,7 @@ type ClientSecretView struct {
 	StartAt           *time.Time
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
-	Managed           bool
+	Managed           *bool
 }
 
 type ConnectionSelfRotation struct {
@@ -345,7 +348,6 @@ type RotationBinding struct {
 	HeadsUpOffsetDays         *int32
 	DeletionWarningOffsetDays *int32
 	ExtraRecipients           []string
-	State                     string
 	FailingSince              *time.Time
 	ConsecutiveFailures       int32
 	LastError                 *string
@@ -360,13 +362,17 @@ type RotationBinding struct {
 	CreatedBy                 *uuid.UUID
 	CreatedAt                 time.Time
 	UpdatedAt                 time.Time
+	BrokenAt                  *time.Time
+	PausedAt                  *time.Time
+	State                     string
 }
 
 type RotationPendingClientSecret struct {
-	BindingID uuid.UUID
-	KeyID     uuid.UUID
-	EndAt     *time.Time
-	CreatedAt time.Time
+	BindingID         uuid.UUID
+	KeyID             uuid.UUID
+	EndAt             *time.Time
+	CreatedAt         time.Time
+	AppRegistrationID uuid.UUID
 }
 
 type Session struct {
