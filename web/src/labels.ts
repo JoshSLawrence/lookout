@@ -1,5 +1,7 @@
 import type {
+  AppRegistration,
   AuditEntry,
+  EntraTenant,
   Invitation,
   NotificationDelivery,
   OwnershipTransfer,
@@ -126,6 +128,12 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Transferred Team ownership of ${text(d, "team")} from ${name(d, "from")} to ${name(d, "to")}`;
     case "organization_defaults.changed":
       return describeDefaultsChange(d);
+    case "note.edited":
+      return text(d, "clientSecret") || text(d, "clientSecretId")
+        ? `Edited the Note on the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${text(d, "appRegistration")}`
+        : `Edited the Note on ${text(d, "appRegistration")}`;
+    case "app_registration.dropped":
+      return `Dropped ${text(d, "displayName")}, 30 days after it was deleted in Entra`;
     default:
       return e.action;
   }
@@ -164,6 +172,32 @@ export const writeModeHelp: Record<WriteMode, string> = {
   insufficient:
     "The connection can’t read every app registration. Grant it Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy.",
 };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When a client secret or certificate expires, from now: "Expired 3 days
+ * ago", "Expires in 5 hours", "Expires in 20 days", or "No expiry".
+ */
+export function describeExpiry(endAt: string | null | undefined, now = Date.now()): string {
+  if (!endAt) return "No expiry";
+  const ms = new Date(endAt).getTime() - now;
+  const abs = Math.abs(ms);
+  const amount =
+    abs < DAY_MS
+      ? plural(Math.max(1, Math.round(abs / (60 * 60 * 1000))), "hour")
+      : plural(Math.floor(abs / DAY_MS), "day");
+  return ms <= 0 ? `Expired ${amount} ago` : `Expires in ${amount}`;
+}
+
+/** Whether something expiring at endAt has expired, or will within days. */
+export function expiresWithin(endAt: string | null | undefined, days: number, now = Date.now()) {
+  return !!endAt && new Date(endAt).getTime() - now <= days * DAY_MS;
+}
+
+function plural(n: number, unit: string): string {
+  return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
+}
 
 /** A sync lag, such as "45 s" or "3 min". */
 export function formatLag(seconds: number): string {
@@ -213,6 +247,16 @@ function name(details: Record<string, unknown>, key: string): string {
 function replacing(details: Record<string, unknown>): string {
   const who = name(details, "replacing");
   return who ? `, in place of ${who}` : "";
+}
+
+/** Whether Lookout can rotate the app registration's client secrets, and why not. */
+export function writeAccessLabel(app: AppRegistration, tenant: EntraTenant | undefined): string {
+  if (app.writeAccess) {
+    return tenant?.writeMode.mode === "owned_only" ? "Yes, as an Entra owner" : "Yes";
+  }
+  if (app.deletedInEntraAt) return "No: deleted in Entra";
+  if (tenant?.writeMode.mode === "owned_only") return "No: Lookout isn’t an Entra owner";
+  return "No";
 }
 
 /** A URL-safe slug for an Organization name, as the API accepts it. */

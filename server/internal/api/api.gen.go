@@ -415,6 +415,45 @@ func (e ShowFakeSignInPageParamsCodeChallengeMethod) Valid() bool {
 	}
 }
 
+// Defines values for ListAppRegistrationsParamsSort.
+const (
+	ClientSecretCount ListAppRegistrationsParamsSort = "clientSecretCount"
+	Name              ListAppRegistrationsParamsSort = "name"
+	NextExpiry        ListAppRegistrationsParamsSort = "nextExpiry"
+)
+
+// Valid indicates whether the value is a known member of the ListAppRegistrationsParamsSort enum.
+func (e ListAppRegistrationsParamsSort) Valid() bool {
+	switch e {
+	case ClientSecretCount:
+		return true
+	case Name:
+		return true
+	case NextExpiry:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListAppRegistrationsParamsOrder.
+const (
+	Asc  ListAppRegistrationsParamsOrder = "asc"
+	Desc ListAppRegistrationsParamsOrder = "desc"
+)
+
+// Valid indicates whether the value is a known member of the ListAppRegistrationsParamsOrder enum.
+func (e ListAppRegistrationsParamsOrder) Valid() bool {
+	switch e {
+	case Asc:
+		return true
+	case Desc:
+		return true
+	default:
+		return false
+	}
+}
+
 // Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
 type Account struct {
 	DisplayName string `json:"displayName"`
@@ -466,12 +505,17 @@ type AddTeamMemberRequest struct {
 // AppRegistration defines model for AppRegistration.
 type AppRegistration struct {
 	// AppId The application (client) ID.
-	AppId            openapi_types.UUID `json:"appId"`
-	Certificates     []Certificate      `json:"certificates"`
-	ClientSecrets    []ClientSecret     `json:"clientSecrets"`
-	CreatedInEntraAt *time.Time         `json:"createdInEntraAt"`
+	AppId             openapi_types.UUID `json:"appId"`
+	Certificates      []Certificate      `json:"certificates"`
+	ClientSecretCount int                `json:"clientSecretCount"`
+
+	// ClientSecrets Its client secrets, soonest to expire first.
+	ClientSecrets    []ClientSecret `json:"clientSecrets"`
+	CreatedInEntraAt *time.Time     `json:"createdInEntraAt"`
 
 	// DeletedInEntraAt When a sync found it deleted in Entra. Null while it exists.
+	// Lookout drops it, with its Notes, 30 days after that unless it's
+	// restored.
 	DeletedInEntraAt *time.Time         `json:"deletedInEntraAt"`
 	DisplayName      string             `json:"displayName"`
 	EntraTenantId    openapi_types.UUID `json:"entraTenantId"`
@@ -486,11 +530,44 @@ type AppRegistration struct {
 	// LookoutIsOwner Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
 	LookoutIsOwner bool `json:"lookoutIsOwner"`
 
+	// Managed Whether it's managed, which is whether a Team claims it.
+	Managed bool `json:"managed"`
+
+	// NextExpiryAt When its next client secret expires. Null if none is still to expire.
+	NextExpiryAt *time.Time `json:"nextExpiryAt"`
+
 	// ObjectId The application object's ID in Entra.
 	ObjectId openapi_types.UUID `json:"objectId"`
 
 	// OwnerObjectIds The object IDs of its Entra owners.
 	OwnerObjectIds []openapi_types.UUID `json:"ownerObjectIds"`
+
+	// RefreshedAt When someone last refreshed it from Entra. Null if nobody has.
+	RefreshedAt *time.Time `json:"refreshedAt"`
+
+	// TeamId The Team that claims it. Null while it's unclaimed.
+	TeamId *openapi_types.UUID `json:"teamId"`
+
+	// WriteAccess Whether Lookout can rotate its client secrets: its Entra
+	// tenant's write mode is Tenant-wide, or Owned-only and Lookout is
+	// one of its Entra owners, and it hasn't been deleted in Entra.
+	WriteAccess bool `json:"writeAccess"`
+}
+
+// AppRegistrationDetail defines model for AppRegistrationDetail.
+type AppRegistrationDetail struct {
+	AppRegistration AppRegistration `json:"appRegistration"`
+
+	// CanEditNotes Whether the signed-in Account may edit the Notes on it and its client secrets.
+	CanEditNotes bool `json:"canEditNotes"`
+
+	// ClientSecretNotes The Notes on its client secrets that someone has written.
+	ClientSecretNotes []ClientSecretNote `json:"clientSecretNotes"`
+
+	// Note A Note: shared Markdown text that Lookout keeps and never writes
+	// back to Entra. A Note nobody has written has version 0 and an empty
+	// body.
+	Note Note `json:"note"`
 }
 
 // AppRegistrationPage defines model for AppRegistrationPage.
@@ -499,6 +576,9 @@ type AppRegistrationPage struct {
 
 	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
 	NextCursor *string `json:"nextCursor"`
+
+	// Total How many app registrations match the filters, on all pages together.
+	Total int `json:"total"`
 }
 
 // AuditActor defines model for AuditActor.
@@ -571,10 +651,23 @@ type ClientSecret struct {
 	EndAt       *time.Time `json:"endAt"`
 
 	// Hint The first characters of the value, as Entra shows them.
-	Hint    *string            `json:"hint"`
-	Id      openapi_types.UUID `json:"id"`
-	KeyId   openapi_types.UUID `json:"keyId"`
-	StartAt *time.Time         `json:"startAt"`
+	Hint  *string            `json:"hint"`
+	Id    openapi_types.UUID `json:"id"`
+	KeyId openapi_types.UUID `json:"keyId"`
+
+	// Managed Whether a Rotation binding manages it.
+	Managed bool       `json:"managed"`
+	StartAt *time.Time `json:"startAt"`
+}
+
+// ClientSecretNote defines model for ClientSecretNote.
+type ClientSecretNote struct {
+	ClientSecretId openapi_types.UUID `json:"clientSecretId"`
+
+	// Note A Note: shared Markdown text that Lookout keeps and never writes
+	// back to Entra. A Note nobody has written has version 0 and an empty
+	// body.
+	Note Note `json:"note"`
 }
 
 // ClientSecretValue The value of a client secret of the connection's app registration.
@@ -893,6 +986,30 @@ type MyOrganization struct {
 	Slug OrganizationSlug `json:"slug"`
 }
 
+// Note A Note: shared Markdown text that Lookout keeps and never writes
+// back to Entra. A Note nobody has written has version 0 and an empty
+// body.
+type Note struct {
+	// Body Markdown. Lookout shows it with raw HTML removed.
+	Body      NoteBody   `json:"body"`
+	UpdatedAt *time.Time `json:"updatedAt"`
+
+	// UpdatedBy Who last edited it. Null if nobody has, or their Account is gone.
+	UpdatedBy *NoteEditor `json:"updatedBy"`
+
+	// Version How many times it has been edited. Send it back to edit it.
+	Version int `json:"version"`
+}
+
+// NoteBody Markdown. Lookout shows it with raw HTML removed.
+type NoteBody = string
+
+// NoteEditor Who last edited it. Null if nobody has, or their Account is gone.
+type NoteEditor struct {
+	DisplayName string             `json:"displayName"`
+	Id          openapi_types.UUID `json:"id"`
+}
+
 // NotificationDelivery One notification email to one person.
 type NotificationDelivery struct {
 	Attempts  int       `json:"attempts"`
@@ -1141,6 +1258,15 @@ type SetMemberRoleRequest struct {
 	Role Role `json:"role"`
 }
 
+// SetNoteRequest defines model for SetNoteRequest.
+type SetNoteRequest struct {
+	// Body Markdown. Lookout shows it with raw HTML removed.
+	Body NoteBody `json:"body"`
+
+	// Version The version of the Note you started editing, 0 if nobody had written it.
+	Version int `json:"version"`
+}
+
 // SetTeamMemberRoleRequest defines model for SetTeamMemberRoleRequest.
 type SetTeamMemberRoleRequest struct {
 	// ReplacementOwnerId When demoting a Team owner: who becomes a Team owner in their
@@ -1309,11 +1435,17 @@ type WriteModeStatus struct {
 // AccountId defines model for AccountId.
 type AccountId = openapi_types.UUID
 
+// AppRegistrationId defines model for AppRegistrationId.
+type AppRegistrationId = openapi_types.UUID
+
 // AuditCursor defines model for AuditCursor.
 type AuditCursor = string
 
 // AuditLimit defines model for AuditLimit.
 type AuditLimit = int
+
+// ClientSecretId defines model for ClientSecretId.
+type ClientSecretId = openapi_types.UUID
 
 // EntraTenantId defines model for EntraTenantId.
 type EntraTenantId = openapi_types.UUID
@@ -1340,6 +1472,9 @@ type Conflict = Error
 
 // Forbidden defines model for Forbidden.
 type Forbidden = Error
+
+// GraphFailed defines model for GraphFailed.
+type GraphFailed = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
@@ -1389,12 +1524,61 @@ type ListAppRegistrationsParams struct {
 	// EntraTenantId Only app registrations in this Entra tenant.
 	EntraTenantId *openapi_types.UUID `form:"entraTenantId,omitempty" json:"entraTenantId,omitempty"`
 
-	// Cursor The `nextCursor` of the previous page. Leave it out for the first page.
+	// Name Only app registrations whose display name contains this, ignoring case.
+	Name *string `form:"name,omitempty" json:"name,omitempty"`
+
+	// TeamId Only app registrations this Team claims.
+	TeamId *openapi_types.UUID `form:"teamId,omitempty" json:"teamId,omitempty"`
+
+	// Claimed Only app registrations a Team claims (true), or only unclaimed ones (false).
+	Claimed *bool `form:"claimed,omitempty" json:"claimed,omitempty"`
+
+	// Managed Only managed app registrations (true), or only unmanaged ones (false).
+	Managed *bool `form:"managed,omitempty" json:"managed,omitempty"`
+
+	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), a client secret that no Rotation binding manages.
+	HasUnmanagedClientSecrets *bool `form:"hasUnmanagedClientSecrets,omitempty" json:"hasUnmanagedClientSecrets,omitempty"`
+
+	// MinClientSecrets Only app registrations with at least this many client secrets.
+	MinClientSecrets *int `form:"minClientSecrets,omitempty" json:"minClientSecrets,omitempty"`
+
+	// MaxClientSecrets Only app registrations with at most this many client secrets.
+	MaxClientSecrets *int `form:"maxClientSecrets,omitempty" json:"maxClientSecrets,omitempty"`
+
+	// ExpiringWithinDays Only app registrations with a client secret that hasn't expired yet but will within this many days.
+	ExpiringWithinDays *int `form:"expiringWithinDays,omitempty" json:"expiringWithinDays,omitempty"`
+
+	// HasExpiredClientSecrets Only app registrations with (true), or without (false), a client secret that has expired.
+	HasExpiredClientSecrets *bool `form:"hasExpiredClientSecrets,omitempty" json:"hasExpiredClientSecrets,omitempty"`
+
+	// WriteAccess Only app registrations whose client secrets Lookout can (true),
+	// or can't (false), rotate: see `writeAccess` on each. In an
+	// Owned-only Entra tenant, that's whether Lookout is one of its
+	// Entra owners.
+	WriteAccess *bool `form:"writeAccess,omitempty" json:"writeAccess,omitempty"`
+
+	// Sort What to sort by: display name ignoring case, when the next
+	// client secret expires (app registrations with none still to
+	// expire come last either way), or how many client secrets each
+	// has.
+	Sort *ListAppRegistrationsParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
+
+	// Order Ascending or descending.
+	Order *ListAppRegistrationsParamsOrder `form:"order,omitempty" json:"order,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested with the same
+	// filters, `sort` and `order`. Leave it out for the first page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
 	// Limit How many app registrations to return.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// ListAppRegistrationsParamsSort defines parameters for ListAppRegistrations.
+type ListAppRegistrationsParamsSort string
+
+// ListAppRegistrationsParamsOrder defines parameters for ListAppRegistrations.
+type ListAppRegistrationsParamsOrder string
 
 // ListOrganizationAuditParams defines parameters for ListOrganizationAudit.
 type ListOrganizationAuditParams struct {
@@ -1449,6 +1633,12 @@ type ListPlatformAuditParams struct {
 
 // SetDefaultOrganizationJSONRequestBody defines body for SetDefaultOrganization for application/json ContentType.
 type SetDefaultOrganizationJSONRequestBody = SetDefaultOrganizationRequest
+
+// SetClientSecretNoteJSONRequestBody defines body for SetClientSecretNote for application/json ContentType.
+type SetClientSecretNoteJSONRequestBody = SetNoteRequest
+
+// SetAppRegistrationNoteJSONRequestBody defines body for SetAppRegistrationNote for application/json ContentType.
+type SetAppRegistrationNoteJSONRequestBody = SetNoteRequest
 
 // SetOrganizationDefaultsJSONRequestBody defines body for SetOrganizationDefaults for application/json ContentType.
 type SetOrganizationDefaultsJSONRequestBody = OrganizationDefaults
@@ -1527,9 +1717,21 @@ type ServerInterface interface {
 	// GetOrganization Get an Organization
 	// (GET /api/v1/orgs/{orgSlug})
 	GetOrganization(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
-	// ListAppRegistrations List mirrored app registrations
+	// ListAppRegistrations List the master list of app registrations
 	// (GET /api/v1/orgs/{orgSlug}/app-registrations)
 	ListAppRegistrations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListAppRegistrationsParams)
+	// GetAppRegistration Get an app registration
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId})
+	GetAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// SetClientSecretNote Edit a client secret's Note
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note)
+	SetClientSecretNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId)
+	// SetAppRegistrationNote Edit an app registration's Note
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note)
+	SetAppRegistrationNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// RefreshAppRegistration Refresh an app registration from Entra
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh)
+	RefreshAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
@@ -2004,6 +2206,162 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 		return
 	}
 
+	// ------------- Optional query parameter "name" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "name", r.URL.Query(), &params.Name, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "name"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "teamId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "teamId", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "teamId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "claimed" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "claimed", r.URL.Query(), &params.Claimed, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "claimed"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claimed", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "managed" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "managed", r.URL.Query(), &params.Managed, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "managed"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "managed", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasUnmanagedClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasUnmanagedClientSecrets", r.URL.Query(), &params.HasUnmanagedClientSecrets, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasUnmanagedClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasUnmanagedClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "minClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "minClientSecrets", r.URL.Query(), &params.MinClientSecrets, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "minClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "minClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "maxClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "maxClientSecrets", r.URL.Query(), &params.MaxClientSecrets, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "maxClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "maxClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expiringWithinDays" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expiringWithinDays", r.URL.Query(), &params.ExpiringWithinDays, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expiringWithinDays"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expiringWithinDays", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasExpiredClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasExpiredClientSecrets", r.URL.Query(), &params.HasExpiredClientSecrets, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasExpiredClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasExpiredClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "writeAccess" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "writeAccess", r.URL.Query(), &params.WriteAccess, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "writeAccess"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "writeAccess", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "order" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "order", r.URL.Query(), &params.Order, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "order"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "order", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "cursor" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -2032,6 +2390,155 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAppRegistrations(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAppRegistration operation middleware
+func (siw *ServerInterfaceWrapper) GetAppRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAppRegistration(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetClientSecretNote operation middleware
+func (siw *ServerInterfaceWrapper) SetClientSecretNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "clientSecretId" -------------
+	var clientSecretId ClientSecretId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "clientSecretId", r.PathValue("clientSecretId"), &clientSecretId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "clientSecretId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetClientSecretNote(w, r, orgSlug, appRegistrationId, clientSecretId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAppRegistrationNote operation middleware
+func (siw *ServerInterfaceWrapper) SetAppRegistrationNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAppRegistrationNote(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshAppRegistration operation middleware
+func (siw *ServerInterfaceWrapper) RefreshAppRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshAppRegistration(w, r, orgSlug, appRegistrationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3411,6 +3918,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.UpdateEntraTenant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", wrapper.TestEntraConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", wrapper.GetAppRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", wrapper.RefreshAppRegistration)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note", wrapper.SetAppRegistrationNote)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note", wrapper.SetClientSecretNote)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.GetMailConnection)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.SetMailConnection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection/test", wrapper.SendTestEmail)
@@ -3430,6 +3941,8 @@ type BadRequestJSONResponse Error
 type ConflictJSONResponse Error
 
 type ForbiddenJSONResponse Error
+
+type GraphFailedJSONResponse Error
 
 type NotFoundJSONResponse Error
 
@@ -4062,6 +4575,375 @@ func (response ListAppRegistrations404JSONResponse) VisitListAppRegistrationsRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAppRegistrationRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+}
+
+type GetAppRegistrationResponseObject interface {
+	VisitGetAppRegistrationResponse(w http.ResponseWriter) error
+}
+
+type GetAppRegistration200JSONResponse AppRegistrationDetail
+
+func (response GetAppRegistration200JSONResponse) VisitGetAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAppRegistration400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetAppRegistration400JSONResponse) VisitGetAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAppRegistration401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetAppRegistration401JSONResponse) VisitGetAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAppRegistration404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetAppRegistration404JSONResponse) VisitGetAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretNoteRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	ClientSecretId    ClientSecretId    `json:"clientSecretId"`
+	Body              *SetClientSecretNoteJSONRequestBody
+}
+
+type SetClientSecretNoteResponseObject interface {
+	VisitSetClientSecretNoteResponse(w http.ResponseWriter) error
+}
+
+type SetClientSecretNote200JSONResponse Note
+
+func (response SetClientSecretNote200JSONResponse) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretNote400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetClientSecretNote400JSONResponse) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretNote401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetClientSecretNote401JSONResponse) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretNote403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetClientSecretNote403JSONResponse) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretNote404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetClientSecretNote404JSONResponse) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretNote409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetClientSecretNote409JSONResponse) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationNoteRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Body              *SetAppRegistrationNoteJSONRequestBody
+}
+
+type SetAppRegistrationNoteResponseObject interface {
+	VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error
+}
+
+type SetAppRegistrationNote200JSONResponse Note
+
+func (response SetAppRegistrationNote200JSONResponse) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationNote400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetAppRegistrationNote400JSONResponse) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationNote401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetAppRegistrationNote401JSONResponse) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationNote403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetAppRegistrationNote403JSONResponse) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationNote404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetAppRegistrationNote404JSONResponse) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationNote409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetAppRegistrationNote409JSONResponse) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshAppRegistrationRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+}
+
+type RefreshAppRegistrationResponseObject interface {
+	VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error
+}
+
+type RefreshAppRegistration200JSONResponse AppRegistrationDetail
+
+func (response RefreshAppRegistration200JSONResponse) VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshAppRegistration400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RefreshAppRegistration400JSONResponse) VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshAppRegistration401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RefreshAppRegistration401JSONResponse) VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshAppRegistration403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RefreshAppRegistration403JSONResponse) VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshAppRegistration404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RefreshAppRegistration404JSONResponse) VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshAppRegistration429ResponseHeaders struct {
+	RetryAfter int
+}
+
+type RefreshAppRegistration429JSONResponse struct {
+	Body    Error
+	Headers RefreshAppRegistration429ResponseHeaders
+}
+
+func (response RefreshAppRegistration429JSONResponse) VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshAppRegistration502JSONResponse struct{ GraphFailedJSONResponse }
+
+func (response RefreshAppRegistration502JSONResponse) VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -7081,9 +7963,21 @@ type StrictServerInterface interface {
 	// GetOrganization Get an Organization
 	// (GET /api/v1/orgs/{orgSlug})
 	GetOrganization(ctx context.Context, request GetOrganizationRequestObject) (GetOrganizationResponseObject, error)
-	// ListAppRegistrations List mirrored app registrations
+	// ListAppRegistrations List the master list of app registrations
 	// (GET /api/v1/orgs/{orgSlug}/app-registrations)
 	ListAppRegistrations(ctx context.Context, request ListAppRegistrationsRequestObject) (ListAppRegistrationsResponseObject, error)
+	// GetAppRegistration Get an app registration
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId})
+	GetAppRegistration(ctx context.Context, request GetAppRegistrationRequestObject) (GetAppRegistrationResponseObject, error)
+	// SetClientSecretNote Edit a client secret's Note
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note)
+	SetClientSecretNote(ctx context.Context, request SetClientSecretNoteRequestObject) (SetClientSecretNoteResponseObject, error)
+	// SetAppRegistrationNote Edit an app registration's Note
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note)
+	SetAppRegistrationNote(ctx context.Context, request SetAppRegistrationNoteRequestObject) (SetAppRegistrationNoteResponseObject, error)
+	// RefreshAppRegistration Refresh an app registration from Entra
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh)
+	RefreshAppRegistration(ctx context.Context, request RefreshAppRegistrationRequestObject) (RefreshAppRegistrationResponseObject, error)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
@@ -7537,6 +8431,129 @@ func (sh *strictHandler) ListAppRegistrations(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListAppRegistrationsResponseObject); ok {
 		if err := validResponse.VisitListAppRegistrationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAppRegistration operation middleware
+func (sh *strictHandler) GetAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request GetAppRegistrationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAppRegistration(ctx, request.(GetAppRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAppRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAppRegistrationResponseObject); ok {
+		if err := validResponse.VisitGetAppRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetClientSecretNote operation middleware
+func (sh *strictHandler) SetClientSecretNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId) {
+	var request SetClientSecretNoteRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.ClientSecretId = clientSecretId
+
+	var body SetClientSecretNoteJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetClientSecretNote(ctx, request.(SetClientSecretNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetClientSecretNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetClientSecretNoteResponseObject); ok {
+		if err := validResponse.VisitSetClientSecretNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetAppRegistrationNote operation middleware
+func (sh *strictHandler) SetAppRegistrationNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request SetAppRegistrationNoteRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	var body SetAppRegistrationNoteJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetAppRegistrationNote(ctx, request.(SetAppRegistrationNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetAppRegistrationNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetAppRegistrationNoteResponseObject); ok {
+		if err := validResponse.VisitSetAppRegistrationNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshAppRegistration operation middleware
+func (sh *strictHandler) RefreshAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request RefreshAppRegistrationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RefreshAppRegistration(ctx, request.(RefreshAppRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshAppRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshAppRegistrationResponseObject); ok {
+		if err := validResponse.VisitRefreshAppRegistrationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

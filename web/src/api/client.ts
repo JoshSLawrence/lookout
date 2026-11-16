@@ -21,6 +21,16 @@ export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
 export type ConnectionTest = Schemas["ConnectionTest"];
 export type WriteMode = NonNullable<Schemas["WriteMode"]>;
 export type AppRegistration = Schemas["AppRegistration"];
+export type AppRegistrationPage = Schemas["AppRegistrationPage"];
+export type AppRegistrationDetail = Schemas["AppRegistrationDetail"];
+export type ClientSecret = Schemas["ClientSecret"];
+export type Certificate = Schemas["Certificate"];
+export type Note = Schemas["Note"];
+/** The master list's filters and sort, as GET .../app-registrations takes them. */
+export type AppRegistrationFilters = Omit<
+  NonNullable<paths["/api/v1/orgs/{orgSlug}/app-registrations"]["get"]["parameters"]["query"]>,
+  "cursor" | "limit"
+>;
 export type MemberDetail = Schemas["MemberDetail"];
 export type Team = Schemas["Team"];
 export type TeamRole = Schemas["TeamRole"];

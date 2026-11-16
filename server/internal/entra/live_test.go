@@ -3,11 +3,13 @@ package entra_test
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -108,6 +110,8 @@ func TestLiveSync(t *testing.T) {
 	}
 	t.Logf("delta sync: %d app registrations changed", delta.Upserted)
 	checkMirror(t, svc, m, tg, tenantID)
+	checkExpiryFilters(t, svc, m, tg, tenantID)
+	checkRefresh(t, svc, m, tenantID)
 
 	tenant, err := svc.Get(ctx, m, tenantID)
 	if err != nil {
@@ -126,7 +130,9 @@ func TestLiveSync(t *testing.T) {
 // connection's own app registration is flagged.
 func checkMirror(t *testing.T, svc *entra.Service, m tenancy.Membership, tg azure.TenantGraph, tenantID uuid.UUID) {
 	t.Helper()
-	page, err := svc.AppRegistrations(t.Context(), m, &tenantID, "", entra.MaxPageSize)
+	page, err := svc.AppRegistrations(t.Context(), m, entra.ListOptions{
+		Filter: entra.Filter{EntraTenantID: &tenantID}, Size: entra.MaxPageSize,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,5 +175,85 @@ func checkMirror(t *testing.T, svc *entra.Service, m tenancy.Membership, tg azur
 	}
 	if connections != 1 {
 		t.Errorf("%d app registrations are flagged as the Entra connection, want 1", connections)
+	}
+}
+
+// liveTestApps lists the master list's lookout-test-* app registrations
+// that match f, by display name.
+func liveTestApps(t *testing.T, svc *entra.Service, m tenancy.Membership, f entra.Filter) []entra.AppRegistration {
+	t.Helper()
+	f.Name = liveTestAppPrefix
+	page, err := svc.AppRegistrations(t.Context(), m, entra.ListOptions{Filter: f, Size: entra.MaxPageSize})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Items
+}
+
+// checkExpiryFilters asserts the master list's expiry filters keep exactly
+// the lookout-test-* app registrations that Graph's client secrets say
+// they should.
+func checkExpiryFilters(t *testing.T, svc *entra.Service, m tenancy.Membership, tg azure.TenantGraph, tenantID uuid.UUID) {
+	t.Helper()
+	now := time.Now()
+	live := map[string]azure.Application{}
+	for _, a := range liveTestApps(t, svc, m, entra.Filter{EntraTenantID: &tenantID}) {
+		app, err := tg.Application(t.Context(), a.ObjectID)
+		if err != nil {
+			t.Fatalf("read %s from Graph: %v", a.DisplayName, err)
+		}
+		live[a.DisplayName] = app
+	}
+	names := func(apps []entra.AppRegistration) []string {
+		var out []string
+		for _, a := range apps {
+			out = append(out, a.DisplayName)
+		}
+		slices.Sort(out)
+		return out
+	}
+	expect := func(keep func(end time.Time) bool) []string {
+		var out []string
+		for name, app := range live {
+			if slices.ContainsFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.End != nil && keep(*s.End) }) {
+				out = append(out, name)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	for _, days := range []int{7, 30, 90, 365, 730} {
+		got := names(liveTestApps(t, svc, m, entra.Filter{EntraTenantID: &tenantID, ExpiringWithinDays: &days}))
+		want := expect(func(end time.Time) bool { return end.After(now) && !end.After(now.AddDate(0, 0, days)) })
+		if !slices.Equal(got, want) {
+			t.Errorf("expiring within %d days: %v, Graph says %v", days, got, want)
+		}
+		t.Logf("expiring within %d days: %d of %d", days, len(got), len(live))
+	}
+	expired := true
+	got := names(liveTestApps(t, svc, m, entra.Filter{EntraTenantID: &tenantID, HasExpiredClientSecrets: &expired}))
+	if want := expect(func(end time.Time) bool { return !end.After(now) }); !slices.Equal(got, want) {
+		t.Errorf("with expired client secrets: %v, Graph says %v", got, want)
+	}
+	t.Logf("with expired client secrets: %d of %d", len(got), len(live))
+}
+
+// checkRefresh refreshes one lookout-test-* app registration live, and
+// asserts a second refresh at once is refused.
+func checkRefresh(t *testing.T, svc *entra.Service, m tenancy.Membership, tenantID uuid.UUID) {
+	t.Helper()
+	apps := liveTestApps(t, svc, m, entra.Filter{EntraTenantID: &tenantID})
+	if len(apps) == 0 {
+		t.Fatal("no app registration to refresh")
+	}
+	if err := svc.Refresh(t.Context(), m, apps[0].ID); err != nil {
+		t.Fatalf("refresh %s: %v", apps[0].DisplayName, err)
+	}
+	got, err := svc.AppRegistration(t.Context(), m, apps[0].ID)
+	if err != nil || got.RefreshedAt == nil || got.ClientSecretCount != len(apps[0].ClientSecrets) {
+		t.Errorf("after refreshing %s: %+v, %v", apps[0].DisplayName, got, err)
+	}
+	if _, ok := errors.AsType[*entra.RefreshLimitedError](svc.Refresh(t.Context(), m, apps[0].ID)); !ok {
+		t.Error("a second refresh at once wasn't refused")
 	}
 }

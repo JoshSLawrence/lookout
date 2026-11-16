@@ -11,10 +11,11 @@ import (
 
 // TestMembersUseOnlyMemberRoutes sends a plain Organization member to
 // every Organization-scoped endpoint of their own Organization: the routes
-// in OrgMemberRoutes and TeamRoutes get past the authorization layer, and
-// every other one answers 403 organization_admin_required before its
-// handler runs. (Package tenancy then authorizes each of TeamRoutes;
-// teams_test.go covers that.)
+// in OrgMemberRoutes, TeamRoutes and NoteRoutes get past the authorization
+// layer, and every other one answers 403 organization_admin_required
+// before its handler runs. (Package tenancy then authorizes each of
+// TeamRoutes, as teams_test.go covers, and package notes each of
+// NoteRoutes, as TestNotes covers.)
 func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
@@ -39,7 +40,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 			continue
 		}
 		route := ep.method + " " + ep.path
-		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route]
+		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route]
 		// The second attack is the one on the attacker's own Organization.
 		a := ep.attacks(own, own)[1]
 		res := h.call(blake, ep.method, a.path, a.body)

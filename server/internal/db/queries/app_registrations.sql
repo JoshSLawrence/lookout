@@ -1,6 +1,7 @@
 -- The mirror of each Entra tenant's app registrations, client secrets and
--- certificates. The worker's sync writes it; the API only reads it, always
--- scoped to the Organization.
+-- certificates. The worker's sync writes it; the API reads it, always
+-- scoped to the Organization, and writes only one app registration a person
+-- refreshes or claims (ADR-0001).
 
 -- name: UpsertAppRegistration :one
 -- Mirrors one app registration. It returns no row if the Entra tenant has
@@ -84,30 +85,14 @@ SET display_name = EXCLUDED.display_name,
 DELETE FROM certificates
 WHERE app_registration_id = @app_registration_id AND NOT (key_id = ANY (@keep::uuid[]));
 
--- name: ListAppRegistrations :many
--- One page of the Organization's app registrations, by display name, after
--- the cursor (the last row of the previous page), optionally in one Entra
--- tenant. is_entra_connection flags an Entra connection's own app
--- registration, by client ID; lookout_is_owner says whether the
--- connection's service principal is among its Entra owners.
-SELECT app_registrations.*, lower(app_registrations.display_name)::text AS sort_name,
-    (app_registrations.app_id = entra_tenants.client_id)::boolean AS is_entra_connection,
-    (entra_tenants.service_principal_id IS NOT NULL
-        AND entra_tenants.service_principal_id = ANY (app_registrations.owner_object_ids))::boolean AS lookout_is_owner
-FROM app_registrations
-JOIN entra_tenants ON entra_tenants.tenant_id = app_registrations.entra_tenant_id
-    AND entra_tenants.organization_id = app_registrations.organization_id
-WHERE app_registrations.organization_id = @organization_id
-  AND (sqlc.narg(entra_tenant_id)::uuid IS NULL OR app_registrations.entra_tenant_id = sqlc.narg(entra_tenant_id)::uuid)
-  AND (sqlc.narg(after_name)::text IS NULL
-       OR (lower(app_registrations.display_name), app_registrations.id) > (sqlc.narg(after_name)::text, sqlc.narg(after_id)::uuid))
-ORDER BY lower(app_registrations.display_name), app_registrations.id
-LIMIT sqlc.arg(page_size)::integer;
+-- name: GetAppRegistration :one
+-- One of the Organization's app registrations, as the master list shows it.
+SELECT * FROM app_registration_view
+WHERE organization_id = @organization_id AND id = @id;
 
 -- name: ListClientSecretsOf :many
--- The client secrets of app registrations that ListAppRegistrations
--- returned, soonest to expire first.
-SELECT * FROM client_secrets
+-- The client secrets of some app registrations, soonest to expire first.
+SELECT * FROM client_secret_view
 WHERE app_registration_id = ANY (@app_registration_ids::uuid[])
 ORDER BY app_registration_id, end_at NULLS LAST, key_id;
 
@@ -115,3 +100,55 @@ ORDER BY app_registration_id, end_at NULLS LAST, key_id;
 SELECT * FROM certificates
 WHERE app_registration_id = ANY (@app_registration_ids::uuid[])
 ORDER BY app_registration_id, end_at NULLS LAST, key_id;
+
+-- name: ClaimAppRegistrationRefresh :execrows
+-- Claims a refresh of one of the Organization's app registrations: it
+-- updates no row if the app registration was refreshed less than
+-- interval_seconds ago. A concurrent claim waits for this row's lock and
+-- then sees the new refreshed_at, so the limit holds across API replicas.
+UPDATE app_registrations
+SET refreshed_at = now()
+WHERE organization_id = @organization_id AND id = @id
+  AND (refreshed_at IS NULL OR refreshed_at <= now() - make_interval(secs => sqlc.arg(interval_seconds)::integer));
+
+-- name: GetAppRegistrationRefreshWait :one
+-- How many whole seconds until the app registration may be refreshed again.
+SELECT greatest(ceil(extract(epoch FROM
+    coalesce(refreshed_at, now()) + make_interval(secs => sqlc.arg(interval_seconds)::integer) - now())), 1)::integer AS retry_after_seconds
+FROM app_registrations
+WHERE organization_id = @organization_id AND id = @id;
+
+-- name: TakeRefreshBudget :execrows
+-- Takes one refresh from an Entra tenant's or an Account's budget of
+-- max_used a minute. It changes no row when the budget is spent; a window
+-- that started a minute or more ago starts again.
+INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used)
+VALUES (@scope, @subject_id, now(), 1)
+ON CONFLICT (scope, subject_id) DO UPDATE
+SET window_started_at = CASE WHEN refresh_budgets.window_started_at <= now() - interval '1 minute'
+        THEN now() ELSE refresh_budgets.window_started_at END,
+    used = CASE WHEN refresh_budgets.window_started_at <= now() - interval '1 minute'
+        THEN 1 ELSE refresh_budgets.used + 1 END
+WHERE refresh_budgets.window_started_at <= now() - interval '1 minute'
+   OR refresh_budgets.used < sqlc.arg(max_used)::integer;
+
+-- name: GetRefreshBudgetWait :one
+-- How many whole seconds until a spent refresh budget's window starts again.
+SELECT greatest(ceil(extract(epoch FROM window_started_at + interval '1 minute' - now())), 1)::integer AS retry_after_seconds
+FROM refresh_budgets
+WHERE scope = @scope AND subject_id = @subject_id;
+
+-- name: DropAppRegistrationsDeletedBefore :many
+-- Deletes up to max_rows app registrations deleted in Entra before
+-- deleted_before, with their client secrets, certificates and Notes, and
+-- returns what the audit log records of each. Entra keeps a deleted app
+-- registration restorable for 30 days; after that Lookout drops it too.
+DELETE FROM app_registrations
+WHERE id IN (
+    SELECT d.id FROM app_registrations d
+    WHERE d.deleted_in_entra_at < @deleted_before
+    ORDER BY d.deleted_in_entra_at
+    LIMIT sqlc.arg(max_rows)::integer
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, organization_id, entra_tenant_id, object_id, app_id, display_name, deleted_in_entra_at;

@@ -12,7 +12,9 @@
 //     than 90 days are deleted;
 //   - every ScheduleEntraSyncsInterval, a job that queues a sync of each
 //     Entra tenant whose Organization's sync interval has passed, and the
-//     sync jobs themselves (entrasync.go).
+//     sync jobs themselves (entrasync.go);
+//   - every hour, dropping app registrations deleted in Entra more than 30
+//     days ago (dropdeleted.go).
 package worker
 
 import (
@@ -104,11 +106,21 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		if err := river.AddWorkerSafely(workers, &SyncEntraTenantWorker{Syncer: syncer, Log: log}); err != nil {
 			return nil, fmt.Errorf("register Entra tenant sync worker: %w", err)
 		}
-		periodic = append(periodic, river.NewPeriodicJob(
-			river.PeriodicInterval(ScheduleEntraSyncsInterval),
-			func() (river.JobArgs, *river.InsertOpts) { return ScheduleEntraSyncsArgs{}, nil },
-			&river.PeriodicJobOpts{RunOnStart: true},
-		))
+		if err := river.AddWorkerSafely(workers, &DropDeletedWorker{Syncer: syncer, Log: log}); err != nil {
+			return nil, fmt.Errorf("register worker that drops deleted app registrations: %w", err)
+		}
+		periodic = append(periodic,
+			river.NewPeriodicJob(
+				river.PeriodicInterval(ScheduleEntraSyncsInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return ScheduleEntraSyncsArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(DropDeletedInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return DropDeletedArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+		)
 	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{

@@ -62,7 +62,6 @@ var (
 	ErrInvalidClientSecret   = errors.New("invalid client secret")
 	ErrClientSecretRequired  = errors.New("a new client ID needs its client secret")
 	ErrConfirmationMismatch  = errors.New("confirmation doesn't match the Entra tenant's display name")
-	ErrInvalidCursor         = errors.New("invalid cursor")
 	errConnectionUnavailable = errors.New("can't open the connection's client secret")
 )
 
@@ -98,9 +97,10 @@ const TestInterval = 10 * time.Second
 
 // Service manages Entra tenants for the API.
 //
-// It reaches Entra only in two bounded ways, both for Organization admins
-// (ADR-0001): to prove a connection works when one is saved, and for Test
-// connection.
+// It reaches Entra only in the bounded ways ADR-0001 lists: for
+// Organization admins, to prove a connection works when one is saved and
+// for Test connection; and to read one app registration live, for a
+// rate-limited refresh (Refresh) or a claim's owner check (RefreshAppOwners).
 type Service struct {
 	pool  *pgxpool.Pool
 	q     *dbq.Queries
@@ -594,8 +594,8 @@ const testTimeout = 30 * time.Second
 
 // Test acquires a token through the Entra tenant's connection and reads
 // the permissions granted to it, then stores the write mode they give.
-// Only Organization admins can. It's the one place an API request reaches
-// Entra: the admin asks it to, to check the connection works.
+// Only Organization admins can: the admin asks it to, to check the
+// connection works.
 func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.UUID) (TestResult, error) {
 	if !m.IsAdmin() {
 		return TestResult{}, tenancy.ErrForbidden

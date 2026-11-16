@@ -6,7 +6,10 @@ import {
   ValidationFailedError,
   api,
   setCsrfToken,
+  type AppRegistrationFilters,
+  type AppRegistrationPage,
   type AuditPage,
+  type Note,
   type MailConnection,
   type RegisterEntraTenantRequest,
   type OrganizationDefaults,
@@ -448,6 +451,90 @@ export async function testEntraConnection(orgSlug: string, tenantId: string) {
     "Testing the connection",
     await api.POST("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", {
       params: { path: { orgSlug, tenantId } },
+    }),
+  );
+}
+
+// --- The master list and app registrations -----------------------------------
+
+/** How many app registrations each page of the master list loads. */
+export const MASTER_LIST_PAGE_SIZE = 50;
+
+/** The master list, filtered and sorted, a page at a time. */
+export const appRegistrationsQuery = (orgSlug: string, filters: AppRegistrationFilters) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "app-registrations", "list", filters],
+    queryFn: async ({ pageParam }): Promise<AppRegistrationPage> =>
+      unwrap(
+        "Loading app registrations",
+        await api.GET("/api/v1/orgs/{orgSlug}/app-registrations", {
+          params: {
+            path: { orgSlug },
+            query: {
+              ...filters,
+              limit: MASTER_LIST_PAGE_SIZE,
+              ...(pageParam ? { cursor: pageParam } : {}),
+            },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    retry: retryTransient,
+  });
+
+export const appRegistrationQuery = (orgSlug: string, appRegistrationId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "app-registrations", appRegistrationId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the app registration",
+        await api.GET("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", {
+          params: { path: { orgSlug, appRegistrationId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** Reads an app registration live from Entra. Too soon after the last time throws a 429 ApiError. */
+export async function refreshAppRegistration(orgSlug: string, appRegistrationId: string) {
+  return unwrap(
+    "Refreshing the app registration",
+    await api.POST("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", {
+      params: { path: { orgSlug, appRegistrationId } },
+    }),
+  );
+}
+
+/**
+ * Saves a Note on an app registration, or with clientSecretId on one of its
+ * client secrets. version is the Note's version when editing started; if
+ * someone saved since, it throws a 409 ApiError.
+ */
+export async function setNote(
+  orgSlug: string,
+  appRegistrationId: string,
+  clientSecretId: string | undefined,
+  body: string,
+  version: number,
+): Promise<Note> {
+  if (clientSecretId) {
+    return unwrap(
+      "Saving the Note",
+      await api.PUT(
+        "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note",
+        {
+          params: { path: { orgSlug, appRegistrationId, clientSecretId } },
+          body: { body, version },
+        },
+      ),
+    );
+  }
+  return unwrap(
+    "Saving the Note",
+    await api.PUT("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note", {
+      params: { path: { orgSlug, appRegistrationId } },
+      body: { body, version },
     }),
   );
 }
