@@ -11,6 +11,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
@@ -72,40 +73,50 @@ func TestLifecycleHeadsUpNeverLandsAfterRotated(t *testing.T) {
 }
 
 // migrateTo moves the database's schema to version, down or up, as an
-// older or newer Lookout would leave it.
+// older or newer Lookout would leave it. It migrates as the owner role, as
+// `lookout migrate` does, and then grants the app role its privileges on
+// whatever tables that version has.
 func (h *harness) migrateTo(version int64) {
 	h.t.Helper()
-	sqlDB := stdlib.OpenDBFromPool(h.pool)
-	defer func() { _ = sqlDB.Close() }()
-	p, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	current, err := p.GetDBVersion(h.t.Context())
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	if version < current {
-		_, err = p.DownTo(h.t.Context(), version)
-	} else {
-		_, err = p.UpTo(h.t.Context(), version)
-	}
-	if err != nil {
-		h.t.Fatalf("migrate to %d: %v", version, err)
-	}
+	h.migrate(func(p *goose.Provider) error {
+		current, err := p.GetDBVersion(h.t.Context())
+		if err != nil {
+			return err
+		}
+		if version < current {
+			_, err = p.DownTo(h.t.Context(), version)
+		} else {
+			_, err = p.UpTo(h.t.Context(), version)
+		}
+		return err
+	})
 }
 
 // migrateToLatest applies every migration that hasn't been.
 func (h *harness) migrateToLatest() {
 	h.t.Helper()
-	sqlDB := stdlib.OpenDBFromPool(h.pool)
+	h.migrate(func(p *goose.Provider) error {
+		_, err := p.Up(h.t.Context())
+		return err
+	})
+}
+
+func (h *harness) migrate(step func(*goose.Provider) error) {
+	h.t.Helper()
+	if h.db == nil {
+		h.t.Fatal("this harness shares another's database, so it can't migrate it")
+	}
+	sqlDB := stdlib.OpenDBFromPool(h.db.Owner)
 	defer func() { _ = sqlDB.Close() }()
 	p, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	if _, err := p.Up(h.t.Context()); err != nil {
-		h.t.Fatalf("migrate up: %v", err)
+	if err := step(p); err != nil {
+		h.t.Fatalf("migrate: %v", err)
+	}
+	if err := db.GrantAppRole(h.t.Context(), h.db.Owner, h.db.AppRole); err != nil {
+		h.t.Fatal(err)
 	}
 }
 
