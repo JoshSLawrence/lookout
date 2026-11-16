@@ -727,7 +727,9 @@ export interface paths {
          *     secret too. A new client secret must pass the same checks as
          *     registering, or it answers 400 with the same codes. Changing the Entra
          *     connection makes the next sync, due at once, a full sync, and checks
-         *     the write mode again.
+         *     the write mode again. A connection's app registration can never be
+         *     claimed, so a client ID of an app registration a Team claims in this
+         *     Organization answers 409: release it first.
          */
         patch: operations["updateEntraTenant"];
         trace?: never;
@@ -898,11 +900,15 @@ export interface paths {
          *     A Team owner who isn't an Organization admin can claim directly
          *     only if their Account's home Entra identity (tenant ID and object
          *     ID) is one of the app registration's Entra owners. Lookout reads
-         *     the owners live from Microsoft Graph first, within the refresh
-         *     budgets; if a budget is spent it checks the owners it last
-         *     mirrored instead, and `ownerCheck` says so. If the Account isn't
-         *     an Entra owner, it answers 403 `not_entra_owner`: submit a claim
-         *     request instead.
+         *     the owners live from Microsoft Graph, within the refresh budgets:
+         *     past the Entra tenant's or the Account's, it answers 429 with
+         *     `Retry-After`. If the app registration itself was refreshed in the
+         *     last 10 seconds, Lookout checks the owners it mirrored instead, and
+         *     `ownerCheck` says so, but only if the Entra tenant's last sync
+         *     succeeded and read every owner within 17 minutes; otherwise it
+         *     answers 429 `owner_check_unavailable`, with `Retry-After`. If the
+         *     Account isn't an Entra owner, it answers 403 `not_entra_owner`:
+         *     submit a claim request instead.
          *
          *     Connection app registrations (`isEntraConnection` or
          *     `isMailConnection`) can never be claimed, nor can one that's
@@ -958,7 +964,11 @@ export interface paths {
          *     or denies it. Team owners of the Team, and Organization admins, can.
          *     A Team can have one pending request per app registration, and an
          *     app registration that's claimed, deleted in Entra or a connection's
-         *     can't be requested: those answer 409.
+         *     can't be requested: those answer 409. Each Account may submit 10
+         *     claim requests an hour in an Organization; past that it answers 429
+         *     with `Retry-After`. A Team submitting again for the same app
+         *     registration within the hour, such as after cancelling, emails
+         *     nobody.
          */
         post: operations["createClaimRequest"];
         delete?: never;
@@ -2003,9 +2013,11 @@ export interface components {
         OwnerCheck: {
             /**
              * @description `live`: Lookout read the Entra owners from Microsoft Graph just
-             *     now. `mirrored`: a refresh budget was spent, so it checked the
-             *     Entra owners it last mirrored. `notNeeded`: an Organization
-             *     admin claimed, which needs no check.
+             *     now. `mirrored`: the app registration was refreshed from Entra
+             *     in the last 10 seconds, so Lookout checked the Entra owners it
+             *     mirrored, which a successful sync read within 17 minutes.
+             *     `notNeeded`: an Organization admin claimed, which needs no
+             *     check.
              * @enum {string}
              */
             source: "live" | "mirrored" | "notNeeded";
@@ -3621,6 +3633,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             502: components["responses"]["GraphFailed"];
         };
     };
@@ -3686,6 +3699,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     listClaimRequests: {

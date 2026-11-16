@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
@@ -34,6 +35,28 @@ func (s *Server) ClaimAppRegistration(ctx context.Context, req api.ClaimAppRegis
 					failed.Problem.Advice() + " Or submit a claim request instead."
 			}
 			return apiError{status: http.StatusBadGateway, code: "graph_failed", message: message}, nil
+		}
+		if limited, ok := errors.AsType[*entra.RefreshLimitedError](err); ok {
+			wait := max(int(limited.RetryAfter.Seconds()), 1)
+			why := fmt.Sprintf("you've checked or refreshed %d app registrations from Entra this minute", entra.RefreshesPerAccount)
+			if limited.Limit == entra.LimitEntraTenant {
+				why = fmt.Sprintf("this Entra tenant has had its %d checks and refreshes from Entra this minute", entra.RefreshesPerTenant)
+			}
+			return apiError{status: http.StatusTooManyRequests, code: "rate_limited", retryAfter: wait, message: fmt.Sprintf(
+				"Lookout checks that you're one of an app registration's Entra owners by asking Entra, within its refresh budgets, and %s. Try again in %d seconds.",
+				why, wait)}, nil
+		}
+		if stale, ok := errors.AsType[*entra.MirrorStaleError](err); ok {
+			wait := max(int(stale.RetryAfter.Seconds()), 1)
+			why := "no sync has read its Entra owners yet"
+			if stale.SyncFailed {
+				why = "the last sync of its Entra tenant failed"
+			} else if stale.MirroredAt != nil {
+				why = fmt.Sprintf("a sync last read its Entra owners %s ago", time.Since(*stale.MirroredAt).Round(time.Minute))
+			}
+			return apiError{status: http.StatusTooManyRequests, code: "owner_check_unavailable", retryAfter: wait, message: fmt.Sprintf(
+				"This app registration was refreshed from Entra in the last few seconds, so Lookout can't ask Entra about its owners again yet, and its own copy is too old to rely on: %s. Try again in %d seconds.",
+				why, wait)}, nil
 		}
 		return claimFailure(err, appRegistrationNotFound)
 	}
@@ -66,19 +89,15 @@ func ownerCheckJSON(o entra.ClaimOwners) api.OwnerCheck {
 	return api.OwnerCheck{Source: api.Mirrored, Message: &message}
 }
 
-// mirroredOwnersMessage says why a claim checked the mirrored Entra owners.
+// mirroredOwnersMessage says why a claim checked the mirrored Entra owners,
+// and how old they may be.
 func mirroredOwnersMessage(o entra.ClaimOwners) string {
-	why := "this app registration was refreshed from Entra in the last few seconds"
-	if o.Limited != nil {
-		switch o.Limited.Limit {
-		case entra.LimitEntraTenant:
-			why = fmt.Sprintf("its Entra tenant has had its %d refreshes from Entra this minute", entra.RefreshesPerTenant)
-		case entra.LimitAccount:
-			why = fmt.Sprintf("you've made your %d refreshes from Entra this minute", entra.RefreshesPerAccount)
-		}
+	age := ""
+	if o.MirroredAt != nil {
+		age = fmt.Sprintf(", which a sync read %s ago,", time.Since(*o.MirroredAt).Round(time.Minute))
 	}
-	return "Lookout checked the Entra owners it last mirrored rather than asking Entra, because " + why +
-		". An owner change in Entra can take up to 15 minutes to reach the mirror."
+	return "This app registration was refreshed from Entra in the last few seconds, so Lookout checked its own copy of the Entra owners" +
+		age + " rather than asking Entra again. An owner change made in Entra since that sync isn't reflected."
 }
 
 // ReleaseAppRegistration implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release.
@@ -200,6 +219,12 @@ func claimFailure(err error, notFound string) (apiError, error) {
 			message += " " + mirroredOwnersMessage(notOwner.Owners) + " If you were made an owner just now, try again in a minute."
 		}
 		return apiError{status: http.StatusForbidden, code: "not_entra_owner", message: message}, nil
+	}
+	if limited, ok := errors.AsType[*claims.RequestRateLimitedError](err); ok {
+		wait := max(int(limited.RetryAfter.Seconds()), 1)
+		return apiError{status: http.StatusTooManyRequests, code: "claim_requests_rate_limited", retryAfter: wait, message: fmt.Sprintf(
+			"You've submitted %d claim requests in this Organization in the last hour, and each emails every Organization admin. Try again in %d minutes, or ask an Organization admin directly.",
+			claims.RequestsPerWindow, (wait+59)/60)}, nil
 	}
 	switch {
 	case errors.Is(err, claims.ErrInvalidJustification):

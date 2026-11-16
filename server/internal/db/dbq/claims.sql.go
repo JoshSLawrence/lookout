@@ -193,6 +193,36 @@ func (q *Queries) GetClaimingTeamRole(ctx context.Context, arg GetClaimingTeamRo
 	return role, err
 }
 
+const getRecentClaimRequestsBy = `-- name: GetRecentClaimRequestsBy :one
+SELECT count(*)::integer AS submitted,
+    greatest(ceil(extract(epoch FROM
+        coalesce(min(created_at), now()) + make_interval(secs => $1::integer) - now())), 1)::integer AS retry_after_seconds
+FROM claim_requests
+WHERE organization_id = $2 AND requested_by = $3
+  AND created_at > now() - make_interval(secs => $1::integer)
+`
+
+type GetRecentClaimRequestsByParams struct {
+	WindowSecs     int32
+	OrganizationID uuid.UUID
+	RequestedBy    *uuid.UUID
+}
+
+type GetRecentClaimRequestsByRow struct {
+	Submitted         int32
+	RetryAfterSeconds int32
+}
+
+// How many claim requests an Account submitted in the Organization in the
+// last window_secs seconds, and how many whole seconds until the oldest of
+// them leaves the window.
+func (q *Queries) GetRecentClaimRequestsBy(ctx context.Context, arg GetRecentClaimRequestsByParams) (GetRecentClaimRequestsByRow, error) {
+	row := q.db.QueryRow(ctx, getRecentClaimRequestsBy, arg.WindowSecs, arg.OrganizationID, arg.RequestedBy)
+	var i GetRecentClaimRequestsByRow
+	err := row.Scan(&i.Submitted, &i.RetryAfterSeconds)
+	return i, err
+}
+
 const insertClaim = `-- name: InsertClaim :one
 INSERT INTO claims (app_registration_id, organization_id, team_id, method, claimed_by)
 VALUES ($1, $2, $3, $4, $5)
@@ -581,4 +611,33 @@ func (q *Queries) LockAppRegistrationForClaim(ctx context.Context, arg LockAppRe
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const teamRequestedRecently = `-- name: TeamRequestedRecently :one
+SELECT EXISTS (
+    SELECT 1 FROM claim_requests
+    WHERE organization_id = $1 AND team_id = $2 AND app_registration_id = $3
+      AND created_at > now() - make_interval(secs => $4::integer)
+)::boolean
+`
+
+type TeamRequestedRecentlyParams struct {
+	OrganizationID    uuid.UUID
+	TeamID            *uuid.UUID
+	AppRegistrationID uuid.UUID
+	WindowSecs        int32
+}
+
+// Whether the Team submitted a claim request for the app registration in
+// the last window_secs seconds.
+func (q *Queries) TeamRequestedRecently(ctx context.Context, arg TeamRequestedRecentlyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, teamRequestedRecently,
+		arg.OrganizationID,
+		arg.TeamID,
+		arg.AppRegistrationID,
+		arg.WindowSecs,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

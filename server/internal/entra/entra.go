@@ -82,6 +82,18 @@ func (e *ConnectionRejectedError) Error() string {
 	return "Entra rejected the connection: " + string(e.Problem)
 }
 
+// ClaimedAppError means the client ID being saved for an Entra connection
+// is that of an app registration a Team claims. A connection's app
+// registration can never be claimed, so the Team must release it first.
+type ClaimedAppError struct {
+	AppRegistration string
+	Team            string
+}
+
+func (e *ClaimedAppError) Error() string {
+	return fmt.Sprintf("the app registration %s is claimed by the %s Team", e.AppRegistration, e.Team)
+}
+
 // RateLimitedError means Test connection ran too recently for the Entra
 // tenant.
 type RateLimitedError struct {
@@ -489,6 +501,19 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 		}
 		if clientID != before.ClientID && u.ClientSecret == nil {
 			return ErrClientSecretRequired
+		}
+		if clientID != before.ClientID {
+			// A connection's app registration can't be claimed, and claims
+			// change under the same Organization lock.
+			claimed, err := q.ListClaimedAppRegistrationsWithClientID(ctx, dbq.ListClaimedAppRegistrationsWithClientIDParams{
+				OrganizationID: m.OrgID, ClientID: clientID,
+			})
+			if err != nil {
+				return fmt.Errorf("check whether a Team claims the app registration: %w", err)
+			}
+			if len(claimed) > 0 {
+				return &ClaimedAppError{AppRegistration: claimed[0].DisplayName, Team: claimed[0].TeamName}
+			}
 		}
 		if u.ClientSecret != nil {
 			if clientID != checked {

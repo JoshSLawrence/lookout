@@ -34,6 +34,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -80,6 +81,26 @@ var (
 // MaxTextLength is the longest a justification or reason may be, in
 // characters.
 const MaxTextLength = 2000
+
+// Claim requests email every Organization admin, so each Account may submit
+// at most RequestsPerWindow in an Organization per RequestWindow, and a
+// Team that submits again for the same app registration within
+// RequestWindow, such as after cancelling, emails nobody.
+const (
+	RequestsPerWindow = 10
+	RequestWindow     = time.Hour
+)
+
+// RequestRateLimitedError means the Account has submitted
+// RequestsPerWindow claim requests in the Organization in the last
+// RequestWindow. It may submit again after RetryAfter.
+type RequestRateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RequestRateLimitedError) Error() string {
+	return fmt.Sprintf("more than %d claim requests in %s", RequestsPerWindow, RequestWindow)
+}
 
 // NotEntraOwnerError means a Team owner who isn't an Organization admin
 // tried to claim an app registration directly, and their Account's home
@@ -417,9 +438,11 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenan
 
 // Request submits a claim request for the Team to claim an unclaimed app
 // registration, with a justification for the Organization admins, who are
-// each emailed. The acting Account must be a Team owner of the Team or an
-// Organization admin. A Team can have one pending request per app
-// registration (ErrRequestPending).
+// each emailed, unless the Team submitted one for it within RequestWindow.
+// The acting Account must be a Team owner of the Team or an Organization
+// admin, and may submit RequestsPerWindow per RequestWindow in the
+// Organization (*RequestRateLimitedError). A Team can have one pending
+// request per app registration (ErrRequestPending).
 func (s *Service) Request(ctx context.Context, m tenancy.Membership, appRegistrationID, teamID uuid.UUID, justification string) (Request, error) {
 	justification, err := cleanText(justification, ErrInvalidJustification)
 	if err != nil {
@@ -444,6 +467,24 @@ func (s *Service) Request(ctx context.Context, m tenancy.Membership, appRegistra
 		if err := claimable(app); err != nil {
 			return err
 		}
+		window := int32(RequestWindow / time.Second)
+		recent, err := q.GetRecentClaimRequestsBy(ctx, dbq.GetRecentClaimRequestsByParams{
+			OrganizationID: m.OrgID, RequestedBy: &m.AccountID, WindowSecs: window,
+		})
+		if err != nil {
+			return fmt.Errorf("count your recent claim requests: %w", err)
+		}
+		if recent.Submitted >= RequestsPerWindow {
+			return &RequestRateLimitedError{RetryAfter: time.Duration(recent.RetryAfterSeconds) * time.Second}
+		}
+		// A Team asking again for the same app registration within the
+		// window has already emailed the Organization admins.
+		resubmitted, err := q.TeamRequestedRecently(ctx, dbq.TeamRequestedRecentlyParams{
+			OrganizationID: m.OrgID, TeamID: &teamID, AppRegistrationID: app.ID, WindowSecs: window,
+		})
+		if err != nil {
+			return fmt.Errorf("check the Team's recent claim requests: %w", err)
+		}
 		teamName := access.TeamName()
 		r, err := q.InsertClaimRequest(ctx, dbq.InsertClaimRequestParams{
 			OrganizationID: m.OrgID, AppRegistrationID: app.ID, TeamID: &teamID, TeamName: teamName,
@@ -456,11 +497,16 @@ func (s *Service) Request(ctx context.Context, m tenancy.Membership, appRegistra
 			return fmt.Errorf("submit the claim request: %w", err)
 		}
 		id = r.ID
+		details := requestDetails(app, r)
+		details["adminsEmailed"] = !resubmitted
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.ClaimRequestSubmitted,
-			TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(), Details: requestDetails(app, r),
+			TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(), Details: details,
 		}); err != nil {
 			return err
+		}
+		if resubmitted {
+			return nil
 		}
 		requester, err := displayName(ctx, q, m.AccountID)
 		if err != nil {

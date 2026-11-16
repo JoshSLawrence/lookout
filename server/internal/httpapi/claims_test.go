@@ -180,38 +180,186 @@ func TestClaimChecksOwnersLive(t *testing.T) {
 	wantStatus(t, h.claim(o.blake, o.export.Id, o.payments.Id), http.StatusOK)
 }
 
-// Past a refresh budget, the ownership check uses the mirrored Entra
-// owners, and says so.
-func TestClaimFallsBackToMirroredOwners(t *testing.T) {
+// When the app registration itself was refreshed moments ago, the
+// ownership check uses the mirrored Entra owners, if they're fresh, and
+// says so.
+func TestClaimFallsBackToFreshMirroredOwners(t *testing.T) {
 	o := newClaimsOrg(t)
 	h := o.h
 
 	// Blake refreshes Build Pipeline, so its own budget is spent for 10
 	// seconds; meanwhile he stops being one of its Entra owners in Entra.
+	// The sync read every owner moments ago, so the mirror is fresh.
 	wantStatus(t, h.call(o.blake, http.MethodPost, appPath(o.build.Id)+"/refresh", nil), http.StatusOK)
 	h.graph.SetOwners(o.contoso, o.build.ObjectId, []uuid.UUID{fakeIdentity("operator").ObjectID})
 	res := h.claim(o.blake, o.build.Id, o.payments.Id)
 	wantStatus(t, res, http.StatusOK)
 	got := decode[api.ClaimResult](t, res)
 	if got.OwnerCheck.Source != api.Mirrored || got.OwnerCheck.Message == nil ||
-		!strings.Contains(*got.OwnerCheck.Message, "mirrored") || !strings.Contains(*got.OwnerCheck.Message, "refreshed") {
+		!strings.Contains(*got.OwnerCheck.Message, "refreshed from Entra in the last few seconds") ||
+		!strings.Contains(*got.OwnerCheck.Message, "own copy") {
 		t.Errorf("owner check: %+v", got.OwnerCheck)
-	}
-
-	// Blake has spent his own budget for this minute, and isn't an owner
-	// of Data Export even in the mirror: refused, saying the mirror was
-	// checked.
-	h.exec(`INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used) VALUES ('account', $1, now(), 10)
-		ON CONFLICT (scope, subject_id) DO UPDATE SET window_started_at = now(), used = 10`, o.blake.accountID)
-	res = h.claim(o.blake, o.export.Id, o.payments.Id)
-	wantError(t, res, http.StatusForbidden, "not_entra_owner")
-	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "mirrored") || !strings.Contains(msg, "you've made your 10 refreshes") {
-		t.Errorf("message: %s", msg)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'app_registration.claimed'
 		AND details->>'ownerCheck' = 'mirrored'`); n != 1 {
 		t.Errorf("%d audit entries for a mirrored-owner claim, want 1", n)
 	}
+
+	// Not an owner of Data Export, even in the fresh mirror: refused,
+	// saying the mirror was checked.
+	wantStatus(t, h.call(o.blake, http.MethodPost, appPath(o.export.Id)+"/refresh", nil), http.StatusOK)
+	res = h.claim(o.blake, o.export.Id, o.payments.Id)
+	wantError(t, res, http.StatusForbidden, "not_entra_owner")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "own copy") {
+		t.Errorf("message: %s", msg)
+	}
+}
+
+// Past the Account's or the Entra tenant's refresh budget, a claim is
+// refused with 429 rather than checked against the mirror, so spending a
+// budget can't force a claim against stale owners.
+func TestClaimPastAnAccountOrTenantBudgetIsRefused(t *testing.T) {
+	o := newClaimsOrg(t)
+	h := o.h
+	spend := func(scope string, subject uuid.UUID, used int) {
+		h.exec(`INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used) VALUES ($1, $2, now(), $3)
+			ON CONFLICT (scope, subject_id) DO UPDATE SET window_started_at = now(), used = $3`, scope, subject, used)
+	}
+	for _, tc := range []struct {
+		name, scope string
+		subject     uuid.UUID
+		used        int
+		says        string
+	}{
+		{"Account", "account", o.blake.accountID, 10, "you've checked or refreshed 10"},
+		{"Entra tenant", "entra_tenant", o.contoso, 30, "this Entra tenant has had its 30"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spend(tc.scope, tc.subject, tc.used)
+			// Blake is an Entra owner of HR Portal, in Entra and the mirror.
+			res := h.claim(o.blake, o.hr.Id, o.payments.Id)
+			wantError(t, res, http.StatusTooManyRequests, "rate_limited")
+			if res.Header.Get("Retry-After") == "" {
+				t.Error("no Retry-After")
+			}
+			if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, tc.says) || !strings.Contains(msg, "Try again in") {
+				t.Errorf("message: %s", msg)
+			}
+			if a := h.appRegistration(o.blake, "contoso", o.hr.Id).AppRegistration; a.TeamId != nil {
+				t.Error("claimed past the budget")
+			}
+			h.exec(`DELETE FROM refresh_budgets`)
+		})
+	}
+}
+
+// When the app registration was refreshed moments ago but the mirror isn't
+// fresh, a claim is refused with 429 and an actionable message, not
+// checked against stale owners.
+func TestClaimAgainstAStaleMirrorIsRefused(t *testing.T) {
+	o := newClaimsOrg(t)
+	h := o.h
+	for _, tc := range []struct {
+		name  string
+		stale string
+		says  string
+	}{
+		{"owners read 30 days ago", `UPDATE entra_tenants SET owners_refreshed_at = now() - interval '30 days'`, "a sync last read its Entra owners 720h0m0s ago"},
+		{"owners never read", `UPDATE entra_tenants SET owners_refreshed_at = NULL`, "no sync has read its Entra owners yet"},
+		{"the last sync failed", `UPDATE entra_tenants SET last_sync_error = 'Graph throttled', last_sync_error_at = now()`, "the last sync of its Entra tenant failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.sync(o.contoso)
+			h.exec(tc.stale)
+			// HR Portal was refreshed moments ago; Blake is one of its
+			// Entra owners in the mirror, but no longer in Entra.
+			h.exec(`UPDATE app_registrations SET refreshed_at = now() WHERE id = $1`, o.hr.Id)
+			h.graph.SetOwners(o.contoso, o.hr.ObjectId, nil)
+			res := h.claim(o.blake, o.hr.Id, o.payments.Id)
+			wantError(t, res, http.StatusTooManyRequests, "owner_check_unavailable")
+			if res.Header.Get("Retry-After") == "" {
+				t.Error("no Retry-After")
+			}
+			if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, tc.says) || !strings.Contains(msg, "Try again in") {
+				t.Errorf("message: %s", msg)
+			}
+			if a := h.appRegistration(o.blake, "contoso", o.hr.Id).AppRegistration; a.TeamId != nil {
+				t.Error("claimed against a stale mirror")
+			}
+			h.graph.SetOwners(o.contoso, o.hr.ObjectId, []uuid.UUID{fakeIdentity("member").ObjectID})
+		})
+	}
+}
+
+// Changing an Entra connection to the client ID of an app registration a
+// Team claims is refused: a connection's app registration can't be
+// claimed.
+func TestEntraConnectionCantUseAClaimedAppRegistration(t *testing.T) {
+	o := newClaimsOrg(t)
+	h := o.h
+	wantStatus(t, h.claim(o.avery, o.payroll.Id, o.payments.Id), http.StatusOK)
+	// In the fake Graph, Contoso's connection becomes Payroll API's client
+	// ID, so the new connection works, as if an admin had chosen to reuse
+	// that app registration.
+	const reused = "fake-contoso-payroll-connection-value"
+	h.graph.AddTenant(azure.FakeTenantSeed{
+		TenantID: o.contoso, DisplayName: "Contoso", ClientID: o.payroll.AppId, ClientSecret: reused, WriteMode: azure.WriteModeTenantWide,
+	})
+	path := "/api/v1/orgs/contoso/entra-tenants/" + o.contoso.String()
+	before := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'entra_tenant.updated'`)
+	res := h.call(o.avery, http.MethodPatch, path, api.UpdateEntraTenantRequest{ClientId: &o.payroll.AppId, ClientSecret: new(reused)})
+	wantError(t, res, http.StatusConflict, "app_registration_claimed")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "Contoso Payroll API") ||
+		!strings.Contains(msg, "Payments") || !strings.Contains(msg, "release it first") || !strings.Contains(msg, "Entra connection") {
+		t.Errorf("message: %s", msg)
+	}
+	if n := h.count(`SELECT count(*) FROM entra_tenants WHERE client_id = $1`, o.payroll.AppId); n != 0 {
+		t.Error("the Entra connection was changed to a claimed app registration's client ID")
+	}
+	if after := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'entra_tenant.updated'`); after != before {
+		t.Error("a refused Entra connection change was audited")
+	}
+}
+
+// Each Account submits at most 10 claim requests an hour in an
+// Organization, and a Team submitting again for the same app registration
+// within the hour emails the Organization admins only once.
+func TestClaimRequestBudget(t *testing.T) {
+	o := newClaimsOrg(t)
+	h := o.h
+
+	// Blake requests Data Export, cancels, and requests it again.
+	first := decode[api.ClaimRequest](t, h.requestClaim(o.blake, o.export.Id, o.payments.Id, "Ours"))
+	wantStatus(t, h.decideClaimRequest(o.blake, first.Id, "cancel", ""), http.StatusOK)
+	wantStatus(t, h.requestClaim(o.blake, o.export.Id, o.payments.Id, "Ours, really"), http.StatusCreated)
+	if got := h.mailTo("Claim request: Payments wants Contoso Data Export"); len(got) != 1 {
+		t.Errorf("a resubmission within the hour emailed again: %v", got)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'claim_request.submitted'
+		AND details->>'adminsEmailed' = 'false'`); n != 1 {
+		t.Errorf("%d submissions audited as not emailed, want 1", n)
+	}
+	// Another Team's request for it emails them.
+	wantStatus(t, h.requestClaim(o.dana, o.export.Id, o.ops.Id, "Ours too"), http.StatusCreated)
+	if got := h.mailTo("Claim request: Operations wants Contoso Data Export"); len(got) != 1 {
+		t.Errorf("another Team's request emailed %v", got)
+	}
+
+	// Blake has submitted 2; 8 more reach the limit, across app
+	// registrations and Teams.
+	h.exec(`INSERT INTO claim_requests (organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, decided_at)
+		SELECT $1, $2, $3, 'Payments', $4, 'Earlier', 'cancelled', now() FROM generate_series(1, 8)`,
+		o.orgID, o.payroll.Id, o.payments.Id, o.blake.accountID)
+	res := h.requestClaim(o.blake, o.crm.Id, o.payments.Id, "One too many")
+	wantError(t, res, http.StatusTooManyRequests, "claim_requests_rate_limited")
+	if res.Header.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	// Dana's budget is her own.
+	wantStatus(t, h.requestClaim(o.dana, o.crm.Id, o.ops.Id, "Ours"), http.StatusCreated)
+	// An hour on, Blake may submit again.
+	h.exec(`UPDATE claim_requests SET created_at = created_at - interval '61 minutes' WHERE requested_by = $1`, o.blake.accountID)
+	wantStatus(t, h.requestClaim(o.blake, o.crm.Id, o.payments.Id, "Now"), http.StatusCreated)
 }
 
 // An Organization admin claims directly for any Team, with no ownership

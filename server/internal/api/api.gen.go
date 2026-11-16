@@ -1340,16 +1340,20 @@ type OwnerCheck struct {
 	Message *string `json:"message"`
 
 	// Source `live`: Lookout read the Entra owners from Microsoft Graph just
-	// now. `mirrored`: a refresh budget was spent, so it checked the
-	// Entra owners it last mirrored. `notNeeded`: an Organization
-	// admin claimed, which needs no check.
+	// now. `mirrored`: the app registration was refreshed from Entra
+	// in the last 10 seconds, so Lookout checked the Entra owners it
+	// mirrored, which a successful sync read within 17 minutes.
+	// `notNeeded`: an Organization admin claimed, which needs no
+	// check.
 	Source OwnerCheckSource `json:"source"`
 }
 
 // OwnerCheckSource `live`: Lookout read the Entra owners from Microsoft Graph just
-// now. `mirrored`: a refresh budget was spent, so it checked the
-// Entra owners it last mirrored. `notNeeded`: an Organization
-// admin claimed, which needs no check.
+// now. `mirrored`: the app registration was refreshed from Entra
+// in the last 10 seconds, so Lookout checked the Entra owners it
+// mirrored, which a successful sync read within 17 minutes.
+// `notNeeded`: an Organization admin claimed, which needs no
+// check.
 type OwnerCheckSource string
 
 // OwnershipTransfer defines model for OwnershipTransfer.
@@ -5305,6 +5309,23 @@ func (response ClaimAppRegistration409JSONResponse) VisitClaimAppRegistrationRes
 	return err
 }
 
+type ClaimAppRegistration429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response ClaimAppRegistration429JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ClaimAppRegistration502JSONResponse struct{ GraphFailedJSONResponse }
 
 func (response ClaimAppRegistration502JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
@@ -5409,6 +5430,23 @@ func (response CreateClaimRequest409JSONResponse) VisitCreateClaimRequestRespons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClaimRequest429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response CreateClaimRequest429JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }

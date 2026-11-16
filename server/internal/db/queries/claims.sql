@@ -122,3 +122,23 @@ FROM claims
 JOIN team_members ON team_members.team_id = claims.team_id AND team_members.account_id = @account_id
 WHERE claims.organization_id = @organization_id AND claims.app_registration_id = @app_registration_id
 FOR SHARE OF claims, team_members;
+
+-- name: GetRecentClaimRequestsBy :one
+-- How many claim requests an Account submitted in the Organization in the
+-- last window_secs seconds, and how many whole seconds until the oldest of
+-- them leaves the window.
+SELECT count(*)::integer AS submitted,
+    greatest(ceil(extract(epoch FROM
+        coalesce(min(created_at), now()) + make_interval(secs => sqlc.arg(window_secs)::integer) - now())), 1)::integer AS retry_after_seconds
+FROM claim_requests
+WHERE organization_id = @organization_id AND requested_by = @requested_by
+  AND created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer);
+
+-- name: TeamRequestedRecently :one
+-- Whether the Team submitted a claim request for the app registration in
+-- the last window_secs seconds.
+SELECT EXISTS (
+    SELECT 1 FROM claim_requests
+    WHERE organization_id = @organization_id AND team_id = @team_id AND app_registration_id = @app_registration_id
+      AND created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
+)::boolean;
