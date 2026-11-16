@@ -282,6 +282,17 @@ func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error
 	return nil
 }
 
+// MarkStaleClaims marks every delivery claimed more than InterruptedAfter
+// ago, and still sending, as unknown: whatever claimed it was interrupted.
+// It returns how many it marked.
+func MarkStaleClaims(ctx context.Context, q *dbq.Queries) (int64, error) {
+	n, err := q.MarkStaleClaimsUnknown(ctx, int32(InterruptedAfter/time.Second))
+	if err != nil {
+		return 0, fmt.Errorf("mark interrupted deliveries unknown: %w", err)
+	}
+	return n, nil
+}
+
 // Purge deletes the events recorded more than RetentionPeriod ago, and
 // their deliveries, and returns how many events it deleted.
 func Purge(ctx context.Context, q *dbq.Queries, now time.Time) (int64, error) {

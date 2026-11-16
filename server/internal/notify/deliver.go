@@ -252,6 +252,9 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		return false, fmt.Errorf("read the Mail connection of notification event %s: %w", ev.ID, connErr)
 	}
 
+	// Outcomes are recorded even if ctx is cancelled mid-send, by a client
+	// disconnecting or a job timeout, so no row is left claimed.
+	record := context.WithoutCancel(ctx)
 	retry := false
 	for _, dl := range pending {
 		if _, err := d.q.ClaimDelivery(ctx, dl.ID); errors.Is(err, pgx.ErrNoRows) {
@@ -261,7 +264,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		}
 		subject, err := d.send(ctx, creds.conn, connErr, ev, dl)
 		if err == nil {
-			if err := d.q.MarkDeliverySent(ctx, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject}); err != nil {
+			if err := d.q.MarkDeliverySent(record, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject}); err != nil {
 				return false, fmt.Errorf("record a sent notification email: %w", err)
 			}
 			log.InfoContext(ctx, "sent a notification email", "delivery_id", dl.ID, "recipient", dl.Recipient)
@@ -271,7 +274,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		if !mail.IsPermanent(err) && !final {
 			status, retry = StatusPending, true
 		}
-		if err := d.q.MarkDeliveryFailedAttempt(ctx, dbq.MarkDeliveryFailedAttemptParams{
+		if err := d.q.MarkDeliveryFailedAttempt(record, dbq.MarkDeliveryFailedAttemptParams{
 			ID: dl.ID, Subject: subject, Status: status, LastError: err.Error(),
 		}); err != nil {
 			return false, fmt.Errorf("record a failed notification email: %w", err)

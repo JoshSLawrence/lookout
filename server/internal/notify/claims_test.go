@@ -142,3 +142,41 @@ func TestTestEmailsAreRateLimited(t *testing.T) {
 		t.Errorf("after the window: %v", err)
 	}
 }
+
+// cancellingMailer cancels the send's context, as a client disconnecting
+// or River's job timeout would, then returns err.
+type cancellingMailer struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (m cancellingMailer) Send(context.Context, mail.Connection, mail.Message) error {
+	m.cancel()
+	return m.err
+}
+
+// An outcome is recorded even if the context is cancelled during the send,
+// so the delivery isn't left claimed.
+func TestOutcomesSurviveACancelledContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"sent", nil, notify.StatusSent},
+		{"failed", errors.New("connection reset"), notify.StatusPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.setMailConnection()
+			id := e.testEvent("dana@fabrikam.example")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			d := notify.NewDeliverer(e.pool, e.conns, cancellingMailer{cancel: cancel, err: tc.err}, e.log)
+			_ = d.Deliver(ctx, id, false)
+			if got := e.deliveries(id); len(got) != 1 || got[0].Status != tc.want || got[0].Attempts != 1 {
+				t.Errorf("deliveries = %+v, want one %s after one attempt", got, tc.want)
+			}
+		})
+	}
+}

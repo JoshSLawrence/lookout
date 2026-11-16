@@ -74,10 +74,27 @@ func TestPurgeNotificationsDeletesOnlyOldEvents(t *testing.T) {
 			SELECT id, organization_id, 'x@contoso.example', 'x@contoso.example' FROM ev`, name, age.Seconds())
 	}
 
+	// Two claimed deliveries of the recent event: one by an attempt that
+	// never finished, long ago, and one just now.
+	exec(`INSERT INTO notification_deliveries (event_id, organization_id, recipient, recipient_key, status, claimed_at)
+		SELECT id, organization_id, r, r, 'sending', now() - make_interval(secs => s)
+		FROM notification_events, (VALUES ('stale@contoso.example', $1::integer), ('busy@contoso.example', 0)) AS c(r, s)
+		WHERE kind = 'recent'`, int(notify.InterruptedAfter.Seconds())+60)
+
 	w := &worker.PurgeNotificationsWorker{Queries: dbq.New(pool), Log: slog.New(slog.DiscardHandler)}
 	if err := w.Work(ctx, &river.Job[worker.PurgeNotificationsArgs]{}); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
+	var claims string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(recipient || ':' || status, ',' ORDER BY recipient)
+		FROM notification_deliveries WHERE claimed_at IS NOT NULL`).Scan(&claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims != "busy@contoso.example:sending,stale@contoso.example:unknown" {
+		t.Errorf("claimed deliveries = %s, want only the stale one marked unknown", claims)
+	}
+	exec(`DELETE FROM notification_deliveries WHERE claimed_at IS NOT NULL`)
+
 	var kinds string
 	var deliveries int
 	if err := pool.QueryRow(ctx, `SELECT string_agg(kind, ','), (SELECT count(*) FROM notification_deliveries) FROM notification_events`).Scan(&kinds, &deliveries); err != nil {

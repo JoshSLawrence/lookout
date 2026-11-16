@@ -36,6 +36,15 @@ WHERE event_id = $1 AND status = 'sending'
        OR claimed_at <= now() - make_interval(secs => sqlc.narg(claimed_secs_ago)::integer))
 RETURNING id;
 
+-- name: MarkStaleClaimsUnknown :execrows
+-- MarkInterruptedDeliveriesUnknown for every event: the maintenance job's
+-- catch-all for deliveries claimed at least claimed_secs_ago seconds ago.
+UPDATE notification_deliveries SET
+    status = 'unknown', updated_at = now(),
+    last_error = 'Lookout was interrupted while sending this email, so it may have been sent. It won''t be sent again, to avoid a second copy: check with the recipient.'
+WHERE status = 'sending'
+  AND claimed_at <= now() - make_interval(secs => sqlc.arg(claimed_secs_ago)::integer);
+
 -- name: CountSendingDeliveries :one
 SELECT count(*) FROM notification_deliveries WHERE event_id = $1 AND status = 'sending';
 

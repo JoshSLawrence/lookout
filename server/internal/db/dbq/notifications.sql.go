@@ -401,3 +401,21 @@ func (q *Queries) MarkInterruptedDeliveriesUnknown(ctx context.Context, arg Mark
 	}
 	return items, nil
 }
+
+const markStaleClaimsUnknown = `-- name: MarkStaleClaimsUnknown :execrows
+UPDATE notification_deliveries SET
+    status = 'unknown', updated_at = now(),
+    last_error = 'Lookout was interrupted while sending this email, so it may have been sent. It won''t be sent again, to avoid a second copy: check with the recipient.'
+WHERE status = 'sending'
+  AND claimed_at <= now() - make_interval(secs => $1::integer)
+`
+
+// MarkInterruptedDeliveriesUnknown for every event: the maintenance job's
+// catch-all for deliveries claimed at least claimed_secs_ago seconds ago.
+func (q *Queries) MarkStaleClaimsUnknown(ctx context.Context, claimedSecsAgo int32) (int64, error) {
+	result, err := q.db.Exec(ctx, markStaleClaimsUnknown, claimedSecsAgo)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

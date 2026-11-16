@@ -7,8 +7,9 @@
 //   - a purge of expired sign-in attempts, every 15 minutes;
 //   - delivering notification events (package notify), which domain code
 //     queues in the transaction that records them;
-//   - a purge of notification events and deliveries older than 90 days,
-//     every 6 hours.
+//   - notification maintenance, every hour: deliveries left claimed by an
+//     interrupted attempt become unknown, and events and deliveries older
+//     than 90 days are deleted.
 package worker
 
 import (

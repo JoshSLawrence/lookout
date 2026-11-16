@@ -42,9 +42,10 @@ func (w *PurgeSignInAttemptsWorker) Work(ctx context.Context, _ *river.Job[Purge
 	return nil
 }
 
-// PurgeNotificationsInterval is how often notification events and their
-// deliveries older than notify.RetentionPeriod are deleted.
-const PurgeNotificationsInterval = 6 * time.Hour
+// PurgeNotificationsInterval is how often notification maintenance runs:
+// marking deliveries left claimed by an interrupted attempt as unknown, and
+// deleting events, and their deliveries, older than notify.RetentionPeriod.
+const PurgeNotificationsInterval = time.Hour
 
 // PurgeNotificationsArgs are the (empty) arguments of the job that deletes
 // old notification events.
@@ -53,8 +54,9 @@ type PurgeNotificationsArgs struct{}
 // Kind implements river.JobArgs.
 func (PurgeNotificationsArgs) Kind() string { return "purge_notifications" }
 
-// PurgeNotificationsWorker deletes notification events, and their
-// deliveries, once they're older than notify.RetentionPeriod.
+// PurgeNotificationsWorker marks deliveries claimed for longer than
+// notify.InterruptedAfter as unknown, then deletes notification events, and
+// their deliveries, once they're older than notify.RetentionPeriod.
 type PurgeNotificationsWorker struct {
 	river.WorkerDefaults[PurgeNotificationsArgs]
 	Queries *dbq.Queries
@@ -63,6 +65,13 @@ type PurgeNotificationsWorker struct {
 
 // Work implements river.Worker.
 func (w *PurgeNotificationsWorker) Work(ctx context.Context, _ *river.Job[PurgeNotificationsArgs]) error {
+	stale, err := notify.MarkStaleClaims(ctx, w.Queries)
+	if err != nil {
+		return err
+	}
+	if stale > 0 {
+		w.Log.WarnContext(ctx, "marked notification emails whose send was interrupted as unknown; they may have been sent", "deliveries", stale)
+	}
 	n, err := notify.Purge(ctx, w.Queries, time.Now())
 	if err != nil {
 		return err
