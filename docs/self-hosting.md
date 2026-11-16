@@ -99,7 +99,7 @@ doesn't use, and ignores the settings it doesn't check.
 | `LOOKOUT_API_LISTEN_ADDR`          | `api`                  | No                                               | `:8081`                                              | No      | The `host:port` the API, its health checks and its metrics listen on. |
 | `LOOKOUT_WORKER_LISTEN_ADDR`       | `worker`               | No                                               | `:8082`                                              | No      | The `host:port` the worker's health checks and metrics listen on. |
 | `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | `api`, `worker`        | No                                               | none                                                 | No      | Comma-separated Key Vault DNS suffixes, besides `vault.azure.net`, that Rotation bindings may use, for sovereign clouds, such as `vault.azure.cn,vault.usgovcloudapi.net`. Lookout calls no other Key Vault hosts. |
-| `LOOKOUT_PUBLIC_BASE_URL`          | `api`, `worker`        | `api`, in real mode                              | none; `http://localhost:8080` in fake mode           | No      | The URL people open Lookout on, with no path, such as `https://lookout.contoso.example`. It must be `https`, except for `localhost`, because Lookout's cookies are Secure. `api` builds the sign-in redirect URI from it. `worker` uses it, if set, to link its emails back to Lookout: set it for both. |
+| `LOOKOUT_PUBLIC_BASE_URL`          | `api`, `worker`        | `api`, in real mode                              | none; `http://localhost:8080` in fake mode           | No      | The URL people open Lookout on, with no path, such as `https://lookout.contoso.example`. It must be `https`, except for `localhost`, because Lookout's cookies are Secure. `api` builds the sign-in redirect URI from it, and sign-in only works there: opened at any other address, the web app moves to this URL. `worker` uses it, if set, to link its emails back to Lookout: set it for both. |
 | `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`                  | In real mode                                     | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
 | `LOOKOUT_PLATFORM_OPERATORS`       | `api`                  | No, but without one nobody can create an Organization | none; the fake sign-in page's seeded Platform operator in fake mode | No | Comma-separated `<tenant ID>:<object ID>` pairs: each [Platform operator](#3-name-the-first-platform-operator)'s home Entra tenant ID and object ID. |
@@ -457,7 +457,11 @@ Notes:
   `depends_on: !reset {}`.
 - **TLS terminates in front of `web`**, which publishes plain HTTP on
   `127.0.0.1:8080` for a proxy on the host. Whatever terminates TLS must serve
-  the name in `LOOKOUT_PUBLIC_BASE_URL`; consider adding an HSTS header there.
+  the name in `LOOKOUT_PUBLIC_BASE_URL`, and pass the browser's `Host` header
+  through unchanged, as Caddy does by default; consider adding an HSTS header
+  there. `api` sends sign-in started on any other host name to
+  `LOOKOUT_PUBLIC_BASE_URL`, so a proxy that rewrites `Host` makes sign-in
+  redirect in a loop.
 - **Prebuilt images.** `compose.yaml` builds both images from your checkout,
   so check out the release tag you deploy. To pull the published
   `ghcr.io/joshslawrence/lookout-server` and `lookout-web` images instead, add
@@ -666,7 +670,8 @@ spec:
 ```
 
 Point your Ingress, or Gateway API route, for `lookout.contoso.example` at
-the `lookout-web` Service on port 8080, with TLS. In practice, keep the
+the `lookout-web` Service on port 8080, with TLS, keeping the browser's
+`Host` header (ingress controllers do by default). In practice, keep the
 Secret out of your manifests, for example with the Key Vault provider for the
 Secrets Store CSI driver or External Secrets, and add resource requests,
 NetworkPolicies allowing egress only to cluster DNS, Postgres, Entra, Graph
@@ -820,6 +825,8 @@ reason and Entra's error code.
 | Lookout: doesn't know you yet                                    | The person isn't a Platform operator or Organization member, has no pending Invitation to their UPN, and their Entra tenant isn't registered with **Users may sign in**. For the first operator, check `LOOKOUT_PLATFORM_OPERATORS` against [step 3](#3-name-the-first-platform-operator). |
 | Lookout: signed in as a guest                                    | Sign in with a home-tenant account. Guest (B2B) accounts can't sign in. |
 | Lookout: personal Microsoft accounts aren't accepted             | Use a work or school account. |
+| Lookout: your browser didn't send back the cookie; `no sign-in attempt cookie` in the log | Sign-in started at an address other than `LOOKOUT_PUBLIC_BASE_URL`, or the browser blocked the cookie. Open Lookout at `LOOKOUT_PUBLIC_BASE_URL`, and check that the proxy in front of `web` passes the `Host` header through. |
+| The browser reports too many redirects at `/api/v1/auth/login` | The proxy in front of `web` rewrites the `Host` header, so `api` keeps sending sign-in to `LOOKOUT_PUBLIC_BASE_URL`. Pass the browser's `Host` header through. |
 
 **Entra connection, Mail connection and Key Vault errors.** Each setup page
 has a table of the messages Lookout shows and what to do:

@@ -127,8 +127,12 @@ const unauthorized: ResponseBody<"/api/v1/me", "get", 401> = {
 
 /** MSW handlers whose responses are typed from the generated client. */
 export const handlers = {
-  getMeta: (body: ResponseBody<"/api/v1/meta", "get", 200> = { version: "1.2.3" }) =>
-    json("get", "/api/v1/meta", 200, body),
+  getMeta: (
+    body: ResponseBody<"/api/v1/meta", "get", 200> = {
+      version: "1.2.3",
+      publicBaseUrl: "http://localhost:3000",
+    },
+  ) => json("get", "/api/v1/meta", 200, body),
 
   getMetaFails: (status = 503) =>
     http.get(apiPath("/api/v1/meta"), () => new HttpResponse(null, { status })),

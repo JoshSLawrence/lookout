@@ -13,7 +13,8 @@ export function AppShell() {
     mutationFn: signOut,
     onSuccess: async () => {
       queryClient.clear();
-      await navigate({ to: "/sign-in" });
+      // The signed-out page, which doesn't sign straight back in.
+      await navigate({ to: "/sign-in", search: { signedOut: true } });
     },
   });
 

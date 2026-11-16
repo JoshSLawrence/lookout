@@ -34,6 +34,13 @@ import { PlatformLayout } from "./pages/platform/PlatformLayout";
 import { PlatformOperatorsPage } from "./pages/platform/PlatformOperatorsPage";
 import { PlatformOrganizationsPage } from "./pages/platform/PlatformOrganizationsPage";
 import { SignInPage } from "./pages/SignInPage";
+import {
+  browser,
+  claimAutoSignIn,
+  clearAutoSignInGuard,
+  signInPath,
+  type SignInSearch,
+} from "./signIn";
 import { validateSubscriptionDraft, type SubscriptionDraft } from "./subscriptions";
 
 export interface RouterContext {
@@ -44,15 +51,21 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: Outlet,
 });
 
-export interface SignInSearch {
-  error?: string;
-}
-
+// Without a session, every page lands here. It starts sign-in straight
+// away, unless the person just signed out, there's an error to show, or
+// this tab already tried a moment ago (see claimAutoSignIn).
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
-  validateSearch: (search: Record<string, unknown>): SignInSearch =>
-    typeof search.error === "string" ? { error: search.error } : {},
+  validateSearch: (search: Record<string, unknown>): SignInSearch => ({
+    ...(typeof search.error === "string" && { error: search.error }),
+    ...((search.signedOut === true || search.signedOut === "true") && { signedOut: true }),
+  }),
+  beforeLoad: ({ search }) => {
+    const signingIn = claimAutoSignIn(search);
+    if (signingIn) browser.replace(signInPath);
+    return { signingIn };
+  },
   component: SignInPage,
 });
 
@@ -65,6 +78,7 @@ const signedInRoute = createRoute({
     try {
       // Reuses the signed-in Account if it has already loaded.
       await context.queryClient.query({ ...meQuery, staleTime: "static" });
+      clearAutoSignInGuard();
     } catch (error) {
       if (error instanceof UnauthorizedError) {
         redirect({ to: "/sign-in", throw: true });

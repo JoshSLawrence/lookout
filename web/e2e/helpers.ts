@@ -13,9 +13,12 @@ export function unique(prefix: string) {
   };
 }
 
+/**
+ * Signs in as who. With no session, the app starts sign-in by itself, so
+ * opening it lands on the fake sign-in page.
+ */
 export async function signIn(page: Page, who: RegExp) {
-  await page.goto("/sign-in");
-  await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
+  await page.goto("/");
   await page.getByRole("link", { name: who }).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 }

@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +19,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 )
@@ -232,9 +237,14 @@ func TestSignInRejectsTamperedOrStaleAttempts(t *testing.T) {
 
 	t.Run("callback in another browser", func(t *testing.T) {
 		// Login CSRF: an attacker's callback URL must not sign a victim in.
+		// The victim's browser has no attempt cookie, as when sign-in
+		// started at another address.
 		target := h.startSignIn(h.client, "operator")
 		victim := newBrowser(t, h.srv)
-		wantSignInError(t, h, h.get(victim, target), signin.ReasonExpired)
+		wantSignInError(t, h, h.get(victim, target), signin.ReasonAttemptCookieMissing)
+		if !strings.Contains(h.logs.String(), "no sign-in attempt cookie") {
+			t.Errorf("the API didn't log the missing attempt cookie:\n%s", h.logs)
+		}
 	})
 
 	t.Run("reused attempt", func(t *testing.T) {
@@ -346,5 +356,113 @@ func TestFakeSignInPageValidatesTheRequest(t *testing.T) {
 	wantStatus(t, page, http.StatusOK)
 	if csp := page.Header.Get("Content-Security-Policy"); csp == "" {
 		t.Error("the fake sign-in page has no Content-Security-Policy")
+	}
+}
+
+// Sign-in must start on the public base URL's host, or the attempt cookie
+// is on a host the callback never reaches. Whatever the Host header says,
+// GET /auth/login elsewhere redirects only to the configured public base
+// URL, keeping just the query.
+func TestSignInMovesToThePublicHost(t *testing.T) {
+	const public = "https://lookout.contoso.example"
+	h := httpapi.NewHandler(&httpapi.Server{
+		Version:       "1.2.3",
+		Log:           slog.New(slog.DiscardHandler),
+		PublicBaseURL: public,
+	})
+	for _, tc := range []struct {
+		name, host, target, wantQuery string
+		header                        http.Header
+	}{
+		{name: "loopback address", host: "127.0.0.1:8080"},
+		{name: "localhost", host: "localhost"},
+		{name: "another host", host: "evil.example"},
+		{name: "public host as a prefix", host: "lookout.contoso.example.evil.example"},
+		{name: "public host as a suffix", host: "evil-lookout.contoso.example"},
+		{name: "public host as userinfo", host: "lookout.contoso.example@evil.example"},
+		{name: "public host after a slash", host: "evil.example/lookout.contoso.example"},
+		{name: "public host after a fragment", host: "evil.example#lookout.contoso.example"},
+		{name: "public host with a trailing dot", host: "lookout.contoso.example."},
+		{name: "no host", host: ""},
+		{
+			name: "forwarded headers naming the public host", host: "evil.example",
+			header: http.Header{"X-Forwarded-Host": {"lookout.contoso.example"}, "Forwarded": {"host=lookout.contoso.example"}},
+		},
+		{name: "keeps the query", host: "127.0.0.1", target: "/api/v1/auth/login?returnTo=%2Fo%2Fcontoso", wantQuery: "returnTo=%2Fo%2Fcontoso"},
+		{name: "keeps an absolute URL only as a query value", host: "127.0.0.1", target: "/api/v1/auth/login?returnTo=https://evil.example/", wantQuery: "returnTo=https%3A%2F%2Fevil.example%2F"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := tc.target
+			if target == "" {
+				target = "/api/v1/auth/login"
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+			req.Host = tc.host
+			maps.Copy(req.Header, tc.header)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusFound {
+				t.Fatalf("status %d, want 302\n%s", rec.Code, rec.Body)
+			}
+			want := public + "/api/v1/auth/login"
+			if tc.wantQuery != "" {
+				want += "?" + tc.wantQuery
+			}
+			if got := rec.Header().Get("Location"); got != want {
+				t.Errorf("Location = %q, want %q", got, want)
+			}
+			if c := rec.Result().Cookies(); len(c) != 0 {
+				t.Errorf("the redirect set cookies %v, want none: sign-in starts on the public host", c)
+			}
+		})
+	}
+}
+
+// Only GET /auth/login moves. Other routes, such as GET /meta, which other
+// services may call by any name, answer on every host.
+func TestOnlySignInMovesToThePublicHost(t *testing.T) {
+	h := httpapi.NewHandler(&httpapi.Server{
+		Version:       "1.2.3",
+		Log:           slog.New(slog.DiscardHandler),
+		PublicBaseURL: "https://lookout.contoso.example",
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/meta", nil)
+	req.Host = "api:8081"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET /api/v1/meta on host api:8081: status %d, want 200", rec.Code)
+	}
+}
+
+// On the public host, sign-in starts whatever the port or letter case, since
+// cookies ignore the port, and a proxy in front may drop it.
+func TestSignInStartsOnThePublicHostOnAnyPort(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	for _, host := range []string{"127.0.0.1", "127.0.0.1:1"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, h.base+"/api/v1/auth/login", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		res, err := h.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusFound {
+			t.Fatalf("Host %s: status %d, want 302", host, res.StatusCode)
+		}
+		if loc := res.Header.Get("Location"); !strings.Contains(loc, "/api/v1/auth/fake/authorize?") {
+			t.Errorf("Host %s: Location = %q, want the fake sign-in page", host, loc)
+		}
+		var attempt bool
+		for _, c := range res.Cookies() {
+			attempt = attempt || c.Name == signin.AttemptCookieName
+		}
+		if !attempt {
+			t.Errorf("Host %s: no sign-in attempt cookie", host)
+		}
 	}
 }

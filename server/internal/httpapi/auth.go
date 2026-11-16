@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -18,6 +21,40 @@ import (
 // signInPagePath is the web app's sign-in page, which explains each
 // signin.Reason.
 const signInPagePath = "/sign-in"
+
+// signInPath is GET /api/v1/auth/login, which starts signing in.
+const signInPath = "/api/v1/auth/login"
+
+// signInOnPublicHost makes sign-in start on the public base URL's host.
+// Entra always returns to the redirect URI there, and the sign-in attempt
+// cookie is set only on the host the flow starts on, so a sign-in started
+// at any other address, such as http://127.0.0.1:8080, would arrive back
+// without its cookie. GET /api/v1/auth/login on another host redirects to
+// the same request on the public base URL instead.
+//
+// Only the host name is compared: cookies ignore the port, and a proxy in
+// front may drop it from the Host header. The redirect goes to the
+// configured public base URL and never to anything taken from the request
+// except its query, so a spoofed Host header can't make it an open
+// redirect. Every other route is unaffected.
+func (s *Server) signInOnPublicHost(f api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
+	if operationID != "StartSignIn" {
+		return f
+	}
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
+		public, err := url.Parse(s.PublicBaseURL)
+		if err != nil || public.Host == "" {
+			return nil, fmt.Errorf("the public base URL %q isn't a URL: check %s", s.PublicBaseURL, config.EnvPublicBaseURL)
+		}
+		host := (&url.URL{Host: r.Host}).Hostname()
+		if strings.EqualFold(host, public.Hostname()) {
+			return f(ctx, w, r, req)
+		}
+		target := url.URL{Scheme: public.Scheme, Host: public.Host, Path: signInPath, RawQuery: r.URL.Query().Encode()}
+		s.Log.InfoContext(ctx, "moved sign-in to the public base URL", "host", r.Host, "public_base_url", s.PublicBaseURL)
+		return redirect{location: target.String()}, nil
+	}
+}
 
 // StartSignIn implements GET /api/v1/auth/login.
 func (s *Server) StartSignIn(ctx context.Context, _ api.StartSignInRequestObject) (api.StartSignInResponseObject, error) {

@@ -74,13 +74,13 @@ var _ api.StrictServerInterface = (*Server)(nil)
 
 // GetMeta implements GET /api/v1/meta.
 func (s *Server) GetMeta(context.Context, api.GetMetaRequestObject) (api.GetMetaResponseObject, error) {
-	return api.GetMeta200JSONResponse{Version: s.Version}, nil
+	return api.GetMeta200JSONResponse{Version: s.Version, PublicBaseUrl: s.PublicBaseURL}, nil
 }
 
 // Register mounts every API route on mux, behind the session and CSRF
 // middleware and the authorization layer.
 func Register(mux *http.ServeMux, s *Server) {
-	strict := api.NewStrictHandlerWithOptions(s, nil, api.StrictHTTPServerOptions{
+	strict := api.NewStrictHandlerWithOptions(s, []api.StrictMiddlewareFunc{s.signInOnPublicHost}, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  s.badRequest,
 		ResponseErrorHandlerFunc: s.internalError,
 	})

@@ -1567,6 +1567,11 @@ type MemberTeam struct {
 
 // Meta defines model for Meta.
 type Meta struct {
+	// PublicBaseUrl The origin people open Lookout on (`LOOKOUT_PUBLIC_BASE_URL`), with no path. The web app moves to it when it's loaded at any other origin, because sign-in only works there.
+	//
+	// Example: https://lookout.contoso.example
+	PublicBaseUrl string `json:"publicBaseUrl"`
+
 	// Version The version of the Lookout server, or `dev` for a local build.
 	//
 	// Example: 0.1.0

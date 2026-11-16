@@ -18,6 +18,16 @@ const signInErrors: Record<string, string> = {
 const genericSignInError =
   "Sign-in failed. Try again. If it keeps failing, ask whoever runs Lookout to check the server’s logs.";
 
-export function signInErrorMessage(code: string): string {
+/**
+ * The callback found no sign-in attempt cookie: sign-in usually started at
+ * an address other than the public base URL, which it names when known.
+ */
+function attemptCookieMissing(publicBaseUrl: string | undefined): string {
+  const where = publicBaseUrl ? `at ${publicBaseUrl}` : "at the address you usually use";
+  return `Lookout couldn’t finish signing you in, because your browser didn’t send back the cookie Lookout set when sign-in started. This usually means sign-in started at a different address. Open Lookout ${where} and sign in again. If that’s where you started, check that your browser allows cookies for it.`;
+}
+
+export function signInErrorMessage(code: string, publicBaseUrl?: string): string {
+  if (code === "attempt_cookie_missing") return attemptCookieMissing(publicBaseUrl);
   return signInErrors[code] ?? genericSignInError;
 }
