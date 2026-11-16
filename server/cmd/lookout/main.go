@@ -55,9 +55,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return 2
 	}
 	var cmd func(context.Context, config.Config, *slog.Logger) error
+	load := config.Load
 	switch args[0] {
 	case "api":
 		cmd = runAPI
+		load = config.LoadAPI
 	case "worker":
 		cmd = runWorker
 	case "migrate":
@@ -70,7 +72,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return 2
 	}
 
-	cfg, err := config.Load(getenv)
+	cfg, err := load(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "lookout: %v\n", err)
 		return 1
@@ -96,8 +98,7 @@ const fakeModeWarning = "FAKE MODE: LOOKOUT_AZURE=fake replaces Graph, Key Vault
 	"Never run a real deployment like this: unset LOOKOUT_AZURE or set it to real."
 
 func logStartup(ctx context.Context, log *slog.Logger, cfg config.Config) {
-	log.InfoContext(ctx, "starting", "version", version.Version, "azure", cfg.Azure,
-		"public_base_url", cfg.PublicBaseURL, "platform_operators", len(cfg.PlatformOperators))
+	log.InfoContext(ctx, "starting", "version", version.Version, "azure", cfg.Azure)
 	if cfg.Azure == config.AzureFake {
 		log.WarnContext(ctx, fakeModeWarning, "azure", cfg.Azure)
 	}
@@ -123,6 +124,8 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	log.InfoContext(ctx, "sign-in", "public_base_url", cfg.PublicBaseURL, "redirect_uri", cfg.SignInRedirectURI(),
+		"platform_operators", len(cfg.PlatformOperators))
 	sessions := session.NewStore(pool)
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{

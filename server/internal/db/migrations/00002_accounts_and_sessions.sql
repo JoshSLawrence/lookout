@@ -24,7 +24,7 @@ CREATE TABLE accounts (
 CREATE TABLE sessions (
     token_hash bytea PRIMARY KEY CHECK (length(token_hash) = 32),
     account_id uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
-    -- Sent to the browser in the CSRF cookie, and required back in the
+    -- Returned only in the body of GET /api/v1/me, and required back in the
     -- X-Lookout-CSRF header on state-changing requests.
     csrf_token text NOT NULL CHECK (csrf_token <> ''),
     created_at timestamptz NOT NULL DEFAULT now(),

@@ -21,6 +21,7 @@ func TestRunUsage(t *testing.T) {
 		{[]string{"bogus"}, 2, `unknown command "bogus"`},
 		{[]string{"--help"}, 0, "Usage: lookout"},
 		{[]string{"api"}, 1, "LOOKOUT_DATABASE_URL is not set"},
+		{[]string{"api"}, 1, "LOOKOUT_SIGNIN_CLIENT_ID is not set"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := run(tc.args, noEnv, &stdout, &stderr)
@@ -46,6 +47,26 @@ func TestStartupWarnsInFakeModeOnly(t *testing.T) {
 		gotWarn := strings.Contains(buf.String(), `"level":"WARN","msg":"FAKE MODE`)
 		if gotWarn != tc.wantWarn {
 			t.Errorf("LOOKOUT_AZURE=%s: fake-mode warning logged = %v, want %v\n%s", tc.mode, gotWarn, tc.wantWarn, buf.String())
+		}
+	}
+}
+
+// The worker and migrate don't need the sign-in app registration, so they
+// get past config without it, even in real mode.
+func TestOnlyAPINeedsSignInConfig(t *testing.T) {
+	env := func(name string) string {
+		if name == config.EnvDatabaseURL {
+			// Port 1 refuses connections, so migrate fails fast and touches
+			// no database.
+			return "postgres://lookout@127.0.0.1:1/lookout?sslmode=disable&connect_timeout=2"
+		}
+		return ""
+	}
+	for _, cmd := range []string{"worker", "migrate"} {
+		var stdout, stderr bytes.Buffer
+		run([]string{cmd}, env, &stdout, &stderr)
+		if out := stdout.String() + stderr.String(); strings.Contains(out, "LOOKOUT_SIGNIN") || strings.Contains(out, "LOOKOUT_PUBLIC_BASE_URL") {
+			t.Errorf("lookout %s asked for sign-in config:\n%s", cmd, out)
 		}
 	}
 }

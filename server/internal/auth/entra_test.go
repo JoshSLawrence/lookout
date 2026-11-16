@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -30,7 +31,10 @@ type entraStub struct {
 	srv *httptest.Server
 	key *rsa.PrivateKey
 
-	mu        sync.Mutex
+	mu          sync.Mutex
+	discoveries int
+	// release, when set, holds discovery requests until it's closed.
+	release   chan struct{}
 	challenge string // the code_challenge the test expects
 	claims    map[string]any
 	tokenErr  bool
@@ -40,6 +44,13 @@ func newEntraStub(t *testing.T) *entraStub {
 	s := &entraStub{t: t, key: newTestKey(t), claims: validClaims()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /organizations/v2.0/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		s.discoveries++
+		release := s.release
+		s.mu.Unlock()
+		if release != nil {
+			<-release
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer":                                entraDiscoveryIssuer,
 			"authorization_endpoint":                s.srv.URL + "/organizations/oauth2/v2.0/authorize",
@@ -192,5 +203,40 @@ func TestEntraUnreachable(t *testing.T) {
 	}
 	if _, err := e.Exchange(t.Context(), "code", "verifier", testNonce); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("Exchange error = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestEntraDiscoversOnceForConcurrentSignIns(t *testing.T) {
+	stub := newEntraStub(t)
+	stub.release = make(chan struct{})
+	e := newTestEntra(stub)
+
+	// A caller that gives up doesn't hold up, or break, the others.
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := e.AuthCodeURL(cancelled, AuthRequest{}); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("cancelled caller: error = %v, want ErrUnavailable", err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 10)
+	for range 10 {
+		wg.Go(func() {
+			_, err := e.AuthCodeURL(t.Context(), AuthRequest{State: "s", Nonce: "n", CodeChallenge: "c"})
+			errs <- err
+		})
+	}
+	close(stub.release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("AuthCodeURL: %v", err)
+		}
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if stub.discoveries != 1 {
+		t.Errorf("read the discovery document %d times, want once", stub.discoveries)
 	}
 }

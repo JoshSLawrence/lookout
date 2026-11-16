@@ -81,6 +81,9 @@ type Config struct {
 	WorkerListenAddr string
 	// LogLevel is the minimum level written to the log.
 	LogLevel slog.Level
+	// The sign-in settings below are read only by LoadAPI; Load leaves them
+	// empty.
+
 	// PublicBaseURL is the origin people open Lookout on, such as
 	// https://lookout.contoso.example, with no trailing slash.
 	PublicBaseURL string
@@ -101,9 +104,18 @@ func (c Config) SignInRedirectURI() string {
 	return c.PublicBaseURL + "/api/v1/auth/callback"
 }
 
-// Load reads the configuration through getenv, normally os.Getenv. It returns
-// every problem it finds, joined into one error.
+// Load reads the configuration every command needs through getenv, normally
+// os.Getenv. It returns every problem it finds, joined into one error.
 func Load(getenv func(string) string) (Config, error) {
+	return load(getenv, false)
+}
+
+// LoadAPI is Load plus the sign-in settings, which only `lookout api` needs.
+func LoadAPI(getenv func(string) string) (Config, error) {
+	return load(getenv, true)
+}
+
+func load(getenv func(string) string, signIn bool) (Config, error) {
 	var errs []error
 	get := func(name, fallback string) string {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
@@ -143,7 +155,9 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, fmt.Errorf("%s is %q: set it to debug, info, warn or error", EnvLogLevel, level))
 	}
 
-	errs = append(errs, loadSignIn(&cfg, get)...)
+	if signIn {
+		errs = append(errs, loadSignIn(&cfg, get)...)
+	}
 
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration:\n%w", errors.Join(errs...))

@@ -3,8 +3,11 @@ SELECT * FROM accounts
 WHERE entra_tenant_id = $1 AND entra_object_id = $2;
 
 -- name: UpsertAccountOnSignIn :one
--- Creates the Account on its first sign-in, or refreshes its profile and
--- last sign-in time. Signing in never takes the Platform operator role away.
+-- Creates the Account on its first sign-in, or refreshes its profile, last
+-- sign-in time and Platform operator role. The role comes from
+-- LOOKOUT_PLATFORM_OPERATORS alone, so removing an Account from it revokes
+-- the role at the next sign-in. (#7 adds in-app grants as a separate stored
+-- grant.)
 INSERT INTO accounts (
     entra_tenant_id, entra_object_id, display_name, email, username, is_platform_operator, last_sign_in_at
 ) VALUES (
@@ -14,6 +17,12 @@ ON CONFLICT (entra_tenant_id, entra_object_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     email = EXCLUDED.email,
     username = EXCLUDED.username,
-    is_platform_operator = accounts.is_platform_operator OR EXCLUDED.is_platform_operator,
+    is_platform_operator = EXCLUDED.is_platform_operator,
     last_sign_in_at = now()
 RETURNING *;
+
+-- name: RevokePlatformOperator :execrows
+-- Takes the config-derived Platform operator role away from an Account no
+-- longer listed in LOOKOUT_PLATFORM_OPERATORS.
+UPDATE accounts SET is_platform_operator = false
+WHERE id = $1 AND is_platform_operator;

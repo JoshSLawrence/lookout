@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 )
@@ -36,7 +37,13 @@ type Entra struct {
 	httpClient   *http.Client
 	verifierCfg  oidc.Config
 
-	mu       sync.Mutex
+	// discovered is set once discovery succeeds. Concurrent first sign-ins
+	// share one discovery through group, and no lock is held while it runs.
+	discovered atomic.Pointer[entraEndpoints]
+	group      singleflight.Group
+}
+
+type entraEndpoints struct {
 	oauth    *oauth2.Config
 	verifier *oidc.IDTokenVerifier
 }
@@ -53,39 +60,64 @@ func NewEntra(cfg config.Config) *Entra {
 	}
 }
 
-// discover reads the discovery document, once it succeeds.
+// discover returns the authority's endpoints, reading its discovery document
+// until that succeeds once. A caller whose ctx ends stops waiting; the
+// discovery itself carries on for the others.
 func (e *Entra) discover(ctx context.Context) (*oauth2.Config, *oidc.IDTokenVerifier, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.oauth != nil {
-		return e.oauth, e.verifier, nil
+	if d := e.discovered.Load(); d != nil {
+		return d.oauth, d.verifier, nil
 	}
+	ch := e.group.DoChan("discover", func() (any, error) {
+		if d := e.discovered.Load(); d != nil {
+			return d, nil
+		}
+		d, err := e.fetchDiscovery(ctx)
+		if err != nil {
+			return nil, err
+		}
+		e.discovered.Store(d)
+		return d, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnavailable, ctx.Err())
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, nil, res.Err
+		}
+		d, _ := res.Val.(*entraEndpoints)
+		return d.oauth, d.verifier, nil
+	}
+}
 
-	// The provider keeps this context to fetch signing keys later, so it
-	// mustn't be cancelled with the request that happened to discover it.
+func (e *Entra) fetchDiscovery(ctx context.Context) (*entraEndpoints, error) {
+	// Discovery outlives the request that started it: it's shared with
+	// other callers, and the provider keeps this context to fetch signing
+	// keys later.
 	pctx := oidc.InsecureIssuerURLContext(oidc.ClientContext(context.WithoutCancel(ctx), e.httpClient), entraDiscoveryIssuer)
 	dctx, cancel := context.WithTimeout(pctx, entraHTTPTimeout)
 	defer cancel()
 	p, err := oidc.NewProvider(dctx, e.authority)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: read the OpenID configuration of %s: check that this server can reach login.microsoftonline.com: %w", ErrUnavailable, e.authority, err)
+		return nil, fmt.Errorf("%w: read the OpenID configuration of %s: check that this server can reach login.microsoftonline.com: %w", ErrUnavailable, e.authority, err)
 	}
 	var meta struct {
 		JWKSURI string `json:"jwks_uri"`
 	}
 	if err := p.Claims(&meta); err != nil || meta.JWKSURI == "" {
-		return nil, nil, fmt.Errorf("%w: the OpenID configuration of %s has no jwks_uri", ErrUnavailable, e.authority)
+		return nil, fmt.Errorf("%w: the OpenID configuration of %s has no jwks_uri", ErrUnavailable, e.authority)
 	}
 
-	e.oauth = &oauth2.Config{
-		ClientID:     e.clientID,
-		ClientSecret: e.clientSecret,
-		Endpoint:     p.Endpoint(),
-		RedirectURL:  e.redirectURI,
-		Scopes:       Scopes,
-	}
-	e.verifier = newVerifier(oidc.NewRemoteKeySet(pctx, meta.JWKSURI), e.clientID, e.verifierCfg)
-	return e.oauth, e.verifier, nil
+	return &entraEndpoints{
+		oauth: &oauth2.Config{
+			ClientID:     e.clientID,
+			ClientSecret: e.clientSecret,
+			Endpoint:     p.Endpoint(),
+			RedirectURL:  e.redirectURI,
+			Scopes:       Scopes,
+		},
+		verifier: newVerifier(oidc.NewRemoteKeySet(pctx, meta.JWKSURI), e.clientID, e.verifierCfg),
+	}, nil
 }
 
 // AuthCodeURL implements IdentityProvider.

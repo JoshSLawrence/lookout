@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 )
@@ -118,19 +120,83 @@ func TestSignInGateAdmitsAllowedTenant(t *testing.T) {
 	}
 }
 
-func TestPlatformOperatorRoleOutlivesConfig(t *testing.T) {
-	// No Platform operators in config, but the Account already holds the
-	// role, as one granted it later will.
-	h := newHarness(t, harnessOptions{operators: []config.EntraIdentity{}})
-	h.exec(`INSERT INTO accounts (entra_tenant_id, entra_object_id, display_name, is_platform_operator) VALUES ($1, $2, 'Old name', true)`,
-		member.TenantID, member.ObjectID)
+// LOOKOUT_PLATFORM_OPERATORS is authoritative: taking an Account out of it
+// revokes the role at that Account's next sign-in, and ends the sessions it
+// started as a Platform operator.
+func TestRemovingPlatformOperatorFromConfigRevokesTheRole(t *testing.T) {
+	listed := []config.EntraIdentity{{TenantID: member.TenantID, ObjectID: member.ObjectID}}
+	delisted := []config.EntraIdentity{}
 
-	wantStatus(t, h.signIn(h.client, "member"), http.StatusFound)
-	me, res := h.me(h.client)
-	wantStatus(t, res, http.StatusOK)
-	if !me.IsPlatformOperator || me.Account.DisplayName != member.DisplayName {
-		t.Errorf("me = %+v, want a Platform operator with a refreshed display name", me)
+	// signInAsOperator signs the member in while listed, and returns the
+	// session cookie.
+	signInAsOperator := func(t *testing.T, pool *pgxpool.Pool) *http.Cookie {
+		t.Helper()
+		h := newHarness(t, harnessOptions{pool: pool, operators: listed})
+		cb := h.signIn(h.client, "member")
+		wantStatus(t, cb, http.StatusFound)
+		if me, _ := h.me(h.client); !me.IsPlatformOperator {
+			t.Fatal("a listed Account isn't a Platform operator")
+		}
+		return findCookie(cb, session.CookieName)
 	}
+	// wantSessionEnded checks that an old session cookie no longer works.
+	wantSessionEnded := func(t *testing.T, h *harness, old *http.Cookie) {
+		t.Helper()
+		b := newBrowser(t, h.srv)
+		b.Jar.SetCookies(mustURL(t, h.base), []*http.Cookie{session.Cookie(old.Name, old.Value, time.Hour)})
+		if _, res := h.me(b); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("the session started as a Platform operator still works: GET /me %d", res.StatusCode)
+		}
+	}
+	isOperatorInDB := func(t *testing.T, h *harness) bool {
+		t.Helper()
+		return h.count(`SELECT count(*) FROM accounts WHERE entra_object_id = $1 AND is_platform_operator`, member.ObjectID) == 1
+	}
+
+	t.Run("and the tenant still lets them in", func(t *testing.T) {
+		pool := dbtest.Pool(t)
+		old := signInAsOperator(t, pool)
+
+		h := newHarness(t, harnessOptions{pool: pool, operators: delisted, tenants: allowTenant(member.TenantID)})
+		wantStatus(t, h.signIn(h.client, "member"), http.StatusFound)
+		me, res := h.me(h.client)
+		wantStatus(t, res, http.StatusOK)
+		if me.IsPlatformOperator {
+			t.Error("isPlatformOperator = true after the Account was removed from LOOKOUT_PLATFORM_OPERATORS")
+		}
+		wantSessionEnded(t, h, old)
+		if n := h.count(`SELECT count(*) FROM sessions`); n != 1 {
+			t.Errorf("%d sessions, want only the new one", n)
+		}
+	})
+
+	t.Run("and the gate then rejects them", func(t *testing.T) {
+		pool := dbtest.Pool(t)
+		old := signInAsOperator(t, pool)
+
+		h := newHarness(t, harnessOptions{pool: pool, operators: delisted})
+		wantSignInError(t, h, h.signIn(h.client, "member"), signin.ReasonTenantNotRegistered)
+		if isOperatorInDB(t, h) {
+			t.Error("a rejected sign-in left the Platform operator role in place")
+		}
+		wantSessionEnded(t, h, old)
+	})
+
+	t.Run("listed Accounts keep it", func(t *testing.T) {
+		pool := dbtest.Pool(t)
+		old := signInAsOperator(t, pool)
+
+		h := newHarness(t, harnessOptions{pool: pool, operators: listed})
+		wantStatus(t, h.signIn(h.client, "member"), http.StatusFound)
+		if !isOperatorInDB(t, h) {
+			t.Error("signing in again took the role away from a listed Account")
+		}
+		b := newBrowser(t, h.srv)
+		b.Jar.SetCookies(mustURL(t, h.base), []*http.Cookie{session.Cookie(old.Name, old.Value, time.Hour)})
+		if _, res := h.me(b); res.StatusCode != http.StatusOK {
+			t.Errorf("signing in again ended a listed Account's other session: GET /me %d", res.StatusCode)
+		}
+	})
 }
 
 func TestSignInAgainUpdatesAccountAndReplacesSession(t *testing.T) {

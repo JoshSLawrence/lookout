@@ -80,13 +80,16 @@ func (q *Queries) DeleteExpiredSessions(ctx context.Context) error {
 	return err
 }
 
-const deleteExpiredSignInAttempts = `-- name: DeleteExpiredSignInAttempts :exec
+const deleteExpiredSignInAttempts = `-- name: DeleteExpiredSignInAttempts :execrows
 DELETE FROM sign_in_attempts WHERE expires_at <= now()
 `
 
-func (q *Queries) DeleteExpiredSignInAttempts(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteExpiredSignInAttempts)
-	return err
+func (q *Queries) DeleteExpiredSignInAttempts(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSignInAttempts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSession = `-- name: DeleteSession :exec

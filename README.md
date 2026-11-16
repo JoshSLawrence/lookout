@@ -97,6 +97,11 @@ registration** per deployment
 4. List the first Platform operator's home tenant ID and object ID in
    `LOOKOUT_PLATFORM_OPERATORS`.
 
+Only `lookout api` reads these settings; `worker` and `migrate` start
+without them. `LOOKOUT_PLATFORM_OPERATORS` is authoritative: removing an
+Account from it takes the Platform operator role away at that Account's next
+sign-in, and ends its other sessions.
+
 Until Organizations exist, only Platform operators can sign in. Personal
 Microsoft accounts never can. Sessions live in Postgres behind an HttpOnly,
 Secure, SameSite=Lax cookie; they end after 12 hours, or 2 hours unused.

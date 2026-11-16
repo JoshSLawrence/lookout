@@ -45,11 +45,16 @@ type harnessOptions struct {
 	identity  func(cfg config.Config) auth.IdentityProvider
 	// invalidRequests lets the test send requests the spec forbids.
 	invalidRequests bool
+	// pool, if set, is the database to use, so two harnesses can share one.
+	pool *pgxpool.Pool
 }
 
 func newHarness(t *testing.T, opts harnessOptions) *harness {
 	t.Helper()
-	pool := dbtest.Pool(t)
+	pool := opts.pool
+	if pool == nil {
+		pool = dbtest.Pool(t)
+	}
 
 	// The listener exists before the server starts, so its URL can go into
 	// the config the handler is built from.

@@ -37,5 +37,5 @@ DELETE FROM sign_in_attempts
 WHERE token_hash = $1 AND expires_at > now()
 RETURNING state, nonce, code_verifier;
 
--- name: DeleteExpiredSignInAttempts :exec
+-- name: DeleteExpiredSignInAttempts :execrows
 DELETE FROM sign_in_attempts WHERE expires_at <= now();

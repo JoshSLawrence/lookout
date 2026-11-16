@@ -11,6 +11,17 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 )
 
+// realSignIn is the sign-in config that LoadAPI requires in real mode, plus
+// the database URL.
+func realSignIn() map[string]string {
+	return map[string]string{
+		config.EnvDatabaseURL:    validDB,
+		config.EnvPublicBaseURL:  "https://lookout.contoso.example",
+		config.EnvSignInClientID: "11111111-2222-3333-4444-555555555555",
+		config.EnvSignInSecret:   "not-a-real-secret",
+	}
+}
+
 func with(base map[string]string, kv ...string) map[string]string {
 	out := map[string]string{}
 	for k, v := range base {
@@ -23,7 +34,7 @@ func with(base map[string]string, kv ...string) map[string]string {
 }
 
 func TestLoadSignInRealMode(t *testing.T) {
-	cfg, err := config.Load(env(with(realSignIn(),
+	cfg, err := config.LoadAPI(env(with(realSignIn(),
 		config.EnvPublicBaseURL, "https://lookout.contoso.example/",
 		config.EnvPlatformOperators, " 11111111-1111-1111-1111-111111111111:22222222-2222-2222-2222-222222222222 ,"+
 			"33333333-3333-3333-3333-333333333333:44444444-4444-4444-4444-444444444444",
@@ -50,7 +61,7 @@ func TestLoadSignInRealMode(t *testing.T) {
 }
 
 func TestLoadSignInRealModeRequiresEverything(t *testing.T) {
-	_, err := config.Load(env(map[string]string{config.EnvDatabaseURL: validDB}))
+	_, err := config.LoadAPI(env(map[string]string{config.EnvDatabaseURL: validDB}))
 	if err == nil {
 		t.Fatal("Load succeeded without sign-in config in real mode")
 	}
@@ -66,7 +77,7 @@ func TestLoadSignInRealModeRequiresEverything(t *testing.T) {
 }
 
 func TestLoadSignInFakeModeDefaults(t *testing.T) {
-	cfg, err := config.Load(env(map[string]string{config.EnvDatabaseURL: validDB, config.EnvAzure: "fake"}))
+	cfg, err := config.LoadAPI(env(map[string]string{config.EnvDatabaseURL: validDB, config.EnvAzure: "fake"}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -89,7 +100,7 @@ func TestLoadSignInSecretFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	vars := with(realSignIn(), config.EnvSignInSecret, "", config.EnvSignInSecretFile, path)
-	cfg, err := config.Load(env(vars))
+	cfg, err := config.LoadAPI(env(vars))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -110,7 +121,7 @@ func TestLoadSignInSecretFile(t *testing.T) {
 		"empty file":   {with(vars, config.EnvSignInSecretFile, empty), "empty file"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := config.Load(env(tc.vars))
+			_, err := config.LoadAPI(env(tc.vars))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Load error = %v, want one mentioning %q", err, tc.want)
 			}
@@ -133,7 +144,7 @@ func TestLoadSignInRejectsBadValues(t *testing.T) {
 		"operator not GUIDs":     {config.EnvPlatformOperators, "contoso:avery", `"contoso:avery"`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := config.Load(env(with(realSignIn(), tc.key, tc.value)))
+			_, err := config.LoadAPI(env(with(realSignIn(), tc.key, tc.value)))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Load error = %v, want one mentioning %q", err, tc.want)
 			}
@@ -143,8 +154,22 @@ func TestLoadSignInRejectsBadValues(t *testing.T) {
 
 func TestLoadSignInAllowsPlainHTTPOnLoopback(t *testing.T) {
 	for _, base := range []string{"http://localhost:8080", "http://127.0.0.1:9000", "http://[::1]:8080"} {
-		if _, err := config.Load(env(with(realSignIn(), config.EnvPublicBaseURL, base))); err != nil {
+		if _, err := config.LoadAPI(env(with(realSignIn(), config.EnvPublicBaseURL, base))); err != nil {
 			t.Errorf("Load with %s: %v", base, err)
 		}
+	}
+}
+
+func TestLoadSkipsSignInForOtherCommands(t *testing.T) {
+	cfg, err := config.Load(env(map[string]string{config.EnvDatabaseURL: validDB}))
+	if err != nil {
+		t.Fatalf("Load without sign-in config in real mode: %v", err)
+	}
+	if cfg.PublicBaseURL != "" || cfg.SignInClientID != "" || cfg.PlatformOperators != nil {
+		t.Errorf("Load read sign-in settings: %+v", cfg)
+	}
+	// Even invalid sign-in settings don't stop the worker or migrate.
+	if _, err := config.Load(env(map[string]string{config.EnvDatabaseURL: validDB, config.EnvPlatformOperators: "bad"})); err != nil {
+		t.Errorf("Load with an invalid %s: %v", config.EnvPlatformOperators, err)
 	}
 }

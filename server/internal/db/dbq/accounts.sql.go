@@ -38,6 +38,21 @@ func (q *Queries) GetAccountByEntraIdentity(ctx context.Context, arg GetAccountB
 	return i, err
 }
 
+const revokePlatformOperator = `-- name: RevokePlatformOperator :execrows
+UPDATE accounts SET is_platform_operator = false
+WHERE id = $1 AND is_platform_operator
+`
+
+// Takes the config-derived Platform operator role away from an Account no
+// longer listed in LOOKOUT_PLATFORM_OPERATORS.
+func (q *Queries) RevokePlatformOperator(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, revokePlatformOperator, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertAccountOnSignIn = `-- name: UpsertAccountOnSignIn :one
 INSERT INTO accounts (
     entra_tenant_id, entra_object_id, display_name, email, username, is_platform_operator, last_sign_in_at
@@ -48,7 +63,7 @@ ON CONFLICT (entra_tenant_id, entra_object_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     email = EXCLUDED.email,
     username = EXCLUDED.username,
-    is_platform_operator = accounts.is_platform_operator OR EXCLUDED.is_platform_operator,
+    is_platform_operator = EXCLUDED.is_platform_operator,
     last_sign_in_at = now()
 RETURNING id, entra_tenant_id, entra_object_id, display_name, email, username, is_platform_operator, created_at, last_sign_in_at
 `
@@ -62,8 +77,11 @@ type UpsertAccountOnSignInParams struct {
 	IsPlatformOperator bool
 }
 
-// Creates the Account on its first sign-in, or refreshes its profile and
-// last sign-in time. Signing in never takes the Platform operator role away.
+// Creates the Account on its first sign-in, or refreshes its profile, last
+// sign-in time and Platform operator role. The role comes from
+// LOOKOUT_PLATFORM_OPERATORS alone, so removing an Account from it revokes
+// the role at the next sign-in. (#7 adds in-app grants as a separate stored
+// grant.)
 func (q *Queries) UpsertAccountOnSignIn(ctx context.Context, arg UpsertAccountOnSignInParams) (Account, error) {
 	row := q.db.QueryRow(ctx, upsertAccountOnSignIn,
 		arg.EntraTenantID,
