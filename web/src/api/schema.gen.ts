@@ -40,6 +40,11 @@ export interface paths {
          *     Entra. In fake mode it redirects to the fake sign-in page instead.
          *
          *     If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
+         *
+         *     Each client IP may start signing in about 10 times a minute, in
+         *     bursts of up to 20; past that it answers 429. The client IP is the
+         *     TCP peer, or, when the peer is a proxy in `LOOKOUT_TRUSTED_PROXIES`,
+         *     the client that `X-Forwarded-For` says it saw.
          */
         get: operations["startSignIn"];
         put?: never;
@@ -3364,6 +3369,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description This client IP started signing in too often. The message says when to try again. */
+            429: {
+                headers: {
+                    /** @description Seconds until this client IP can start signing in again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
     };

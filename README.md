@@ -109,7 +109,10 @@ can be verified in only one tenant. Guest UPNs (`…#EXT#@…`) never match, and
 guest (B2B) tokens can't sign in at all
 ([ADR-0010](docs/adr/0010-invitations-match-upn-only.md)).
 Sessions live in Postgres behind an HttpOnly, Secure, SameSite=Lax cookie;
-they end after 12 hours, or 2 hours unused.
+they end after 12 hours, or 2 hours unused. Each client IP may start signing
+in about 10 times a minute, in bursts of up to 20, and gets 429 past that;
+`LOOKOUT_TRUSTED_PROXIES` says whose `X-Forwarded-For` to believe
+([Client IPs](docs/self-hosting.md#client-ips)).
 
 In fake mode, **Sign in with Microsoft** opens a fake sign-in page that lists
 seeded identities instead: a Platform operator, someone whose Entra tenant

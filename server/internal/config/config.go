@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -52,6 +53,7 @@ const (
 	// EnvKeyVaultSuffixes lists DNS suffixes, besides vault.azure.net,
 	// that Rotation bindings' vault URIs may use, for sovereign clouds.
 	EnvKeyVaultSuffixes  = "LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"
+	EnvTrustedProxies    = "LOOKOUT_TRUSTED_PROXIES"
 	defaultFakeSMTPAddr  = "localhost:1025"
 	defaultAPIListen     = ":8081"
 	defaultWorkerListen  = ":8082"
@@ -114,6 +116,11 @@ type Config struct {
 	// PlatformOperators are the Accounts that deployment config makes
 	// Platform operators.
 	PlatformOperators []EntraIdentity
+	// TrustedProxies are the networks of the proxies in front of the API,
+	// such as the web container's nginx, whose X-Forwarded-For header
+	// gives the client IP that sign-in starts are rate-limited by. None by
+	// default, so the client IP is the TCP peer.
+	TrustedProxies []netip.Prefix
 
 	// MasterKey encrypts connection client secrets in Postgres. LoadAPI and
 	// LoadWorker read it; Load leaves it nil.
@@ -315,6 +322,12 @@ func loadSignIn(cfg *Config, get func(name, fallback string) string) []error {
 		errs = append(errs, err)
 	}
 	cfg.PlatformOperators = ops
+
+	proxies, err := parseTrustedProxies(get(EnvTrustedProxies, ""))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.TrustedProxies = proxies
 	return errs
 }
 
@@ -425,4 +438,31 @@ func parsePlatformOperators(raw string) ([]EntraIdentity, error) {
 			EnvPlatformOperators, exampleOperator, strings.Join(bad, ", "))
 	}
 	return ops, nil
+}
+
+// parseTrustedProxies reads a comma-separated list of networks: CIDRs such
+// as 172.16.0.0/12, or single addresses such as 10.0.0.5.
+func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	var bad []string
+	for entry := range strings.SplitSeq(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(entry); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		if a, err := netip.ParseAddr(entry); err == nil && a.Zone() == "" {
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+			continue
+		}
+		bad = append(bad, fmt.Sprintf("%q", entry))
+	}
+	if len(bad) > 0 {
+		return nil, fmt.Errorf("%s has entries that aren't CIDRs such as 172.16.0.0/12 or IP addresses: %s. Separate entries with commas",
+			EnvTrustedProxies, strings.Join(bad, ", "))
+	}
+	return out, nil
 }

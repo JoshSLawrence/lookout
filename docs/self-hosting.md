@@ -103,6 +103,7 @@ doesn't use, and ignores the settings it doesn't check.
 | `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`                  | In real mode                                     | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
 | `LOOKOUT_PLATFORM_OPERATORS`       | `api`                  | No, but without one nobody can create an Organization | none; the fake sign-in page's seeded Platform operator in fake mode | No | Comma-separated `<tenant ID>:<object ID>` pairs: each [Platform operator](#3-name-the-first-platform-operator)'s home Entra tenant ID and object ID. |
+| `LOOKOUT_TRUSTED_PROXIES`          | `api`                  | No                                               | none; Docker's private address pools in Compose      | No      | Comma-separated CIDRs, such as `172.16.0.0/12`, of the proxies in front of `api`, normally the `web` container's nginx. `api` takes a request's client IP from `X-Forwarded-For` only when the request comes from one of them; see [Client IPs](#client-ips). |
 | `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections and Mail connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR`      | `api`, `worker`        | No; fake mode only                               | `localhost:1025` (`mailpit:1025` in Compose)         | No      | The SMTP server, normally Mailpit, that fake mode delivers notification email to instead of Graph. Real mode ignores it: each Organization's Mail connection sends through Graph. |
 
@@ -125,6 +126,27 @@ file, one line of `host:port:database:user:password`:
 ```sh
 LOOKOUT_DATABASE_URL='postgres://lookout@db.contoso.example:5432/lookout?sslmode=verify-full&passfile=/run/secrets/pgpass'
 ```
+
+#### Client IPs
+
+Anyone can start signing in, and each start saves a short-lived sign-in
+attempt in Postgres, so `api` lets each client IP start signing in about 10
+times a minute, in bursts of up to 20, and answers 429 past that. Each `api`
+replica counts on its own. IPv6 clients count by their `/64`.
+
+The client IP is the TCP peer, unless the peer is in
+`LOOKOUT_TRUSTED_PROXIES`. Then it's the right-most address in
+`X-Forwarded-For` that isn't a trusted proxy, so a client can't pick its own
+by sending the header itself. Set `LOOKOUT_TRUSTED_PROXIES` to the network
+that `web` reaches `api` from: in Compose, `compose.yaml` sets it to Docker's
+default private address pools, `172.16.0.0/12,192.168.0.0/16`; on Kubernetes,
+use the cluster's pod CIDR. Left unset, every client looks like `web`, and
+they all share one budget.
+
+`web`'s nginx sets `X-Forwarded-For` to the address it received the request
+from, and drops any value the request already had. If another proxy, such as
+Caddy or an ingress controller, sits in front of `web`, that address is the
+proxy's, so everyone behind it shares one budget too.
 
 ### Web image settings
 
@@ -527,6 +549,8 @@ data:
   LOOKOUT_SIGNIN_CLIENT_SECRET_FILE: /etc/lookout/signin-client-secret
   LOOKOUT_MASTER_KEY_FILE: /etc/lookout/master-key
   LOOKOUT_PLATFORM_OPERATORS: 00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000
+  # The cluster's pod CIDR, which web reaches api from.
+  LOOKOUT_TRUSTED_PROXIES: 10.244.0.0/16
 ---
 apiVersion: batch/v1
 kind: Job
@@ -777,6 +801,7 @@ setting that's wrong and how to fix it. Common ones:
 | `no master key: set LOOKOUT_MASTER_KEY or LOOKOUT_MASTER_KEY_FILE`             | Real mode needs one for `api` and `worker`; see [step 2](#2-generate-the-master-key). |
 | `master key version N isn't a base64-encoded 32-byte key`                      | Generate keys with `openssl rand -base64 32`. |
 | `LOOKOUT_PLATFORM_OPERATORS has entries that aren't <tenant ID>:<object ID> pairs of GUIDs` | Check the format in [step 3](#3-name-the-first-platform-operator). |
+| `LOOKOUT_TRUSTED_PROXIES has entries that aren't CIDRs`                        | Use CIDRs such as `172.16.0.0/12`, or single IP addresses, separated by commas. |
 
 **`can't reach Postgres`.** Check Postgres is running, and the host, port,
 credentials and `sslmode` in `LOOKOUT_DATABASE_URL`.
@@ -820,6 +845,7 @@ reason and Entra's error code.
 | Lookout: doesn't know you yet                                    | The person isn't a Platform operator or Organization member, has no pending Invitation to their UPN, and their Entra tenant isn't registered with **Users may sign in**. For the first operator, check `LOOKOUT_PLATFORM_OPERATORS` against [step 3](#3-name-the-first-platform-operator). |
 | Lookout: signed in as a guest                                    | Sign in with a home-tenant account. Guest (B2B) accounts can't sign in. |
 | Lookout: personal Microsoft accounts aren't accepted             | Use a work or school account. |
+| `too_many_sign_in_attempts` (429), and `api` logs `rate-limited a sign-in start` | That client IP started signing in more than about 10 times a minute; it can try again after the seconds in `Retry-After`. If the logged `client_ip` is a proxy's rather than the person's, everyone behind that proxy shares one budget: see [Client IPs](#client-ips). |
 
 **Entra connection, Mail connection and Key Vault errors.** Each setup page
 has a table of the messages Lookout shows and what to do:

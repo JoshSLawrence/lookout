@@ -30,6 +30,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
@@ -42,6 +43,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
@@ -135,6 +137,11 @@ type harnessOptions struct {
 	// liveKeyVault, if set, is the Key Vault the API and rotator reach
 	// instead of the fake one.
 	liveKeyVault azure.KeyVault
+	// signInStarts, if set, rate-limits sign-in starts. Most tests sign in
+	// often enough to need none.
+	signInStarts *ratelimit.Keyed
+	// clientIP finds each request's client IP.
+	clientIP clientip.Resolver
 }
 
 func newHarness(t *testing.T, opts harnessOptions) *harness {
@@ -238,6 +245,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
+		SignInStarts:    opts.signInStarts,
+		ClientIP:        opts.clientIP,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
