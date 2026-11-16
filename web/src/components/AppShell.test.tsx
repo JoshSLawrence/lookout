@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -24,6 +24,15 @@ describe("AppShell", () => {
     expect(screen.getByRole("navigation", { name: "Main" })).toHaveTextContent(
       testMe.account.displayName,
     );
+  });
+
+  it("shows the Lookout mark beside the wordmark, linking home", async () => {
+    server.use(handlers.getMe());
+    renderApp("/account");
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    const home = within(nav).getByRole("link", { name: "Lookout" });
+    expect(home).toHaveAttribute("href", "/");
+    expect(within(home).getByRole("presentation")).toHaveAttribute("src", "/favicon.svg");
   });
 
   it("signs out with the session's CSRF token", async () => {

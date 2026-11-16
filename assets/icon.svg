@@ -1,4 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#ea580c"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">LV</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Lookout">
+  <!-- Lookout mark: a fire-lookout tower on a ridge against a low sunset sun.
+       Hand-authored. The small variant is web/public/favicon.svg. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ea580c"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect width="64" height="64" rx="14"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="64" height="64" fill="url(#sky)"/>
+    <circle cx="32" cy="40" r="19" fill="#fcd34d"/>
+    <g fill="#3b1a35">
+      <!-- Ridge line -->
+      <path d="M0 52 C10 49 18 48.5 32 49 C44 49.5 54 51 64 50 V64 H0 Z"/>
+      <!-- Roof, with eaves overhanging the cabin -->
+      <path d="M32 11 L46 21 H18 Z"/>
+      <!-- Cabin, with the window band cut out below -->
+      <rect x="21" y="21" width="22" height="11"/>
+      <!-- Deck -->
+      <rect x="19" y="31.5" width="26" height="2.5"/>
+    </g>
+    <!-- Wraparound window band, split by mullions -->
+    <rect x="22.5" y="23" width="19" height="5" fill="#fcd34d"/>
+    <g fill="#3b1a35">
+      <rect x="27" y="23" width="1.5" height="5"/>
+      <rect x="31.25" y="23" width="1.5" height="5"/>
+      <rect x="35.5" y="23" width="1.5" height="5"/>
+    </g>
+    <!-- Four stilts with cross-bracing -->
+    <g stroke="#3b1a35" stroke-linecap="round" fill="none">
+      <path stroke-width="2.25" d="M22.5 34 L18.5 50 M41.5 34 L45.5 50"/>
+      <path stroke-width="1.75" d="M28.5 34 L27 49.5 M35.5 34 L37 49.5"/>
+      <path stroke-width="1.25" d="M20.6 41.5 H43.4 M22.2 35 L43.1 40.8 M41.8 35 L20.9 40.8 M20.4 42.3 L44.7 48.8 M43.6 42.3 L19.3 48.8"/>
+    </g>
+  </g>
 </svg>
