@@ -220,12 +220,32 @@ func TestCleanupRespectsLeasesAndFailures(t *testing.T) {
 	if err := worker.Work(t.Context(), job); !errors.As(err, &snooze) {
 		t.Errorf("the job during a rotation = %v, want it snoozed", err)
 	}
+	// It gives up after a bounded number of snoozes; the scheduler queues
+	// it again.
+	job.Metadata = []byte(`{"snoozes": 10}`)
+	var cancelled *rivertype.JobCancelError
+	if err := worker.Work(t.Context(), job); !errors.As(err, &cancelled) {
+		t.Errorf("the job after 10 snoozes = %v, want it cancelled", err)
+	}
 	// An interrupted rotation's expired lease still holds it back: the
 	// next rotation recovers what it created first.
 	h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - interval '1 hour' WHERE id = $1`, b.Id)
 	if res, _ := h.rotator.Cleanup(t.Context(), b.Id); !res.Busy {
 		t.Error("an interrupted rotation's lease didn't hold the cleanup back")
 	}
+	// Unless there's nothing to clean up: a paused binding isn't busy, nor
+	// a broken one with nothing forced.
+	h.exec(`UPDATE rotation_bindings SET paused_at = now() WHERE id = $1`, b.Id)
+	if res, _ := h.rotator.Cleanup(t.Context(), b.Id); res.Busy {
+		t.Error("a paused binding's cleanup waits for a rotation")
+	}
+	h.exec(`UPDATE rotation_bindings SET paused_at = NULL, broken_at = now() WHERE id = $1`, b.Id)
+	h.exec(`UPDATE binding_client_secrets SET cleanup_requested_at = NULL WHERE binding_id = $1`, b.Id)
+	if res, _ := h.rotator.Cleanup(t.Context(), b.Id); res.Busy {
+		t.Error("a broken binding with nothing forced waits for a rotation")
+	}
+	h.exec(`UPDATE rotation_bindings SET broken_at = NULL WHERE id = $1`, b.Id)
+	force()
 	// An interrupted cleanup's doesn't.
 	h.exec(`UPDATE rotation_bindings SET rotation_attempt_name = NULL, rotation_attempt_end = NULL WHERE id = $1`, b.Id)
 

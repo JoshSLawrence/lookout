@@ -932,7 +932,7 @@ type ClientSecret struct {
 	Id    openapi_types.UUID `json:"id"`
 	KeyId openapi_types.UUID `json:"keyId"`
 
-	// Managed Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding.
+	// Managed Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded.
 	Managed bool       `json:"managed"`
 	StartAt *time.Time `json:"startAt"`
 }

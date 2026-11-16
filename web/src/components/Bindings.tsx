@@ -518,8 +518,9 @@ function RepairForm({
   onCancel: () => void;
 }) {
   const reload = useReload(orgSlug);
-  const own = new Set(b.supersededClientSecrets.map((s) => s.keyId));
-  const candidates = app.clientSecrets.filter((s) => !s.managed || own.has(s.keyId));
+  // Only unmanaged client secrets: never one a binding tracks, or one a
+  // rotation has created and may yet remove.
+  const candidates = app.clientSecrets.filter((s) => !s.managed);
   const [clientSecretId, setClientSecretId] = useState(candidates.at(0)?.id ?? "");
   const id = useId();
   const rotate = useMutation({

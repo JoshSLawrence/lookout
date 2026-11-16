@@ -354,13 +354,6 @@ WHERE id = @id AND rotation_lease = @lease;
 
 -- Repair.
 
--- name: AdoptAsCurrent :execrows
--- Makes one of a binding's superseded client secrets its current one, for
--- a repair.
-UPDATE binding_client_secrets SET role = 'current', superseded_at = NULL,
-    cleanup_requested_at = NULL, cleanup_attempted_at = NULL, cleanup_error = NULL
-WHERE binding_id = @binding_id AND key_id = @key_id AND role = 'superseded';
-
 -- name: ClearBroken :one
 UPDATE rotation_bindings SET broken_at = NULL, updated_at = now()
 WHERE id = @id
@@ -401,19 +394,22 @@ WHERE a.id = b.app_registration_id AND a.entra_tenant_id = @entra_tenant_id
   AND a.deleted_in_entra_at IS NULL AND b.paused_at IS NOT NULL
 RETURNING b.id, b.app_registration_id;
 
--- name: MarkBrokenBindings :many
--- Marks broken the bindings whose current client secret has gone from the
--- Entra tenant's mirror. A sync can briefly miss a client secret a
--- rotation has just created: one that read Entra before the rotation and
--- wrote after it, or one that a lagging Graph read answered. So it counts
--- only once the Entra tenant's latest sync, which succeeded, started more
--- than grace_secs after the binding began to manage it; and never while a
--- rotation or cleanup holds the binding's lease, younger than lease_secs.
-UPDATE rotation_bindings b SET broken_at = now(), updated_at = now()
-FROM binding_client_secrets c, app_registrations a, entra_tenants t
-WHERE c.binding_id = b.id AND c.role = 'current'
-  AND a.id = b.app_registration_id AND a.entra_tenant_id = sqlc.arg(entra_tenant_id)::uuid
-  AND t.tenant_id = a.entra_tenant_id
+-- name: ListBrokenCandidates :many
+-- The bindings whose current client secret has gone from the Entra
+-- tenant's mirror, with their app registration's object ID, for the
+-- worker to confirm with Graph before marking them broken. A sync can
+-- briefly miss a client secret a rotation has just created: one that read
+-- Entra before the rotation and wrote after it, or one that a lagging
+-- Graph read answered. So one counts only once the Entra tenant's latest
+-- sync, which succeeded, started more than grace_secs after the binding
+-- began to manage it; and never while a rotation or cleanup holds the
+-- binding's lease, younger than lease_secs.
+SELECT b.id, a.object_id, c.key_id
+FROM rotation_bindings b
+JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
+WHERE a.entra_tenant_id = sqlc.arg(entra_tenant_id)::uuid
   AND a.deleted_in_entra_at IS NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
   AND NOT EXISTS (
       SELECT 1 FROM client_secrets s WHERE s.app_registration_id = b.app_registration_id AND s.key_id = c.key_id
@@ -422,4 +418,37 @@ WHERE c.binding_id = b.id AND c.role = 'current'
   AND t.last_sync_started_at > c.added_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
   AND NOT (b.rotation_started_at IS NOT NULL
       AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))
+ORDER BY b.id;
+
+-- name: MarkBrokenBindings :many
+-- Marks broken those of ids, which Graph confirmed have lost their current
+-- client secret key_ids, still the same, unless something changed them
+-- meanwhile: still neither paused nor broken, the same current client
+-- secret, and no lease younger than lease_secs.
+UPDATE rotation_bindings b SET broken_at = now(), updated_at = now()
+FROM binding_client_secrets c, app_registrations a
+WHERE c.binding_id = b.id AND c.role = 'current'
+  AND a.id = b.app_registration_id AND a.deleted_in_entra_at IS NULL
+  AND b.paused_at IS NULL AND b.broken_at IS NULL
+  AND b.id = ANY (sqlc.arg(ids)::uuid[]) AND c.key_id = ANY (sqlc.arg(key_ids)::uuid[])
+  AND NOT (b.rotation_started_at IS NOT NULL
+      AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))
 RETURNING b.id, c.key_id;
+
+-- name: ClearRecoveredBindings :many
+-- Clears broken from the Entra tenant's bindings whose current client
+-- secret is in the mirror again: it was there all along, or came back.
+UPDATE rotation_bindings b SET broken_at = NULL, updated_at = now()
+FROM binding_client_secrets c, app_registrations a
+WHERE c.binding_id = b.id AND c.role = 'current'
+  AND a.id = b.app_registration_id AND a.entra_tenant_id = @entra_tenant_id
+  AND b.broken_at IS NOT NULL
+  AND EXISTS (
+      SELECT 1 FROM client_secrets s WHERE s.app_registration_id = b.app_registration_id AND s.key_id = c.key_id
+  )
+RETURNING b.id, c.key_id;
+
+-- name: GetEntraTenantCredentials :one
+-- The Entra connection of the Entra tenant, sealed, for the worker.
+SELECT tenant_id, client_id, client_secret_key_version, client_secret_ciphertext
+FROM entra_tenants WHERE tenant_id = @tenant_id;

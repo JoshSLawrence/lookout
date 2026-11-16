@@ -12,35 +12,14 @@ import (
 	"github.com/google/uuid"
 )
 
-const adoptAsCurrent = `-- name: AdoptAsCurrent :execrows
-
-UPDATE binding_client_secrets SET role = 'current', superseded_at = NULL,
-    cleanup_requested_at = NULL, cleanup_attempted_at = NULL, cleanup_error = NULL
-WHERE binding_id = $1 AND key_id = $2 AND role = 'superseded'
-`
-
-type AdoptAsCurrentParams struct {
-	BindingID uuid.UUID
-	KeyID     uuid.UUID
-}
-
-// Repair.
-// Makes one of a binding's superseded client secrets its current one, for
-// a repair.
-func (q *Queries) AdoptAsCurrent(ctx context.Context, arg AdoptAsCurrentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, adoptAsCurrent, arg.BindingID, arg.KeyID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const clearBroken = `-- name: ClearBroken :one
+
 UPDATE rotation_bindings SET broken_at = NULL, updated_at = now()
 WHERE id = $1
 RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state
 `
 
+// Repair.
 func (q *Queries) ClearBroken(ctx context.Context, id uuid.UUID) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, clearBroken, id)
 	var i RotationBinding
@@ -74,6 +53,45 @@ func (q *Queries) ClearBroken(ctx context.Context, id uuid.UUID) (RotationBindin
 		&i.State,
 	)
 	return i, err
+}
+
+const clearRecoveredBindings = `-- name: ClearRecoveredBindings :many
+UPDATE rotation_bindings b SET broken_at = NULL, updated_at = now()
+FROM binding_client_secrets c, app_registrations a
+WHERE c.binding_id = b.id AND c.role = 'current'
+  AND a.id = b.app_registration_id AND a.entra_tenant_id = $1
+  AND b.broken_at IS NOT NULL
+  AND EXISTS (
+      SELECT 1 FROM client_secrets s WHERE s.app_registration_id = b.app_registration_id AND s.key_id = c.key_id
+  )
+RETURNING b.id, c.key_id
+`
+
+type ClearRecoveredBindingsRow struct {
+	ID    uuid.UUID
+	KeyID uuid.UUID
+}
+
+// Clears broken from the Entra tenant's bindings whose current client
+// secret is in the mirror again: it was there all along, or came back.
+func (q *Queries) ClearRecoveredBindings(ctx context.Context, entraTenantID uuid.UUID) ([]ClearRecoveredBindingsRow, error) {
+	rows, err := q.db.Query(ctx, clearRecoveredBindings, entraTenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClearRecoveredBindingsRow
+	for rows.Next() {
+		var i ClearRecoveredBindingsRow
+		if err := rows.Scan(&i.ID, &i.KeyID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteAppRegistrationRotationDefault = `-- name: DeleteAppRegistrationRotationDefault :execrows
@@ -394,6 +412,31 @@ func (q *Queries) GetClientSecretByID(ctx context.Context, arg GetClientSecretBy
 		&i.StartAt,
 		&i.EndAt,
 		&i.FirstSyncedAt,
+	)
+	return i, err
+}
+
+const getEntraTenantCredentials = `-- name: GetEntraTenantCredentials :one
+SELECT tenant_id, client_id, client_secret_key_version, client_secret_ciphertext
+FROM entra_tenants WHERE tenant_id = $1
+`
+
+type GetEntraTenantCredentialsRow struct {
+	TenantID               uuid.UUID
+	ClientID               uuid.UUID
+	ClientSecretKeyVersion int32
+	ClientSecretCiphertext []byte
+}
+
+// The Entra connection of the Entra tenant, sealed, for the worker.
+func (q *Queries) GetEntraTenantCredentials(ctx context.Context, tenantID uuid.UUID) (GetEntraTenantCredentialsRow, error) {
+	row := q.db.QueryRow(ctx, getEntraTenantCredentials, tenantID)
+	var i GetEntraTenantCredentialsRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.ClientID,
+		&i.ClientSecretKeyVersion,
+		&i.ClientSecretCiphertext,
 	)
 	return i, err
 }
@@ -826,6 +869,65 @@ func (q *Queries) ListBindingsOf(ctx context.Context, arg ListBindingsOfParams) 
 	return items, nil
 }
 
+const listBrokenCandidates = `-- name: ListBrokenCandidates :many
+SELECT b.id, a.object_id, c.key_id
+FROM rotation_bindings b
+JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
+WHERE a.entra_tenant_id = $1::uuid
+  AND a.deleted_in_entra_at IS NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM client_secrets s WHERE s.app_registration_id = b.app_registration_id AND s.key_id = c.key_id
+  )
+  AND t.last_sync_started_at IS NOT NULL AND t.last_sync_succeeded_at >= t.last_sync_started_at
+  AND t.last_sync_started_at > c.added_at + make_interval(secs => $2::integer)
+  AND NOT (b.rotation_started_at IS NOT NULL
+      AND b.rotation_started_at > now() - make_interval(secs => $3::integer))
+ORDER BY b.id
+`
+
+type ListBrokenCandidatesParams struct {
+	EntraTenantID uuid.UUID
+	GraceSecs     int32
+	LeaseSecs     int32
+}
+
+type ListBrokenCandidatesRow struct {
+	ID       uuid.UUID
+	ObjectID uuid.UUID
+	KeyID    uuid.UUID
+}
+
+// The bindings whose current client secret has gone from the Entra
+// tenant's mirror, with their app registration's object ID, for the
+// worker to confirm with Graph before marking them broken. A sync can
+// briefly miss a client secret a rotation has just created: one that read
+// Entra before the rotation and wrote after it, or one that a lagging
+// Graph read answered. So one counts only once the Entra tenant's latest
+// sync, which succeeded, started more than grace_secs after the binding
+// began to manage it; and never while a rotation or cleanup holds the
+// binding's lease, younger than lease_secs.
+func (q *Queries) ListBrokenCandidates(ctx context.Context, arg ListBrokenCandidatesParams) ([]ListBrokenCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listBrokenCandidates, arg.EntraTenantID, arg.GraceSecs, arg.LeaseSecs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBrokenCandidatesRow
+	for rows.Next() {
+		var i ListBrokenCandidatesRow
+		if err := rows.Scan(&i.ID, &i.ObjectID, &i.KeyID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingClientSecrets = `-- name: ListPendingClientSecrets :many
 SELECT binding_id, key_id, end_at, created_at FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
 `
@@ -1211,25 +1313,20 @@ func (q *Queries) LockOrganizationForKeyShare(ctx context.Context, id uuid.UUID)
 
 const markBrokenBindings = `-- name: MarkBrokenBindings :many
 UPDATE rotation_bindings b SET broken_at = now(), updated_at = now()
-FROM binding_client_secrets c, app_registrations a, entra_tenants t
+FROM binding_client_secrets c, app_registrations a
 WHERE c.binding_id = b.id AND c.role = 'current'
-  AND a.id = b.app_registration_id AND a.entra_tenant_id = $1::uuid
-  AND t.tenant_id = a.entra_tenant_id
-  AND a.deleted_in_entra_at IS NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM client_secrets s WHERE s.app_registration_id = b.app_registration_id AND s.key_id = c.key_id
-  )
-  AND t.last_sync_started_at IS NOT NULL AND t.last_sync_succeeded_at >= t.last_sync_started_at
-  AND t.last_sync_started_at > c.added_at + make_interval(secs => $2::integer)
+  AND a.id = b.app_registration_id AND a.deleted_in_entra_at IS NULL
+  AND b.paused_at IS NULL AND b.broken_at IS NULL
+  AND b.id = ANY ($1::uuid[]) AND c.key_id = ANY ($2::uuid[])
   AND NOT (b.rotation_started_at IS NOT NULL
       AND b.rotation_started_at > now() - make_interval(secs => $3::integer))
 RETURNING b.id, c.key_id
 `
 
 type MarkBrokenBindingsParams struct {
-	EntraTenantID uuid.UUID
-	GraceSecs     int32
-	LeaseSecs     int32
+	Ids       []uuid.UUID
+	KeyIds    []uuid.UUID
+	LeaseSecs int32
 }
 
 type MarkBrokenBindingsRow struct {
@@ -1237,15 +1334,12 @@ type MarkBrokenBindingsRow struct {
 	KeyID uuid.UUID
 }
 
-// Marks broken the bindings whose current client secret has gone from the
-// Entra tenant's mirror. A sync can briefly miss a client secret a
-// rotation has just created: one that read Entra before the rotation and
-// wrote after it, or one that a lagging Graph read answered. So it counts
-// only once the Entra tenant's latest sync, which succeeded, started more
-// than grace_secs after the binding began to manage it; and never while a
-// rotation or cleanup holds the binding's lease, younger than lease_secs.
+// Marks broken those of ids, which Graph confirmed have lost their current
+// client secret key_ids, still the same, unless something changed them
+// meanwhile: still neither paused nor broken, the same current client
+// secret, and no lease younger than lease_secs.
 func (q *Queries) MarkBrokenBindings(ctx context.Context, arg MarkBrokenBindingsParams) ([]MarkBrokenBindingsRow, error) {
-	rows, err := q.db.Query(ctx, markBrokenBindings, arg.EntraTenantID, arg.GraceSecs, arg.LeaseSecs)
+	rows, err := q.db.Query(ctx, markBrokenBindings, arg.Ids, arg.KeyIds, arg.LeaseSecs)
 	if err != nil {
 		return nil, err
 	}

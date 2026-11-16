@@ -1141,9 +1141,9 @@ export interface paths {
          * Repair a Broken binding
          * @description Repairs a `broken` Rotation binding, whose current client secret has
          *     gone from Entra, by adopting another of the app registration's
-         *     client secrets as current: an unmanaged one, or one of the binding's
-         *     own superseded ones, whose value the binding's Key Vault secret
-         *     already holds. Lookout can't check that it does. The missing client
+         *     client secrets as current: an unmanaged one, whose value the
+         *     binding's Key Vault secret already holds. Lookout can't check that
+         *     it does. The missing client
          *     secret is forgotten, and the binding is no longer broken. The other
          *     repair is to force a rotation, which writes a new client secret to
          *     the vault. Team owners of the claiming Team, and Organization
@@ -1151,8 +1151,9 @@ export interface paths {
          *
          *     A binding that isn't broken answers 409 `binding_not_broken`; a
          *     `paused` one 409 `deleted_in_entra` or `binding_paused`, as for
-         *     forcing a rotation; a client secret another binding
-         *     manages 409 `client_secret_managed`; and while a rotation or cleanup
+         *     forcing a rotation; a managed client secret, which any binding
+         *     tracks as current, superseded or pending, 409
+         *     `client_secret_managed`; and while a rotation or cleanup
          *     of the binding is in progress, 409 `rotation_in_progress`.
          */
         post: operations["repairRotationBinding"];
@@ -2092,7 +2093,7 @@ export interface components {
             startAt: string | null;
             /** Format: date-time */
             endAt: string | null;
-            /** @description Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding. */
+            /** @description Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded. */
             managed: boolean;
         };
         Certificate: {

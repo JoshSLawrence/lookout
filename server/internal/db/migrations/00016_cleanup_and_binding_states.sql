@@ -40,7 +40,46 @@ ALTER TABLE binding_client_secrets
 -- The cleanup scheduler reads superseded client secrets' expiry.
 CREATE INDEX binding_client_secrets_superseded_end_at_idx ON binding_client_secrets (end_at) WHERE role = 'superseded';
 
+-- client_secret_view, now with a client secret that a rotation has created
+-- and not yet recorded (pending) counted as managed too: it belongs to that
+-- binding's rotation, which may yet remove it, so nothing else may adopt
+-- it.
+CREATE OR REPLACE VIEW client_secret_view AS
+SELECT
+    s.id,
+    s.app_registration_id,
+    s.key_id,
+    s.display_name,
+    s.hint,
+    s.start_at,
+    s.end_at,
+    s.first_synced_at,
+    EXISTS (
+        SELECT 1 FROM binding_client_secrets m
+        WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
+        UNION ALL
+        SELECT 1 FROM rotation_pending_client_secrets p
+        JOIN rotation_bindings b ON b.id = p.binding_id
+        WHERE b.app_registration_id = s.app_registration_id AND p.key_id = s.key_id
+    ) AS managed
+FROM client_secrets s;
+
 -- +goose Down
+CREATE OR REPLACE VIEW client_secret_view AS
+SELECT
+    s.id,
+    s.app_registration_id,
+    s.key_id,
+    s.display_name,
+    s.hint,
+    s.start_at,
+    s.end_at,
+    s.first_synced_at,
+    EXISTS (
+        SELECT 1 FROM binding_client_secrets m
+        WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
+    ) AS managed
+FROM client_secrets s;
 DROP INDEX binding_client_secrets_superseded_end_at_idx;
 ALTER TABLE binding_client_secrets
     DROP CONSTRAINT binding_client_secrets_cleanup_superseded,

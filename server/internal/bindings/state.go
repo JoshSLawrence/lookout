@@ -41,16 +41,23 @@ const BrokenGrace = 10 * time.Minute
 //   - It resumes the paused bindings of one restored in Entra.
 //   - It marks broken each binding whose current client secret the mirror
 //     no longer has, once the latest sync started BrokenGrace after the
-//     binding began to manage it, and emits Broken binding to its
-//     recipients.
+//     binding began to manage it, and Graph, read live, confirms it's gone,
+//     and emits Broken binding to its recipients.
+//   - It clears broken from each binding whose current client secret is in
+//     the mirror again.
 //
-// It locks the Organization for key share and then the bindings, as a
-// rotation recording its outcome does, so the two never deadlock and it
-// never changes a binding mid-way through recording one.
+// It reads Graph first, holding no lock. Then it locks the Organization
+// for key share and the bindings, as a rotation recording its outcome
+// does, so the two never deadlock and it never changes a binding mid-way
+// through recording one.
 func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
-	var paused, resumed, broken int
-	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
-		paused, resumed, broken = 0, 0, 0
+	confirmed, err := r.confirmBroken(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	var paused, resumed, broken, recovered int
+	err = inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		paused, resumed, broken, recovered = 0, 0, 0, 0
 		orgID, err := q.GetEntraTenantOrganization(ctx, tenantID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -106,8 +113,35 @@ func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
 			}
 		}
 
+		recoveredRows, err := q.ClearRecoveredBindings(ctx, tenantID)
+		if err != nil {
+			return fmt.Errorf("clear recovered bindings: %w", err)
+		}
+		recovered = len(recoveredRows)
+		for _, b := range recoveredRows {
+			row, err := r.reload(ctx, q, b.ID)
+			if err != nil {
+				return err
+			}
+			d := rowDetails(row)
+			d["currentKeyId"] = b.KeyID.String()
+			if err := audit.Record(ctx, q, audit.Entry{
+				Organization: &row.OrganizationID, Actor: audit.System(), Action: audit.BindingRecovered,
+				TargetType: audit.TargetRotationBinding, TargetID: row.ID.String(), Details: d,
+			}); err != nil {
+				return err
+			}
+		}
+
+		if len(confirmed) == 0 {
+			return nil
+		}
+		ids, keys := make([]uuid.UUID, len(confirmed)), make([]uuid.UUID, len(confirmed))
+		for i, c := range confirmed {
+			ids[i], keys[i] = c.ID, c.KeyID
+		}
 		brokenRows, err := q.MarkBrokenBindings(ctx, dbq.MarkBrokenBindingsParams{
-			EntraTenantID: tenantID, GraceSecs: int32(BrokenGrace / time.Second), LeaseSecs: int32(LeaseTimeout / time.Second),
+			Ids: ids, KeyIds: keys, LeaseSecs: int32(LeaseTimeout / time.Second),
 		})
 		if err != nil {
 			return fmt.Errorf("mark broken bindings: %w", err)
@@ -123,11 +157,69 @@ func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	if paused+resumed+broken > 0 {
+	if paused+resumed+broken+recovered > 0 {
 		r.log.InfoContext(ctx, "reconciled Rotation binding states", "tenant_id", tenantID,
-			"paused", paused, "resumed", resumed, "broken", broken)
+			"paused", paused, "resumed", resumed, "broken", broken, "recovered", recovered)
 	}
 	return nil
+}
+
+// confirmBroken lists the bindings on the Entra tenant whose current
+// client secret the mirror has lost, and reads each one's app registration
+// live from Graph: only those whose client secret Graph doesn't have
+// either are returned. A mirror that missed a client secret, by a sync
+// racing a rotation or reading a lagging replica, never breaks a binding.
+// An app registration Graph can't read now is left for the next sync.
+func (r *Rotator) confirmBroken(ctx context.Context, tenantID uuid.UUID) ([]dbq.ListBrokenCandidatesRow, error) {
+	candidates, err := r.q.ListBrokenCandidates(ctx, dbq.ListBrokenCandidatesParams{
+		EntraTenantID: tenantID, GraceSecs: int32(BrokenGrace / time.Second), LeaseSecs: int32(LeaseTimeout / time.Second),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list bindings whose current client secret is missing: %w", err)
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	t, err := r.q.GetEntraTenantCredentials(ctx, tenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the Entra tenant: %w", err)
+	}
+	creds, err := entra.OpenCredentials(r.keys, t.TenantID, t.ClientID, t.ClientSecretKeyVersion, t.ClientSecretCiphertext)
+	if err != nil {
+		return nil, err
+	}
+	tg := r.graph.Tenant(creds)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	apps := map[uuid.UUID][]uuid.UUID{}
+	var out []dbq.ListBrokenCandidatesRow
+	for _, c := range candidates {
+		keys, ok := apps[c.ObjectID]
+		if !ok {
+			app, err := tg.Application(ctx, c.ObjectID)
+			if err != nil {
+				// Deleted in Entra, which pauses it instead, or Graph is
+				// failing: the next sync looks again.
+				r.log.InfoContext(ctx, "couldn't confirm a binding's current client secret is gone from Entra",
+					"binding_id", c.ID, "error", err)
+				apps[c.ObjectID] = nil
+				continue
+			}
+			keys = make([]uuid.UUID, 0, len(app.ClientSecrets))
+			for _, s := range app.ClientSecrets {
+				keys = append(keys, s.KeyID)
+			}
+			apps[c.ObjectID] = keys
+		}
+		if keys == nil || slices.Contains(keys, c.KeyID) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // reload reads a binding the reconcile holds locked, with what an audit

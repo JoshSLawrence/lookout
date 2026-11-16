@@ -511,12 +511,12 @@ describe("a Broken binding", () => {
       name: "Repair contoso-payroll-api-client-secret",
     });
     const select = within(form).getByLabelText("Or adopt an existing client secret");
-    // Unmanaged ones, and the binding's own superseded ones.
+    // Only unmanaged ones: not the binding's own superseded one.
     expect(
       within(select)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual([expect.stringContaining("payroll-prod"), expect.stringContaining("set-by-hand")]);
+    ).toEqual([expect.stringContaining("set-by-hand")]);
     await userEvent.selectOptions(select, handMade.id);
     await userEvent.click(within(form).getByRole("button", { name: "Adopt as current" }));
     expect(await within(card).findByRole("status")).toHaveTextContent(

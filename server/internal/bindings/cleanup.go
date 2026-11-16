@@ -2,6 +2,7 @@ package bindings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -101,12 +102,8 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 		if err != nil {
 			return fmt.Errorf("lock the Rotation binding: %w", err)
 		}
-		// A rotation in progress, or one that was interrupted, which the
-		// next rotation recovers from what its lease recorded.
-		if row.LeaseActive || (row.RotationStartedAt != nil && row.RotationAttemptName != nil) {
-			busy = true
-			return nil
-		}
+		// A paused binding cleans up nothing, and a broken one only what
+		// someone forced: see what's due before waiting for a rotation.
 		if pausedAt(row) != nil {
 			return nil
 		}
@@ -122,6 +119,12 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 			}
 		}
 		if len(targets) == 0 {
+			return nil
+		}
+		// A rotation in progress, or one that was interrupted, which the
+		// next rotation recovers from what its lease recorded.
+		if row.LeaseActive || (row.RotationStartedAt != nil && row.RotationAttemptName != nil) {
+			busy, targets = true, nil
 			return nil
 		}
 		if err := q.TakeCleanupLease(ctx, dbq.TakeCleanupLeaseParams{ID: row.ID, Lease: &lease}); err != nil {
@@ -205,7 +208,38 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 			return err
 		}
 		if !ok {
+			// Released, dropped or taken over meanwhile. What Entra deleted
+			// is still audited, against the app registration, and dropped
+			// from the mirror and, if the binding is still there, from its
+			// tracking; there's no binding to tell anyone through.
 			log.InfoContext(ctx, "the Rotation binding was deleted or taken over while its superseded client secrets were cleaned up")
+			for _, t := range targets {
+				if t.err != nil {
+					continue
+				}
+				if _, err := q.DeleteSupersededClientSecret(ctx, dbq.DeleteSupersededClientSecretParams{BindingID: row.ID, KeyID: t.KeyID}); err != nil {
+					return fmt.Errorf("forget the deleted client secret: %w", err)
+				}
+				if err := q.DeleteMirroredClientSecret(ctx, dbq.DeleteMirroredClientSecretParams{AppRegistrationID: row.AppRegistrationID, KeyID: t.KeyID}); err != nil {
+					return fmt.Errorf("drop the deleted client secret from the mirror: %w", err)
+				}
+				res.Removed++
+				d := map[string]any{
+					"appRegistrationId": row.AppRegistrationID.String(), "appRegistration": row.AppRegistrationName,
+					"bindingId": row.ID.String(), "vaultUri": row.VaultUri, "keyVaultSecretName": row.KeyVaultSecretName,
+					"keyId": t.KeyID.String(), "forced": t.forced, "expiresAt": t.EndAt, "alreadyGone": t.alreadyGone,
+					"bindingGone": true,
+				}
+				if t.DisplayName != nil {
+					d["clientSecret"] = *t.DisplayName
+				}
+				if err := audit.Record(ctx, q, audit.Entry{
+					Organization: &row.OrganizationID, Actor: audit.System(), Action: audit.ClientSecretCleanedUp,
+					TargetType: audit.TargetAppRegistration, TargetID: row.AppRegistrationID.String(), Details: d,
+				}); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 		for _, t := range targets {
@@ -354,14 +388,35 @@ func (w *CleanupWorker) Timeout(*river.Job[CleanupArgs]) time.Duration {
 }
 
 // Work implements river.Worker. While a rotation of the binding holds its
-// lease, it waits and tries again; a cleanup that failed returns its
-// error, so River retries it with backoff.
+// lease, it waits and tries again, up to maxCleanupSnoozes times; then it
+// gives up, and the scheduler queues it again, since what's due stays due.
+// A cleanup that failed returns its error, so River retries it with
+// backoff.
 func (w *CleanupWorker) Work(ctx context.Context, job *river.Job[CleanupArgs]) error {
 	res, err := w.Rotator.Cleanup(ctx, job.Args.BindingID)
-	if err == nil && res.Busy {
-		return river.JobSnooze(cleanupBusyWait)
+	if err != nil || !res.Busy {
+		return err
 	}
-	return err
+	if snoozes(job.Metadata) >= maxCleanupSnoozes {
+		return river.JobCancel(fmt.Errorf("a rotation of Rotation binding %s held its lease through %d tries: the cleanup scheduler queues it again",
+			job.Args.BindingID, maxCleanupSnoozes))
+	}
+	return river.JobSnooze(cleanupBusyWait)
+}
+
+// maxCleanupSnoozes is how many times a cleanup job waits for a rotation of
+// the same binding before it gives up.
+const maxCleanupSnoozes = 10
+
+// snoozes is how many times River has snoozed a job, from its metadata.
+func snoozes(metadata []byte) int {
+	var m struct {
+		Snoozes int `json:"snoozes"`
+	}
+	if len(metadata) == 0 || json.Unmarshal(metadata, &m) != nil {
+		return 0
+	}
+	return m.Snoozes
 }
 
 // ScheduleCleanupsArgs are the (empty) arguments of the periodic job that

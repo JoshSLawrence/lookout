@@ -79,6 +79,9 @@ type harness struct {
 	// worker's do.
 	keyVault *azure.FakeKeyVault
 	rotator  *bindings.Rotator
+	// hooks run in the middle of the rotator's calls to Entra and Key
+	// Vault.
+	hooks *hooks
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -183,8 +186,10 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if opts.liveKeyVault != nil {
 		vault = opts.liveKeyVault
 	}
+	hk := &hooks{}
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
-		Keys: keys, Graph: reach, KeyVault: vault, Recorder: recorder, PublicBaseURL: base, Log: log,
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: hookKeyVault{KeyVault: vault, h: hk},
+		Recorder: recorder, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +232,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: syncer,
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
-		keyVault: fakeVault, rotator: rotator,
+		keyVault: fakeVault, rotator: rotator, hooks: hk,
 	}
 }
 

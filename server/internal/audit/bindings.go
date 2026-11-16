@@ -31,6 +31,9 @@ const (
 	// BindingBroken is the system finding a binding's current client
 	// secret gone from Entra.
 	BindingBroken Action = "rotation_binding.broken"
+	// BindingRecovered is the system finding a Broken binding's current
+	// client secret in Entra after all, so it's no longer broken.
+	BindingRecovered Action = "rotation_binding.recovered"
 	// BindingRepaired is someone repairing a Broken binding by adopting
 	// another client secret as current. A rotation that repairs one is
 	// BindingRotated, with details.repaired.

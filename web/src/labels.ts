@@ -192,6 +192,8 @@ export function describeAuditEntry(e: AuditEntry): string {
         : `Deleted ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra${d.forced === true ? ", as forced" : ""}`;
     case "rotation_binding.cleanup_failed":
       return `Couldn’t delete ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra`;
+    case "rotation_binding.recovered":
+      return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is no longer broken: its current client secret is in Entra`;
     case "rotation_binding.broken":
       return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is broken: its current client secret is gone from Entra`;
     case "rotation_binding.repaired":

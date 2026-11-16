@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -119,9 +120,10 @@ func (s *Service) ForceCleanup(ctx context.Context, m tenancy.Membership, appReg
 }
 
 // Repair repairs a Broken binding by adopting another of the app
-// registration's client secrets as its current one: an unmanaged one, or
-// one of the binding's own superseded ones, whose value the binding's Key
-// Vault secret already holds. Lookout can't check that it does, as it never
+// registration's client secrets as its current one: an unmanaged one,
+// whose value the binding's Key Vault secret already holds. One any binding
+// tracks, as current, superseded or pending, is refused
+// (ErrAlreadyManaged). Lookout can't check that it does, as it never
 // knows a client secret's value. The binding is no longer broken; its
 // missing current client secret is forgotten. Team owners of the claiming
 // Team and Organization admins can. The other repair, rotating now, is a
@@ -164,33 +166,32 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 			return fmt.Errorf("read the client secret: %w", err)
 		}
 		if row.CurrentKeyID != nil && *row.CurrentKeyID == secret.KeyID {
-			// It's back in Entra after all.
+			// It's back in Entra after all; the next sync would clear it too.
 			if _, err := q.ClearBroken(ctx, b.ID); err != nil {
 				return fmt.Errorf("repair the Rotation binding: %w", err)
 			}
 		} else {
-			own, err := q.GetBindingClientSecret(ctx, dbq.GetBindingClientSecretParams{BindingID: b.ID, KeyID: secret.KeyID})
-			ownSuperseded := err == nil && own.Role == roleSuperseded
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read the client secret's tracking: %w", err)
+			// Only an unmanaged client secret: not one any binding tracks,
+			// this one's superseded ones included, nor one a rotation has
+			// created and not yet recorded, which that rotation may remove.
+			tracked, err := q.ListTrackedKeyIDs(ctx, app.ID)
+			if err != nil {
+				return fmt.Errorf("list the app registration's managed client secrets: %w", err)
+			}
+			if slices.Contains(tracked, secret.KeyID) {
+				return ErrAlreadyManaged
 			}
 			if _, err := retireCurrent(ctx, q, b.ID, app.ID, row.CurrentKeyID, true); err != nil {
 				return err
 			}
-			if ownSuperseded {
-				if _, err := q.AdoptAsCurrent(ctx, dbq.AdoptAsCurrentParams{BindingID: b.ID, KeyID: secret.KeyID}); err != nil {
-					return fmt.Errorf("adopt the client secret as current: %w", err)
-				}
-			} else {
-				err := q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
-					BindingID: b.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
-				})
-				if isUniqueViolation(err, "binding_client_secrets_key_id_key") {
-					return ErrAlreadyManaged
-				}
-				if err != nil {
-					return fmt.Errorf("adopt the client secret as current: %w", err)
-				}
+			err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
+				BindingID: b.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
+			})
+			if isUniqueViolation(err, "binding_client_secrets_key_id_key") {
+				return ErrAlreadyManaged
+			}
+			if err != nil {
+				return fmt.Errorf("adopt the client secret as current: %w", err)
 			}
 			if _, err := q.ClearBroken(ctx, b.ID); err != nil {
 				return fmt.Errorf("repair the Rotation binding: %w", err)
