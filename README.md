@@ -6,9 +6,11 @@ Lookout is an open source, self-hosted app that tracks the client secrets on
 Entra app registrations, assigns each app registration to a Team that owns it,
 and rotates client secrets into Key Vault before they expire.
 
-It's early: the repository currently holds the walking skeleton that later
-work builds on. [`GLOSSARY.md`](GLOSSARY.md) defines the domain language and
-[`docs/adr/`](docs/adr) records the decisions behind it.
+To run it for real, follow the self-hosting guide,
+[`docs/self-hosting.md`](docs/self-hosting.md): it covers the Entra and
+Exchange setup, every setting, Docker Compose and Kubernetes, master key
+rotation, upgrades and backups. [`GLOSSARY.md`](GLOSSARY.md) defines the
+domain language and [`docs/adr/`](docs/adr) records the decisions behind it.
 
 ## Quick start
 
@@ -20,7 +22,7 @@ mise install            # installs the pinned Go, Node, pnpm and tooling
 mise run setup          # installs dependencies, pre-commit hooks and .env
 ```
 
-Then run the stack, in fake mode, either way:
+Then run the stack, in fake mode, for development, either way:
 
 - **From source:** `mise run dev` starts Postgres and Mailpit in Docker,
   applies migrations, and runs the API, worker and Vite dev server with
@@ -69,22 +71,9 @@ diff.
 ## Configuration
 
 The server reads `LOOKOUT_*` environment variables and refuses to start, with
-a message saying what to fix, if any are wrong.
-
-| Variable                     | Default                | Meaning                                                    |
-| ---------------------------- | ---------------------- | ---------------------------------------------------------- |
-| `LOOKOUT_DATABASE_URL`       | none (required)        | Postgres connection string                                 |
-| `LOOKOUT_AZURE`              | `real` (`fake` in Compose) | `fake` uses in-memory Graph, Key Vault, mail and sign-in |
-| `LOOKOUT_API_LISTEN_ADDR`    | `:8081`                | Where `lookout api` listens                                |
-| `LOOKOUT_WORKER_LISTEN_ADDR` | `:8082`                | Where `lookout worker` serves health and metrics           |
-| `LOOKOUT_LOG_LEVEL`          | `info`                 | `debug`, `info`, `warn` or `error`                         |
-| `LOOKOUT_PUBLIC_BASE_URL`    | none (`http://localhost:8080` in fake mode) | The URL people open Lookout on, such as `https://lookout.contoso.example`. Plain http works only for localhost. `api` requires it; `worker` uses it, if set, to link its emails back to Lookout |
-| `LOOKOUT_SIGNIN_CLIENT_ID`   | none (a fake ID in fake mode) | Client ID of the sign-in app registration          |
-| `LOOKOUT_SIGNIN_CLIENT_SECRET`, `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | none (unused in fake mode) | Its client secret, or a file holding it. Set one, not both |
-| `LOOKOUT_PLATFORM_OPERATORS` | none (the seeded fake operator in fake mode) | Comma-separated `<tenant ID>:<object ID>` pairs that are Platform operators |
-| `LOOKOUT_MASTER_KEY`, `LOOKOUT_MASTER_KEY_FILE` | none (a well-known key in fake mode) | The master key that encrypts connection client secrets, of Entra connections and Mail connections: a base64-encoded 32-byte key (`openssl rand -base64 32`), or a file holding it. `api` and `worker` need the same one. To rotate it, list `2:<new key>,1:<old key>`; the worker reseals stored values with the new key as it starts, and the old one can then be dropped. Set one, not both |
-| `LOOKOUT_FAKE_MAIL_SMTP_ADDR` | `localhost:1025` (`mailpit:1025` in Compose) | Fake mode only: the SMTP server, Mailpit, that notification email goes to instead of Graph |
-| `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | none | Comma-separated Key Vault DNS suffixes, besides `vault.azure.net`, that Rotation bindings may use, for sovereign clouds, such as `vault.azure.cn` |
+a message saying what to fix, if any are wrong. The
+[configuration reference](docs/self-hosting.md#configuration-reference) lists
+every one, with its default and whether it's required.
 
 ### Sign-in
 
@@ -92,13 +81,12 @@ Lookout signs people in with Entra only, through one **sign-in app
 registration** per deployment
 ([ADR-0009](docs/adr/0009-entra-only-sign-in.md)):
 
-1. Register an app that accepts "accounts in any organizational directory".
-   Give it only the delegated `openid`, `profile` and `email` permissions.
-2. Add a **Web** redirect URI of `<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback`.
-3. Create a client secret, and set `LOOKOUT_SIGNIN_CLIENT_ID` and
-   `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE`.
-4. List the first Platform operator's home tenant ID and object ID in
-   `LOOKOUT_PLATFORM_OPERATORS`.
+a multi-tenant app ("accounts in any organizational directory") with only the
+delegated `openid`, `profile` and `email` permissions and a **Web** redirect
+URI of `<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback`. The self-hosting
+guide [explains how to create it](docs/self-hosting.md#1-create-the-sign-in-app-registration)
+and [name the first Platform operator](docs/self-hosting.md#3-name-the-first-platform-operator)
+in `LOOKOUT_PLATFORM_OPERATORS`.
 
 Only `lookout api` reads the sign-in settings; `worker` and `migrate` start
 without them. `LOOKOUT_PLATFORM_OPERATORS` is authoritative for the role it
