@@ -19,6 +19,9 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
@@ -66,7 +69,8 @@ func TestWorkerSyncsRegisteredEntraTenants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := worker.New(pool, log, reg, entra.NewSyncer(pool, keys, graph, metrics, log))
+	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, keys), &mail.Fake{}, log)
+	client, err := worker.New(pool, log, reg, deliverer, entra.NewSyncer(pool, keys, graph, metrics, log))
 	if err != nil {
 		t.Fatal(err)
 	}

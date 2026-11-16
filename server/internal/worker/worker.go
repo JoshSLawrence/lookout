@@ -5,6 +5,11 @@
 //     and then every minute, and counts itself in
 //     lookout_worker_heartbeats_total;
 //   - a purge of expired sign-in attempts, every 15 minutes;
+//   - delivering notification events (package notify), which domain code
+//     queues in the transaction that records them;
+//   - notification maintenance, every hour: deliveries left claimed by an
+//     interrupted attempt become unknown, and events and deliveries older
+//     than 90 days are deleted;
 //   - every ScheduleEntraSyncsInterval, a job that queues a sync of each
 //     Entra tenant whose Organization's sync interval has passed, and the
 //     sync jobs themselves (entrasync.go);
@@ -26,6 +31,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 // HeartbeatInterval is how often the heartbeat job runs.
@@ -51,10 +57,10 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 	return nil
 }
 
-// New returns a River client that runs every Lookout job. Start it with
-// Start and stop it with Stop. syncer syncs Entra tenants; with nil, they
-// aren't synced.
-func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, syncer *entra.Syncer) (*river.Client[pgx.Tx], error) {
+// New returns a River client that runs every Lookout job, delivering
+// notifications with deliverer. Start it with Start and stop it with Stop.
+// syncer syncs Entra tenants; with nil, they aren't synced.
+func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
 		Help: "Heartbeat jobs the worker has run. It rises once a minute while the worker is healthy.",
@@ -70,6 +76,12 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, syncer
 	if err := river.AddWorkerSafely(workers, &PurgeSignInAttemptsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
 		return nil, fmt.Errorf("register sign-in attempt purge worker: %w", err)
 	}
+	if err := river.AddWorkerSafely(workers, &notify.Worker{Deliverer: deliverer}); err != nil {
+		return nil, fmt.Errorf("register notification worker: %w", err)
+	}
+	if err := river.AddWorkerSafely(workers, &PurgeNotificationsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
+		return nil, fmt.Errorf("register notification purge worker: %w", err)
+	}
 	periodic := []*river.PeriodicJob{
 		river.NewPeriodicJob(
 			river.PeriodicInterval(HeartbeatInterval),
@@ -79,6 +91,11 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, syncer
 		river.NewPeriodicJob(
 			river.PeriodicInterval(PurgeSignInAttemptsInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return PurgeSignInAttemptsArgs{}, nil },
+			nil,
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(PurgeNotificationsInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return PurgeNotificationsArgs{}, nil },
 			nil,
 		),
 	}

@@ -1,11 +1,13 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 
-// These run against the Compose stack in fake mode, whose database outlives
-// each run, so every test creates Organizations with names of its own.
+// Helpers shared by the end-to-end tests. They run against the Compose
+// stack in fake mode, whose database outlives each run, so every test
+// creates Organizations and addresses with names of its own.
 
 export function unique(prefix: string) {
   const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   return {
+    suffix,
     name: `${prefix} ${suffix}`,
     slug: `${prefix.toLowerCase().replace(/ /g, "-")}-${suffix}`,
   };

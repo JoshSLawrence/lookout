@@ -121,7 +121,7 @@ func (s *Server) RefreshAppRegistration(ctx context.Context, req api.RefreshAppR
 		if failed.Problem != "" {
 			message = "Microsoft Graph refused the Entra connection, so Lookout couldn't refresh this app registration. " + failed.Problem.Advice()
 		}
-		return apiError{http.StatusBadGateway, "graph_failed", message}, nil
+		return apiError{status: http.StatusBadGateway, code: "graph_failed", message: message}, nil
 	}
 	if err != nil {
 		return failure(err, appRegistrationNotFound)
@@ -164,13 +164,11 @@ func (s *Server) SetClientSecretNote(ctx context.Context, req api.SetClientSecre
 func noteFailure(err error, notFound string) (apiError, error) {
 	switch {
 	case errors.Is(err, notes.ErrConflict):
-		return apiError{http.StatusConflict, "note_changed",
-			"Someone saved this Note since you opened it, so yours wasn't saved. Copy your text, reload the Note, and edit it again."}, nil
+		return apiError{status: http.StatusConflict, code: "note_changed", message: "Someone saved this Note since you opened it, so yours wasn't saved. Copy your text, reload the Note, and edit it again."}, nil
 	case errors.Is(err, notes.ErrInvalid):
 		return badRequest(fmt.Sprintf("The Note can't be saved: %v. Notes are Markdown of up to %d characters.", err, notes.MaxLength)), nil
 	case errors.Is(err, tenancy.ErrForbidden):
-		return apiError{http.StatusForbidden, "forbidden",
-			"Only Organization admins can edit Notes for now. Ask one of this Organization's admins."}, nil
+		return apiError{status: http.StatusForbidden, code: "forbidden", message: "Only Organization admins can edit Notes for now. Ask one of this Organization's admins."}, nil
 	}
 	return failure(err, notFound)
 }

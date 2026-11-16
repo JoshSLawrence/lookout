@@ -1,0 +1,11 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">You’re invited to join {{.OrganizationName}}</h1>
+<p>{{.InvitedBy}} invited you to join <strong>{{.OrganizationName}}</strong> on Lookout.</p>
+<p>To accept, sign in with the Microsoft Entra account whose user principal name (UPN) is the address this email was sent to, then accept the Invitation on your Account page.</p>
+<p style="margin:24px 0;">
+  <a href="{{.AccountURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open your Account page</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AccountURL}}">{{.AccountURL}}</a></p>
+<p style="font-size:14px;color:#57534e;">The Invitation expires on {{date .ExpiresAt}}. If you weren’t expecting it, you can ignore this email or decline the Invitation on your Account page.</p>
+{{- end}}
+{{template "layout" .}}

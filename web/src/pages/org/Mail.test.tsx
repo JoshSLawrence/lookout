@@ -1,0 +1,190 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { CSRF_HEADER } from "../../api/client";
+import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const saved = {
+  tenantId: "11111111-1111-4111-8111-111111111111",
+  clientId: "22222222-2222-4222-8222-222222222222",
+  senderMailbox: "lookout@contoso.example",
+  clientSecretSetAt: "2026-11-15T12:00:00Z",
+  updatedAt: "2026-11-15T12:00:00Z",
+  updatedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
+};
+
+const sentDelivery = {
+  id: "d1d1d1d1-0000-4000-8000-000000000001",
+  eventKind: "mail_connection_test" as const,
+  recipient: "avery@contoso.example",
+  subject: "Lookout test email for Contoso",
+  status: "sent" as const,
+  attempts: 1,
+  lastError: null,
+  createdAt: "2026-11-15T12:01:00Z",
+  updatedAt: "2026-11-15T12:01:00Z",
+  sentAt: "2026-11-15T12:01:00Z",
+};
+
+describe("Mail connection", () => {
+  it("sets up a Mail connection, sending the client secret once", async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.mailConnectionNotConfigured(),
+      handlers.setMailConnection(saved, (request) => {
+        expect(request.headers.get(CSRF_HEADER)).toBe(testMeWithOrgs.csrfToken);
+        void request
+          .clone()
+          .json()
+          .then((body: unknown) => bodies.push(body));
+      }),
+    );
+    renderApp("/o/contoso/mail");
+
+    await userEvent.type(await screen.findByLabelText(/^Tenant ID/), saved.tenantId);
+    await userEvent.type(screen.getByLabelText(/^Client ID/), saved.clientId);
+    await userEvent.type(screen.getByLabelText(/^Sender mailbox/), saved.senderMailbox);
+    const secret = screen.getByLabelText(/^Client secret/);
+    expect(secret).toHaveAttribute("type", "password");
+    expect(secret).toBeRequired();
+    await userEvent.type(secret, "the-client-secret");
+    await userEvent.click(screen.getByRole("button", { name: "Set up Mail connection" }));
+
+    await waitFor(() => {
+      expect(bodies).toEqual([
+        {
+          tenantId: saved.tenantId,
+          clientId: saved.clientId,
+          senderMailbox: saved.senderMailbox,
+          clientSecret: "the-client-secret",
+        },
+      ]);
+    });
+    // Once saved, the secret field is empty and optional, and the test
+    // email appears.
+    expect(await screen.findByRole("button", { name: "Save changes" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Client secret/)).toHaveValue("");
+    expect(screen.getByLabelText(/^Client secret/)).not.toBeRequired();
+    expect(screen.getByRole("button", { name: "Send test email" })).toBeInTheDocument();
+  });
+
+  it("keeps the client secret when it's left empty", async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.mailConnection(saved),
+      handlers.setMailConnection(
+        { ...saved, senderMailbox: "alerts@contoso.example" },
+        (request) => {
+          void request
+            .clone()
+            .json()
+            .then((body: unknown) => bodies.push(body));
+        },
+      ),
+    );
+    renderApp("/o/contoso/mail");
+    const sender = await screen.findByLabelText(/^Sender mailbox/);
+    expect(sender).toHaveValue("lookout@contoso.example");
+    expect(screen.getByLabelText(/^Client secret/)).toHaveValue("");
+    await userEvent.clear(sender);
+    await userEvent.type(sender, "alerts@contoso.example");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(bodies).toEqual([
+        {
+          tenantId: saved.tenantId,
+          clientId: saved.clientId,
+          senderMailbox: "alerts@contoso.example",
+        },
+      ]);
+    });
+  });
+
+  it("sends a test email to your UPN and shows why one failed", async () => {
+    const to: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.mailConnection(saved),
+      handlers.sendTestEmail(sentDelivery, (request) => {
+        void request
+          .clone()
+          .json()
+          .then((body: unknown) => to.push(body));
+      }),
+    );
+    renderApp("/o/contoso/mail");
+    expect(await screen.findByLabelText("Send to")).toHaveValue("avery@contoso.example");
+    await userEvent.click(screen.getByRole("button", { name: "Send test email" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Sent to avery@contoso.example");
+    expect(to).toEqual([{ to: "avery@contoso.example" }]);
+
+    server.use(
+      handlers.sendTestEmail({
+        ...sentDelivery,
+        status: "failed",
+        sentAt: null,
+        lastError: "sendMail answered HTTP 403: check Mail.Send",
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Send test email" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 403: check Mail.Send");
+  });
+});
+
+describe("Email deliveries", () => {
+  it("lists sent and failed emails with the reason", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.deliveries({
+        deliveries: [
+          {
+            ...sentDelivery,
+            id: "d1d1d1d1-0000-4000-8000-000000000002",
+            eventKind: "invitation",
+            recipient: "dana@fabrikam.example",
+            subject: "You're invited to join Contoso on Lookout",
+            status: "failed",
+            sentAt: null,
+            lastError: "This Organization has no Mail connection.",
+          },
+          sentDelivery,
+        ],
+      }),
+    );
+    renderApp("/o/contoso/deliveries");
+    const failed = (await screen.findByText("dana@fabrikam.example")).closest("tr");
+    if (!failed) throw new Error("no row for Dana");
+    expect(within(failed).getByText("Invitation")).toBeInTheDocument();
+    expect(within(failed).getByText("Failed")).toBeInTheDocument();
+    expect(
+      within(failed).getByText("This Organization has no Mail connection."),
+    ).toBeInTheDocument();
+    const sent = screen.getByText("avery@contoso.example").closest("tr");
+    if (!sent) throw new Error("no row for Avery");
+    expect(within(sent).getByText("Sent")).toBeInTheDocument();
+    expect(within(sent).getByText("Test email")).toBeInTheDocument();
+  });
+
+  it("is an Organization admin tab", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
+    renderApp("/o/contoso");
+    const nav = await screen.findByRole("navigation", { name: "Organization" });
+    expect(within(nav).getByRole("link", { name: "Mail connection" })).toHaveAttribute(
+      "href",
+      "/o/contoso/mail",
+    );
+    expect(within(nav).getByRole("link", { name: "Email deliveries" })).toHaveAttribute(
+      "href",
+      "/o/contoso/deliveries",
+    );
+  });
+});

@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
@@ -27,7 +29,9 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -147,18 +151,26 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := signIn.RevokeDelistedOperators(ctx); err != nil {
 		return err
 	}
+	// The API only queues jobs, for the worker to run.
+	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: log})
+	if err != nil {
+		return fmt.Errorf("create River client: %w", err)
+	}
+	conns := mailconn.New(pool, cfg.MasterKey)
+	invitationMail := notify.InvitationMailer{Recorder: notify.NewRecorder(jobs), PublicBaseURL: cfg.PublicBaseURL}
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
-		Version:       version.Version,
-		Log:           log,
-		PublicBaseURL: cfg.PublicBaseURL,
-		Identity:      set.Identity,
-		Sessions:      sessions,
-		SignIn:        signIn,
-		// Invitations aren't emailed until Mail connections exist (#8).
-		Tenancy: tenancy.New(pool, tenancy.NoInvitationMail{Log: log}, log),
-		Entra:   entraTenants,
-		Notes:   notes.New(pool, log),
+		Version:         version.Version,
+		Log:             log,
+		PublicBaseURL:   cfg.PublicBaseURL,
+		Identity:        set.Identity,
+		Sessions:        sessions,
+		SignIn:          signIn,
+		Tenancy:         tenancy.New(pool, invitationMail, log),
+		Entra:           entraTenants,
+		MailConnections: conns,
+		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log), conns),
+		Notes:           notes.New(pool, log),
 	})
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
@@ -178,7 +190,7 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	defer pool.Close()
 
 	// Retire old master keys: reseal what they sealed under the current one.
-	if _, err := entra.ResealSecrets(ctx, pool, cfg.MasterKey, log); err != nil {
+	if err := resealSecrets(ctx, pool, cfg.MasterKey, log); err != nil {
 		return fmt.Errorf("%w: check that %s still lists every master key version in use", err, config.EnvMasterKey)
 	}
 	syncMetrics, err := entra.NewSyncMetrics(reg)
@@ -186,7 +198,8 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	syncer := entra.NewSyncer(pool, cfg.MasterKey, set.Azure.Graph, syncMetrics, log)
-	client, err := worker.New(pool, log, reg, syncer)
+	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log)
+	client, err := worker.New(pool, log, reg, deliverer, syncer)
 	if err != nil {
 		return err
 	}
@@ -204,6 +217,19 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.WorkerListenAddr, mux, log)
+}
+
+// resealSecrets seals every connection client secret, those of Entra
+// connections and of Mail connections, again under the current master key
+// if an older one sealed it.
+func resealSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) error {
+	if _, err := entra.ResealSecrets(ctx, pool, keys, log); err != nil {
+		return err
+	}
+	if _, err := mailconn.ResealSecrets(ctx, pool, keys, log); err != nil {
+		return err
+	}
+	return nil
 }
 
 func readiness(pool *pgxpool.Pool) ops.ReadyFunc {

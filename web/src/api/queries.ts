@@ -10,9 +10,11 @@ import {
   type AppRegistrationPage,
   type AuditPage,
   type Note,
+  type MailConnection,
   type RegisterEntraTenantRequest,
   type OrganizationDefaults,
   type Role,
+  type SetMailConnectionRequest,
   type UpdateEntraTenantRequest,
   type TeamRole,
   type Violation,
@@ -560,6 +562,64 @@ export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefa
     }),
   );
 }
+
+// --- Mail connection and notification email --------------------------------
+
+/**
+ * The Organization's Mail connection, or null if it has none yet. Its
+ * client secret is never returned.
+ */
+export const mailConnectionQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "mail-connection"],
+    queryFn: async (): Promise<MailConnection | null> => {
+      const result = await api.GET("/api/v1/orgs/{orgSlug}/mail-connection", {
+        params: { path: { orgSlug } },
+      });
+      if (
+        result.response.status === 404 &&
+        result.error?.code === "mail_connection_not_configured"
+      ) {
+        return null;
+      }
+      return unwrap("Loading the Mail connection", result);
+    },
+    retry: retryTransient,
+  });
+
+export async function setMailConnection(orgSlug: string, body: SetMailConnectionRequest) {
+  return unwrap(
+    "Saving the Mail connection",
+    await api.PUT("/api/v1/orgs/{orgSlug}/mail-connection", {
+      params: { path: { orgSlug } },
+      body,
+    }),
+  );
+}
+
+/** Sends a test email now. A failed send resolves with status "failed". */
+export async function sendTestEmail(orgSlug: string, to: string) {
+  return unwrap(
+    "Sending the test email",
+    await api.POST("/api/v1/orgs/{orgSlug}/mail-connection/test", {
+      params: { path: { orgSlug } },
+      body: { to },
+    }),
+  );
+}
+
+export const deliveriesQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "notification-deliveries"],
+    queryFn: async () =>
+      unwrap(
+        "Loading email deliveries",
+        await api.GET("/api/v1/orgs/{orgSlug}/notification-deliveries", {
+          params: { path: { orgSlug } },
+        }),
+      ).deliveries,
+    retry: retryTransient,
+  });
 
 // --- The Platform operator console ------------------------------------------
 
