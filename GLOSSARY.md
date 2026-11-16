@@ -1,0 +1,149 @@
+# Lookout
+
+Lookout tracks the client secrets on Entra app registrations, assigns each app registration to a team that owns it, and rotates client secrets into Key Vault before they expire.
+
+## Tenancy
+
+**Organization**:
+A business using Lookout, and the boundary that isolates its teams, configuration and data from every other Organization.
+_Avoid_: Tenant, Lookout tenant, customer, workspace
+
+**Account**:
+One person's Lookout identity. It exists independently of any Organization and can be a member of many.
+_Avoid_: User (when you mean the identity itself)
+
+**Organization member**:
+An Account that belongs to an Organization, having joined by accepting an Invitation.
+
+**Invitation**:
+An offer to an email address to join an Organization. It stays pending until it is accepted or declined.
+_Avoid_: Invite link
+
+**Default Organization**:
+The Organization an Account lands in after signing in. It starts as the Account's first Organization and the Account can change it.
+
+**Entra tenant**:
+A Microsoft Entra directory registered to an Organization so that Lookout can see its app registrations. It belongs to exactly one Organization.
+_Avoid_: Tenant (unqualified), directory, Azure tenant
+
+**Entra connection**:
+The app registration and client secret that Lookout uses to read and manage one Entra tenant. Lookout rotates that client secret itself, and the app registration can't be claimed by a Team.
+_Avoid_: Credential, service connection, integration
+
+**Mail connection**:
+The app registration, client secret and shared mailbox that an Organization sends notification email through. It is kept separate from every Entra connection, its client secret is rotated through the Entra connection of the same Entra tenant, and its app registration can't be claimed by a Team.
+_Avoid_: Mailer, SMTP settings
+
+## People and roles
+
+**Platform operator**:
+An Account that can create Organizations. Creating one makes that Account its first Organization admin. Being a Platform operator grants no access to Organizations the Account isn't a member of.
+_Avoid_: Super admin, root
+
+**Organization admin**:
+A user who can act as an owner of any Team in their Organization and who manages the Organization's Entra tenants, defaults and mail configuration.
+_Avoid_: Admin (unqualified), global admin
+
+**Team**:
+A group of users in an Organization that claims app registrations and is responsible for them.
+_Avoid_: Group, squad
+
+**Team owner**:
+A Team member who can manage the Team's membership, claim and release app registrations, and configure rotation. Every Team has at least one Team owner.
+
+**Team member**:
+A user who belongs to a Team, can edit notes on the Team's app registrations, and receives their notifications by default.
+
+## Azure objects
+
+**App registration**:
+An Entra application object, as Lookout mirrors it.
+_Avoid_: App, application, service principal, enterprise app
+
+**Client secret**:
+A password credential on an app registration. It is the only kind of credential that Lookout rotates.
+_Avoid_: Secret (unqualified, because Key Vault also has secrets), password, key
+
+**Certificate**:
+A certificate credential on an app registration. Lookout shows its expiry but never changes it.
+
+**Key Vault secret**:
+An entry in an Azure Key Vault that Lookout writes a newly generated client secret into.
+_Avoid_: Secret (unqualified)
+
+## Ownership
+
+**Claim**:
+To assign an unclaimed app registration to a Team. A claimed app registration belongs to exactly one Team until it is released.
+_Avoid_: Adopt, associate, take ownership
+
+**Claim request**:
+A Team's request to claim an app registration that it cannot claim directly. It waits for an Organization admin to approve or deny it.
+
+**Release**:
+To end a Team's claim on an app registration so that it becomes unclaimed.
+
+**Managed**:
+Describes an app registration that a Team has claimed, or a client secret that belongs to a Rotation binding. Anything else is **Unmanaged**.
+_Avoid_: Tracked, bound
+
+**Note**:
+A single shared piece of text that Lookout stores against an app registration, client secret or Rotation binding and never writes back to Entra.
+_Avoid_: Comment, description (Entra's own field)
+
+## Rotation
+
+**Rotation binding**:
+A standing rotation arrangement on an app registration: which Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and always has one current client secret. Each rotation replaces that current client secret with a new one.
+_Avoid_: Rotation config, policy, rule
+
+**Current client secret**:
+The client secret that a Rotation binding most recently wrote to its Key Vault secret.
+
+**Superseded client secret**:
+A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted.
+_Avoid_: Old secret, previous secret
+
+**Rotation**:
+Replacing a Rotation binding's current client secret with a newly generated one and writing that value to the binding's Key Vault secret. It happens on schedule when the rotation threshold trips, or on demand as a **Forced rotation**.
+
+**Cleanup**:
+Deleting a superseded client secret from its app registration. It happens on schedule when the client secret expires, or on demand as a **Forced cleanup**.
+
+**Broken binding**:
+A Rotation binding whose current client secret no longer exists in Entra, because something outside Lookout changed it.
+
+**Rotation threshold**:
+How many days before a managed client secret expires its replacement is created.
+
+**Lifetime**:
+How long a newly generated client secret stays valid. It is never longer than 24 months.
+_Avoid_: Duration, TTL
+
+**Organization default**:
+A value that applies when a Team doesn't set its own. It can be **Locked** so that Teams cannot override it.
+
+## Notifications
+
+**Notification event**:
+Something that happens to a client secret that people can be emailed about: **Heads-up**, **Rotated**, **Deletion warning** and **Deleted** for managed client secrets, and **Expiry warning** and **Expired** for unmanaged ones.
+
+**Recipient**:
+Someone the owning Team chooses to notify. By default this is every Team member, plus any extra addresses a Team owner adds.
+
+**Subscription**:
+A saved rule that belongs to an Account or a Team and chooses notification events by Entra tenant, Team, app registration, client secret and whether something is managed. Lookout matches it against each event when the event happens, and it decides which events its owner receives but never when they happen.
+_Avoid_: Watch, follow, alert rule
+
+**Subscriber**:
+An Account or Team that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
+
+**Digest**:
+A scheduled summary email covering what happened since the last one and what is due before the next. It is always complete, so it lists events even if people were already emailed about them, and it is separate from Subscriptions.
+_Avoid_: Report, newsletter
+
+**Team digest**:
+A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients.
+
+**Organization digest**:
+A Digest that covers the whole Organization. Each Organization member chooses whether to receive it.

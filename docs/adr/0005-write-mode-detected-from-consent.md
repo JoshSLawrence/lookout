@@ -1,0 +1,3 @@
+# Write mode follows the consent granted in Entra, never a Lookout setting
+
+Each Entra connection runs either **Tenant-wide** (`Application.ReadWrite.All`) or **Owned-only** (`Application.Read.All` + `Application.ReadWrite.OwnedBy`, where Lookout can only write to app registrations it has been made an owner of). Lookout reads the permissions it was actually granted and shows the result. There is no switch in Lookout, because a switch could disagree with the real grant. Both modes are documented: Owned-only limits the damage from a compromise or a bug, and Tenant-wide removes the per-app-registration ownership step.
