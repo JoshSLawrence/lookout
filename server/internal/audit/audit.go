@@ -55,6 +55,8 @@ const (
 	InvitationRevoked             Action = "invitation.revoked"
 	InvitationAccepted            Action = "invitation.accepted"
 	InvitationDeclined            Action = "invitation.declined"
+	MailConnectionCreated         Action = "mail_connection.created"
+	MailConnectionUpdated         Action = "mail_connection.updated"
 	TeamCreated                   Action = "team.created"
 	TeamDeleted                   Action = "team.deleted"
 	TeamMemberAdded               Action = "team.member_added"
@@ -83,7 +85,10 @@ const (
 	TargetOrganization = "organization"
 	TargetAccount      = "account"
 	TargetInvitation   = "invitation"
-	TargetTeam         = "team"
+	// TargetMailConnection's ID is the Organization's, since each
+	// Organization has at most one.
+	TargetMailConnection = "mail_connection"
+	TargetTeam           = "team"
 )
 
 // Actor is who acted, and in what role.

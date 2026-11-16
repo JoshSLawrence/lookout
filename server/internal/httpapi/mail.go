@@ -1,0 +1,105 @@
+package httpapi
+
+import (
+	"context"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+)
+
+// The Mail connection and delivery log handlers. Every one is for
+// Organization admins only; authorize has checked that.
+
+// GetMailConnection implements GET /api/v1/orgs/{orgSlug}/mail-connection.
+func (s *Server) GetMailConnection(ctx context.Context, _ api.GetMailConnectionRequestObject) (api.GetMailConnectionResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	row, err := s.MailConnections.Get(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.GetMailConnection200JSONResponse(mailConnectionJSON(row)), nil
+}
+
+// SetMailConnection implements PUT /api/v1/orgs/{orgSlug}/mail-connection.
+func (s *Server) SetMailConnection(ctx context.Context, req api.SetMailConnectionRequestObject) (api.SetMailConnectionResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in := mailconn.Settings{
+		TenantID:      req.Body.TenantId,
+		ClientID:      req.Body.ClientId,
+		SenderMailbox: req.Body.SenderMailbox,
+	}
+	if req.Body.ClientSecret != nil {
+		in.ClientSecret = logging.Secret(*req.Body.ClientSecret)
+	}
+	row, err := s.MailConnections.Set(ctx, m, in)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.SetMailConnection200JSONResponse(mailConnectionJSON(row)), nil
+}
+
+// SendTestEmail implements POST /api/v1/orgs/{orgSlug}/mail-connection/test.
+func (s *Server) SendTestEmail(ctx context.Context, req api.SendTestEmailRequestObject) (api.SendTestEmailResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	row, err := s.Notifications.SendTestEmail(ctx, m, accountName(ctx), req.Body.To)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.SendTestEmail200JSONResponse(deliveryJSON(dbq.ListRecentDeliveriesRow(row))), nil
+}
+
+// ListNotificationDeliveries implements GET /api/v1/orgs/{orgSlug}/notification-deliveries.
+func (s *Server) ListNotificationDeliveries(ctx context.Context, _ api.ListNotificationDeliveriesRequestObject) (api.ListNotificationDeliveriesResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Notifications.RecentDeliveries(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out := api.NotificationDeliveryList{Deliveries: make([]api.NotificationDelivery, len(rows))}
+	for i, r := range rows {
+		out.Deliveries[i] = deliveryJSON(r)
+	}
+	return api.ListNotificationDeliveries200JSONResponse(out), nil
+}
+
+// mailConnectionJSON never includes the client secret, only when it was
+// set.
+func mailConnectionJSON(r dbq.GetMailConnectionRow) api.MailConnection {
+	return api.MailConnection{
+		TenantId:          r.TenantID,
+		ClientId:          r.ClientID,
+		SenderMailbox:     r.SenderMailbox,
+		ClientSecretSetAt: r.ClientSecretSetAt,
+		UpdatedAt:         r.UpdatedAt,
+		UpdatedBy:         api.AccountName{Id: r.UpdatedBy, DisplayName: r.UpdatedByName},
+	}
+}
+
+func deliveryJSON(r dbq.ListRecentDeliveriesRow) api.NotificationDelivery {
+	return api.NotificationDelivery{
+		Id:        r.ID,
+		EventKind: api.NotificationDeliveryEventKind(r.EventKind),
+		Recipient: r.Recipient,
+		Subject:   r.Subject,
+		Status:    api.NotificationDeliveryStatus(r.Status),
+		Attempts:  int(r.Attempts),
+		LastError: r.LastError,
+		CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt,
+		SentAt:    r.SentAt,
+	}
+}
