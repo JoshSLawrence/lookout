@@ -66,6 +66,16 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 		`INSERT INTO certificates (app_registration_id, key_id, display_name, end_at)
 		SELECT id, gen_random_uuid(), 'CN=perf', now() + interval '1 year'
 		FROM app_registrations WHERE organization_id = @org AND display_name LIKE '%Payroll'`,
+		// One Team, with the Perf Account as its Team owner, claims every
+		// seventh app registration.
+		`WITH team AS (
+			INSERT INTO teams (organization_id, name, created_by) VALUES (@org, 'Perf Team', @account) RETURNING id
+		)
+		INSERT INTO team_members (team_id, organization_id, account_id, role) SELECT id, @org, @account, 'owner' FROM team`,
+		`INSERT INTO claims (app_registration_id, organization_id, team_id, method)
+		SELECT a.id, @org, (SELECT id FROM teams WHERE organization_id = @org), 'organization_admin'
+		FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org) AS a
+		WHERE a.n % 7 = 0`,
 	} {
 		if _, err := pool.Exec(ctx, q, pgx.NamedArgs{
 			"org": orgID, "account": accountID, "tenant_wide": tenantWide, "owned_only": ownedOnly, "sp": sp,
@@ -105,7 +115,10 @@ func TestMasterListPerformance(t *testing.T) {
 	svc := entra.New(pool, nil, nil, slog.New(slog.DiscardHandler))
 	yes, no := true, false
 	days, five, zero := 30, 5, 0
-	team := uuid.New()
+	var team uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM teams WHERE organization_id = $1`, m.OrgID).Scan(&team); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name string
 		o    entra.ListOptions
@@ -125,6 +138,7 @@ func TestMasterListPerformance(t *testing.T) {
 		{"Entra tenant", entra.ListOptions{Filter: entra.Filter{EntraTenantID: new(firstTenant(t, pool, m))}}, false},
 		{"Team", entra.ListOptions{Filter: entra.Filter{TeamID: &team}}, false},
 		{"unclaimed", entra.ListOptions{Filter: entra.Filter{Claimed: &no}}, true},
+		{"claimed", entra.ListOptions{Filter: entra.Filter{Claimed: &yes}}, false},
 		{"unmanaged", entra.ListOptions{Filter: entra.Filter{Managed: &no}}, true},
 		{"has unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &yes}}, false},
 		{"no unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &no}}, false},

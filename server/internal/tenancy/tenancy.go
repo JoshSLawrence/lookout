@@ -84,19 +84,24 @@ func (m Membership) actor() audit.Actor {
 
 // Service manages Organizations.
 type Service struct {
-	pool   *pgxpool.Pool
-	q      *dbq.Queries
-	mailer InvitationMailer
-	log    *slog.Logger
+	pool     *pgxpool.Pool
+	q        *dbq.Queries
+	mailer   InvitationMailer
+	releaser TeamReleaser
+	log      *slog.Logger
 }
 
 // New returns a Service. mailer emails Invitations; nil means
 // NoInvitationMail.
-func New(pool *pgxpool.Pool, mailer InvitationMailer, log *slog.Logger) *Service {
+func New(pool *pgxpool.Pool, mailer InvitationMailer, log *slog.Logger, opts ...Option) *Service {
 	if mailer == nil {
 		mailer = NoInvitationMail{Log: log}
 	}
-	return &Service{pool: pool, q: dbq.New(pool), mailer: mailer, log: log}
+	s := &Service{pool: pool, q: dbq.New(pool), mailer: mailer, log: log}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 // inTx runs fn in a transaction, committing if it returns nil.

@@ -24,6 +24,7 @@ import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
+import { RequestsPage } from "./pages/org/RequestsPage";
 import { OrgLayout } from "./pages/org/OrgLayout";
 import { TeamPage } from "./pages/org/TeamPage";
 import { TeamsPage } from "./pages/org/TeamsPage";
@@ -182,6 +183,13 @@ const deliveriesRoute = createRoute({
   component: DeliveriesPage,
 });
 
+// The Requests view, for Organization admins.
+const requestsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/requests",
+  component: RequestsPage,
+});
+
 const orgAuditRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/audit",
@@ -231,6 +239,7 @@ export const routeTree = rootRoute.addChildren([
       defaultsRoute,
       mailConnectionRoute,
       deliveriesRoute,
+      requestsRoute,
       orgAuditRoute,
     ]),
     platformRoute.addChildren([platformIndexRoute, platformOperatorsRoute, platformAuditRoute]),

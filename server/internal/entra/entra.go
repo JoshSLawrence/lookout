@@ -100,7 +100,7 @@ const TestInterval = 10 * time.Second
 // It reaches Entra only in the bounded ways ADR-0001 lists: for
 // Organization admins, to prove a connection works when one is saved and
 // for Test connection; and to read one app registration live, for a
-// rate-limited refresh (Refresh) or a claim's owner check (RefreshAppOwners).
+// rate-limited refresh (Refresh) or a claim's owner check (OwnersForClaim).
 type Service struct {
 	pool  *pgxpool.Pool
 	q     *dbq.Queries

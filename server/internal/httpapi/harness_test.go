@@ -26,6 +26,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
@@ -59,6 +60,8 @@ type harness struct {
 	syncer *entra.Syncer
 	// entra is the API's Entra tenant service.
 	entra *entra.Service
+	// claims is the API's claims service.
+	claims *claims.Service
 	// masterKey is the master key, as configured, and keys the keyring
 	// parsed from it.
 	masterKey string
@@ -157,11 +160,13 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	conns := mailconn.New(pool, keys)
 	fakeMail := &mail.Fake{}
-	deliverer := notify.NewDeliverer(pool, conns, fakeMail, log)
+	deliverer := notify.NewDeliverer(pool, conns, fakeMail, log, notify.Resolvers(pool)...)
+	recorder := notify.NewRecorder(jobs)
 	invitationMail := opts.mailer
 	if invitationMail == nil {
-		invitationMail = notify.InvitationMailer{Recorder: notify.NewRecorder(jobs), PublicBaseURL: base}
+		invitationMail = notify.InvitationMailer{Recorder: recorder, PublicBaseURL: base}
 	}
+	claimsSvc := claims.New(pool, entraTenants, recorder, base, log)
 
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:         "1.2.3",
@@ -169,11 +174,12 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		PublicBaseURL:   base,
 		Identity:        idp,
 		Sessions:        sessions,
-		Tenancy:         tenancy.New(pool, invitationMail, log),
+		Tenancy:         tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc)),
 		Entra:           entraTenants,
 		MailConnections: conns,
 		Notifications:   notify.NewService(pool, deliverer, conns),
 		Notes:           notes.New(pool, log),
+		Claims:          claimsSvc,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -195,7 +201,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv),
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: entra.NewSyncer(pool, keys, reach, nil, log),
-		entra: entraTenants, masterKey: masterKey, keys: keys,
+		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
 	}
 }
 

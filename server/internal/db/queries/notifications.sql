@@ -1,7 +1,27 @@
 -- name: InsertNotificationEvent :one
-INSERT INTO notification_events (organization_id, kind, addresses, data)
-VALUES ($1, $2, sqlc.arg(addresses)::text[], $3)
+INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of)
+VALUES ($1, $2, sqlc.arg(addresses)::text[], $3, sqlc.arg(to_organization_admins)::boolean, sqlc.narg(to_team_owners_of)::uuid)
 RETURNING *;
+
+-- name: ListOrganizationAdminRecipients :many
+-- The Organization's admins, as notification recipients: each Account's
+-- email, or its UPN if it has none. Accounts with neither are left out.
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+FROM organization_members
+JOIN accounts ON accounts.id = organization_members.account_id
+WHERE organization_members.organization_id = $1 AND organization_members.role = 'admin'
+  AND coalesce(accounts.email, accounts.upn) IS NOT NULL
+ORDER BY accounts.id;
+
+-- name: ListTeamOwnerRecipients :many
+-- One of the Organization's Teams' Team owners, as notification
+-- recipients, as for ListOrganizationAdminRecipients.
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+FROM team_members
+JOIN accounts ON accounts.id = team_members.account_id
+WHERE team_members.organization_id = $1 AND team_members.team_id = $2 AND team_members.role = 'owner'
+  AND coalesce(accounts.email, accounts.upn) IS NOT NULL
+ORDER BY accounts.id;
 
 -- name: GetNotificationEvent :one
 SELECT * FROM notification_events WHERE id = $1;

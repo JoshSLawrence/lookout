@@ -2,9 +2,10 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 
-import type { AppRegistration, EntraTenant } from "../../api/client";
+import type { AppRegistration, AppRegistrationFilters, EntraTenant } from "../../api/client";
 import { appRegistrationsQuery, entraTenantsQuery, teamsQuery } from "../../api/queries";
 import { AppRegistrationBadges, Credentials } from "../../components/AppRegistrationParts";
+import { ClaimActions } from "../../components/Claims";
 import { Button, Cell, ErrorAlert, Loading, Table, inputStyles } from "../../components/ui";
 import { describeExpiry, expiresWithin, writeAccessLabel } from "../../labels";
 import { isFiltered, validateMasterListSearch, type MasterListSearch } from "./masterListSearch";
@@ -32,10 +33,6 @@ export function AppRegistrationsPage() {
   };
 
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const list = useInfiniteQuery(appRegistrationsQuery(orgSlug, search));
-  const tenantsById = new Map((tenants.data ?? []).map((t) => [t.tenantId, t]));
-  const apps = list.data?.pages.flatMap((p) => p.appRegistrations) ?? [];
-  const total = list.data?.pages[0]?.total;
 
   return (
     <main className="mx-auto max-w-6xl px-6 py-8">
@@ -53,12 +50,38 @@ export function AppRegistrationsPage() {
         onChange={setSearch}
       />
 
+      <AppRegistrationList orgSlug={orgSlug} filters={search} filtered={isFiltered(search)} />
+    </main>
+  );
+}
+
+/**
+ * A page at a time of the master list, filtered: the master list itself,
+ * and a Team's view of the app registrations it claims.
+ */
+export function AppRegistrationList({
+  orgSlug,
+  filters,
+  filtered,
+}: {
+  orgSlug: string;
+  filters: AppRegistrationFilters;
+  /** Whether to say the count is of those matching filters. */
+  filtered: boolean;
+}) {
+  const tenants = useQuery(entraTenantsQuery(orgSlug));
+  const list = useInfiniteQuery(appRegistrationsQuery(orgSlug, filters));
+  const tenantsById = new Map((tenants.data ?? []).map((t) => [t.tenantId, t]));
+  const apps = list.data?.pages.flatMap((p) => p.appRegistrations) ?? [];
+  const total = list.data?.pages[0]?.total;
+  return (
+    <>
       <ErrorAlert error={list.error} />
       {list.isPending && <Loading />}
       {total !== undefined && (
         <p role="status" className="mt-4 text-sm text-stone-600">
           {total === 1 ? "1 app registration" : `${String(total)} app registrations`}
-          {isFiltered(search) ? (total === 1 ? " matches" : " match") + " these filters." : "."}
+          {filtered ? (total === 1 ? " matches" : " match") + " these filters." : "."}
         </p>
       )}
       {list.data && apps.length > 0 && (
@@ -72,6 +95,7 @@ export function AppRegistrationsPage() {
               "Client secrets",
               "Next expiry",
               "Write access",
+              "",
             ]}
           >
             {apps.map((a) => (
@@ -91,7 +115,7 @@ export function AppRegistrationsPage() {
           {list.isFetchingNextPage ? "Loading…" : "Show more"}
         </Button>
       )}
-    </main>
+    </>
   );
 }
 
@@ -215,7 +239,9 @@ function Filters({
     };
   }, [name, search, onChange]);
 
-  const team = search.teamId ?? (search.claimed === false ? "unclaimed" : "any");
+  const team =
+    search.teamId ??
+    (search.claimed === false ? "unclaimed" : search.claimed === true ? "claimed" : "any");
 
   return (
     <form
@@ -258,14 +284,15 @@ function Filters({
           onChange={(e) => {
             const v = e.target.value;
             set({
-              teamId: v !== "any" && v !== "unclaimed" ? v : undefined,
-              claimed: v === "unclaimed" ? false : undefined,
+              teamId: v !== "any" && v !== "unclaimed" && v !== "claimed" ? v : undefined,
+              claimed: v === "unclaimed" ? false : v === "claimed" ? true : undefined,
             });
           }}
           className={inputStyles}
         >
           <option value="any">Any</option>
           <option value="unclaimed">Unclaimed</option>
+          <option value="claimed">Claimed by any Team</option>
           {teams.data?.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
@@ -411,23 +438,33 @@ function Row({
           </div>
         </Cell>
         <Cell>{tenant?.displayName ?? "—"}</Cell>
-        <Cell>{app.teamId ? <TeamName orgSlug={orgSlug} teamId={app.teamId} /> : "Unclaimed"}</Cell>
+        <Cell>
+          {app.teamId ? (
+            <Link
+              to="/o/$orgSlug/teams/$teamId"
+              params={{ orgSlug, teamId: app.teamId }}
+              className="text-orange-700 hover:underline"
+            >
+              {app.teamName ?? "A Team"}
+            </Link>
+          ) : (
+            "Unclaimed"
+          )}
+        </Cell>
         <Cell>{String(app.clientSecretCount)}</Cell>
         <Cell className={soon ? "text-red-700" : ""}>{describeExpiry(app.nextExpiryAt)}</Cell>
         <Cell>{writeAccessLabel(app, tenant)}</Cell>
+        <Cell>
+          <ClaimActions orgSlug={orgSlug} app={app} />
+        </Cell>
       </tr>
       {open && (
         <tr>
-          <td colSpan={7} className="bg-stone-50 px-4 py-3">
+          <td colSpan={8} className="bg-stone-50 px-4 py-3">
             <Credentials app={app} />
           </td>
         </tr>
       )}
     </Fragment>
   );
-}
-
-function TeamName({ orgSlug, teamId }: { orgSlug: string; teamId: string }) {
-  const teams = useQuery(teamsQuery(orgSlug));
-  return <>{teams.data?.find((t) => t.id === teamId)?.name ?? "A Team"}</>;
 }

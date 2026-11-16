@@ -296,6 +296,90 @@ export const handlers = {
       ),
     ),
 
+  claimAppRegistration: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim",
+      200,
+      body,
+      onRequest,
+    ),
+
+  claimNotEntraOwner: (message: string) =>
+    json("post", "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", 403, {
+      code: "not_entra_owner",
+      message,
+    }),
+
+  createClaimRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests",
+      "post",
+      201
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests",
+      201,
+      body,
+      onRequest,
+    ),
+
+  releaseAppRegistration: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release",
+      200,
+      body,
+      onRequest,
+    ),
+
+  /** Answers GET claim-requests with pending for status=pending, and decided otherwise. */
+  claimRequests: (
+    pending: ResponseBody<"/api/v1/orgs/{orgSlug}/claim-requests", "get", 200>["claimRequests"],
+    decided: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/claim-requests",
+      "get",
+      200
+    >["claimRequests"] = [],
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/claim-requests"), ({ request }) => {
+      const status = new URL(request.url).searchParams.get("status") ?? "pending";
+      return HttpResponse.json({ claimRequests: status === "pending" ? pending : decided });
+    }),
+
+  approveClaimRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
+      200,
+      body,
+      onRequest,
+    ),
+
   /** Answers each PUT of the app registration's Note with it saved, or 409 if conflict. */
   setAppRegistrationNote: (
     onRequest: (body: unknown, request: Request) => void = () => undefined,

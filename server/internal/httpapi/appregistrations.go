@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -16,7 +17,7 @@ import (
 
 // The master list, app registration details, refresh and Notes. Any
 // Organization member may use them; package notes decides who may edit a
-// Note (NoteRoutes).
+// Note (NoteRoutes). Claims are in claims.go.
 
 const appRegistrationNotFound = "This Organization has no app registration with this ID. It may have been dropped 30 days after it was deleted in Entra. Reload the master list."
 
@@ -174,13 +175,14 @@ func noteFailure(err error, notFound string) (apiError, error) {
 	case errors.Is(err, notes.ErrInvalid):
 		return badRequest(fmt.Sprintf("The Note can't be saved: %v. Notes are Markdown of up to %d characters.", err, notes.MaxLength)), nil
 	case errors.Is(err, tenancy.ErrForbidden):
-		return apiError{status: http.StatusForbidden, code: "forbidden", message: "Only Organization admins can edit Notes for now. Ask one of this Organization's admins."}, nil
+		return apiError{status: http.StatusForbidden, code: "forbidden", message: "Only the Team members of the Team that claims this app registration, and Organization admins, can edit its Notes. Ask one of them, or join the Team."}, nil
 	}
 	return failure(err, notFound)
 }
 
-// appRegistrationDetail is an app registration with its Notes, and whether
-// the member may edit them.
+// appRegistrationDetail is an app registration with its Notes, whether
+// the member may edit them, and the pending claim requests for it that
+// the member may see.
 func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership, id uuid.UUID) (api.AppRegistrationDetail, error) {
 	a, err := s.Entra.AppRegistration(ctx, m, id)
 	if err != nil {
@@ -194,11 +196,19 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 	if err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
+	requests, err := s.Claims.List(ctx, m, claims.ListOptions{Pending: true, AppRegistrationID: &id, Limit: claims.MaxRequests})
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
 	out := api.AppRegistrationDetail{
 		AppRegistration:   appRegistrationJSON(a),
 		Note:              noteJSON(notes.Note{}),
 		ClientSecretNotes: []api.ClientSecretNote{},
 		CanEditNotes:      canEdit,
+		ClaimRequests:     make([]api.ClaimRequest, len(requests)),
+	}
+	for i, r := range requests {
+		out.ClaimRequests[i] = claimRequestJSON(r)
 	}
 	for _, n := range list {
 		if n.ClientSecretID == nil {
@@ -231,7 +241,10 @@ func appRegistrationJSON(a entra.AppRegistration) api.AppRegistration {
 		LookoutIsOwner:    a.LookoutIsOwner,
 		WriteAccess:       a.WriteAccess,
 		TeamId:            a.TeamID,
+		TeamName:          a.TeamName,
+		ClaimedAt:         a.ClaimedAt,
 		Managed:           a.Managed,
+		IsMailConnection:  a.IsMailConnection,
 		DeletedInEntraAt:  a.DeletedInEntraAt,
 		LastSyncedAt:      a.LastSyncedAt,
 		RefreshedAt:       a.RefreshedAt,

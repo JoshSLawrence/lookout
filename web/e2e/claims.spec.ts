@@ -1,0 +1,166 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { createOrganization, orgTab, signIn, unique } from "./helpers";
+
+// The fake Fabrikam tenant itself, not a copy: a direct claim compares the
+// Account's home Entra tenant with the app registration's, and Dana's home
+// tenant is fake Fabrikam, where she's an Entra owner of Fabrikam Website
+// and not of Fabrikam Orders. An Entra tenant belongs to one Organization
+// at a time, so this test frees it first, from any earlier run's
+// Organization, and removes it again at the end. (Dana, not Blake: other
+// tests rely on Blake belonging to no Organization.)
+const fakeFabrikam = {
+  tenantId: "2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f",
+  clientId: "6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3",
+  clientSecret: "fake-fabrikam-connection-secret",
+};
+
+interface Me {
+  csrfToken: string;
+  organizations: { slug: string; role: string }[];
+}
+
+/**
+ * Removes the fake Fabrikam tenant from every Organization of Avery's that
+ * has it, through the API with page's session.
+ */
+async function freeFakeFabrikam(page: Page) {
+  const me = (await (await page.request.get("/api/v1/me")).json()) as Me;
+  for (const org of me.organizations.filter((o) => o.role === "admin")) {
+    const res = await page.request.get(
+      `/api/v1/orgs/${org.slug}/entra-tenants/${fakeFabrikam.tenantId}`,
+    );
+    if (!res.ok()) continue;
+    const { displayName } = (await res.json()) as { displayName: string };
+    const removed = await page.request.delete(
+      `/api/v1/orgs/${org.slug}/entra-tenants/${fakeFabrikam.tenantId}?confirm=${encodeURIComponent(displayName)}`,
+      { headers: { "X-Lookout-CSRF": me.csrfToken } },
+    );
+    expect(removed.status()).toBe(204);
+  }
+}
+
+/** The row of the master list for the app registration called name. */
+function appRow(page: Page, name: string) {
+  return page.getByRole("row", { name: new RegExp(name) });
+}
+
+test("claim as an Entra owner, request and approve a claim, and release", async ({
+  page,
+  browser,
+}) => {
+  const org = unique("E2E Claims");
+  const team = `Payments ${org.slug.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await freeFakeFabrikam(page);
+  await createOrganization(page, org);
+
+  try {
+    // Avery registers fake Fabrikam, which the worker syncs.
+    await orgTab(page, "Entra tenants").click();
+    await page.getByRole("button", { name: "Register an Entra tenant" }).click();
+    const form = page.getByRole("form", { name: "Register an Entra tenant" });
+    await form.getByLabel("Tenant ID").fill(fakeFabrikam.tenantId);
+    await form.getByLabel("Display name").fill(`Fabrikam ${org.slug}`);
+    await form.getByLabel("Client ID").fill(fakeFabrikam.clientId);
+    await form.getByLabel("Client secret").fill(fakeFabrikam.clientSecret);
+    await form.getByRole("button", { name: "Register" }).click();
+    await orgTab(page, "App registrations").click();
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByRole("status")).toHaveText("3 app registrations.", {
+        timeout: 2_000,
+      });
+    }).toPass({ timeout: 45_000 });
+
+    // She invites Dana, who joins and creates a Team, so she's its Team
+    // owner.
+    await orgTab(page, "Invitations").click();
+    await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
+    await page.getByRole("button", { name: "Send Invitation" }).click();
+    await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText(
+      "Pending",
+    );
+    const danaContext = await browser.newContext();
+    const dana = await danaContext.newPage();
+    await signIn(dana, /Dana Invitee/);
+    await dana
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Account" })
+      .click();
+    await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
+    await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
+    await orgTab(dana, "Teams").click();
+    await dana.getByRole("textbox", { name: "Team name" }).fill(team);
+    await dana.getByRole("button", { name: "Create Team" }).click();
+    await expect(dana.getByRole("heading", { name: team })).toBeVisible();
+
+    // Dana is an Entra owner of Website, so she claims it directly.
+    await orgTab(dana, "App registrations").click();
+    const website = appRow(dana, "Fabrikam Website");
+    await website.getByRole("button", { name: "Claim Fabrikam Website" }).click();
+    await website.getByRole("button", { name: "Claim for this Team" }).click();
+    await expect(website.getByRole("status")).toContainText(
+      `Claimed Fabrikam Website for ${team} directly, as one of its Entra owners.`,
+    );
+    await expect(website.getByRole("link", { name: team })).toBeVisible();
+
+    // She isn't one of Orders', so she requests it instead.
+    const orders = appRow(dana, "Fabrikam Orders");
+    await orders.getByRole("button", { name: "Claim Fabrikam Orders" }).click();
+    await orders.getByRole("button", { name: "Claim for this Team" }).click();
+    await expect(orders.getByText(/one of this app registration's Entra owners/)).toBeVisible();
+    await orders.getByRole("button", { name: "Request it instead" }).click();
+    await orders
+      .getByRole("textbox", { name: "Justification" })
+      .fill("Payments runs the order export.");
+    await orders.getByRole("button", { name: "Submit claim request" }).click();
+    await expect(orders.getByRole("status")).toContainText(
+      `Requested Fabrikam Orders for ${team}.`,
+    );
+
+    // Avery sees it waiting, and approves it.
+    await page.reload();
+    await expect(orgTab(page, "Requests, 1 pending")).toBeVisible();
+    await orgTab(page, "Requests").click();
+    const pending = page.getByRole("listitem", {
+      name: `${team}’s request for Fabrikam Orders`,
+    });
+    await expect(pending).toContainText("Payments runs the order export.");
+    await pending.getByRole("textbox", { name: "Reason (optional)" }).fill("Payments owns it.");
+    await pending
+      .getByRole("button", { name: `Approve ${team}’s request for Fabrikam Orders` })
+      .click();
+    await expect(page.getByText("No claim requests are waiting.")).toBeVisible();
+    await expect(page.getByRole("row", { name: /Fabrikam Orders/ })).toContainText("Approved");
+
+    // Dana's Team now claims both.
+    await dana.getByRole("link", { name: team }).first().click();
+    await dana.getByRole("tab", { name: "App registrations" }).click();
+    await expect(dana.getByRole("status")).toHaveText("2 app registrations.");
+    await expect(appRow(dana, "Fabrikam Orders")).toBeVisible();
+
+    // She releases Website, after confirming.
+    await dana.getByRole("link", { name: "Fabrikam Website" }).click();
+    await dana.getByRole("button", { name: "Release Fabrikam Website" }).click();
+    const release = dana.getByRole("form", { name: "Release Fabrikam Website" });
+    await expect(release).toContainText("It has no Rotation bindings, so releasing deletes none.");
+    await release.getByRole("button", { name: "Release" }).click();
+    await expect(dana.getByRole("status")).toContainText("Released Fabrikam Website.");
+    await expect(dana.getByText("Unclaimed", { exact: true })).toBeVisible();
+    await danaContext.close();
+
+    // Every step is audited.
+    await orgTab(page, "Audit log").click();
+    for (const entry of [
+      /Claimed Fabrikam Website for .*, as one of its Entra owners/,
+      /Requested Fabrikam Orders for/,
+      /Approved .*’s claim request for Fabrikam Orders/,
+      /Released Fabrikam Website from/,
+    ]) {
+      await expect(page.getByRole("row", { name: entry })).toBeVisible();
+    }
+  } finally {
+    await freeFakeFabrikam(page);
+  }
+});

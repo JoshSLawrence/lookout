@@ -47,6 +47,59 @@ func (ExplicitAddresses) Resolve(_ context.Context, ev dbq.NotificationEvent) ([
 	return out, nil
 }
 
+// OrganizationAdmins resolves every Organization admin of the event's
+// Organization, if the event goes to them (Event.OrganizationAdmins).
+type OrganizationAdmins struct {
+	Q *dbq.Queries
+}
+
+// Resolve implements Resolver.
+func (r OrganizationAdmins) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
+	if !ev.ToOrganizationAdmins {
+		return nil, nil
+	}
+	rows, err := r.Q.ListOrganizationAdminRecipients(ctx, ev.OrganizationID)
+	if err != nil {
+		return nil, fmt.Errorf("list Organization admins: %w", err)
+	}
+	out := make([]Recipient, len(rows))
+	for i, row := range rows {
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID}
+	}
+	return out, nil
+}
+
+// TeamOwners resolves the Team owners of the Team the event names
+// (Event.TeamOwnersOf), in the event's own Organization only. A Team
+// deleted since the event was recorded has none.
+type TeamOwners struct {
+	Q *dbq.Queries
+}
+
+// Resolve implements Resolver.
+func (r TeamOwners) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
+	if ev.ToTeamOwnersOf == nil {
+		return nil, nil
+	}
+	rows, err := r.Q.ListTeamOwnerRecipients(ctx, dbq.ListTeamOwnerRecipientsParams{OrganizationID: ev.OrganizationID, TeamID: *ev.ToTeamOwnersOf})
+	if err != nil {
+		return nil, fmt.Errorf("list Team owners: %w", err)
+	}
+	out := make([]Recipient, len(rows))
+	for i, row := range rows {
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID}
+	}
+	return out, nil
+}
+
+// Resolvers returns every recipient path Lookout has: explicit addresses,
+// Organization admins and Team owners. The api and worker commands deliver
+// through them.
+func Resolvers(pool *pgxpool.Pool) []Resolver {
+	q := dbq.New(pool)
+	return []Resolver{ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}}
+}
+
 // addressKey identifies a person by address: mailboxes ignore case.
 func addressKey(address string) string {
 	return strings.ToLower(strings.TrimSpace(address))

@@ -140,7 +140,7 @@ func (q *Queries) GetEventDelivery(ctx context.Context, arg GetEventDeliveryPara
 }
 
 const getNotificationEvent = `-- name: GetNotificationEvent :one
-SELECT id, organization_id, kind, addresses, data, created_at FROM notification_events WHERE id = $1
+SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of FROM notification_events WHERE id = $1
 `
 
 func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (NotificationEvent, error) {
@@ -153,6 +153,8 @@ func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (Notif
 		&i.Addresses,
 		&i.Data,
 		&i.CreatedAt,
+		&i.ToOrganizationAdmins,
+		&i.ToTeamOwnersOf,
 	)
 	return i, err
 }
@@ -183,16 +185,18 @@ func (q *Queries) InsertNotificationDelivery(ctx context.Context, arg InsertNoti
 }
 
 const insertNotificationEvent = `-- name: InsertNotificationEvent :one
-INSERT INTO notification_events (organization_id, kind, addresses, data)
-VALUES ($1, $2, $4::text[], $3)
-RETURNING id, organization_id, kind, addresses, data, created_at
+INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of)
+VALUES ($1, $2, $4::text[], $3, $5::boolean, $6::uuid)
+RETURNING id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of
 `
 
 type InsertNotificationEventParams struct {
-	OrganizationID uuid.UUID
-	Kind           string
-	Data           []byte
-	Addresses      []string
+	OrganizationID       uuid.UUID
+	Kind                 string
+	Data                 []byte
+	Addresses            []string
+	ToOrganizationAdmins bool
+	ToTeamOwnersOf       *uuid.UUID
 }
 
 func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotificationEventParams) (NotificationEvent, error) {
@@ -201,6 +205,8 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 		arg.Kind,
 		arg.Data,
 		arg.Addresses,
+		arg.ToOrganizationAdmins,
+		arg.ToTeamOwnersOf,
 	)
 	var i NotificationEvent
 	err := row.Scan(
@@ -210,8 +216,46 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 		&i.Addresses,
 		&i.Data,
 		&i.CreatedAt,
+		&i.ToOrganizationAdmins,
+		&i.ToTeamOwnersOf,
 	)
 	return i, err
+}
+
+const listOrganizationAdminRecipients = `-- name: ListOrganizationAdminRecipients :many
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+FROM organization_members
+JOIN accounts ON accounts.id = organization_members.account_id
+WHERE organization_members.organization_id = $1 AND organization_members.role = 'admin'
+  AND coalesce(accounts.email, accounts.upn) IS NOT NULL
+ORDER BY accounts.id
+`
+
+type ListOrganizationAdminRecipientsRow struct {
+	ID      uuid.UUID
+	Address string
+}
+
+// The Organization's admins, as notification recipients: each Account's
+// email, or its UPN if it has none. Accounts with neither are left out.
+func (q *Queries) ListOrganizationAdminRecipients(ctx context.Context, organizationID uuid.UUID) ([]ListOrganizationAdminRecipientsRow, error) {
+	rows, err := q.db.Query(ctx, listOrganizationAdminRecipients, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOrganizationAdminRecipientsRow
+	for rows.Next() {
+		var i ListOrganizationAdminRecipientsRow
+		if err := rows.Scan(&i.ID, &i.Address); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPendingDeliveries = `-- name: ListPendingDeliveries :many
@@ -311,6 +355,47 @@ func (q *Queries) ListRecentDeliveries(ctx context.Context, arg ListRecentDelive
 			&i.SentAt,
 			&i.EventKind,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTeamOwnerRecipients = `-- name: ListTeamOwnerRecipients :many
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+FROM team_members
+JOIN accounts ON accounts.id = team_members.account_id
+WHERE team_members.organization_id = $1 AND team_members.team_id = $2 AND team_members.role = 'owner'
+  AND coalesce(accounts.email, accounts.upn) IS NOT NULL
+ORDER BY accounts.id
+`
+
+type ListTeamOwnerRecipientsParams struct {
+	OrganizationID uuid.UUID
+	TeamID         uuid.UUID
+}
+
+type ListTeamOwnerRecipientsRow struct {
+	ID      uuid.UUID
+	Address string
+}
+
+// One of the Organization's Teams' Team owners, as notification
+// recipients, as for ListOrganizationAdminRecipients.
+func (q *Queries) ListTeamOwnerRecipients(ctx context.Context, arg ListTeamOwnerRecipientsParams) ([]ListTeamOwnerRecipientsRow, error) {
+	rows, err := q.db.Query(ctx, listTeamOwnerRecipients, arg.OrganizationID, arg.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamOwnerRecipientsRow
+	for rows.Next() {
+		var i ListTeamOwnerRecipientsRow
+		if err := rows.Scan(&i.ID, &i.Address); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -1,0 +1,124 @@
+-- Claims and claim requests (ADR-0004). Every query takes the
+-- Organization's ID. Changes run under LockOrganization, in package claims.
+
+-- name: GetActorEntraIdentity :one
+-- The acting Account's home Entra identity, which a direct claim compares
+-- with the app registration's Entra owners.
+SELECT entra_tenant_id, entra_object_id FROM accounts WHERE id = $1;
+
+-- name: LockAppRegistrationForClaim :one
+-- Locks one of the Organization's app registrations against being dropped
+-- or changed while it's claimed, released or requested.
+SELECT id FROM app_registrations
+WHERE organization_id = @organization_id AND id = @id
+FOR SHARE;
+
+-- name: InsertClaim :one
+-- Claims an app registration for a Team. The primary key refuses a second
+-- claim of the same app registration.
+INSERT INTO claims (app_registration_id, organization_id, team_id, method, claimed_by)
+VALUES (@app_registration_id, @organization_id, @team_id, @method, @claimed_by)
+RETURNING *;
+
+-- name: GetClaimForUpdate :one
+-- One of the Organization's claims, with its Team's name, locked so it can
+-- be released.
+SELECT claims.*, teams.name AS team_name
+FROM claims
+JOIN teams ON teams.id = claims.team_id
+WHERE claims.organization_id = @organization_id AND claims.app_registration_id = @app_registration_id
+FOR UPDATE OF claims;
+
+-- name: DeleteClaim :execrows
+DELETE FROM claims WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id;
+
+-- name: ListTeamClaimsForUpdate :many
+-- Every app registration a Team claims, locked, so deleting the Team can
+-- release them.
+SELECT app_registration_id FROM claims
+WHERE organization_id = @organization_id AND team_id = @team_id
+ORDER BY app_registration_id
+FOR UPDATE;
+
+-- name: InsertClaimRequest :one
+-- The unique index on pending requests refuses a Team's second pending
+-- request for the same app registration.
+INSERT INTO claim_requests (organization_id, app_registration_id, team_id, team_name, requested_by, justification)
+VALUES (@organization_id, @app_registration_id, @team_id, @team_name, @requested_by, @justification)
+RETURNING *;
+
+-- name: GetClaimRequestForUpdate :one
+SELECT * FROM claim_requests
+WHERE organization_id = @organization_id AND id = @id
+FOR UPDATE;
+
+-- name: ListPendingClaimRequestsOfAppForUpdate :many
+-- The pending claim requests for one app registration, locked, so a claim
+-- of it can decide them.
+SELECT * FROM claim_requests
+WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id AND status = 'pending'
+ORDER BY created_at, id
+FOR UPDATE;
+
+-- name: ListPendingClaimRequestsOfTeamForUpdate :many
+-- A Team's pending claim requests, locked, so deleting the Team can cancel
+-- them.
+SELECT claim_requests.*, a.display_name AS app_registration_name
+FROM claim_requests
+JOIN app_registrations a ON a.id = claim_requests.app_registration_id
+WHERE claim_requests.organization_id = @organization_id AND claim_requests.team_id = @team_id
+  AND claim_requests.status = 'pending'
+ORDER BY claim_requests.created_at, claim_requests.id
+FOR UPDATE OF claim_requests;
+
+-- name: DecideClaimRequest :one
+-- Decides a pending claim request. No row means it isn't pending.
+UPDATE claim_requests
+SET status = @status, decided_at = now(), decided_by = sqlc.narg(decided_by)::uuid,
+    reason = sqlc.narg(reason)::text, automatic = @automatic
+WHERE organization_id = @organization_id AND id = @id AND status = 'pending'
+RETURNING *;
+
+-- name: ListClaimRequests :many
+-- The Organization's claim requests, as the Requests view and an app
+-- registration's page show them: pending ones oldest first, or decided
+-- ones newest first. Only the one with id, and only those for
+-- app_registration_id, if they're given. Unless all_teams is set, only
+-- those of the given Teams or that the given Account made: an
+-- Organization member who isn't an Organization admin sees only their own
+-- Teams' requests.
+SELECT r.id, r.app_registration_id, r.team_id, r.team_name, r.requested_by, r.justification, r.status,
+    r.created_at, r.decided_at, r.decided_by, r.reason, r.automatic,
+    a.display_name AS app_registration_name, a.app_id, a.entra_tenant_id,
+    requester.display_name AS requested_by_name, decider.display_name AS decided_by_name
+FROM claim_requests r
+JOIN app_registrations a ON a.id = r.app_registration_id
+LEFT JOIN accounts requester ON requester.id = r.requested_by
+LEFT JOIN accounts decider ON decider.id = r.decided_by
+WHERE r.organization_id = @organization_id
+  AND (r.status = 'pending') = sqlc.arg(pending)::boolean
+  AND (sqlc.narg(id)::uuid IS NULL OR r.id = sqlc.narg(id)::uuid)
+  AND (sqlc.narg(app_registration_id)::uuid IS NULL OR r.app_registration_id = sqlc.narg(app_registration_id)::uuid)
+  AND (sqlc.arg(all_teams)::boolean
+       OR r.team_id = ANY (sqlc.arg(team_ids)::uuid[])
+       OR r.requested_by = sqlc.arg(account_id)::uuid)
+ORDER BY
+    CASE WHEN sqlc.arg(pending)::boolean THEN r.created_at END ASC,
+    CASE WHEN NOT sqlc.arg(pending)::boolean THEN r.decided_at END DESC,
+    r.id
+LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListAccountTeamIDs :many
+-- The Teams an Account is on in the Organization.
+SELECT team_id FROM team_members WHERE organization_id = $1 AND account_id = $2;
+
+-- name: GetClaimingTeamRole :one
+-- The Account's role in the Team that claims the app registration, with
+-- the claim locked, so it can't be released while a Note is saved on the
+-- strength of it. No row means the app registration is unclaimed or the
+-- Account isn't on its Team.
+SELECT team_members.role
+FROM claims
+JOIN team_members ON team_members.team_id = claims.team_id AND team_members.account_id = @account_id
+WHERE claims.organization_id = @organization_id AND claims.app_registration_id = @app_registration_id
+FOR SHARE OF claims, team_members;

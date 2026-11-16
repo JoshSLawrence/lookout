@@ -24,7 +24,9 @@ import (
 //     membershipFrom, and pass its Organization ID to every query. Routes
 //     that change Teams are open to every member here, and package tenancy
 //     checks the Team role (TeamRoutes); likewise routes that edit Notes,
-//     which package notes authorizes (NoteRoutes).
+//     which package notes authorizes (NoteRoutes), and those that claim,
+//     release and request app registrations, which package claims
+//     authorizes (ClaimRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -53,6 +55,9 @@ var OrgMemberRoutes = map[string]bool{
 	// Team owners need the Organization defaults to create Rotation
 	// bindings. Only Organization admins change them.
 	"GET " + OrgPrefix + "{orgSlug}/defaults": true,
+	// Members see their own Teams' claim requests; package claims filters
+	// them. Organization admins see every one.
+	"GET " + OrgPrefix + "{orgSlug}/claim-requests": true,
 }
 
 // TeamRoutes are the Organization-scoped routes, as ServeMux patterns, that
@@ -77,6 +82,20 @@ var TeamRoutes = map[string]bool{
 var NoteRoutes = map[string]bool{
 	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/note":                                 true,
 	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note": true,
+}
+
+// ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,
+// that claim and release app registrations and submit and cancel claim
+// requests. Any Organization member may reach them, because Team owners
+// needn't be Organization admins: package claims authorizes each one,
+// reading the Account's Organization role and Team role inside the
+// transaction that makes the change, under the Organization's lock.
+// Approving and denying claim requests stay with Organization admins.
+var ClaimRoutes = map[string]bool{
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim":          true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/release":        true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim-requests": true,
+	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":               true,
 }
 
 func (s *Server) authorize(next http.Handler) http.Handler {
@@ -118,7 +137,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			s.internalError(w, r, err)
 			return
 		}
-		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !m.IsAdmin() {
+		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

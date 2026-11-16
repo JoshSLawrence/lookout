@@ -51,6 +51,13 @@ tags:
     description: Entra tenants registered to an Organization, and their Entra connections.
   - name: app-registrations
     description: Lookout's mirror of the app registrations in an Organization's Entra tenants.
+  - name: claims
+    description: |
+      Which Team each app registration belongs to. A Team owner claims an
+      app registration directly if they're one of its Entra owners;
+      otherwise the Team submits a claim request, which an Organization
+      admin approves or denies. Organization admins can claim directly for
+      any Team. Releasing ends a claim.
   - name: mail
     description: The Organization's Mail connection, and the notification email sent through it.
   - name: platform
@@ -1508,9 +1515,10 @@ paths:
         Replaces the app registration's Note. Send the `version` of the
         Note you started from, 0 if nobody had written it: if someone has
         saved another version since, nothing changes and it answers 409, so
-        reload it and edit again. For now only Organization admins can edit
-        Notes. Every edit is audited, with the lengths of the old and new
-        text.
+        reload it and edit again. Organization admins can edit every Note;
+        Team members and Team owners, those on the app registrations their
+        Team claims. Every edit is audited, with the lengths of the old and
+        new text.
       tags:
         - app-registrations
       security:
@@ -1571,6 +1579,300 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Note"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim:
+    post:
+      operationId: claimAppRegistration
+      summary: Claim an app registration for a Team
+      description: |
+        Claims an unclaimed app registration for a Team, directly. Team
+        owners of the Team, and Organization admins for any Team, can.
+
+        A Team owner who isn't an Organization admin can claim directly
+        only if their Account's home Entra identity (tenant ID and object
+        ID) is one of the app registration's Entra owners. Lookout reads
+        the owners live from Microsoft Graph first, within the refresh
+        budgets; if a budget is spent it checks the owners it last
+        mirrored instead, and `ownerCheck` says so. If the Account isn't
+        an Entra owner, it answers 403 `not_entra_owner`: submit a claim
+        request instead.
+
+        Connection app registrations (`isEntraConnection` or
+        `isMailConnection`) can never be claimed, nor can one that's
+        already claimed or deleted in Entra: those answer 409. Claiming
+        decides the app registration's pending claim requests: the
+        claiming Team's own is cancelled and every other Team's denied.
+      tags:
+        - claims
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimAppRegistrationRequest"
+      responses:
+        "200":
+          description: Claimed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/GraphFailed"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release:
+    post:
+      operationId: releaseAppRegistration
+      summary: Release an app registration
+      description: |
+        Ends the claim on the app registration, so it's unclaimed, and
+        deletes its Rotation bindings. Nothing changes in Entra or Key
+        Vault: the client secrets those bindings managed become unmanaged
+        and stay valid until they expire. Its Notes stay. Team owners of
+        the claiming Team, and Organization admins, can.
+      tags:
+        - claims
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      responses:
+        "200":
+          description: Released.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests:
+    post:
+      operationId: createClaimRequest
+      summary: Request to claim an app registration
+      description: |
+        Submits a claim request: the Team asks to claim an unclaimed app
+        registration it can't claim directly, with a justification. Every
+        Organization admin is emailed, and an Organization admin approves
+        or denies it. Team owners of the Team, and Organization admins, can.
+        A Team can have one pending request per app registration, and an
+        app registration that's claimed, deleted in Entra or a connection's
+        can't be requested: those answer 409.
+      tags:
+        - claims
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateClaimRequestRequest"
+      responses:
+        "201":
+          description: The pending claim request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/claim-requests:
+    get:
+      operationId: listClaimRequests
+      summary: List claim requests
+      description: |
+        The Requests view. Organization admins see every claim request;
+        other members see those of the Teams they're on, and their own.
+        `status=pending` lists pending ones, oldest first; `status=decided`
+        lists approved, denied and cancelled ones, newest first.
+      tags:
+        - claims
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: status
+          in: query
+          description: Pending requests, or decided and cancelled ones.
+          schema:
+            type: string
+            enum:
+              - pending
+              - decided
+            default: pending
+        - name: appRegistrationId
+          in: query
+          description: Only requests for this app registration.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: How many to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: The claim requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimRequestList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve:
+    post:
+      operationId: approveClaimRequest
+      summary: Approve a claim request
+      description: |
+        Organization admins only. The requesting Team claims the app
+        registration, every other Team's pending request for it is denied
+        automatically, and each Team's owners are emailed the outcome. The
+        reason is optional. A request that's no longer pending, or whose
+        app registration can't be claimed any more, answers 409.
+      tags:
+        - claims
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/ClaimRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecideClaimRequestRequest"
+      responses:
+        "200":
+          description: The approved claim request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny:
+    post:
+      operationId: denyClaimRequest
+      summary: Deny a claim request
+      description: |
+        Organization admins only. The requesting Team's owners are emailed
+        the outcome, with the reason if one is given. A request that's no
+        longer pending answers 409.
+      tags:
+        - claims
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/ClaimRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecideClaimRequestRequest"
+      responses:
+        "200":
+          description: The denied claim request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel:
+    post:
+      operationId: cancelClaimRequest
+      summary: Cancel your claim request
+      description: |
+        Withdraws a pending claim request. Only the Account that submitted
+        it can. A request that's no longer pending answers 409.
+      tags:
+        - claims
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/ClaimRequestId"
+      responses:
+        "200":
+          description: The cancelled claim request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimRequest"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1926,6 +2228,13 @@ components:
       in: path
       required: true
       description: Lookout's ID for the client secret.
+      schema:
+        type: string
+        format: uuid
+    ClaimRequestId:
+      name: claimRequestId
+      in: path
+      required: true
       schema:
         type: string
         format: uuid
@@ -3318,7 +3627,10 @@ components:
         - lookoutIsOwner
         - writeAccess
         - teamId
+        - teamName
+        - claimedAt
         - managed
+        - isMailConnection
         - deletedInEntraAt
         - lastSyncedAt
         - refreshedAt
@@ -3371,9 +3683,24 @@ components:
           format: uuid
           nullable: true
           description: The Team that claims it. Null while it's unclaimed.
+        teamName:
+          type: string
+          nullable: true
+          description: The name of the Team that claims it. Null while it's unclaimed.
+        claimedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the Team claimed it. Null while it's unclaimed.
         managed:
           type: boolean
           description: Whether it's managed, which is whether a Team claims it.
+        isMailConnection:
+          type: boolean
+          description: |
+            Whether this is the app registration of the Organization's Mail
+            connection, by client ID. Like an Entra connection's, it can
+            never be claimed.
         deletedInEntraAt:
           type: string
           format: date-time
@@ -3435,6 +3762,7 @@ components:
         - note
         - clientSecretNotes
         - canEditNotes
+        - claimRequests
       properties:
         appRegistration:
           $ref: "#/components/schemas/AppRegistration"
@@ -3448,6 +3776,14 @@ components:
         canEditNotes:
           type: boolean
           description: Whether the signed-in Account may edit the Notes on it and its client secrets.
+        claimRequests:
+          type: array
+          description: |
+            Its pending claim requests that the signed-in Account may see:
+            every one for an Organization admin, otherwise those of the
+            Teams the Account is on and its own. Oldest first.
+          items:
+            $ref: "#/components/schemas/ClaimRequest"
     ClientSecretNote:
       type: object
       additionalProperties: false
@@ -3516,6 +3852,225 @@ components:
           type: integer
           minimum: 0
           description: The version of the Note you started editing, 0 if nobody had written it.
+    ClaimAppRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - teamId
+      properties:
+        teamId:
+          type: string
+          format: uuid
+          description: The Team that claims it.
+    OwnerCheck:
+      type: object
+      additionalProperties: false
+      description: How Lookout checked that the Team owner claiming is one of the app registration's Entra owners.
+      required:
+        - source
+        - message
+      properties:
+        source:
+          type: string
+          enum:
+            - live
+            - mirrored
+            - notNeeded
+          description: |
+            `live`: Lookout read the Entra owners from Microsoft Graph just
+            now. `mirrored`: a refresh budget was spent, so it checked the
+            Entra owners it last mirrored. `notNeeded`: an Organization
+            admin claimed, which needs no check.
+        message:
+          type: string
+          nullable: true
+          description: Why the mirrored Entra owners were used, when they were.
+    ClaimResult:
+      type: object
+      additionalProperties: false
+      required:
+        - appRegistration
+        - method
+        - ownerCheck
+      properties:
+        appRegistration:
+          $ref: "#/components/schemas/AppRegistrationDetail"
+        method:
+          $ref: "#/components/schemas/ClaimMethod"
+        ownerCheck:
+          $ref: "#/components/schemas/OwnerCheck"
+    ClaimMethod:
+      type: string
+      enum:
+        - entraOwner
+        - organizationAdmin
+        - claimRequest
+      description: |
+        How the app registration was claimed: by a Team owner who is one of
+        its Entra owners, by an Organization admin, or by an approved claim
+        request.
+    ReleaseResult:
+      type: object
+      additionalProperties: false
+      required:
+        - appRegistration
+        - deletedBindings
+      properties:
+        appRegistration:
+          $ref: "#/components/schemas/AppRegistrationDetail"
+        deletedBindings:
+          type: array
+          description: The Rotation bindings that releasing deleted.
+          items:
+            $ref: "#/components/schemas/ReleasedBinding"
+    ReleasedBinding:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+      properties:
+        id:
+          type: string
+          format: uuid
+    CreateClaimRequestRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - teamId
+        - justification
+      properties:
+        teamId:
+          type: string
+          format: uuid
+          description: The Team that asks to claim it.
+        justification:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Why the Team should have it, for the Organization admins.
+    DecideClaimRequestRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 2000
+          description: Optional. Why, for the requesting Team's owners.
+    ClaimRequestStatus:
+      type: string
+      enum:
+        - pending
+        - approved
+        - denied
+        - cancelled
+    ClaimRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - appRegistration
+        - team
+        - requestedBy
+        - justification
+        - status
+        - createdAt
+        - decidedAt
+        - decidedBy
+        - reason
+        - automatic
+      properties:
+        id:
+          type: string
+          format: uuid
+        appRegistration:
+          $ref: "#/components/schemas/ClaimRequestAppRegistration"
+        team:
+          $ref: "#/components/schemas/ClaimRequestTeam"
+        requestedBy:
+          $ref: "#/components/schemas/ClaimRequestAccount"
+        justification:
+          type: string
+          minLength: 1
+        status:
+          $ref: "#/components/schemas/ClaimRequestStatus"
+        createdAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was approved, denied or cancelled. Null while it's pending.
+        decidedBy:
+          $ref: "#/components/schemas/ClaimRequestAccount"
+        reason:
+          type: string
+          nullable: true
+          description: Why it was decided as it was, if anyone said, or what decided it automatically.
+        automatic:
+          type: boolean
+          description: |
+            Whether Lookout decided it, because the app registration was
+            claimed otherwise or the Team was deleted.
+    ClaimRequestAppRegistration:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - displayName
+        - appId
+        - entraTenantId
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        appId:
+          type: string
+          format: uuid
+        entraTenantId:
+          type: string
+          format: uuid
+    ClaimRequestTeam:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Null once the Team is deleted.
+        name:
+          type: string
+          minLength: 1
+    ClaimRequestAccount:
+      type: object
+      additionalProperties: false
+      nullable: true
+      description: Who it was. Null if nobody was, or their Account is gone.
+      required:
+        - id
+        - displayName
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+    ClaimRequestList:
+      type: object
+      additionalProperties: false
+      required:
+        - claimRequests
+      properties:
+        claimRequests:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClaimRequest"
     MailConnection:
       type: object
       additionalProperties: false
@@ -3612,6 +4167,8 @@ components:
           enum:
             - invitation
             - mail_connection_test
+            - claim_request_submitted
+            - claim_request_decided
         recipient:
           type: string
           minLength: 1

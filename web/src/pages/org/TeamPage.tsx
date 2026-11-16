@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
 
 import type { Member, TeamMember, TeamRole } from "../../api/client";
@@ -25,6 +25,7 @@ import {
   inputStyles,
 } from "../../components/ui";
 import { teamRoleLabel } from "../../labels";
+import { AppRegistrationList } from "./AppRegistrationsPage";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** A change to a Team member that may need a replacement Team owner. */
@@ -34,7 +35,8 @@ interface Change {
 }
 
 /**
- * A Team and its members. Team owners and Organization admins add, promote,
+ * A Team: its members, and the app registrations it claims (the master list
+ * scoped to the Team). Team owners and Organization admins add, promote,
  * demote and remove members, and delete the Team; any Team member can
  * leave it.
  */
@@ -50,6 +52,7 @@ export function TeamPage() {
   const navigate = useNavigate();
   // A change to the last Team owner, waiting for a replacement.
   const [replacing, setReplacing] = useState<Change | null>(null);
+  const [tab, setTab] = useState<"members" | "app-registrations">("members");
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
   const change = useMutation({
@@ -121,106 +124,153 @@ export function TeamPage() {
       </p>
       <ErrorAlert error={change.error ?? promote.error ?? add.error} />
 
-      <Section title="Members">
-        {members.isPending && <Loading />}
-        <ErrorAlert error={members.error} />
-        {members.data && (
-          <Table head={["Name", "Team role", "Last sign-in", ""]}>
-            {members.data.map((m) => {
-              const self = m.account.id === myId;
-              return (
-                <tr key={m.account.id}>
-                  <Cell>
-                    <span className="font-medium">{m.account.displayName}</span>
-                    <span className="block text-xs text-stone-500">
-                      {m.account.email ?? m.account.username}
-                    </span>
-                  </Cell>
-                  <Cell>{teamRoleLabel[m.role]}</Cell>
-                  <Cell className="whitespace-nowrap text-stone-600">
-                    <Time at={m.lastSignInAt} />
-                  </Cell>
-                  <Cell className="whitespace-nowrap text-right">
-                    <span className="inline-flex gap-2">
-                      {canManage && m.role === "member" && (
-                        <Button
-                          disabled={busy}
-                          aria-label={`Make ${m.account.displayName} a Team owner`}
-                          onClick={() => {
-                            promote.mutate(m.account.id);
-                          }}
-                        >
-                          Make Team owner
-                        </Button>
-                      )}
-                      {canManage && m.role === "owner" && (
-                        <Button
-                          disabled={busy}
-                          aria-label={`Make ${m.account.displayName} a Team member`}
-                          onClick={() => {
-                            start({ member: m, action: "demote" });
-                          }}
-                        >
-                          Make Team member
-                        </Button>
-                      )}
-                      {(canManage || self) && (
-                        <ConfirmButton
-                          label={self ? "Leave Team" : "Remove"}
-                          confirmLabel={
-                            self ? "Leave this Team" : `Remove ${m.account.displayName}`
-                          }
-                          disabled={busy}
-                          onConfirm={() => {
-                            start({ member: m, action: "remove" });
-                          }}
-                        />
-                      )}
-                    </span>
-                  </Cell>
-                </tr>
-              );
-            })}
-          </Table>
-        )}
-        {replacing && (
-          <ReplacementForm
-            change={replacing}
-            candidates={(orgMembers.data ?? []).filter(
-              (o) => o.account.id !== replacing.member.account.id,
-            )}
-            busy={change.isPending}
-            onConfirm={(replacement) => {
-              change.mutate({ ...replacing, replacement });
+      <div
+        role="tablist"
+        aria-label="Team"
+        className="mt-6 flex gap-6 border-b border-stone-200 text-sm"
+      >
+        {(
+          [
+            ["members", "Members"],
+            ["app-registrations", "App registrations"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => {
+              setTab(id);
             }}
-            onCancel={() => {
-              setReplacing(null);
-            }}
-          />
-        )}
-      </Section>
+            className={`-mb-px border-b-2 pb-2 ${tab === id ? "border-orange-600 text-stone-900" : "border-transparent text-stone-600 hover:text-stone-900"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-      {canManage && orgMembers.data && members.data && (
-        <AddMemberForm
-          candidates={orgMembers.data.filter(
-            (o) => !members.data.some((m) => m.account.id === o.account.id),
-          )}
-          busy={busy}
-          onAdd={(accountId, role) => {
-            add.mutate({ accountId, role });
-          }}
-        />
+      {tab === "app-registrations" && (
+        <div role="tabpanel" aria-label="App registrations">
+          <p className="mt-4 text-sm text-stone-600">
+            The app registrations {team.data.name} claims.{" "}
+            <Link
+              to="/o/$orgSlug/app-registrations"
+              params={{ orgSlug }}
+              search={{ teamId }}
+              className="text-orange-700 hover:underline"
+            >
+              Filter them in the master list
+            </Link>
+          </p>
+          <AppRegistrationList orgSlug={orgSlug} filters={{ teamId }} filtered={false} />
+        </div>
       )}
 
-      {canManage && (
-        <DeleteTeamForm
-          name={team.data.name}
-          busy={remove.isPending}
-          error={remove.error}
-          onDelete={(confirmName) => {
-            remove.mutate(confirmName);
-          }}
-        />
+      {tab === "members" && (
+        <div role="tabpanel" aria-label="Members">
+          <Section title="Members">
+            {members.isPending && <Loading />}
+            <ErrorAlert error={members.error} />
+            {members.data && (
+              <Table head={["Name", "Team role", "Last sign-in", ""]}>
+                {members.data.map((m) => {
+                  const self = m.account.id === myId;
+                  return (
+                    <tr key={m.account.id}>
+                      <Cell>
+                        <span className="font-medium">{m.account.displayName}</span>
+                        <span className="block text-xs text-stone-500">
+                          {m.account.email ?? m.account.username}
+                        </span>
+                      </Cell>
+                      <Cell>{teamRoleLabel[m.role]}</Cell>
+                      <Cell className="whitespace-nowrap text-stone-600">
+                        <Time at={m.lastSignInAt} />
+                      </Cell>
+                      <Cell className="whitespace-nowrap text-right">
+                        <span className="inline-flex gap-2">
+                          {canManage && m.role === "member" && (
+                            <Button
+                              disabled={busy}
+                              aria-label={`Make ${m.account.displayName} a Team owner`}
+                              onClick={() => {
+                                promote.mutate(m.account.id);
+                              }}
+                            >
+                              Make Team owner
+                            </Button>
+                          )}
+                          {canManage && m.role === "owner" && (
+                            <Button
+                              disabled={busy}
+                              aria-label={`Make ${m.account.displayName} a Team member`}
+                              onClick={() => {
+                                start({ member: m, action: "demote" });
+                              }}
+                            >
+                              Make Team member
+                            </Button>
+                          )}
+                          {(canManage || self) && (
+                            <ConfirmButton
+                              label={self ? "Leave Team" : "Remove"}
+                              confirmLabel={
+                                self ? "Leave this Team" : `Remove ${m.account.displayName}`
+                              }
+                              disabled={busy}
+                              onConfirm={() => {
+                                start({ member: m, action: "remove" });
+                              }}
+                            />
+                          )}
+                        </span>
+                      </Cell>
+                    </tr>
+                  );
+                })}
+              </Table>
+            )}
+            {replacing && (
+              <ReplacementForm
+                change={replacing}
+                candidates={(orgMembers.data ?? []).filter(
+                  (o) => o.account.id !== replacing.member.account.id,
+                )}
+                busy={change.isPending}
+                onConfirm={(replacement) => {
+                  change.mutate({ ...replacing, replacement });
+                }}
+                onCancel={() => {
+                  setReplacing(null);
+                }}
+              />
+            )}
+          </Section>
+
+          {canManage && orgMembers.data && members.data && (
+            <AddMemberForm
+              candidates={orgMembers.data.filter(
+                (o) => !members.data.some((m) => m.account.id === o.account.id),
+              )}
+              busy={busy}
+              onAdd={(accountId, role) => {
+                add.mutate({ accountId, role });
+              }}
+            />
+          )}
+
+          {canManage && (
+            <DeleteTeamForm
+              name={team.data.name}
+              busy={remove.isPending}
+              error={remove.error}
+              onDelete={(confirmName) => {
+                remove.mutate(confirmName);
+              }}
+            />
+          )}
+        </div>
       )}
     </main>
   );
@@ -361,7 +411,7 @@ function DeleteTeamForm({
   return (
     <Section
       title="Delete this Team"
-      description={`This ends every membership of the Team and can’t be undone. Type ${name} to confirm.`}
+      description={`This ends every membership of the Team, releases every app registration it claims and cancels its pending claim requests. It can’t be undone. Type ${name} to confirm.`}
     >
       <form
         className="flex flex-wrap items-end gap-3"

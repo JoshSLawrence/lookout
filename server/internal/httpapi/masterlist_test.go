@@ -106,9 +106,8 @@ func TestMasterListFilters(t *testing.T) {
 		{"name, anywhere in it", "name=line", []string{build}},
 		{"name with LIKE wildcards matches them literally", "name=" + url.QueryEscape("%"), nil},
 		{"name and Entra tenant together", "name=lookout&entraTenantId=" + o.contoso.String(), []string{conn}},
-		{"a Team: none is claimed yet", "teamId=" + uuid.NewString(), nil},
-		{"unclaimed", "claimed=false", all},
-		{"claimed", "claimed=true", nil},
+		// TestMasterListTeamFilters covers the Team and claimed filters,
+		// with claimed app registrations.
 		{"unmanaged", "managed=false", all},
 		{"managed", "managed=true", nil},
 		{"has unmanaged client secrets", "hasUnmanagedClientSecrets=true", o.except(crm)},
@@ -334,7 +333,8 @@ func TestNotes(t *testing.T) {
 		t.Errorf("detail with Notes: %+v", d)
 	}
 
-	// Plain members read Notes but can't edit them yet.
+	// Plain members read Notes, but can't edit those of an app
+	// registration their Team doesn't claim (TestTeamMembersEditTheirTeamsNotes).
 	if d := h.appRegistration(o.blake, "contoso", app.Id); d.Note.Body != second || d.CanEditNotes {
 		t.Errorf("a plain member's view: %+v", d)
 	}

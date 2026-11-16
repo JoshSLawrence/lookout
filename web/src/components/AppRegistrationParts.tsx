@@ -7,6 +7,7 @@ export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
   return (
     <>
       {app.isEntraConnection && <Badge>Entra connection</Badge>}
+      {app.isMailConnection && <Badge>Mail connection</Badge>}
       {app.deletedInEntraAt && (
         <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
           Deleted in Entra

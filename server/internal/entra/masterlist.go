@@ -136,7 +136,7 @@ type listRow struct {
 const appRegistrationColumns = `a.id, a.organization_id, a.entra_tenant_id, a.object_id, a.app_id, a.display_name,
 	a.sort_name, a.created_in_entra_at, a.owner_object_ids, a.deleted_in_entra_at, a.first_synced_at,
 	a.last_synced_at, a.refreshed_at, a.team_id, a.managed, a.is_entra_connection, a.lookout_is_owner,
-	a.write_access`
+	a.write_access, a.team_name, a.claimed_at, a.is_mail_connection`
 
 // listFrom is the FROM clause of the page and count queries: each app
 // registration with its client secret count and next expiry, which an
@@ -242,7 +242,7 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		q.add("a.team_id = @team_id", "team_id", *f.TeamID)
 	}
 	if f.Claimed != nil {
-		q.add(either(*f.Claimed, "a.team_id IS NOT NULL", "a.team_id IS NULL"))
+		q.add(either(*f.Claimed, "", "NOT ") + "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)")
 	}
 	if f.Managed != nil {
 		q.add(either(*f.Managed, "a.managed", "NOT a.managed"))

@@ -1,0 +1,18 @@
+{{if .Approved -}}
+{{.DecidedBy}} approved the {{.TeamName}} Team's request to claim the app
+registration {{.AppRegistrationName}} in {{.OrganizationName}}. The Team now
+claims it.
+{{- else if .Automatic -}}
+The {{.TeamName}} Team's request to claim the app registration
+{{.AppRegistrationName}} in {{.OrganizationName}} was denied automatically.
+{{- else -}}
+{{.DecidedBy}} denied the {{.TeamName}} Team's request to claim the app
+registration {{.AppRegistrationName}} in {{.OrganizationName}}.
+{{- end}}
+{{if .Reason}}
+Reason:
+{{.Reason}}
+{{end}}
+Open the app registration:
+
+{{.AppRegistrationURL}}
