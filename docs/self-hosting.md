@@ -767,25 +767,31 @@ comma-separated `<version>:<base64 key>` entries, and the highest version
 encrypts new values while every listed version can still decrypt. Each
 stored client secret records the version that encrypted it.
 
+Lookout records a key check value for each version (ADR-0011): a known value
+encrypted with that version's key. The first `api` or `worker` to start with
+a version records it, and from then on `api` and `worker` refuse to start
+with any other key for that version. So once you've started either with a
+new key, its key is fixed: give the other the very same keyring.
+
 1. Generate a new key, `openssl rand -base64 32`, and list it with a higher
    version alongside the current one: `2:<new key>,1:<old key>`. A plain key
    with no version is version 1.
 2. Give `api` and `worker` the new value together, and restart both. Until
    both have it, one may encrypt with a key the other doesn't have yet, so
    expect a moment's errors if they restart minutes apart.
-3. As `worker` starts, it checks that every Entra connection's and Mail
-   connection's client secret decrypts, re-encrypts ("reseals") each one
-   under the newest key, and logs how many it resealed. If the keyring is
-   wrong, because a stored value was sealed with a key version it doesn't
-   list, or none of the values sealed with some version decrypts with its
-   key for that version, `worker` refuses to start, changing nothing, and
-   says which version. If only some client secrets don't open, such as one that was
-   tampered with, it logs an error naming the Organization or Entra tenant,
-   skips them, and starts anyway: only those connections stop working. The
-   Entra tenants page or the Mail connection page shows the client secret as
-   unreadable, with what to do. The mark clears once Lookout uses the client
-   secret successfully again, at a later start, sync or email, or when an
-   Organization admin enters it again.
+3. As `worker` starts, it checks its keyring, then re-encrypts ("reseals")
+   every Entra connection's and Mail connection's client secret under the
+   newest key, and logs how many it resealed. If the keyring is wrong,
+   because a key doesn't open its version's key check value, or a stored
+   value was sealed with a version the keyring doesn't list, `worker`
+   refuses to start, changing nothing, and says which version. If a client
+   secret doesn't open with a verified key, it was tampered with or
+   corrupted: `worker` logs an error naming the Organization or Entra
+   tenant, skips it, and starts anyway, so only that connection stops
+   working. The Entra tenants page or the Mail connection page shows the
+   client secret as unreadable, with what to do. The mark clears once
+   Lookout uses the client secret successfully again, at a later start, sync
+   or email, or when an Organization admin enters it again.
 4. Before dropping the old key, check nothing still uses it. A self-rotation
    in progress keeps its pending value under the key it started with, and
    brings that key version back when it completes, so run this against
@@ -827,6 +833,15 @@ back, restore the backup from step 2.
 The old `api` and `worker` keep running while `migrate` runs, unless a
 release's notes say to stop them first. `api` and `worker` refuse to start
 until `migrate` has run. `GET /api/v1/meta` returns the running version.
+
+### Upgrading to key check values
+
+The first `api` or `worker` to start on a release with key check values
+(ADR-0011) records one for each master key version in its keyring, and
+trusts the keyring it's given to do so, with one safeguard: if client
+secrets are already stored under a version, at least one of them must
+decrypt with that version's key. Start it with the keyring you've been
+running, unchanged.
 
 ### Upgrading to separate database roles
 
@@ -1035,18 +1050,19 @@ completion first.
 
 **`worker` logs `can't decrypt an Entra connection's client secret` or
 `can't decrypt a Mail connection's client secret`.** That connection's
-client secret doesn't open, though others do, so only that connection stops
-working; the log line names its Organization or Entra tenant. It was likely
-tampered with, or restored from another deployment: an Organization admin
-enters the connection's client secret again.
+client secret doesn't open with a verified key, so only that connection
+stops working; the log line names its Organization or Entra tenant. It was
+likely tampered with, or restored from another deployment: an Organization
+admin enters the connection's client secret again.
 
-**`worker` exits with `master key version N, which LOOKOUT_MASTER_KEY
-doesn't list`, `newer than version N`, or `none of the … values sealed with
-master key version N decrypts`.** The worker's keyring is wrong: missing a
-version, or holding a different key for one. It won't start rather than
-mark connections as broken or reseal values under the wrong key. Put the
-missing version back in the keyring, alongside the current one, give
-`worker` the same keyring as `api`, and see
+**`api` or `worker` exits with `isn't the master key version N this
+deployment already uses`, `isn't the key this deployment used`, `master key
+version N, which LOOKOUT_MASTER_KEY doesn't list`, or `newer than version
+N`.** Its keyring is wrong: it holds a different key for a version than the
+one the deployment recorded, or it's missing a version that stored values
+use. It won't start rather than mark connections as broken or seal values
+under the wrong key. Give `api` and `worker` the same keyring, with the
+original key for every version, and see
 [Rotating the master key](#rotating-the-master-key).
 
 **`FAKE MODE` in the logs.** `LOOKOUT_AZURE` is `fake`. Unset it, or set it to

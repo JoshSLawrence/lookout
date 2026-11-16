@@ -2364,10 +2364,10 @@ export interface components {
             clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
         };
         /**
-         * @description Lookout can't decrypt a connection's stored client secret, though
-         *     it can decrypt others, so this connection doesn't work: the client
-         *     secret was tampered with, for example. (A keyring that's wrong for
-         *     the whole deployment stops the worker from starting instead.) The
+         * @description Lookout can't decrypt a connection's stored client secret with a
+         *     master key it has verified, so this connection doesn't work: the
+         *     client secret was tampered with or corrupted, for example. (A wrong
+         *     master key stops api and worker from starting instead.) The
          *     worker checks as it starts. Lookout clears this once the client
          *     secret decrypts again, at a later start, sync or email, or once an
          *     Organization admin enters a new one. Like the rest of an Entra

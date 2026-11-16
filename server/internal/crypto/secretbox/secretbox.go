@@ -207,14 +207,24 @@ func Reason(err error) string {
 	return reason
 }
 
-// Seal encrypts plaintext under the current key, bound to aad.
-func (k *Keyring) Seal(plaintext, aad []byte) (Sealed, error) {
-	aead := k.aeads[k.current]
+// SealVersion encrypts plaintext under the key of version, which needn't be
+// the current one, bound to aad. Only key check values (package keycheck)
+// need it: everything else is sealed with Seal.
+func (k *Keyring) SealVersion(version int, plaintext, aad []byte) (Sealed, error) {
+	aead, ok := k.aeads[version]
+	if !ok {
+		return Sealed{}, k.CheckVersion(version)
+	}
 	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
 	if _, err := rand.Read(nonce); err != nil {
 		return Sealed{}, fmt.Errorf("secretbox: read random nonce: %w", err)
 	}
-	return Sealed{KeyVersion: k.current, Ciphertext: aead.Seal(nonce, nonce, plaintext, aad)}, nil
+	return Sealed{KeyVersion: version, Ciphertext: aead.Seal(nonce, nonce, plaintext, aad)}, nil
+}
+
+// Seal encrypts plaintext under the current key, bound to aad.
+func (k *Keyring) Seal(plaintext, aad []byte) (Sealed, error) {
+	return k.SealVersion(k.current, plaintext, aad)
 }
 
 // Open decrypts s, which must have been sealed with the same aad.

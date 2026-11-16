@@ -17,6 +17,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
@@ -95,6 +96,31 @@ func TestAPIWithoutMigrationsSaysToMigrate(t *testing.T) {
 	out := stdout.String() + stderr.String()
 	if code != 1 || !strings.Contains(out, "database schema is missing or out of date: run `lookout migrate`") {
 		t.Errorf("api without migrations: exit %d, output:\n%s\nwant exit 1 saying to run `lookout migrate`", code, out)
+	}
+}
+
+// An api whose master key isn't the one the deployment recorded a key check
+// value for (ADR-0011) refuses to start, and says what to fix.
+func TestAPIRefusesAMismatchedMasterKey(t *testing.T) {
+	pool := dbtest.Pool(t)
+	recorded, err := secretbox.Parse(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("r"), secretbox.KeySize)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keycheck.Verify(t.Context(), pool, recorded, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		config.EnvDatabaseURL:   pool.Config().ConnString(),
+		config.EnvAzure:         string(config.AzureFake),
+		config.EnvAPIListenAddr: "127.0.0.1:0",
+		config.EnvMasterKey:     base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("w"), secretbox.KeySize)),
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"api"}, func(name string) string { return env[name] }, &stdout, &stderr)
+	out := stdout.String() + stderr.String()
+	if code != 1 || !strings.Contains(out, "master key version 1") || !strings.Contains(out, config.EnvMasterKey) {
+		t.Errorf("api with a mismatched master key: exit %d, output:\n%s\nwant exit 1 naming master key version 1 and %s", code, out, config.EnvMasterKey)
 	}
 }
 

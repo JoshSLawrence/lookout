@@ -2,10 +2,10 @@
 
 -- Whether Lookout can decrypt a connection's stored client secret. The
 -- worker opens every Entra connection's and Mail connection's client secret
--- as it starts: one that doesn't decrypt while others do, such as one whose
--- ciphertext was tampered with, is marked here, with what to do, and the
--- connection doesn't work until it's fixed. (A keyring that's wrong for the
--- whole deployment stops the worker instead.) The mark clears when the
+-- as it starts: one that doesn't decrypt with a verified master key
+-- (ADR-0011), such as one whose ciphertext was tampered with, is marked
+-- here, with what to do, and the connection doesn't work until it's fixed.
+-- (A wrong master key stops the worker instead.) The mark clears when the
 -- client secret is next used successfully, by a start, a sync or an email,
 -- or when a new client secret is stored. It never holds the value.
 ALTER TABLE entra_tenants

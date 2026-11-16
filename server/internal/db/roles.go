@@ -34,10 +34,12 @@ var ErrAppRoleTooPrivileged = errors.New("the database role has more privileges 
 const grantLockID int64 = 0x6c6f6f6b6f757467
 
 // readOnlyTables are the tables the app role may only read and insert into:
-// the append-only audit log, and the migration bookkeeping, which only
-// migrate writes. A missing table is skipped.
+// the append-only audit log, the master key check values (ADR-0011), which
+// are written once each, and the migration bookkeeping, which only migrate
+// writes. A missing table is skipped.
 var readOnlyTables = []struct{ name, revoke string }{
 	{"audit_entries", "UPDATE, DELETE"},
+	{"master_key_checks", "UPDATE, DELETE"},
 	{"goose_db_version", "INSERT, UPDATE, DELETE"},
 	{"river_migration", "INSERT, UPDATE, DELETE"},
 }

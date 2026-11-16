@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
@@ -110,19 +111,25 @@ func markUnreadable(ctx context.Context, q *dbq.Queries, keys *secretbox.Keyring
 }
 
 // TallySecrets adds whether each Mail connection's client secret decrypts
-// to tally, by master key version, for package reseal, which refuses to
-// start the worker if none sealed with some version does. It changes
-// nothing.
+// to tally, by master key version, for package keycheck, which won't record
+// a key check value for a version none of whose stored values decrypts. It
+// changes nothing.
 func TallySecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, tally secretbox.Tally) error {
 	rows, err := dbq.New(pool).ListMailConnectionSecrets(ctx)
 	if err != nil {
 		return fmt.Errorf("list Mail connection client secrets to check: %w", err)
 	}
 	for _, r := range rows {
-		sealed := secretbox.Sealed{KeyVersion: int(r.ClientSecretKeyVersion), Ciphertext: r.ClientSecretCiphertext}
-		plain, err := keys.Open(sealed, aad(r.OrganizationID))
-		clear(plain)
-		tally.Add(sealed.KeyVersion, err == nil)
+		tally.Add(int(r.ClientSecretKeyVersion), OpensClientSecret(keys, r.OrganizationID, r.ClientSecretKeyVersion, r.ClientSecretCiphertext))
 	}
 	return nil
+}
+
+// OpensClientSecret reports whether keys open a client secret sealed for
+// the Organization's Mail connection, as stored on its mail_connections row
+// or as a self-rotation's pending one. It clears what it opened.
+func OpensClientSecret(keys *secretbox.Keyring, orgID uuid.UUID, version int32, ciphertext []byte) bool {
+	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(orgID))
+	clear(plain)
+	return err == nil
 }

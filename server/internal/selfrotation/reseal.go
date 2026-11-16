@@ -11,6 +11,8 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 )
 
 // ResealPendingSecrets seals every pending client secret, the new one a
@@ -88,8 +90,9 @@ func logPendingUnreadable(ctx context.Context, keys *secretbox.Keyring, log *slo
 }
 
 // TallyPendingSecrets adds whether each pending client secret decrypts to
-// tally, by master key version, for package reseal, which refuses to start
-// the worker if none sealed with some version does. It changes nothing.
+// tally, by master key version, for package keycheck, which won't record a
+// key check value for a version none of whose stored values decrypts. It
+// changes nothing, and clears what it opens.
 func TallyPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, tally secretbox.Tally) error {
 	rows, err := dbq.New(pool).ListPendingConnectionClientSecrets(ctx)
 	if err != nil {
@@ -100,8 +103,13 @@ func TallyPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbo
 		if err != nil {
 			return err
 		}
-		_, err = t.open(keys, *r.PendingKeyVersion, r.PendingCiphertext)
-		tally.Add(int(*r.PendingKeyVersion), err == nil)
+		var opens bool
+		if t.connection == ConnectionMail {
+			opens = mailconn.OpensClientSecret(keys, r.OrganizationID, *r.PendingKeyVersion, r.PendingCiphertext)
+		} else {
+			opens = entra.OpensClientSecret(keys, t.tenantID, *r.PendingKeyVersion, r.PendingCiphertext)
+		}
+		tally.Add(int(*r.PendingKeyVersion), opens)
 	}
 	return nil
 }

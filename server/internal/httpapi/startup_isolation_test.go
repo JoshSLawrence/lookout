@@ -14,6 +14,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
@@ -232,10 +233,12 @@ func TestUnreadableMarkClears(t *testing.T) {
 }
 
 // TestWrongKeyringStopsTheWorker covers a keyring that's wrong for the
-// whole deployment, rather than one connection being broken: a master key
-// version dropped too soon, a keyring older than api's, or the wrong keys
-// altogether. The start-up reseal fails, naming the setting and what to do,
-// so the worker doesn't start, and it marks nothing.
+// deployment, rather than one connection being broken: a master key
+// version dropped too soon, a keyring older than api's, or the wrong key,
+// both on the first start after upgrading to a release with key check
+// values (ADR-0011) and once they're recorded. The start-up reseal fails,
+// naming the setting and what to do, so the worker doesn't start, and it
+// marks nothing and records no key check value for a wrong key.
 func TestWrongKeyringStopsTheWorker(t *testing.T) {
 	o := newSelfRotationOrg(t)
 	h := o.h
@@ -250,16 +253,33 @@ func TestWrongKeyringStopsTheWorker(t *testing.T) {
 		// newer, if set, is sealed under a newer master key version than
 		// keys has.
 		newer bool
-		want  []string
+		// checked, if set, records the key check values of the right keys
+		// first.
+		checked bool
+		want    []string
 	}{
-		{"a version dropped too soon", onlyNew, false, []string{"master key version 1", "doesn't list", "LOOKOUT_MASTER_KEY"}},
-		{"a keyring older than api's", h.keys, true, []string{"master key version 2", "newer than version 1", "LOOKOUT_MASTER_KEY"}},
-		{"the wrong keys", wrong, false, []string{"none of the 3 values sealed with master key version 1 decrypts", "LOOKOUT_MASTER_KEY"}},
+		{"a version dropped too soon", onlyNew, false, false, []string{"master key version 1", "doesn't list", "LOOKOUT_MASTER_KEY"}},
+		{"a keyring older than api's", h.keys, true, false, []string{"master key version 2", "newer than version 1", "LOOKOUT_MASTER_KEY"}},
+		{"the wrong key, on upgrading", wrong, false, false,
+			[]string{"none of the 3 stored values sealed with master key version 1 decrypts", "isn't the key this deployment used", "LOOKOUT_MASTER_KEY"}},
+		{"the wrong key, once checked", wrong, false, true,
+			[]string{"isn't the master key version 1 this deployment already uses", "LOOKOUT_MASTER_KEY"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.newer {
 				h.exec(`UPDATE entra_tenants SET client_secret_key_version = 2 WHERE tenant_id = $1`, o.fabr)
 				defer h.exec(`UPDATE entra_tenants SET client_secret_key_version = 1 WHERE tenant_id = $1`, o.fabr)
+			}
+			if tc.checked {
+				if err := keycheck.Verify(t.Context(), h.pool, h.keys, slog.New(slog.DiscardHandler)); err != nil {
+					t.Fatalf("recording the right keys' key check values: %v", err)
+				}
+			} else {
+				defer func() {
+					if n := h.count(`SELECT count(*) FROM master_key_checks`); n != 0 {
+						t.Errorf("%d key check values recorded for a wrong keyring", n)
+					}
+				}()
 			}
 			err := reseal.Secrets(t.Context(), h.pool, tc.keys, slog.New(slog.DiscardHandler))
 			if err == nil {
@@ -358,7 +378,8 @@ func (h *harness) mailConnection(b *browser) api.MailConnection {
 }
 
 // TestKeyringWithOneWrongKeyStopsTheWorker covers a keyring with the right
-// master key versions but the wrong key for one of them: api has 2:A,1:M
+// master key versions but the wrong key for one of them, on the first start
+// after upgrading, before any key check value is recorded: api has 2:A,1:M
 // and the worker 2:B,1:M. None of the values sealed with version 2
 // decrypts, so the worker refuses to start, and marks and reseals nothing:
 // it must not reseal the version 1 values under its wrong version 2 key.
@@ -381,7 +402,7 @@ func TestKeyringWithOneWrongKeyStopsTheWorker(t *testing.T) {
 	before := h.sealedSnapshot()
 
 	err = reseal.Secrets(t.Context(), h.pool, workerKeys, slog.New(slog.DiscardHandler))
-	if err == nil || !strings.Contains(err.Error(), "master key version 2") || !strings.Contains(err.Error(), "wrong key") ||
+	if !errors.Is(err, keycheck.ErrMismatch) || !strings.Contains(err.Error(), "master key version 2") ||
 		!strings.Contains(err.Error(), "LOOKOUT_MASTER_KEY") {
 		t.Fatalf("the start-up reseal with a wrong version 2 key: %v; want it to refuse, naming version 2 and LOOKOUT_MASTER_KEY", err)
 	}
@@ -395,6 +416,127 @@ func TestKeyringWithOneWrongKeyStopsTheWorker(t *testing.T) {
 	// Nothing was damaged: api's keyring still opens every one.
 	if got := h.openSealed(apiKeys); len(got) != 3 {
 		t.Errorf("api's keyring opens %d client secrets, want 3", len(got))
+	}
+}
+
+// TestWrongKeyForANewVersionStopsTheWorker covers rotating the master key
+// with a different new key in api and worker: api has 2:A,1:M and records
+// version 2's key check value before anything is sealed with it; the worker
+// has 2:B,1:M. The worker refuses to start, rather than reseal everything
+// under B, and changes nothing.
+func TestWrongKeyForANewVersionStopsTheWorker(t *testing.T) {
+	o := newSelfRotationOrg(t)
+	h := o.h
+	log := slog.New(slog.DiscardHandler)
+	apiKeys, _ := masterKeys(h)
+	workerKeys, err := secretbox.Parse("2:" + testMasterKey(t) + ",1:" + h.masterKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keycheck.Verify(t.Context(), h.pool, apiKeys, log); err != nil {
+		t.Fatalf("api's start: %v", err)
+	}
+	before := h.sealedSnapshot()
+
+	err = reseal.Secrets(t.Context(), h.pool, workerKeys, log)
+	if !errors.Is(err, keycheck.ErrMismatch) || !strings.Contains(err.Error(), "master key version 2") ||
+		!strings.Contains(err.Error(), "LOOKOUT_MASTER_KEY") {
+		t.Fatalf("the worker's start with another version 2 key: %v; want it to refuse, naming version 2 and LOOKOUT_MASTER_KEY", err)
+	}
+	if after := h.sealedSnapshot(); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("the refused reseal changed stored client secrets:\nbefore %v\nafter  %v", before, after)
+	}
+	if n := h.count(`SELECT count(*) FROM entra_tenants WHERE client_secret_unreadable_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d connections marked unreadable", n)
+	}
+	// With api's keyring, the worker starts and reseals everything.
+	if err := reseal.Secrets(t.Context(), h.pool, apiKeys, log); err != nil {
+		t.Fatalf("the worker's start with api's keyring: %v", err)
+	}
+	if got := h.openSealed(apiKeys); len(got) != 3 {
+		t.Errorf("api's keyring opens %d client secrets, want 3", len(got))
+	}
+}
+
+// TestRotationWithATamperedValueKeepsStarting covers rotating the master
+// key with one tampered value: the first start with 2:new,1:old marks it
+// and reseals the rest under version 2, leaving the tampered value the only
+// one sealed with version 1. Every later start still succeeds, because
+// version 1's key is verified by its key check value, not by the values
+// sealed with it.
+func TestRotationWithATamperedValueKeepsStarting(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// tamper breaks one value, and returns the query that counts it as
+		// still sealed with version 1.
+		tamper func(o *selfRotationOrg) string
+	}{
+		{"an Entra connection", func(o *selfRotationOrg) string {
+			o.h.exec(tamperEntra, o.fabr)
+			return `SELECT count(*) FROM entra_tenants WHERE client_secret_key_version = 1 AND client_secret_unreadable_at IS NOT NULL`
+		}},
+		{"a pending self-rotation client secret", func(o *selfRotationOrg) string {
+			h := o.h
+			id := h.entraSelfRotationID(o.contoso)
+			h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+			h.interruptEntraSelfRotation(id, o.contoso)
+			h.exec(`UPDATE connection_self_rotations SET pending_ciphertext = set_byte(pending_ciphertext, length(pending_ciphertext) - 1,
+				get_byte(pending_ciphertext, length(pending_ciphertext) - 1) # 1) WHERE id = $1`, id)
+			return `SELECT count(*) FROM connection_self_rotations WHERE pending_key_version = 1`
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newSelfRotationOrg(t)
+			h := o.h
+			log := slog.New(slog.DiscardHandler)
+			// Lookout ran with version 1 before the rotation.
+			if err := reseal.Secrets(t.Context(), h.pool, h.keys, log); err != nil {
+				t.Fatalf("the start before the rotation: %v", err)
+			}
+			stillV1 := tc.tamper(o)
+			rotated, _ := masterKeys(h)
+			for i := 1; i <= 3; i++ {
+				if err := reseal.Secrets(t.Context(), h.pool, rotated, log); err != nil {
+					t.Fatalf("start %d after the rotation: %v", i, err)
+				}
+			}
+			if n := h.count(stillV1); n != 1 {
+				t.Errorf("%d tampered values left under version 1, want 1", n)
+			}
+			if n := h.count(`SELECT count(*) FROM entra_tenants WHERE client_secret_key_version = 2`); n == 0 {
+				t.Error("nothing was resealed under version 2")
+			}
+		})
+	}
+}
+
+// TestUpgradeRecordsKeyCheckValues covers the first start after upgrading
+// to a release with key check values (ADR-0011): stored values exist, and
+// no key check value does. A wrong key records nothing and refuses to
+// start; the right one records one for each version it has.
+func TestUpgradeRecordsKeyCheckValues(t *testing.T) {
+	o := newSelfRotationOrg(t)
+	h := o.h
+	log := slog.New(slog.DiscardHandler)
+	wrong, err := secretbox.Parse(testMasterKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keycheck.Verify(t.Context(), h.pool, wrong, log); !errors.Is(err, keycheck.ErrMismatch) {
+		t.Errorf("upgrading with the wrong key: %v, want ErrMismatch", err)
+	}
+	if n := h.count(`SELECT count(*) FROM master_key_checks`); n != 0 {
+		t.Fatalf("%d key check values recorded for the wrong key", n)
+	}
+	rotated, _ := masterKeys(h)
+	if err := keycheck.Verify(t.Context(), h.pool, rotated, log); err != nil {
+		t.Fatalf("upgrading with the right keys: %v", err)
+	}
+	if n := h.count(`SELECT count(*) FROM master_key_checks`); n != 2 {
+		t.Errorf("%d key check values recorded, want 2", n)
+	}
+	if err := keycheck.Verify(t.Context(), h.pool, wrong, log); !errors.Is(err, keycheck.ErrMismatch) {
+		t.Errorf("the wrong key once checked: %v, want ErrMismatch", err)
 	}
 }
 

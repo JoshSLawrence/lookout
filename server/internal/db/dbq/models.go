@@ -284,6 +284,12 @@ type MailConnection struct {
 	ClientSecretUnreadableReason *string
 }
 
+type MasterKeyCheck struct {
+	Version    int32
+	CheckValue []byte
+	CreatedAt  time.Time
+}
+
 type Note struct {
 	ID                uuid.UUID
 	OrganizationID    uuid.UUID
