@@ -157,6 +157,47 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}}
 	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", func(to *orgFixture) any {
+		return api.ClaimAppRegistrationRequest{TeamId: to.teamID}
+	}).with(func(from, to *orgFixture) []attack {
+		// Your own app registration can't be claimed for another
+		// Organization's Team.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.requestedAppID.String() + "/claim",
+			body: api.ClaimAppRegistrationRequest{TeamId: to.teamID},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", func(to *orgFixture) any {
+		return api.CreateClaimRequestRequest{TeamId: to.teamID, Justification: "Hijacked"}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor requested for one.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.requestedAppID.String() + "/claim-requests",
+			body: api.CreateClaimRequestRequest{TeamId: to.teamID, Justification: "Hijacked"},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	{
+		// Filtering your own claim requests by another Organization's app
+		// registration finds nothing.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/claim-requests",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/claim-requests", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/claim-requests?status=decided&appRegistrationId=" + to.requestedAppID.String(), want: []int{http.StatusOK}},
+				{path: "/api/v1/orgs/" + from.slug + "/claim-requests?appRegistrationId=" + to.requestedAppID.String()},
+			}
+		},
+	},
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", func(*orgFixture) any {
+		return api.DecideClaimRequestRequest{}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", func(*orgFixture) any {
+		return api.DecideClaimRequestRequest{Reason: new("Hijacked")}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
 		// Valid, within every fixture Entra tenant's passwordLifetime
@@ -287,11 +328,13 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{adminId}", to.admin.accountID.String(),
 			"{appRegistrationId}", to.appRegistrationID.String(),
 			"{clientSecretId}", to.clientSecretID.String(),
+			"{claimRequestId}", to.claimRequestID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
 		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}") ||
-		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}")
+		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
+		strings.Contains(path, "{claimRequestId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -310,7 +353,9 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 
 // orgFixture is one Organization in the isolation test, with an Organization
 // admin, a member who isn't, a pending Invitation, a Team that both own, an
-// Entra tenant and a Mail connection that has sent a test email.
+// Entra tenant whose app registration the Team claims and another it has a
+// pending claim request for, and a Mail connection that has sent a test
+// email.
 type orgFixture struct {
 	id, memberID, invitationID, teamID uuid.UUID
 	slug, name, inviteEmail, teamName  string
@@ -323,6 +368,10 @@ type orgFixture struct {
 	tenantName, appName string
 	connectionClientID  uuid.UUID
 	connectionSecret    string
+	// The app registration the Team has a pending claim request for, the
+	// request, and its justification.
+	requestedAppID, claimRequestID uuid.UUID
+	requestedAppName               string
 	// The Mail connection, and the address its test email went to.
 	mail          api.SetMailConnectionRequest
 	testRecipient string
@@ -335,8 +384,15 @@ func (f *orgFixture) secrets() []string {
 		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
 		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
 		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
+		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 	}
+}
+
+// justification is the justification of each Organization's claim
+// request.
+func (f *orgFixture) justification() string {
+	return "The " + f.teamName + " Team runs it"
 }
 
 // noteText is the Note each Organization keeps on its app registration.
@@ -400,12 +456,13 @@ func TestOrganizationIsolation(t *testing.T) {
 
 	// Each registers one of the fake Graph's Entra tenants, which syncs.
 	for _, reg := range []struct {
-		f    *orgFixture
-		seed azure.FakeTenantSeed
-		app  string
+		f         *orgFixture
+		seed      azure.FakeTenantSeed
+		app       string
+		requested string
 	}{
-		{alpha, azure.FakeTenants[0], "Contoso Payroll API"},
-		{bravo, azure.FakeTenants[1], "Fabrikam Orders"},
+		{alpha, azure.FakeTenants[0], "Contoso Payroll API", "Contoso HR Portal"},
+		{bravo, azure.FakeTenants[1], "Fabrikam Orders", "Fabrikam Website"},
 	} {
 		f := reg.f
 		f.tenantID, f.connectionClientID, f.appName = reg.seed.TenantID, reg.seed.ClientID, reg.app
@@ -421,6 +478,17 @@ func TestOrganizationIsolation(t *testing.T) {
 		// Each has Notes to read and change, at version 1.
 		wantStatus(t, h.setNote(f.admin, f.slug, app.Id, nil, f.noteText(), 0), http.StatusOK)
 		wantStatus(t, h.setNote(f.admin, f.slug, app.Id, &f.clientSecretID, f.noteText(), 0), http.StatusOK)
+		// Its Team claims that app registration, to release, and has a
+		// pending claim request for another, to approve, deny or cancel.
+		claimPath := "/api/v1/orgs/" + f.slug + "/app-registrations/"
+		wantStatus(t, h.call(f.admin, http.MethodPost, claimPath+app.Id.String()+"/claim",
+			api.ClaimAppRegistrationRequest{TeamId: f.teamID}), http.StatusOK)
+		requested := findApp(h.appRegistrations(f.admin, f.slug, ""), reg.requested)
+		f.requestedAppID, f.requestedAppName = requested.Id, requested.DisplayName
+		res := h.call(f.admin, http.MethodPost, claimPath+requested.Id.String()+"/claim-requests",
+			api.CreateClaimRequestRequest{TeamId: f.teamID, Justification: f.justification()})
+		wantStatus(t, res, http.StatusCreated)
+		f.claimRequestID = decode[api.ClaimRequest](t, res).Id
 	}
 	h.deliverAll()
 
@@ -499,6 +567,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 	// And every route open to plain members is a real route.
 	for name, routes := range map[string]map[string]bool{
 		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
+		"ClaimRoutes": httpapi.ClaimRoutes,
 	} {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
@@ -542,6 +611,8 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'clientSecrets', (SELECT count(*) FROM client_secrets s
 			JOIN app_registrations r ON r.id = s.app_registration_id WHERE r.organization_id = $1),
 		'notes', (SELECT jsonb_agg(n ORDER BY n.id) FROM notes n WHERE n.organization_id = $1),
+		'claims', (SELECT jsonb_agg(c ORDER BY c.app_registration_id) FROM claims c WHERE c.organization_id = $1),
+		'claimRequests', (SELECT jsonb_agg(r ORDER BY r.id) FROM claim_requests r WHERE r.organization_id = $1),
 		'mailConnection', (SELECT to_jsonb(c) FROM mail_connections c WHERE c.organization_id = $1),
 		'notificationEvents', (SELECT jsonb_agg(e ORDER BY e.id) FROM notification_events e WHERE e.organization_id = $1),
 		'notificationDeliveries', (SELECT jsonb_agg(d ORDER BY d.id) FROM notification_deliveries d WHERE d.organization_id = $1)

@@ -41,6 +41,9 @@ export type Violation = Schemas["Violation"];
 export type MailConnection = Schemas["MailConnection"];
 export type SetMailConnectionRequest = Schemas["SetMailConnectionRequest"];
 export type NotificationDelivery = Schemas["NotificationDelivery"];
+export type ClaimRequest = Schemas["ClaimRequest"];
+export type ClaimResult = Schemas["ClaimResult"];
+export type ReleaseResult = Schemas["ReleaseResult"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,

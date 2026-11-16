@@ -1,0 +1,19 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">Claim request {{if .Approved}}approved{{else}}denied{{end}}: {{.AppRegistrationName}}</h1>
+{{if .Approved -}}
+<p>{{.DecidedBy}} approved the <strong>{{.TeamName}}</strong> Team’s request to claim the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}. The Team now claims it.</p>
+{{- else if .Automatic -}}
+<p>The <strong>{{.TeamName}}</strong> Team’s request to claim the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}} was denied automatically.</p>
+{{- else -}}
+<p>{{.DecidedBy}} denied the <strong>{{.TeamName}}</strong> Team’s request to claim the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}.</p>
+{{- end}}
+{{if .Reason -}}
+<p style="margin:16px 0 4px;font-weight:600;">Reason</p>
+<p style="margin:0;white-space:pre-wrap;border-left:3px solid #e7e5e4;padding-left:12px;">{{.Reason}}</p>
+{{- end}}
+<p style="margin:24px 0;">
+  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{- end}}
+{{template "layout" .}}

@@ -62,6 +62,12 @@ func failure(err error, notFound string) (apiError, error) {
 				int(entra.TestInterval.Seconds()), wait),
 			retryAfter: wait}, nil
 	}
+	if claimed, ok := errors.AsType[*mailconn.ClaimedAppError](err); ok {
+		return claimedConnectionApp("Mail connection", claimed.AppRegistration, claimed.Team), nil
+	}
+	if claimed, ok := errors.AsType[*entra.ClaimedAppError](err); ok {
+		return claimedConnectionApp("Entra connection", claimed.AppRegistration, claimed.Team), nil
+	}
 	if errors.Is(err, notify.ErrTestEmailRateLimited) {
 		return apiError{status: http.StatusTooManyRequests, code: "test_email_rate_limited",
 			message:    "This Organization has sent 5 test emails in the last minute. Wait a minute, then try again.",
@@ -125,6 +131,14 @@ func failure(err error, notFound string) (apiError, error) {
 		}
 	}
 	return apiError{}, err
+}
+
+// claimedConnectionApp refuses a connection whose client ID is that of an
+// app registration a Team claims.
+func claimedConnectionApp(connection, app, team string) apiError {
+	return apiError{status: http.StatusConflict, code: "app_registration_claimed", message: fmt.Sprintf(
+		"The app registration %s, whose client ID this is, is claimed by the %s Team, and a connection's app registration can't be claimed. Ask its Team owners or an Organization admin to release it first, or use another app registration for the %s.",
+		app, team, connection)}
 }
 
 // Each operation that returns an apiError needs its visitor.

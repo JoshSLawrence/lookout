@@ -48,6 +48,13 @@ const (
 	// KindMailConnectionTest is the email an Organization admin sends to
 	// check the Mail connection.
 	KindMailConnectionTest Kind = "mail_connection_test"
+	// KindClaimRequestSubmitted is a Team asking to claim an app
+	// registration. It goes to every Organization admin.
+	KindClaimRequestSubmitted Kind = "claim_request_submitted"
+	// KindClaimRequestDecided is an Organization admin, or Lookout itself,
+	// approving or denying a claim request. It goes to the requesting
+	// Team's Team owners.
+	KindClaimRequestDecided Kind = "claim_request_decided"
 )
 
 // MaxAttempts is how many times the worker tries to deliver an event
@@ -84,6 +91,12 @@ type Event struct {
 	// Addresses are recipients named explicitly, such as an Invitation's
 	// address.
 	Addresses []string
+	// OrganizationAdmins sends it to every Organization admin, as they are
+	// when it's delivered (OrganizationAdmins, the Resolver).
+	OrganizationAdmins bool
+	// TeamOwnersOf, if set, sends it to the Team owners of that Team, as
+	// they are when it's delivered (TeamOwners).
+	TeamOwnersOf *uuid.UUID
 	// Data is what the email says: the Kind's data type, such as
 	// InvitationData. It's stored as JSON, so it must never hold secrets.
 	Data any
@@ -139,10 +152,12 @@ func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) 
 		addresses = []string{}
 	}
 	ev, err := q.InsertNotificationEvent(ctx, dbq.InsertNotificationEventParams{
-		OrganizationID: orgID,
-		Kind:           string(e.Kind),
-		Addresses:      addresses,
-		Data:           data,
+		OrganizationID:       orgID,
+		Kind:                 string(e.Kind),
+		Addresses:            addresses,
+		Data:                 data,
+		ToOrganizationAdmins: e.OrganizationAdmins,
+		ToTeamOwnersOf:       e.TeamOwnersOf,
 	})
 	if err != nil {
 		return dbq.NotificationEvent{}, fmt.Errorf("record the %s notification: %w", e.Kind, err)

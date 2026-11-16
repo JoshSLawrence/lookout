@@ -1,7 +1,8 @@
 // Package notes stores Notes: one shared piece of Markdown per app
 // registration and per client secret, which Lookout never writes back to
-// Entra. Any Organization member can read them; who can edit them is
-// decided in one place, authorizeEdit.
+// Entra. Any Organization member can read them; Organization admins, and
+// the Team members of the Team that claims the app registration, can edit
+// them, as decided in one place, authorizeEdit.
 //
 // Edits use optimistic concurrency: each names the version it started
 // from, and fails with ErrConflict if someone saved another meanwhile.
@@ -79,10 +80,12 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Service {
 // the member's role is read again there, so a role taken away meanwhile
 // counts.
 //
-// For now only Organization admins may. The claims slice extends this to
-// the Team members and Team owners of the Team that claims the app
-// registration, which is why it takes the app registration.
-func authorizeEdit(ctx context.Context, q *dbq.Queries, m tenancy.Membership, _ uuid.UUID) (audit.Actor, error) {
+// Organization admins may edit every Note; Team members and Team owners
+// those on the app registrations their Team claims, and on their client
+// secrets. The Team's claim and the Account's Team membership are locked
+// for share, so neither a release nor removal from the Team can land
+// while the edit is saved on the strength of them.
+func authorizeEdit(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID uuid.UUID) (audit.Actor, error) {
 	role, err := q.GetActorRoleForShare(ctx, dbq.GetActorRoleForShareParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return audit.Actor{}, tenancy.ErrForbidden
@@ -93,7 +96,19 @@ func authorizeEdit(ctx context.Context, q *dbq.Queries, m tenancy.Membership, _ 
 	if tenancy.Role(role) == tenancy.RoleAdmin {
 		return audit.Account(m.AccountID, audit.RoleOrganizationAdmin), nil
 	}
-	return audit.Actor{}, tenancy.ErrForbidden
+	teamRole, err := q.GetClaimingTeamRole(ctx, dbq.GetClaimingTeamRoleParams{
+		OrganizationID: m.OrgID, AppRegistrationID: appRegistrationID, AccountID: m.AccountID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return audit.Actor{}, tenancy.ErrForbidden
+	}
+	if err != nil {
+		return audit.Actor{}, fmt.Errorf("read your role in the Team that claims the app registration: %w", err)
+	}
+	if tenancy.TeamRole(teamRole) == tenancy.TeamRoleOwner {
+		return audit.Account(m.AccountID, audit.RoleTeamOwner), nil
+	}
+	return audit.Account(m.AccountID, audit.RoleTeamMember), nil
 }
 
 // CanEdit reports whether the member may edit the Notes on the app

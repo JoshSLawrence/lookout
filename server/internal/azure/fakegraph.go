@@ -137,10 +137,12 @@ func NewFakeGraph() *FakeGraph {
 }
 
 // The fake people who own the seeded app registrations: the fake sign-in
-// page's Avery (Platform operator) and Blake (member), both of Contoso.
+// page's Avery (Platform operator) and Blake (member), both of Contoso, and
+// Dana (invitee), of Fabrikam.
 var (
 	fakeAvery = uuid.MustParse(config.FakeOperatorObjectID)
 	fakeBlake = uuid.MustParse("33d3e7a2-3aad-40d7-9375-f3ef56845c59")
+	fakeDana  = uuid.MustParse("6b0e4f21-8d3c-4a7e-b1f5-2c9d8e7a6f40")
 )
 
 const day = 24 * time.Hour
@@ -174,7 +176,7 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 		t.policy = PasswordLifetime{Status: PasswordLifetimeSet, MaxLifetime: "P365D", Days: 365}
 	case WriteModeOwnedOnly:
 		add(name+" Orders", []uuid.UUID{t.spID}, []FakeCredential{{"orders", 25 * day}}, nil)
-		add(name+" Website", nil, []FakeCredential{{"website", 120 * day}}, nil)
+		add(name+" Website", []uuid.UUID{fakeDana}, []FakeCredential{{"website", 120 * day}}, nil)
 		t.policy = PasswordLifetime{Status: PasswordLifetimeUnreadable}
 	default:
 		add(name+" Mobile Backend", nil, []FakeCredential{{"mobile", 60 * day}}, nil)

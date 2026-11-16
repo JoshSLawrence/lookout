@@ -11,11 +11,12 @@ import (
 
 // TestMembersUseOnlyMemberRoutes sends a plain Organization member to
 // every Organization-scoped endpoint of their own Organization: the routes
-// in OrgMemberRoutes, TeamRoutes and NoteRoutes get past the authorization
-// layer, and every other one answers 403 organization_admin_required
-// before its handler runs. (Package tenancy then authorizes each of
-// TeamRoutes, as teams_test.go covers, and package notes each of
-// NoteRoutes, as TestNotes covers.)
+// in OrgMemberRoutes, TeamRoutes, NoteRoutes and ClaimRoutes get past the
+// authorization layer, and every other one answers 403
+// organization_admin_required before its handler runs. (Package tenancy
+// then authorizes each of TeamRoutes, as teams_test.go covers, package
+// notes each of NoteRoutes, as TestNotes covers, and package claims each
+// of ClaimRoutes, as claims_test.go covers.)
 func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
@@ -34,13 +35,20 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	if httpapi.OrgMemberRoutes["PUT /api/v1/orgs/{orgSlug}/defaults"] || httpapi.TeamRoutes["PUT /api/v1/orgs/{orgSlug}/defaults"] {
 		t.Error("members may change the Organization defaults")
 	}
+	// Only Organization admins decide claim requests.
+	for _, action := range []string{"approve", "deny"} {
+		route := "POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/" + action
+		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] {
+			t.Errorf("members may reach %s", route)
+		}
+	}
 
 	for _, ep := range isolationEndpoints {
 		if !strings.HasPrefix(ep.path, httpapi.OrgPrefix) {
 			continue
 		}
 		route := ep.method + " " + ep.path
-		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route]
+		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route]
 		// The second attack is the one on the attacker's own Organization.
 		a := ep.attacks(own, own)[1]
 		res := h.call(blake, ep.method, a.path, a.body)

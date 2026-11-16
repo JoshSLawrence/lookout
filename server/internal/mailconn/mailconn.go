@@ -46,7 +46,26 @@ var (
 	// ErrConflict means another Organization admin created the Mail
 	// connection at the same moment.
 	ErrConflict = errors.New("the Mail connection was saved by someone else at the same time")
+	// ErrClaimedAppRegistration means the client ID is an app registration
+	// a Team claims. ClaimedAppError says which.
+	ErrClaimedAppRegistration = errors.New("the client ID is a claimed app registration's")
 )
+
+// ClaimedAppError means the client ID being saved is that of an app
+// registration a Team claims. A Mail connection's app registration can
+// never be claimed, so the Team must release it first. It matches
+// ErrClaimedAppRegistration.
+type ClaimedAppError struct {
+	AppRegistration string
+	Team            string
+}
+
+func (e *ClaimedAppError) Error() string {
+	return fmt.Sprintf("the app registration %s is claimed by the %s Team", e.AppRegistration, e.Team)
+}
+
+// Is makes errors.Is(err, ErrClaimedAppRegistration) true.
+func (e *ClaimedAppError) Is(target error) bool { return target == ErrClaimedAppRegistration }
 
 // Settings are what an Organization admin enters.
 type Settings struct {
@@ -122,6 +141,17 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, in Settings) (d
 		}
 		if !exists && secret == "" {
 			return ErrClientSecretRequired
+		}
+		// Claims change under the same Organization lock, so none can land
+		// between this check and the save.
+		claimed, err := q.ListClaimedAppRegistrationsWithClientID(ctx, dbq.ListClaimedAppRegistrationsWithClientIDParams{
+			OrganizationID: m.OrgID, ClientID: in.ClientID,
+		})
+		if err != nil {
+			return fmt.Errorf("check whether a Team claims the app registration: %w", err)
+		}
+		if len(claimed) > 0 {
+			return &ClaimedAppError{AppRegistration: claimed[0].DisplayName, Team: claimed[0].TeamName}
 		}
 
 		var sealed *secretbox.Sealed

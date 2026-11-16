@@ -70,6 +70,51 @@ func (e AuditEntryActingRole) Valid() bool {
 	}
 }
 
+// Defines values for ClaimMethod.
+const (
+	ClaimMethodClaimRequest      ClaimMethod = "claimRequest"
+	ClaimMethodEntraOwner        ClaimMethod = "entraOwner"
+	ClaimMethodOrganizationAdmin ClaimMethod = "organizationAdmin"
+)
+
+// Valid indicates whether the value is a known member of the ClaimMethod enum.
+func (e ClaimMethod) Valid() bool {
+	switch e {
+	case ClaimMethodClaimRequest:
+		return true
+	case ClaimMethodEntraOwner:
+		return true
+	case ClaimMethodOrganizationAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ClaimRequestStatus.
+const (
+	ClaimRequestStatusApproved  ClaimRequestStatus = "approved"
+	ClaimRequestStatusCancelled ClaimRequestStatus = "cancelled"
+	ClaimRequestStatusDenied    ClaimRequestStatus = "denied"
+	ClaimRequestStatusPending   ClaimRequestStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the ClaimRequestStatus enum.
+func (e ClaimRequestStatus) Valid() bool {
+	switch e {
+	case ClaimRequestStatusApproved:
+		return true
+	case ClaimRequestStatusCancelled:
+		return true
+	case ClaimRequestStatusDenied:
+		return true
+	case ClaimRequestStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectionProblem.
 const (
 	ConnectionProblemAppNotFound    ConnectionProblem = "app_not_found"
@@ -159,13 +204,19 @@ func (e LifetimeDays) Valid() bool {
 
 // Defines values for NotificationDeliveryEventKind.
 const (
-	NotificationDeliveryEventKindInvitation         NotificationDeliveryEventKind = "invitation"
-	NotificationDeliveryEventKindMailConnectionTest NotificationDeliveryEventKind = "mail_connection_test"
+	NotificationDeliveryEventKindClaimRequestDecided   NotificationDeliveryEventKind = "claim_request_decided"
+	NotificationDeliveryEventKindClaimRequestSubmitted NotificationDeliveryEventKind = "claim_request_submitted"
+	NotificationDeliveryEventKindInvitation            NotificationDeliveryEventKind = "invitation"
+	NotificationDeliveryEventKindMailConnectionTest    NotificationDeliveryEventKind = "mail_connection_test"
 )
 
 // Valid indicates whether the value is a known member of the NotificationDeliveryEventKind enum.
 func (e NotificationDeliveryEventKind) Valid() bool {
 	switch e {
+	case NotificationDeliveryEventKindClaimRequestDecided:
+		return true
+	case NotificationDeliveryEventKindClaimRequestSubmitted:
+		return true
 	case NotificationDeliveryEventKindInvitation:
 		return true
 	case NotificationDeliveryEventKindMailConnectionTest:
@@ -196,6 +247,27 @@ func (e NotificationDeliveryStatus) Valid() bool {
 	case NotificationDeliveryStatusSent:
 		return true
 	case NotificationDeliveryStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OwnerCheckSource.
+const (
+	Live      OwnerCheckSource = "live"
+	Mirrored  OwnerCheckSource = "mirrored"
+	NotNeeded OwnerCheckSource = "notNeeded"
+)
+
+// Valid indicates whether the value is a known member of the OwnerCheckSource enum.
+func (e OwnerCheckSource) Valid() bool {
+	switch e {
+	case Live:
+		return true
+	case Mirrored:
+		return true
+	case NotNeeded:
 		return true
 	default:
 		return false
@@ -454,6 +526,24 @@ func (e ListAppRegistrationsParamsOrder) Valid() bool {
 	}
 }
 
+// Defines values for ListClaimRequestsParamsStatus.
+const (
+	ListClaimRequestsParamsStatusDecided ListClaimRequestsParamsStatus = "decided"
+	ListClaimRequestsParamsStatusPending ListClaimRequestsParamsStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the ListClaimRequestsParamsStatus enum.
+func (e ListClaimRequestsParamsStatus) Valid() bool {
+	switch e {
+	case ListClaimRequestsParamsStatusDecided:
+		return true
+	case ListClaimRequestsParamsStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
 type Account struct {
 	DisplayName string `json:"displayName"`
@@ -505,9 +595,12 @@ type AddTeamMemberRequest struct {
 // AppRegistration defines model for AppRegistration.
 type AppRegistration struct {
 	// AppId The application (client) ID.
-	AppId             openapi_types.UUID `json:"appId"`
-	Certificates      []Certificate      `json:"certificates"`
-	ClientSecretCount int                `json:"clientSecretCount"`
+	AppId        openapi_types.UUID `json:"appId"`
+	Certificates []Certificate      `json:"certificates"`
+
+	// ClaimedAt When the Team claimed it. Null while it's unclaimed.
+	ClaimedAt         *time.Time `json:"claimedAt"`
+	ClientSecretCount int        `json:"clientSecretCount"`
 
 	// ClientSecrets Its client secrets, soonest to expire first.
 	ClientSecrets    []ClientSecret `json:"clientSecrets"`
@@ -524,8 +617,13 @@ type AppRegistration struct {
 	Id openapi_types.UUID `json:"id"`
 
 	// IsEntraConnection Whether this is the app registration of the Entra tenant's Entra connection.
-	IsEntraConnection bool      `json:"isEntraConnection"`
-	LastSyncedAt      time.Time `json:"lastSyncedAt"`
+	IsEntraConnection bool `json:"isEntraConnection"`
+
+	// IsMailConnection Whether this is the app registration of the Organization's Mail
+	// connection, by client ID. Like an Entra connection's, it can
+	// never be claimed.
+	IsMailConnection bool      `json:"isMailConnection"`
+	LastSyncedAt     time.Time `json:"lastSyncedAt"`
 
 	// LookoutIsOwner Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
 	LookoutIsOwner bool `json:"lookoutIsOwner"`
@@ -548,6 +646,9 @@ type AppRegistration struct {
 	// TeamId The Team that claims it. Null while it's unclaimed.
 	TeamId *openapi_types.UUID `json:"teamId"`
 
+	// TeamName The name of the Team that claims it. Null while it's unclaimed.
+	TeamName *string `json:"teamName"`
+
 	// WriteAccess Whether Lookout can rotate its client secrets: its Entra
 	// tenant's write mode is Tenant-wide, or Owned-only and Lookout is
 	// one of its Entra owners, and it hasn't been deleted in Entra.
@@ -560,6 +661,11 @@ type AppRegistrationDetail struct {
 
 	// CanEditNotes Whether the signed-in Account may edit the Notes on it and its client secrets.
 	CanEditNotes bool `json:"canEditNotes"`
+
+	// ClaimRequests Its pending claim requests that the signed-in Account may see:
+	// every one for an Organization admin, otherwise those of the
+	// Teams the Account is on and its own. Oldest first.
+	ClaimRequests []ClaimRequest `json:"claimRequests"`
 
 	// ClientSecretNotes The Notes on its client secrets that someone has written.
 	ClientSecretNotes []ClientSecretNote `json:"clientSecretNotes"`
@@ -645,6 +751,85 @@ type Certificate struct {
 	KeyId       openapi_types.UUID `json:"keyId"`
 }
 
+// ClaimAppRegistrationRequest defines model for ClaimAppRegistrationRequest.
+type ClaimAppRegistrationRequest struct {
+	// TeamId The Team that claims it.
+	TeamId openapi_types.UUID `json:"teamId"`
+}
+
+// ClaimMethod How the app registration was claimed: by a Team owner who is one of
+// its Entra owners, by an Organization admin, or by an approved claim
+// request.
+type ClaimMethod string
+
+// ClaimRequest defines model for ClaimRequest.
+type ClaimRequest struct {
+	AppRegistration ClaimRequestAppRegistration `json:"appRegistration"`
+
+	// Automatic Whether Lookout decided it, because the app registration was
+	// claimed otherwise or the Team was deleted.
+	Automatic bool      `json:"automatic"`
+	CreatedAt time.Time `json:"createdAt"`
+
+	// DecidedAt When it was approved, denied or cancelled. Null while it's pending.
+	DecidedAt *time.Time `json:"decidedAt"`
+
+	// DecidedBy Who it was. Null if nobody was, or their Account is gone.
+	DecidedBy     *ClaimRequestAccount `json:"decidedBy"`
+	Id            openapi_types.UUID   `json:"id"`
+	Justification string               `json:"justification"`
+
+	// Reason Why it was decided as it was, if anyone said, or what decided it automatically.
+	Reason *string `json:"reason"`
+
+	// RequestedBy Who it was. Null if nobody was, or their Account is gone.
+	RequestedBy *ClaimRequestAccount `json:"requestedBy"`
+	Status      ClaimRequestStatus   `json:"status"`
+	Team        ClaimRequestTeam     `json:"team"`
+}
+
+// ClaimRequestAccount Who it was. Null if nobody was, or their Account is gone.
+type ClaimRequestAccount struct {
+	DisplayName string             `json:"displayName"`
+	Id          openapi_types.UUID `json:"id"`
+}
+
+// ClaimRequestAppRegistration defines model for ClaimRequestAppRegistration.
+type ClaimRequestAppRegistration struct {
+	AppId         openapi_types.UUID `json:"appId"`
+	DisplayName   string             `json:"displayName"`
+	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
+	Id            openapi_types.UUID `json:"id"`
+}
+
+// ClaimRequestList defines model for ClaimRequestList.
+type ClaimRequestList struct {
+	ClaimRequests []ClaimRequest `json:"claimRequests"`
+}
+
+// ClaimRequestStatus defines model for ClaimRequestStatus.
+type ClaimRequestStatus string
+
+// ClaimRequestTeam defines model for ClaimRequestTeam.
+type ClaimRequestTeam struct {
+	// Id Null once the Team is deleted.
+	Id   *openapi_types.UUID `json:"id"`
+	Name string              `json:"name"`
+}
+
+// ClaimResult defines model for ClaimResult.
+type ClaimResult struct {
+	AppRegistration AppRegistrationDetail `json:"appRegistration"`
+
+	// Method How the app registration was claimed: by a Team owner who is one of
+	// its Entra owners, by an Organization admin, or by an approved claim
+	// request.
+	Method ClaimMethod `json:"method"`
+
+	// OwnerCheck How Lookout checked that the Team owner claiming is one of the app registration's Entra owners.
+	OwnerCheck OwnerCheck `json:"ownerCheck"`
+}
+
 // ClientSecret A client secret on an app registration, as Entra describes it. Lookout never sees its value.
 type ClientSecret struct {
 	DisplayName *string    `json:"displayName"`
@@ -706,6 +891,15 @@ type ConnectionTest struct {
 	WriteMode *WriteMode `json:"writeMode"`
 }
 
+// CreateClaimRequestRequest defines model for CreateClaimRequestRequest.
+type CreateClaimRequestRequest struct {
+	// Justification Why the Team should have it, for the Organization admins.
+	Justification string `json:"justification"`
+
+	// TeamId The Team that asks to claim it.
+	TeamId openapi_types.UUID `json:"teamId"`
+}
+
 // CreateInvitationRequest defines model for CreateInvitationRequest.
 type CreateInvitationRequest struct {
 	// Email The address to invite. The invitee must sign in with an Entra account whose UPN is this address, ignoring case.
@@ -736,6 +930,12 @@ type DaysDefault struct {
 	// Days A number of days.
 	Days   DefaultDays `json:"days"`
 	Locked bool        `json:"locked"`
+}
+
+// DecideClaimRequestRequest defines model for DecideClaimRequestRequest.
+type DecideClaimRequestRequest struct {
+	// Reason Optional. Why, for the requesting Team's owners.
+	Reason *string `json:"reason,omitempty"`
 }
 
 // DefaultDays A number of days.
@@ -1134,6 +1334,28 @@ type OrganizationName struct {
 // Example: contoso
 type OrganizationSlug = string
 
+// OwnerCheck How Lookout checked that the Team owner claiming is one of the app registration's Entra owners.
+type OwnerCheck struct {
+	// Message Why the mirrored Entra owners were used, when they were.
+	Message *string `json:"message"`
+
+	// Source `live`: Lookout read the Entra owners from Microsoft Graph just
+	// now. `mirrored`: the app registration was refreshed from Entra
+	// in the last 10 seconds, so Lookout checked the Entra owners it
+	// mirrored, which a successful sync read within 17 minutes.
+	// `notNeeded`: an Organization admin claimed, which needs no
+	// check.
+	Source OwnerCheckSource `json:"source"`
+}
+
+// OwnerCheckSource `live`: Lookout read the Entra owners from Microsoft Graph just
+// now. `mirrored`: the app registration was refreshed from Entra
+// in the last 10 seconds, so Lookout checked the Entra owners it
+// mirrored, which a successful sync read within 17 minutes.
+// `notNeeded`: an Organization admin claimed, which needs no
+// check.
+type OwnerCheckSource string
+
 // OwnershipTransfer defines model for OwnershipTransfer.
 type OwnershipTransfer struct {
 	RemoveSource bool        `json:"removeSource"`
@@ -1217,6 +1439,19 @@ type RegisterEntraTenantRequest struct {
 	DisplayName    EntraTenantDisplayName `json:"displayName"`
 	TenantId       openapi_types.UUID     `json:"tenantId"`
 	UsersMaySignIn *bool                  `json:"usersMaySignIn,omitempty"`
+}
+
+// ReleaseResult defines model for ReleaseResult.
+type ReleaseResult struct {
+	AppRegistration AppRegistrationDetail `json:"appRegistration"`
+
+	// DeletedBindings The Rotation bindings that releasing deleted.
+	DeletedBindings []ReleasedBinding `json:"deletedBindings"`
+}
+
+// ReleasedBinding defines model for ReleasedBinding.
+type ReleasedBinding struct {
+	Id openapi_types.UUID `json:"id"`
 }
 
 // Role An Organization member's role.
@@ -1444,6 +1679,9 @@ type AuditCursor = string
 // AuditLimit defines model for AuditLimit.
 type AuditLimit = int
 
+// ClaimRequestId defines model for ClaimRequestId.
+type ClaimRequestId = openapi_types.UUID
+
 // ClientSecretId defines model for ClientSecretId.
 type ClientSecretId = openapi_types.UUID
 
@@ -1589,6 +1827,21 @@ type ListOrganizationAuditParams struct {
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListClaimRequestsParams defines parameters for ListClaimRequests.
+type ListClaimRequestsParams struct {
+	// Status Pending requests, or decided and cancelled ones.
+	Status *ListClaimRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// AppRegistrationId Only requests for this app registration.
+	AppRegistrationId *openapi_types.UUID `form:"appRegistrationId,omitempty" json:"appRegistrationId,omitempty"`
+
+	// Limit How many to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListClaimRequestsParamsStatus defines parameters for ListClaimRequests.
+type ListClaimRequestsParamsStatus string
+
 // RemoveEntraTenantParams defines parameters for RemoveEntraTenant.
 type RemoveEntraTenantParams struct {
 	// Confirm The Entra tenant's display name, as the Organization admin typed it to confirm.
@@ -1634,11 +1887,23 @@ type ListPlatformAuditParams struct {
 // SetDefaultOrganizationJSONRequestBody defines body for SetDefaultOrganization for application/json ContentType.
 type SetDefaultOrganizationJSONRequestBody = SetDefaultOrganizationRequest
 
+// ClaimAppRegistrationJSONRequestBody defines body for ClaimAppRegistration for application/json ContentType.
+type ClaimAppRegistrationJSONRequestBody = ClaimAppRegistrationRequest
+
+// CreateClaimRequestJSONRequestBody defines body for CreateClaimRequest for application/json ContentType.
+type CreateClaimRequestJSONRequestBody = CreateClaimRequestRequest
+
 // SetClientSecretNoteJSONRequestBody defines body for SetClientSecretNote for application/json ContentType.
 type SetClientSecretNoteJSONRequestBody = SetNoteRequest
 
 // SetAppRegistrationNoteJSONRequestBody defines body for SetAppRegistrationNote for application/json ContentType.
 type SetAppRegistrationNoteJSONRequestBody = SetNoteRequest
+
+// ApproveClaimRequestJSONRequestBody defines body for ApproveClaimRequest for application/json ContentType.
+type ApproveClaimRequestJSONRequestBody = DecideClaimRequestRequest
+
+// DenyClaimRequestJSONRequestBody defines body for DenyClaimRequest for application/json ContentType.
+type DenyClaimRequestJSONRequestBody = DecideClaimRequestRequest
 
 // SetOrganizationDefaultsJSONRequestBody defines body for SetOrganizationDefaults for application/json ContentType.
 type SetOrganizationDefaultsJSONRequestBody = OrganizationDefaults
@@ -1723,6 +1988,12 @@ type ServerInterface interface {
 	// GetAppRegistration Get an app registration
 	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId})
 	GetAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// ClaimAppRegistration Claim an app registration for a Team
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim)
+	ClaimAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// CreateClaimRequest Request to claim an app registration
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests)
+	CreateClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
 	// SetClientSecretNote Edit a client secret's Note
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note)
 	SetClientSecretNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId)
@@ -1732,9 +2003,24 @@ type ServerInterface interface {
 	// RefreshAppRegistration Refresh an app registration from Entra
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh)
 	RefreshAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// ReleaseAppRegistration Release an app registration
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
+	ReleaseAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
+	// ListClaimRequests List claim requests
+	// (GET /api/v1/orgs/{orgSlug}/claim-requests)
+	ListClaimRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListClaimRequestsParams)
+	// ApproveClaimRequest Approve a claim request
+	// (POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve)
+	ApproveClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, claimRequestId ClaimRequestId)
+	// CancelClaimRequest Cancel your claim request
+	// (POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel)
+	CancelClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, claimRequestId ClaimRequestId)
+	// DenyClaimRequest Deny a claim request
+	// (POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny)
+	DenyClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, claimRequestId ClaimRequestId)
 	// GetOrganizationDefaults Get the Organization defaults
 	// (GET /api/v1/orgs/{orgSlug}/defaults)
 	GetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -2434,6 +2720,76 @@ func (siw *ServerInterfaceWrapper) GetAppRegistration(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ClaimAppRegistration operation middleware
+func (siw *ServerInterfaceWrapper) ClaimAppRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClaimAppRegistration(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateClaimRequest operation middleware
+func (siw *ServerInterfaceWrapper) CreateClaimRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateClaimRequest(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SetClientSecretNote operation middleware
 func (siw *ServerInterfaceWrapper) SetClientSecretNote(w http.ResponseWriter, r *http.Request) {
 
@@ -2548,6 +2904,41 @@ func (siw *ServerInterfaceWrapper) RefreshAppRegistration(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// ReleaseAppRegistration operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseAppRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseAppRegistration(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListOrganizationAudit operation middleware
 func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, r *http.Request) {
 
@@ -2594,6 +2985,179 @@ func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListOrganizationAudit(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListClaimRequests operation middleware
+func (siw *ServerInterfaceWrapper) ListClaimRequests(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListClaimRequestsParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "appRegistrationId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "appRegistrationId", r.URL.Query(), &params.AppRegistrationId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "appRegistrationId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListClaimRequests(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveClaimRequest operation middleware
+func (siw *ServerInterfaceWrapper) ApproveClaimRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "claimRequestId" -------------
+	var claimRequestId ClaimRequestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claimRequestId", r.PathValue("claimRequestId"), &claimRequestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claimRequestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveClaimRequest(w, r, orgSlug, claimRequestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelClaimRequest operation middleware
+func (siw *ServerInterfaceWrapper) CancelClaimRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "claimRequestId" -------------
+	var claimRequestId ClaimRequestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claimRequestId", r.PathValue("claimRequestId"), &claimRequestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claimRequestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelClaimRequest(w, r, orgSlug, claimRequestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DenyClaimRequest operation middleware
+func (siw *ServerInterfaceWrapper) DenyClaimRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "claimRequestId" -------------
+	var claimRequestId ClaimRequestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claimRequestId", r.PathValue("claimRequestId"), &claimRequestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claimRequestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DenyClaimRequest(w, r, orgSlug, claimRequestId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3922,6 +4486,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", wrapper.RefreshAppRegistration)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note", wrapper.SetAppRegistrationNote)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note", wrapper.SetClientSecretNote)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", wrapper.ClaimAppRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", wrapper.ReleaseAppRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", wrapper.CreateClaimRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests", wrapper.ListClaimRequests)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", wrapper.ApproveClaimRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", wrapper.DenyClaimRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", wrapper.CancelClaimRequest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.GetMailConnection)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.SetMailConnection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection/test", wrapper.SendTestEmail)
@@ -4644,6 +5215,242 @@ func (response GetAppRegistration404JSONResponse) VisitGetAppRegistrationRespons
 	return err
 }
 
+type ClaimAppRegistrationRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Body              *ClaimAppRegistrationJSONRequestBody
+}
+
+type ClaimAppRegistrationResponseObject interface {
+	VisitClaimAppRegistrationResponse(w http.ResponseWriter) error
+}
+
+type ClaimAppRegistration200JSONResponse ClaimResult
+
+func (response ClaimAppRegistration200JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimAppRegistration400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ClaimAppRegistration400JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimAppRegistration401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ClaimAppRegistration401JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimAppRegistration403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ClaimAppRegistration403JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimAppRegistration404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ClaimAppRegistration404JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimAppRegistration409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ClaimAppRegistration409JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimAppRegistration429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response ClaimAppRegistration429JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimAppRegistration502JSONResponse struct{ GraphFailedJSONResponse }
+
+func (response ClaimAppRegistration502JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClaimRequestRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Body              *CreateClaimRequestJSONRequestBody
+}
+
+type CreateClaimRequestResponseObject interface {
+	VisitCreateClaimRequestResponse(w http.ResponseWriter) error
+}
+
+type CreateClaimRequest201JSONResponse ClaimRequest
+
+func (response CreateClaimRequest201JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClaimRequest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateClaimRequest400JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClaimRequest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateClaimRequest401JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClaimRequest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CreateClaimRequest403JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClaimRequest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CreateClaimRequest404JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClaimRequest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateClaimRequest409JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateClaimRequest429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response CreateClaimRequest429JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetClientSecretNoteRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
@@ -4948,6 +5755,99 @@ func (response RefreshAppRegistration502JSONResponse) VisitRefreshAppRegistratio
 	return err
 }
 
+type ReleaseAppRegistrationRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+}
+
+type ReleaseAppRegistrationResponseObject interface {
+	VisitReleaseAppRegistrationResponse(w http.ResponseWriter) error
+}
+
+type ReleaseAppRegistration200JSONResponse ReleaseResult
+
+func (response ReleaseAppRegistration200JSONResponse) VisitReleaseAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseAppRegistration400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ReleaseAppRegistration400JSONResponse) VisitReleaseAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseAppRegistration401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ReleaseAppRegistration401JSONResponse) VisitReleaseAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseAppRegistration403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ReleaseAppRegistration403JSONResponse) VisitReleaseAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseAppRegistration404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ReleaseAppRegistration404JSONResponse) VisitReleaseAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseAppRegistration409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ReleaseAppRegistration409JSONResponse) VisitReleaseAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListOrganizationAuditRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Params  ListOrganizationAuditParams
@@ -5023,6 +5923,352 @@ func (response ListOrganizationAudit404JSONResponse) VisitListOrganizationAuditR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListClaimRequestsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListClaimRequestsParams
+}
+
+type ListClaimRequestsResponseObject interface {
+	VisitListClaimRequestsResponse(w http.ResponseWriter) error
+}
+
+type ListClaimRequests200JSONResponse ClaimRequestList
+
+func (response ListClaimRequests200JSONResponse) VisitListClaimRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListClaimRequests400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListClaimRequests400JSONResponse) VisitListClaimRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListClaimRequests401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListClaimRequests401JSONResponse) VisitListClaimRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListClaimRequests404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListClaimRequests404JSONResponse) VisitListClaimRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveClaimRequestRequestObject struct {
+	OrgSlug        OrgSlug        `json:"orgSlug"`
+	ClaimRequestId ClaimRequestId `json:"claimRequestId"`
+	Body           *ApproveClaimRequestJSONRequestBody
+}
+
+type ApproveClaimRequestResponseObject interface {
+	VisitApproveClaimRequestResponse(w http.ResponseWriter) error
+}
+
+type ApproveClaimRequest200JSONResponse ClaimRequest
+
+func (response ApproveClaimRequest200JSONResponse) VisitApproveClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveClaimRequest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ApproveClaimRequest400JSONResponse) VisitApproveClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveClaimRequest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ApproveClaimRequest401JSONResponse) VisitApproveClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveClaimRequest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ApproveClaimRequest403JSONResponse) VisitApproveClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveClaimRequest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ApproveClaimRequest404JSONResponse) VisitApproveClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveClaimRequest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ApproveClaimRequest409JSONResponse) VisitApproveClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelClaimRequestRequestObject struct {
+	OrgSlug        OrgSlug        `json:"orgSlug"`
+	ClaimRequestId ClaimRequestId `json:"claimRequestId"`
+}
+
+type CancelClaimRequestResponseObject interface {
+	VisitCancelClaimRequestResponse(w http.ResponseWriter) error
+}
+
+type CancelClaimRequest200JSONResponse ClaimRequest
+
+func (response CancelClaimRequest200JSONResponse) VisitCancelClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelClaimRequest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CancelClaimRequest400JSONResponse) VisitCancelClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelClaimRequest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CancelClaimRequest401JSONResponse) VisitCancelClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelClaimRequest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CancelClaimRequest403JSONResponse) VisitCancelClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelClaimRequest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CancelClaimRequest404JSONResponse) VisitCancelClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelClaimRequest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CancelClaimRequest409JSONResponse) VisitCancelClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyClaimRequestRequestObject struct {
+	OrgSlug        OrgSlug        `json:"orgSlug"`
+	ClaimRequestId ClaimRequestId `json:"claimRequestId"`
+	Body           *DenyClaimRequestJSONRequestBody
+}
+
+type DenyClaimRequestResponseObject interface {
+	VisitDenyClaimRequestResponse(w http.ResponseWriter) error
+}
+
+type DenyClaimRequest200JSONResponse ClaimRequest
+
+func (response DenyClaimRequest200JSONResponse) VisitDenyClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyClaimRequest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DenyClaimRequest400JSONResponse) VisitDenyClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyClaimRequest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DenyClaimRequest401JSONResponse) VisitDenyClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyClaimRequest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DenyClaimRequest403JSONResponse) VisitDenyClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyClaimRequest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DenyClaimRequest404JSONResponse) VisitDenyClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyClaimRequest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DenyClaimRequest409JSONResponse) VisitDenyClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -7969,6 +9215,12 @@ type StrictServerInterface interface {
 	// GetAppRegistration Get an app registration
 	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId})
 	GetAppRegistration(ctx context.Context, request GetAppRegistrationRequestObject) (GetAppRegistrationResponseObject, error)
+	// ClaimAppRegistration Claim an app registration for a Team
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim)
+	ClaimAppRegistration(ctx context.Context, request ClaimAppRegistrationRequestObject) (ClaimAppRegistrationResponseObject, error)
+	// CreateClaimRequest Request to claim an app registration
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests)
+	CreateClaimRequest(ctx context.Context, request CreateClaimRequestRequestObject) (CreateClaimRequestResponseObject, error)
 	// SetClientSecretNote Edit a client secret's Note
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note)
 	SetClientSecretNote(ctx context.Context, request SetClientSecretNoteRequestObject) (SetClientSecretNoteResponseObject, error)
@@ -7978,9 +9230,24 @@ type StrictServerInterface interface {
 	// RefreshAppRegistration Refresh an app registration from Entra
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh)
 	RefreshAppRegistration(ctx context.Context, request RefreshAppRegistrationRequestObject) (RefreshAppRegistrationResponseObject, error)
+	// ReleaseAppRegistration Release an app registration
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
+	ReleaseAppRegistration(ctx context.Context, request ReleaseAppRegistrationRequestObject) (ReleaseAppRegistrationResponseObject, error)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
+	// ListClaimRequests List claim requests
+	// (GET /api/v1/orgs/{orgSlug}/claim-requests)
+	ListClaimRequests(ctx context.Context, request ListClaimRequestsRequestObject) (ListClaimRequestsResponseObject, error)
+	// ApproveClaimRequest Approve a claim request
+	// (POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve)
+	ApproveClaimRequest(ctx context.Context, request ApproveClaimRequestRequestObject) (ApproveClaimRequestResponseObject, error)
+	// CancelClaimRequest Cancel your claim request
+	// (POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel)
+	CancelClaimRequest(ctx context.Context, request CancelClaimRequestRequestObject) (CancelClaimRequestResponseObject, error)
+	// DenyClaimRequest Deny a claim request
+	// (POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny)
+	DenyClaimRequest(ctx context.Context, request DenyClaimRequestRequestObject) (DenyClaimRequestResponseObject, error)
 	// GetOrganizationDefaults Get the Organization defaults
 	// (GET /api/v1/orgs/{orgSlug}/defaults)
 	GetOrganizationDefaults(ctx context.Context, request GetOrganizationDefaultsRequestObject) (GetOrganizationDefaultsResponseObject, error)
@@ -8465,6 +9732,74 @@ func (sh *strictHandler) GetAppRegistration(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// ClaimAppRegistration operation middleware
+func (sh *strictHandler) ClaimAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request ClaimAppRegistrationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	var body ClaimAppRegistrationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ClaimAppRegistration(ctx, request.(ClaimAppRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClaimAppRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ClaimAppRegistrationResponseObject); ok {
+		if err := validResponse.VisitClaimAppRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateClaimRequest operation middleware
+func (sh *strictHandler) CreateClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request CreateClaimRequestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	var body CreateClaimRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateClaimRequest(ctx, request.(CreateClaimRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateClaimRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateClaimRequestResponseObject); ok {
+		if err := validResponse.VisitCreateClaimRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SetClientSecretNote operation middleware
 func (sh *strictHandler) SetClientSecretNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId) {
 	var request SetClientSecretNoteRequestObject
@@ -8561,6 +9896,33 @@ func (sh *strictHandler) RefreshAppRegistration(w http.ResponseWriter, r *http.R
 	}
 }
 
+// ReleaseAppRegistration operation middleware
+func (sh *strictHandler) ReleaseAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request ReleaseAppRegistrationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReleaseAppRegistration(ctx, request.(ReleaseAppRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReleaseAppRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReleaseAppRegistrationResponseObject); ok {
+		if err := validResponse.VisitReleaseAppRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListOrganizationAudit operation middleware
 func (sh *strictHandler) ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams) {
 	var request ListOrganizationAuditRequestObject
@@ -8581,6 +9943,128 @@ func (sh *strictHandler) ListOrganizationAudit(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListOrganizationAuditResponseObject); ok {
 		if err := validResponse.VisitListOrganizationAuditResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListClaimRequests operation middleware
+func (sh *strictHandler) ListClaimRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListClaimRequestsParams) {
+	var request ListClaimRequestsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListClaimRequests(ctx, request.(ListClaimRequestsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListClaimRequests")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListClaimRequestsResponseObject); ok {
+		if err := validResponse.VisitListClaimRequestsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveClaimRequest operation middleware
+func (sh *strictHandler) ApproveClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, claimRequestId ClaimRequestId) {
+	var request ApproveClaimRequestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.ClaimRequestId = claimRequestId
+
+	var body ApproveClaimRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveClaimRequest(ctx, request.(ApproveClaimRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveClaimRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveClaimRequestResponseObject); ok {
+		if err := validResponse.VisitApproveClaimRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelClaimRequest operation middleware
+func (sh *strictHandler) CancelClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, claimRequestId ClaimRequestId) {
+	var request CancelClaimRequestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.ClaimRequestId = claimRequestId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelClaimRequest(ctx, request.(CancelClaimRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelClaimRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelClaimRequestResponseObject); ok {
+		if err := validResponse.VisitCancelClaimRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DenyClaimRequest operation middleware
+func (sh *strictHandler) DenyClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, claimRequestId ClaimRequestId) {
+	var request DenyClaimRequestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.ClaimRequestId = claimRequestId
+
+	var body DenyClaimRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DenyClaimRequest(ctx, request.(DenyClaimRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DenyClaimRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DenyClaimRequestResponseObject); ok {
+		if err := validResponse.VisitDenyClaimRequestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -23,6 +23,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
@@ -157,7 +158,9 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("create River client: %w", err)
 	}
 	conns := mailconn.New(pool, cfg.MasterKey)
-	invitationMail := notify.InvitationMailer{Recorder: notify.NewRecorder(jobs), PublicBaseURL: cfg.PublicBaseURL}
+	recorder := notify.NewRecorder(jobs)
+	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
+	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
 		Version:         version.Version,
@@ -166,11 +169,12 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Identity:        set.Identity,
 		Sessions:        sessions,
 		SignIn:          signIn,
-		Tenancy:         tenancy.New(pool, invitationMail, log),
+		Tenancy:         tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc)),
 		Entra:           entraTenants,
 		MailConnections: conns,
-		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log), conns),
+		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...), conns),
 		Notes:           notes.New(pool, log),
+		Claims:          claimsSvc,
 	})
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
@@ -198,7 +202,7 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	syncer := entra.NewSyncer(pool, cfg.MasterKey, set.Azure.Graph, syncMetrics, log)
-	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log)
+	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log, notify.Resolvers(pool)...)
 	client, err := worker.New(pool, log, reg, deliverer, syncer)
 	if err != nil {
 		return err

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
 
 import { ApiError } from "../../api/client";
-import { orgQuery } from "../../api/queries";
+import { claimRequestsQuery, orgQuery } from "../../api/queries";
 import { Badge, ErrorAlert, Loading } from "../../components/ui";
 import { roleLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
@@ -80,6 +80,7 @@ export function OrgLayout() {
                 <Link to="/o/$orgSlug/deliveries" params={{ orgSlug }} className={tab}>
                   Email deliveries
                 </Link>
+                <RequestsTab orgSlug={orgSlug} />
                 <Link to="/o/$orgSlug/audit" params={{ orgSlug }} className={tab}>
                   Audit log
                 </Link>
@@ -90,5 +91,26 @@ export function OrgLayout() {
       </div>
       <Outlet />
     </div>
+  );
+}
+
+/** The Requests tab, with how many claim requests are waiting. */
+function RequestsTab({ orgSlug }: { orgSlug: string }) {
+  const pending = useQuery(claimRequestsQuery(orgSlug, "pending"));
+  const count = pending.data?.length ?? 0;
+  return (
+    <Link
+      to="/o/$orgSlug/requests"
+      params={{ orgSlug }}
+      className={tab}
+      aria-label={count > 0 ? `Requests, ${String(count)} pending` : "Requests"}
+    >
+      Requests
+      {count > 0 && (
+        <span className="ml-1.5 rounded-full bg-orange-600 px-1.5 py-0.5 text-xs font-medium text-white">
+          {count}
+        </span>
+      )}
+    </Link>
   );
 }

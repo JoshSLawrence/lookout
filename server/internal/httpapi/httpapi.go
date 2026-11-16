@@ -15,6 +15,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
@@ -51,6 +52,8 @@ type Server struct {
 	Entra *entra.Service
 	// Notes reads and edits Notes on app registrations and client secrets.
 	Notes *notes.Service
+	// Claims manages claims, claim requests and releases.
+	Claims *claims.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)

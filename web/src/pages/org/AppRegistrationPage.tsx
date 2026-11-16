@@ -3,12 +3,8 @@ import { Link, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { ApiError } from "../../api/client";
-import {
-  appRegistrationQuery,
-  entraTenantsQuery,
-  refreshAppRegistration,
-  teamsQuery,
-} from "../../api/queries";
+import { appRegistrationQuery, entraTenantsQuery, refreshAppRegistration } from "../../api/queries";
+import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import { NoteEditor } from "../../components/NoteEditor";
 import { Badge, Button, Cell, ErrorAlert, Loading, Notice, Table, Time } from "../../components/ui";
 import { describeExpiry, expiresWithin, writeAccessLabel, writeModeLabel } from "../../labels";
@@ -30,7 +26,6 @@ export function AppRegistrationPage() {
   const queryClient = useQueryClient();
   const detail = useQuery(appRegistrationQuery(orgSlug, appRegistrationId));
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const teams = useQuery(teamsQuery(orgSlug));
   const refresh = useMutation({
     mutationFn: () => refreshAppRegistration(orgSlug, appRegistrationId),
     onSuccess: async (fresh) => {
@@ -67,9 +62,14 @@ export function AppRegistrationPage() {
     );
   }
 
-  const { appRegistration: app, note, clientSecretNotes, canEditNotes } = detail.data;
+  const {
+    appRegistration: app,
+    note,
+    clientSecretNotes,
+    canEditNotes,
+    claimRequests,
+  } = detail.data;
   const tenant = tenants.data?.find((t) => t.tenantId === app.entraTenantId);
-  const team = app.teamId ? teams.data?.find((t) => t.id === app.teamId) : undefined;
   const secretNotes = new Map(clientSecretNotes.map((n) => [n.clientSecretId, n.note]));
   const emptyNote = { body: "", version: 0, updatedAt: null, updatedBy: null };
   // Refreshing too soon isn't a failure: say when to try again.
@@ -98,6 +98,15 @@ export function AppRegistrationPage() {
         </p>
       )}
       {rateLimited ? <Notice>{rateLimited.message}</Notice> : <ErrorAlert error={refresh.error} />}
+      {(app.isEntraConnection || app.isMailConnection) && (
+        <p className="mt-2 text-sm text-stone-600">
+          This is the app registration of {app.isMailConnection ? "the Mail" : "an Entra"}{" "}
+          connection. Lookout rotates its client secret itself, so no Team can claim it.
+        </p>
+      )}
+      <div className="mt-4">
+        <ClaimActions orgSlug={orgSlug} app={app} />
+      </div>
       {app.deletedInEntraAt && (
         <Notice>
           A sync found this app registration deleted in Entra on <Time at={app.deletedInEntraAt} />.
@@ -123,7 +132,27 @@ export function AppRegistrationPage() {
         <Item term="Object ID">
           <code>{app.objectId}</code>
         </Item>
-        <Item term="Team">{app.teamId ? (team?.name ?? "A Team") : "Unclaimed"}</Item>
+        <Item term="Team">
+          {app.teamId ? (
+            <>
+              <Link
+                to="/o/$orgSlug/teams/$teamId"
+                params={{ orgSlug, teamId: app.teamId }}
+                className="text-orange-700 hover:underline"
+              >
+                {app.teamName ?? "A Team"}
+              </Link>
+              {app.claimedAt && (
+                <span className="text-stone-500">
+                  {" "}
+                  · claimed <Time at={app.claimedAt} />
+                </span>
+              )}
+            </>
+          ) : (
+            "Unclaimed"
+          )}
+        </Item>
         <Item term="Write access">{writeAccessLabel(app, tenant)}</Item>
         {app.createdInEntraAt && (
           <Item term="Created in Entra">
@@ -139,6 +168,8 @@ export function AppRegistrationPage() {
           </Item>
         )}
       </dl>
+
+      <PendingClaimRequests orgSlug={orgSlug} requests={claimRequests} />
 
       <section aria-labelledby="note-heading" className="mt-8">
         <h3 id="note-heading" className="text-base font-semibold text-stone-900">

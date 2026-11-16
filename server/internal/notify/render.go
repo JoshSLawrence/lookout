@@ -29,6 +29,35 @@ type TestData struct {
 	SentBy           string `json:"sentBy"`
 }
 
+// ClaimRequestSubmittedData is what the email to Organization admins about
+// a new claim request says.
+type ClaimRequestSubmittedData struct {
+	OrganizationName    string `json:"organizationName"`
+	TeamName            string `json:"teamName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	RequestedBy         string `json:"requestedBy"`
+	Justification       string `json:"justification"`
+	// RequestsURL is the Organization's Requests page.
+	RequestsURL string `json:"requestsUrl"`
+}
+
+// ClaimRequestDecidedData is what the email to the requesting Team's Team
+// owners about a decided claim request says.
+type ClaimRequestDecidedData struct {
+	OrganizationName    string `json:"organizationName"`
+	TeamName            string `json:"teamName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	Approved            bool   `json:"approved"`
+	// Automatic is whether Lookout decided it, because the app
+	// registration was claimed otherwise.
+	Automatic bool `json:"automatic"`
+	// DecidedBy is the Organization admin who decided it.
+	DecidedBy string `json:"decidedBy"`
+	Reason    string `json:"reason,omitempty"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -58,8 +87,10 @@ func parse(name string, data func() any) kind {
 }
 
 var kinds = map[Kind]kind{
-	KindInvitation:         parse("invitation", func() any { return &InvitationData{} }),
-	KindMailConnectionTest: parse("mail_connection_test", func() any { return &TestData{} }),
+	KindInvitation:            parse("invitation", func() any { return &InvitationData{} }),
+	KindMailConnectionTest:    parse("mail_connection_test", func() any { return &TestData{} }),
+	KindClaimRequestSubmitted: parse("claim_request_submitted", func() any { return &ClaimRequestSubmittedData{} }),
+	KindClaimRequestDecided:   parse("claim_request_decided", func() any { return &ClaimRequestDecidedData{} }),
 }
 
 // render renders an event of kind k, whose data is raw, for one recipient.

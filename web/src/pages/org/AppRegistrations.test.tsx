@@ -51,7 +51,10 @@ const payroll: AppRegistration = {
   lookoutIsOwner: false,
   writeAccess: false,
   teamId: null,
+  teamName: null,
+  claimedAt: null,
   managed: false,
+  isMailConnection: false,
   deletedInEntraAt: "2026-11-14T00:00:00Z",
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
@@ -109,6 +112,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     note: emptyNote,
     clientSecretNotes: [],
     canEditNotes: true,
+    claimRequests: [],
     ...over,
   };
 }

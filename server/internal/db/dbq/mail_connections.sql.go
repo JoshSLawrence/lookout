@@ -82,6 +82,48 @@ func (q *Queries) GetMailConnection(ctx context.Context, organizationID uuid.UUI
 	return i, err
 }
 
+const listClaimedAppRegistrationsWithClientID = `-- name: ListClaimedAppRegistrationsWithClientID :many
+SELECT a.display_name, t.name AS team_name
+FROM app_registrations a
+JOIN claims c ON c.app_registration_id = a.id
+JOIN teams t ON t.id = c.team_id
+WHERE a.organization_id = $1 AND a.app_id = $2
+ORDER BY a.display_name
+`
+
+type ListClaimedAppRegistrationsWithClientIDParams struct {
+	OrganizationID uuid.UUID
+	ClientID       uuid.UUID
+}
+
+type ListClaimedAppRegistrationsWithClientIDRow struct {
+	DisplayName string
+	TeamName    string
+}
+
+// The Organization's claimed app registrations with a client ID, and the
+// Teams that claim them: a Mail connection's app registration can't be
+// claimed, so one of these can't become the Mail connection.
+func (q *Queries) ListClaimedAppRegistrationsWithClientID(ctx context.Context, arg ListClaimedAppRegistrationsWithClientIDParams) ([]ListClaimedAppRegistrationsWithClientIDRow, error) {
+	rows, err := q.db.Query(ctx, listClaimedAppRegistrationsWithClientID, arg.OrganizationID, arg.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListClaimedAppRegistrationsWithClientIDRow
+	for rows.Next() {
+		var i ListClaimedAppRegistrationsWithClientIDRow
+		if err := rows.Scan(&i.DisplayName, &i.TeamName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMailConnectionsToReseal = `-- name: ListMailConnectionsToReseal :many
 SELECT organization_id, client_secret_key_version, client_secret_ciphertext
 FROM mail_connections

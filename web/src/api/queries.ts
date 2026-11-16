@@ -539,6 +539,105 @@ export async function setNote(
   );
 }
 
+// --- Claims and claim requests ----------------------------------------------
+
+/**
+ * Claims an app registration for a Team. A Team owner who isn't one of its
+ * Entra owners gets a 403 ApiError with code not_entra_owner: they can
+ * submit a claim request instead.
+ */
+export async function claimAppRegistration(
+  orgSlug: string,
+  appRegistrationId: string,
+  teamId: string,
+) {
+  return unwrap(
+    "Claiming the app registration",
+    await api.POST("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", {
+      params: { path: { orgSlug, appRegistrationId } },
+      body: { teamId },
+    }),
+  );
+}
+
+export async function releaseAppRegistration(orgSlug: string, appRegistrationId: string) {
+  return unwrap(
+    "Releasing the app registration",
+    await api.POST("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", {
+      params: { path: { orgSlug, appRegistrationId } },
+    }),
+  );
+}
+
+export async function createClaimRequest(
+  orgSlug: string,
+  appRegistrationId: string,
+  teamId: string,
+  justification: string,
+) {
+  return unwrap(
+    "Submitting the claim request",
+    await api.POST("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", {
+      params: { path: { orgSlug, appRegistrationId } },
+      body: { teamId, justification },
+    }),
+  );
+}
+
+/**
+ * Claim requests: pending ones, oldest first, or decided ones, newest
+ * first. Organization admins see every one; other members their own
+ * Teams'.
+ */
+export const claimRequestsQuery = (orgSlug: string, status: "pending" | "decided") =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "claim-requests", status],
+    queryFn: async () =>
+      unwrap(
+        "Loading claim requests",
+        await api.GET("/api/v1/orgs/{orgSlug}/claim-requests", {
+          params: { path: { orgSlug }, query: { status, limit: 100 } },
+        }),
+      ).claimRequests,
+    retry: retryTransient,
+  });
+
+/** Approves or denies a claim request, as an Organization admin, with an optional reason. */
+export async function decideClaimRequest(
+  orgSlug: string,
+  claimRequestId: string,
+  decision: "approve" | "deny",
+  reason: string,
+) {
+  const params = { path: { orgSlug, claimRequestId } };
+  const body = reason.trim() ? { reason: reason.trim() } : {};
+  return decision === "approve"
+    ? unwrap(
+        "Approving the claim request",
+        await api.POST("/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", {
+          params,
+          body,
+        }),
+      )
+    : unwrap(
+        "Denying the claim request",
+        await api.POST("/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", {
+          params,
+          body,
+        }),
+      );
+}
+
+/** Withdraws your own pending claim request. */
+export async function cancelClaimRequest(orgSlug: string, claimRequestId: string) {
+  return unwrap(
+    "Cancelling the claim request",
+    await api.POST("/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", {
+      params: { path: { orgSlug, claimRequestId } },
+    }),
+  );
+}
+
 // --- Organization defaults ---------------------------------------------------
 
 export const orgDefaultsQuery = (orgSlug: string) =>

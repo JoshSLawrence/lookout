@@ -1,6 +1,7 @@
 import type {
   AppRegistration,
   AuditEntry,
+  ClaimRequest,
   EntraTenant,
   Invitation,
   NotificationDelivery,
@@ -56,6 +57,8 @@ export const deliveryStatusLabel: Record<NotificationDelivery["status"], string>
 export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> = {
   invitation: "Invitation",
   mail_connection_test: "Test email",
+  claim_request_submitted: "Claim request",
+  claim_request_decided: "Claim request decided",
 };
 
 export const actingRoleLabel: Record<AuditEntry["actingRole"], string> = {
@@ -132,12 +135,52 @@ export function describeAuditEntry(e: AuditEntry): string {
       return text(d, "clientSecret") || text(d, "clientSecretId")
         ? `Edited the Note on the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${text(d, "appRegistration")}`
         : `Edited the Note on ${text(d, "appRegistration")}`;
+    case "app_registration.claimed":
+      return `Claimed ${text(d, "appRegistration")} for ${text(d, "team")}${claimMethod(text(d, "method"))}`;
+    case "app_registration.released":
+      return d.reason
+        ? `Released ${text(d, "appRegistration")} from ${text(d, "team")}: ${text(d, "reason")}`
+        : `Released ${text(d, "appRegistration")} from ${text(d, "team")}`;
+    case "claim_request.submitted":
+      return `Requested ${text(d, "appRegistration")} for ${text(d, "team")}`;
+    case "claim_request.approved":
+      return `Approved ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
+    case "claim_request.denied":
+      return d.automatic === true
+        ? `Denied ${text(d, "team")}’s claim request for ${text(d, "appRegistration")} automatically`
+        : `Denied ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
+    case "claim_request.cancelled":
+      return d.automatic === true
+        ? `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")} automatically`
+        : `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
     case "app_registration.dropped":
       return `Dropped ${text(d, "displayName")}, 30 days after it was deleted in Entra`;
     default:
       return e.action;
   }
 }
+
+/** How an app_registration.claimed entry's method reads. */
+function claimMethod(method: string): string {
+  switch (method) {
+    case "entra_owner":
+      return ", as one of its Entra owners";
+    case "organization_admin":
+      return ", as Organization admin";
+    case "claim_request":
+      return ", by an approved claim request";
+    default:
+      return "";
+  }
+}
+
+/** How the UI names each claim request status. */
+export const claimRequestStatusLabel: Record<ClaimRequest["status"], string> = {
+  pending: "Pending",
+  approved: "Approved",
+  denied: "Denied",
+  cancelled: "Cancelled",
+};
 
 const entraChangeNames: Record<string, string> = {
   displayName: "display name",

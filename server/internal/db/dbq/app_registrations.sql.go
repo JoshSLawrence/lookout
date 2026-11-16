@@ -133,7 +133,7 @@ func (q *Queries) DropAppRegistrationsDeletedBefore(ctx context.Context, arg Dro
 }
 
 const getAppRegistration = `-- name: GetAppRegistration :one
-SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access FROM app_registration_view
+SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access, team_name, claimed_at, is_mail_connection FROM app_registration_view
 WHERE organization_id = $1 AND id = $2
 `
 
@@ -165,6 +165,9 @@ func (q *Queries) GetAppRegistration(ctx context.Context, arg GetAppRegistration
 		&i.IsEntraConnection,
 		&i.LookoutIsOwner,
 		&i.WriteAccess,
+		&i.TeamName,
+		&i.ClaimedAt,
+		&i.IsMailConnection,
 	)
 	return i, err
 }

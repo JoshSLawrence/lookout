@@ -58,6 +58,9 @@ type AppRegistrationView struct {
 	IsEntraConnection bool
 	LookoutIsOwner    bool
 	WriteAccess       bool
+	TeamName          *string
+	ClaimedAt         *time.Time
+	IsMailConnection  bool
 }
 
 type AuditEntry struct {
@@ -79,6 +82,31 @@ type Certificate struct {
 	DisplayName       *string
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
+}
+
+type Claim struct {
+	AppRegistrationID uuid.UUID
+	OrganizationID    uuid.UUID
+	TeamID            uuid.UUID
+	Method            string
+	ClaimedBy         *uuid.UUID
+	ClaimedAt         time.Time
+}
+
+type ClaimRequest struct {
+	ID                uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	TeamID            *uuid.UUID
+	TeamName          string
+	RequestedBy       *uuid.UUID
+	Justification     string
+	Status            string
+	CreatedAt         time.Time
+	DecidedAt         *time.Time
+	DecidedBy         *uuid.UUID
+	Reason            *string
+	Automatic         bool
 }
 
 type ClientSecret struct {
@@ -187,12 +215,14 @@ type NotificationDelivery struct {
 }
 
 type NotificationEvent struct {
-	ID             uuid.UUID
-	OrganizationID uuid.UUID
-	Kind           string
-	Addresses      []string
-	Data           []byte
-	CreatedAt      time.Time
+	ID                   uuid.UUID
+	OrganizationID       uuid.UUID
+	Kind                 string
+	Addresses            []string
+	Data                 []byte
+	CreatedAt            time.Time
+	ToOrganizationAdmins bool
+	ToTeamOwnersOf       *uuid.UUID
 }
 
 type Organization struct {

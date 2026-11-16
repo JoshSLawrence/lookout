@@ -448,7 +448,9 @@ func (s *Service) RemoveTeamMember(ctx context.Context, m Membership, teamID, ac
 }
 
 // DeleteTeam deletes a Team and every membership of it. Team owners and
-// Organization admins can, and confirmName must be the Team's name.
+// Organization admins can, and confirmName must be the Team's name. First,
+// in the same transaction, the TeamReleaser releases every app
+// registration the Team claims and cancels its pending claim requests.
 func (s *Service) DeleteTeam(ctx context.Context, m Membership, teamID uuid.UUID, confirmName string) error {
 	return s.inTx(ctx, func(q *dbq.Queries) error {
 		a, err := lockTeamToManage(ctx, q, m, teamID)
@@ -458,8 +460,10 @@ func (s *Service) DeleteTeam(ctx context.Context, m Membership, teamID uuid.UUID
 		if confirmName != a.team.Name {
 			return ErrTeamNameMismatch
 		}
-		if err := releaseTeam(ctx, q, m.OrgID, teamID); err != nil {
-			return err
+		if s.releaser != nil {
+			if err := s.releaser.ReleaseTeam(ctx, q, a.managerActor(), m.OrgID, teamID); err != nil {
+				return err
+			}
 		}
 		if _, err := q.DeleteTeam(ctx, dbq.DeleteTeamParams{OrganizationID: m.OrgID, ID: teamID}); err != nil {
 			return fmt.Errorf("delete Team: %w", err)
@@ -468,15 +472,6 @@ func (s *Service) DeleteTeam(ctx context.Context, m Membership, teamID uuid.UUID
 			"team": a.team.Name, "memberCount": a.team.MemberCount,
 		})
 	})
-}
-
-// releaseTeam lets go of everything a Team holds before DeleteTeam deletes
-// it, in the same transaction. It's the seam for the Claims slice (#12),
-// which releases the Team's claimed app registrations here, deleting their
-// Rotation bindings, and cancels its pending claim requests. Until then a
-// Team holds nothing but its memberships, which go with the Team.
-func releaseTeam(context.Context, *dbq.Queries, uuid.UUID, uuid.UUID) error {
-	return nil
 }
 
 func teamMember(ctx context.Context, q *dbq.Queries, orgID, teamID, accountID uuid.UUID) (dbq.GetTeamMemberRow, error) {
