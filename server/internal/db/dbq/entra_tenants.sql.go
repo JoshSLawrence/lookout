@@ -55,7 +55,7 @@ INSERT INTO entra_tenants (
     $1, $2, $3, $4,
     $5, $6, $7, $8
 )
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, last_sync_error, last_sync_error_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at
 `
 
 type CreateEntraTenantParams struct {
@@ -108,6 +108,7 @@ func (q *Queries) CreateEntraTenant(ctx context.Context, arg CreateEntraTenantPa
 		&i.LastSyncFinishedAt,
 		&i.LastSyncSucceededAt,
 		&i.LastFullSyncAt,
+		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
 	)
@@ -149,7 +150,7 @@ func (q *Queries) EntraTenantAllowsSignIn(ctx context.Context, tenantID uuid.UUI
 }
 
 const getEntraTenant = `-- name: GetEntraTenant :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, last_sync_error, last_sync_error_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at FROM entra_tenants
 WHERE organization_id = $1 AND tenant_id = $2
 `
 
@@ -185,6 +186,7 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 		&i.LastSyncFinishedAt,
 		&i.LastSyncSucceededAt,
 		&i.LastFullSyncAt,
+		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
 	)
@@ -193,7 +195,7 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 
 const getEntraTenantForSync = `-- name: GetEntraTenantForSync :one
 SELECT tenant_id, organization_id, client_id, client_secret_key_version, client_secret_ciphertext,
-    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at
+    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at
 FROM entra_tenants
 WHERE tenant_id = $1
 `
@@ -208,6 +210,7 @@ type GetEntraTenantForSyncRow struct {
 	DeltaLink              *string
 	LastFullSyncAt         *time.Time
 	WriteModeCheckedAt     *time.Time
+	OwnersRefreshedAt      *time.Time
 }
 
 func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID) (GetEntraTenantForSyncRow, error) {
@@ -223,12 +226,13 @@ func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID)
 		&i.DeltaLink,
 		&i.LastFullSyncAt,
 		&i.WriteModeCheckedAt,
+		&i.OwnersRefreshedAt,
 	)
 	return i, err
 }
 
 const getEntraTenantForUpdate = `-- name: GetEntraTenantForUpdate :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, last_sync_error, last_sync_error_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at FROM entra_tenants
 WHERE organization_id = $1 AND tenant_id = $2
 FOR UPDATE
 `
@@ -265,6 +269,7 @@ func (q *Queries) GetEntraTenantForUpdate(ctx context.Context, arg GetEntraTenan
 		&i.LastSyncFinishedAt,
 		&i.LastSyncSucceededAt,
 		&i.LastFullSyncAt,
+		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
 	)
@@ -337,7 +342,7 @@ func (q *Queries) ListEntraTenantSyncTimes(ctx context.Context) ([]ListEntraTena
 }
 
 const listEntraTenants = `-- name: ListEntraTenants :many
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, last_sync_error, last_sync_error_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at FROM entra_tenants
 WHERE organization_id = $1
 ORDER BY display_name, tenant_id
 `
@@ -375,6 +380,7 @@ func (q *Queries) ListEntraTenants(ctx context.Context, organizationID uuid.UUID
 			&i.LastSyncFinishedAt,
 			&i.LastSyncSucceededAt,
 			&i.LastFullSyncAt,
+			&i.OwnersRefreshedAt,
 			&i.LastSyncError,
 			&i.LastSyncErrorAt,
 		); err != nil {
@@ -483,14 +489,16 @@ SET delta_link = $1,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
     last_full_sync_at = CASE WHEN $2::boolean THEN now() ELSE last_full_sync_at END,
+    owners_refreshed_at = CASE WHEN $3::boolean THEN now() ELSE owners_refreshed_at END,
     last_sync_error = NULL,
     last_sync_error_at = NULL
-WHERE tenant_id = $3 AND client_secret_set_at = $4
+WHERE tenant_id = $4 AND client_secret_set_at = $5
 `
 
 type RecordSyncSucceededParams struct {
 	DeltaLink       *string
 	FullSync        bool
+	OwnersRefreshed bool
 	TenantID        uuid.UUID
 	ConnectionSetAt time.Time
 }
@@ -502,6 +510,7 @@ func (q *Queries) RecordSyncSucceeded(ctx context.Context, arg RecordSyncSucceed
 	result, err := q.db.Exec(ctx, recordSyncSucceeded,
 		arg.DeltaLink,
 		arg.FullSync,
+		arg.OwnersRefreshed,
 		arg.TenantID,
 		arg.ConnectionSetAt,
 	)
@@ -595,7 +604,7 @@ SET client_id = $1,
     last_sync_error = NULL,
     last_sync_error_at = NULL
 WHERE organization_id = $4 AND tenant_id = $5
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, last_sync_error, last_sync_error_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at
 `
 
 type SetEntraConnectionParams struct {
@@ -642,6 +651,7 @@ func (q *Queries) SetEntraConnection(ctx context.Context, arg SetEntraConnection
 		&i.LastSyncFinishedAt,
 		&i.LastSyncSucceededAt,
 		&i.LastFullSyncAt,
+		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
 	)
@@ -652,7 +662,7 @@ const updateEntraTenant = `-- name: UpdateEntraTenant :one
 UPDATE entra_tenants
 SET display_name = $1, users_may_sign_in = $2, updated_at = now()
 WHERE organization_id = $3 AND tenant_id = $4
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, last_sync_error, last_sync_error_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at
 `
 
 type UpdateEntraTenantParams struct {
@@ -694,6 +704,7 @@ func (q *Queries) UpdateEntraTenant(ctx context.Context, arg UpdateEntraTenantPa
 		&i.LastSyncFinishedAt,
 		&i.LastSyncSucceededAt,
 		&i.LastFullSyncAt,
+		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
 	)

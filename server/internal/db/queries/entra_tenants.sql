@@ -110,7 +110,7 @@ SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants;
 
 -- name: GetEntraTenantForSync :one
 SELECT tenant_id, organization_id, client_id, client_secret_key_version, client_secret_ciphertext,
-    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at
+    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at
 FROM entra_tenants
 WHERE tenant_id = @tenant_id;
 
@@ -126,6 +126,7 @@ SET delta_link = @delta_link,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
     last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN now() ELSE last_full_sync_at END,
+    owners_refreshed_at = CASE WHEN sqlc.arg(owners_refreshed)::boolean THEN now() ELSE owners_refreshed_at END,
     last_sync_error = NULL,
     last_sync_error_at = NULL
 WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;

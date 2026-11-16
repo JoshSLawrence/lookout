@@ -39,7 +39,7 @@ WHERE entra_tenant_id = @entra_tenant_id
 -- Sets the Entra owners of the Entra tenant's app registrations from owners,
 -- a JSON object of object ID to an array of owner object IDs, changing only
 -- those that differ. Delta queries don't report owner changes, so every
--- sync reads all owners and applies them this way.
+-- full sync, and every 15 minutes, reads all owners and applies them this way.
 UPDATE app_registrations
 SET owner_object_ids = given.owners, last_synced_at = now()
 FROM (
@@ -50,6 +50,15 @@ FROM (
 WHERE app_registrations.entra_tenant_id = sqlc.arg(entra_tenant_id)::uuid
   AND app_registrations.object_id = given.object_id
   AND app_registrations.owner_object_ids IS DISTINCT FROM given.owners;
+
+-- name: SetAppRegistrationOwners :execrows
+-- Sets one of the Organization's app registrations' Entra owners, as just
+-- read live.
+UPDATE app_registrations
+SET owner_object_ids = sqlc.arg(owners)::uuid[], last_synced_at = now()
+WHERE organization_id = sqlc.arg(organization_id)::uuid
+  AND entra_tenant_id = sqlc.arg(entra_tenant_id)::uuid
+  AND object_id = sqlc.arg(object_id)::uuid;
 
 -- name: UpsertClientSecret :exec
 INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)

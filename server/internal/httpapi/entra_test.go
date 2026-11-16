@@ -495,19 +495,45 @@ func TestSyncMirrorsEntraTenant(t *testing.T) {
 		t.Errorf("appRegistrationCount = %d, want %d: deleted ones don't count", n, len(apps)-1)
 	}
 
-	// Delta queries don't report owner changes, but every sync reads all
-	// owners, so an app registration whose owners alone changed is caught.
+	// Delta queries don't report owner changes, so a delta sync reads every
+	// app registration's owners only every OwnersRefreshInterval.
 	export := findApp(apps, "Contoso Data Export")
-	newOwner := uuid.New()
-	h.graph.SetOwners(tid, export.ObjectId, []uuid.UUID{newOwner})
-	if res := h.sync(tid); res.Kind != entra.KindDelta || res.Upserted != 0 || res.OwnersChanged != 1 {
-		t.Errorf("delta sync after an owner change = %+v, want only 1 owner change", res)
+	ownersOf := func(name string) []uuid.UUID {
+		t.Helper()
+		a := findApp(h.appRegistrations(avery, "contoso", ""), name)
+		if a == nil {
+			t.Fatalf("no %s", name)
+		}
+		return a.OwnerObjectIds
 	}
-	if a := findApp(h.appRegistrations(avery, "contoso", ""), "Contoso Data Export"); a == nil || !slices.Equal(a.OwnerObjectIds, []uuid.UUID{newOwner}) {
-		t.Errorf("Data Export owners = %+v, want the new owner", a)
+	ownerA, ownerB := uuid.New(), uuid.New()
+	h.graph.SetOwners(tid, export.ObjectId, []uuid.UUID{ownerA})
+	if res := h.sync(tid); res.Kind != entra.KindDelta || res.Upserted != 0 || res.OwnersChanged != 0 {
+		t.Errorf("delta sync within the owners refresh interval = %+v, want no owner changes", res)
 	}
-	if res := h.sync(tid); res.OwnersChanged != 0 {
-		t.Errorf("an unchanged sync changed %d app registrations' owners", res.OwnersChanged)
+	if got := ownersOf("Contoso Data Export"); slices.Contains(got, ownerA) {
+		t.Errorf("a delta sync read all owners within the refresh interval: %v", got)
+	}
+
+	// RefreshAppOwners reads one app registration's owners at once, as a
+	// refresh or a claim does.
+	m := h.membership("contoso", avery)
+	if got, err := h.entra.RefreshAppOwners(t.Context(), m, tid, export.ObjectId); err != nil || !slices.Equal(got, []uuid.UUID{ownerA}) {
+		t.Errorf("RefreshAppOwners = %v, %v", got, err)
+	}
+	if got := ownersOf("Contoso Data Export"); !slices.Equal(got, []uuid.UUID{ownerA}) {
+		t.Errorf("after RefreshAppOwners, owners = %v", got)
+	}
+
+	// Once the interval has passed, a delta sync reads them all.
+	h.graph.SetOwners(tid, export.ObjectId, []uuid.UUID{ownerB})
+	h.syncer.Now = func() time.Time { return time.Now().Add(entra.OwnersRefreshInterval + time.Minute) }
+	if res := h.sync(tid); res.OwnersChanged != 1 {
+		t.Errorf("sync after the owners refresh interval = %+v, want 1 owner change", res)
+	}
+	h.syncer.Now = time.Now
+	if got := ownersOf("Contoso Data Export"); !slices.Equal(got, []uuid.UUID{ownerB}) {
+		t.Errorf("after the owners refresh, owners = %v", got)
 	}
 
 	// Restored within 30 days, it's back.

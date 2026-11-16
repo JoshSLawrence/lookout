@@ -30,6 +30,11 @@ const (
 	// WriteModeRecheck is how often a delta sync checks the connection's
 	// permissions again. Every full sync checks them.
 	WriteModeRecheck = 5 * time.Minute
+	// OwnersRefreshInterval is how often a delta sync reads every app
+	// registration's Entra owners, which delta queries don't report. Every
+	// full sync reads them too. RefreshAppOwners reads one app
+	// registration's at once.
+	OwnersRefreshInterval = 15 * time.Minute
 	// ownerFetches is how many app registrations' Entra owners a sync reads
 	// at once.
 	ownerFetches = 8
@@ -280,9 +285,11 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			return SyncResult{Kind: kind}, err
 		}
 	}
-	// Delta queries don't report owner changes, so read every app
-	// registration's owners each time: a few paged requests.
-	owners, err := s.owners(ctx, tg, apps)
+	// Delta queries don't report owner changes, so every app registration's
+	// owners are read on a full sync and every OwnersRefreshInterval; in
+	// between, only those of the app registrations that changed.
+	refreshOwners := kind == KindFull || row.OwnersRefreshedAt == nil || s.Now().Sub(*row.OwnersRefreshedAt) >= OwnersRefreshInterval
+	owners, err := s.owners(ctx, tg, apps, refreshOwners)
 	if err != nil {
 		return SyncResult{Kind: kind}, err
 	}
@@ -319,13 +326,16 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			}
 			res.Deleted += int(n)
 		}
-		n, err := q.UpdateAppRegistrationOwners(ctx, dbq.UpdateAppRegistrationOwnersParams{EntraTenantID: row.TenantID, Owners: ownersJSON})
-		if err != nil {
-			return fmt.Errorf("update Entra owners: %w", err)
+		if refreshOwners {
+			n, err := q.UpdateAppRegistrationOwners(ctx, dbq.UpdateAppRegistrationOwnersParams{EntraTenantID: row.TenantID, Owners: ownersJSON})
+			if err != nil {
+				return fmt.Errorf("update Entra owners: %w", err)
+			}
+			res.OwnersChanged = int(n)
 		}
-		res.OwnersChanged = int(n)
-		_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
-			TenantID: row.TenantID, DeltaLink: &delta.DeltaLink, FullSync: kind == KindFull, ConnectionSetAt: row.ClientSecretSetAt,
+		_, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
+			TenantID: row.TenantID, DeltaLink: &delta.DeltaLink, FullSync: kind == KindFull,
+			OwnersRefreshed: refreshOwners, ConnectionSetAt: row.ClientSecretSetAt,
 		})
 		if err != nil {
 			return fmt.Errorf("record sync success: %w", err)
@@ -394,14 +404,19 @@ func (s *Syncer) refetch(ctx context.Context, tg azure.TenantGraph, d azure.Delt
 	return found, removed, nil
 }
 
-// owners reads the Entra owners of every app registration, each sorted.
-// An app registration in apps that the listing missed, because it was
-// created meanwhile, has its owners read on their own; one deleted
-// meanwhile keeps none, and the next sync notices it's gone.
-func (s *Syncer) owners(ctx context.Context, tg azure.TenantGraph, apps []azure.Application) (map[uuid.UUID][]uuid.UUID, error) {
-	all, err := tg.AllOwners(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read Entra owners: %w", err)
+// owners reads Entra owners, each list sorted: with all set, those of every
+// app registration, in a few paged requests; otherwise only those of apps,
+// one request each. An app registration in apps that the full listing
+// missed, because it was created meanwhile, has its owners read on their
+// own; one deleted meanwhile keeps none, and the next sync notices it's
+// gone.
+func (s *Syncer) owners(ctx context.Context, tg azure.TenantGraph, apps []azure.Application, everyApp bool) (map[uuid.UUID][]uuid.UUID, error) {
+	all := map[uuid.UUID][]uuid.UUID{}
+	if everyApp {
+		var err error
+		if all, err = tg.AllOwners(ctx); err != nil {
+			return nil, fmt.Errorf("read Entra owners: %w", err)
+		}
 	}
 	var missing []uuid.UUID
 	for _, a := range apps {
@@ -429,13 +444,17 @@ func (s *Syncer) owners(ctx context.Context, tg azure.TenantGraph, apps []azure.
 		all[id] = got[i]
 	}
 	for id, o := range all {
-		if o == nil {
-			o = []uuid.UUID{}
-		}
-		slices.SortFunc(o, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-		all[id] = o
+		all[id] = sortedOwners(o)
 	}
 	return all, nil
+}
+
+func sortedOwners(o []uuid.UUID) []uuid.UUID {
+	if o == nil {
+		return []uuid.UUID{}
+	}
+	slices.SortFunc(o, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return o
 }
 
 // mirror writes one app registration, its client secrets and its

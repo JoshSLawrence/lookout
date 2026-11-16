@@ -146,9 +146,15 @@ sync after 02:00 UTC each night, after a connection change, and whenever
 Graph no longer accepts the last delta link. A full sync also notices app
 registrations deleted in Entra that a delta query missed. An app registration
 deleted in Entra stays in Lookout, marked deleted, and comes back if it's
-restored. Delta queries don't report changes to app registrations' Entra
-owners, so every sync also reads all owners, in a few paged requests.
-Lookout honours Graph's throttling (`Retry-After`).
+restored. Lookout honours Graph's throttling (`Retry-After`).
+
+Delta queries don't report changes to app registrations' Entra owners. So a
+delta sync reads the owners of only the app registrations that changed, and
+every app registration's owners are read on each full sync and every 15
+minutes, in a few paged requests. **An owner change on its own can therefore
+take up to 15 minutes to show in Lookout.** Refreshing a single app
+registration, and the ownership check when a Team claims one, read its
+owners live, so they never act on stale owners.
 
 Each Entra tenant shows when it last synced, when it last had a full sync,
 and, if the last sync failed, why. The worker's `/metrics` export

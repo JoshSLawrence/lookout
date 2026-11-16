@@ -10,7 +10,7 @@ The UI never causes Graph calls. A background worker keeps a Postgres mirror of 
 
 The job queue (River) also runs on Postgres, so jobs commit in the same transaction as the state they change.
 
-Delta queries of app registrations don't report changes to their Entra owners, so every sync also reads all owners, which takes a few paged requests per Entra tenant.
+Delta queries of app registrations don't report changes to their Entra owners. Every app registration's owners are read on each full sync and every 15 minutes, a few paged requests per Entra tenant, so an owner change alone can take up to 15 minutes to show. The per-app-registration refresh, and the ownership check when a Team claims one, read that app registration's owners live.
 
 ## Exception: checking an Entra connection
 

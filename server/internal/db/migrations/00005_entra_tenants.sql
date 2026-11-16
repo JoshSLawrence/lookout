@@ -52,6 +52,10 @@ CREATE TABLE entra_tenants (
     last_sync_finished_at timestamptz,
     last_sync_succeeded_at timestamptz,
     last_full_sync_at timestamptz,
+    -- When a sync last read every app registration's Entra owners. Delta
+    -- queries don't report owner changes, so that happens on a full sync
+    -- and every 15 minutes.
+    owners_refreshed_at timestamptz,
     last_sync_error text,
     last_sync_error_at timestamptz,
 

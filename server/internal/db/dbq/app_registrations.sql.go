@@ -246,6 +246,36 @@ func (q *Queries) MarkAppRegistrationsDeletedExcept(ctx context.Context, arg Mar
 	return result.RowsAffected(), nil
 }
 
+const setAppRegistrationOwners = `-- name: SetAppRegistrationOwners :execrows
+UPDATE app_registrations
+SET owner_object_ids = $1::uuid[], last_synced_at = now()
+WHERE organization_id = $2::uuid
+  AND entra_tenant_id = $3::uuid
+  AND object_id = $4::uuid
+`
+
+type SetAppRegistrationOwnersParams struct {
+	Owners         []uuid.UUID
+	OrganizationID uuid.UUID
+	EntraTenantID  uuid.UUID
+	ObjectID       uuid.UUID
+}
+
+// Sets one of the Organization's app registrations' Entra owners, as just
+// read live.
+func (q *Queries) SetAppRegistrationOwners(ctx context.Context, arg SetAppRegistrationOwnersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAppRegistrationOwners,
+		arg.Owners,
+		arg.OrganizationID,
+		arg.EntraTenantID,
+		arg.ObjectID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateAppRegistrationOwners = `-- name: UpdateAppRegistrationOwners :execrows
 UPDATE app_registrations
 SET owner_object_ids = given.owners, last_synced_at = now()
@@ -267,7 +297,7 @@ type UpdateAppRegistrationOwnersParams struct {
 // Sets the Entra owners of the Entra tenant's app registrations from owners,
 // a JSON object of object ID to an array of owner object IDs, changing only
 // those that differ. Delta queries don't report owner changes, so every
-// sync reads all owners and applies them this way.
+// full sync, and every 15 minutes, reads all owners and applies them this way.
 func (q *Queries) UpdateAppRegistrationOwners(ctx context.Context, arg UpdateAppRegistrationOwnersParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateAppRegistrationOwners, arg.EntraTenantID, arg.Owners)
 	if err != nil {

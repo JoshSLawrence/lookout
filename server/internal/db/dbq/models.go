@@ -94,6 +94,7 @@ type EntraTenant struct {
 	LastSyncFinishedAt     *time.Time
 	LastSyncSucceededAt    *time.Time
 	LastFullSyncAt         *time.Time
+	OwnersRefreshedAt      *time.Time
 	LastSyncError          *string
 	LastSyncErrorAt        *time.Time
 }

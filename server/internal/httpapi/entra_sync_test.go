@@ -8,10 +8,48 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
+
+// membership is b's membership of the Organization with slug, as the
+// authorization layer resolves it.
+func (h *harness) membership(slug string, b *browser) tenancy.Membership {
+	h.t.Helper()
+	m, err := tenancy.New(h.pool, nil, slog.New(slog.DiscardHandler)).Membership(h.t.Context(), b.accountID, slug)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return m
+}
+
+// RefreshAppOwners reaches only the Organization's own app registrations.
+func TestRefreshAppOwnersStaysInTheOrganization(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.createOrg(avery, "Fabrikam", "fabrikam")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	h.sync(contosoSeed.TenantID)
+	app := h.graph.Applications(contosoSeed.TenantID)[0]
+
+	other := h.membership("fabrikam", avery)
+	if _, err := h.entra.RefreshAppOwners(t.Context(), other, contosoSeed.TenantID, app.ObjectID); !errors.Is(err, tenancy.ErrNotFound) {
+		t.Errorf("from another Organization: %v, want ErrNotFound", err)
+	}
+	own := h.membership("contoso", avery)
+	if _, err := h.entra.RefreshAppOwners(t.Context(), own, contosoSeed.TenantID, uuid.New()); !errors.Is(err, tenancy.ErrNotFound) {
+		t.Errorf("an app registration that doesn't exist: %v, want ErrNotFound", err)
+	}
+	h.graph.RemoveApplication(contosoSeed.TenantID, app.ObjectID)
+	if _, err := h.entra.RefreshAppOwners(t.Context(), own, contosoSeed.TenantID, app.ObjectID); !errors.Is(err, tenancy.ErrNotFound) {
+		t.Errorf("an app registration deleted in Entra: %v, want ErrNotFound", err)
+	}
+}
 
 // stallingGraph is the fake Graph, except that delta queries hang until
 // their context ends, as a sync that runs out of time does.

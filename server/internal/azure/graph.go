@@ -56,7 +56,8 @@ type TenantGraph interface {
 	Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UUID, error)
 	// AllOwners reads the Entra owners of every app registration, by object
 	// ID, in a few paged requests. Delta queries don't report owner
-	// changes, so the sync reads owners this way every time.
+	// changes, so full syncs, and a delta sync every 15 minutes, read them
+	// this way.
 	AllOwners(ctx context.Context) (map[uuid.UUID][]uuid.UUID, error)
 	// PasswordLifetime reads the passwordLifetime restriction of the
 	// tenant's default app management policy.
