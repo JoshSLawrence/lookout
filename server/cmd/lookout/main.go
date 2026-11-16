@@ -78,13 +78,26 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.InfoContext(ctx, "starting", "version", version.Version, "azure", cfg.Azure)
+	logStartup(ctx, log, cfg)
 	if err := cmd(ctx, cfg, log); err != nil {
 		log.ErrorContext(ctx, "exiting with error", "error", err)
 		return 1
 	}
 	log.InfoContext(ctx, "stopped")
 	return 0
+}
+
+// fakeModeWarning is logged at start-up in fake mode, so a deployment that
+// ended up there by mistake says so loudly.
+const fakeModeWarning = "FAKE MODE: LOOKOUT_AZURE=fake replaces Graph, Key Vault, mail and sign-in " +
+	"with in-memory fakes. Nothing reaches Entra or Key Vault and anyone can sign in. " +
+	"Never run a real deployment like this: unset LOOKOUT_AZURE or set it to real."
+
+func logStartup(ctx context.Context, log *slog.Logger, cfg config.Config) {
+	log.InfoContext(ctx, "starting", "version", version.Version, "azure", cfg.Azure)
+	if cfg.Azure == config.AzureFake {
+		log.WarnContext(ctx, fakeModeWarning, "azure", cfg.Azure)
+	}
 }
 
 func runMigrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {

@@ -1,10 +1,13 @@
 # The whole Lookout stack for local development and CI, in fake mode by
-# default: `docker compose up --build`, then open http://localhost:8080.
+# default: `docker compose up` (which builds the images), then open
+# http://localhost:8080. compose.test.yaml adds test-only settings.
 #
 # Values come from .env when it exists (copy .env.example); every one has a
 # default here, so the stack also starts without it.
 x-server: &server
   image: ghcr.io/joshslawrence/lookout-server:${LOOKOUT_IMAGE_TAG:-dev}
+  # Build locally rather than pulling from GHCR first.
+  pull_policy: build
   build:
     context: ./server
     args:
@@ -61,12 +64,19 @@ services:
 
   web:
     image: ghcr.io/joshslawrence/lookout-web:${LOOKOUT_IMAGE_TAG:-dev}
+    pull_policy: build
     build:
       context: ./web
     environment:
       LOOKOUT_API_UPSTREAM: http://api:8081
     ports:
       - "127.0.0.1:${LOOKOUT_WEB_PORT:-8080}:8080"
+    # nginx writes only its pid, temp files and the rendered config.
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/cache/nginx:mode=1777
+      - /etc/nginx/conf.d:mode=1777
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped

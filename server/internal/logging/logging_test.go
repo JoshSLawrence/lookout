@@ -80,6 +80,42 @@ func TestIsSensitiveKey(t *testing.T) {
 	}
 }
 
+// ADR-0002: generated client secret values never reach the log, whatever
+// the key holding them is called.
+func TestSecretValueKeysAreRedacted(t *testing.T) {
+	keys := []string{
+		"secretText", // Graph's passwordCredential field
+		"SECRETTEXT",
+		"secret_text",
+		"client_secret_value",
+		"CLIENT_SECRET_VALUE",
+		"ClientSecretValue",
+		"keyVaultSecretValue",
+		"new-secret-value",
+		"secret.value",
+	}
+	for _, key := range keys {
+		if !logging.IsSensitiveKey(key) {
+			t.Errorf("IsSensitiveKey(%q) = false, want true", key)
+		}
+	}
+
+	var buf bytes.Buffer
+	log := logging.New(&buf, slog.LevelInfo)
+	for _, key := range keys {
+		log.Info("rotated", key, value, slog.Group("graph", key, value))
+	}
+	if strings.Contains(buf.String(), value) {
+		t.Fatalf("log contains a client secret value: %s", buf.String())
+	}
+
+	for _, key := range []string{"client_secret_id", "secret_count", "key_vault_secret_name", "value", "text"} {
+		if logging.IsSensitiveKey(key) {
+			t.Errorf("IsSensitiveKey(%q) = true, want false", key)
+		}
+	}
+}
+
 func TestOutputIsJSON(t *testing.T) {
 	var buf bytes.Buffer
 	logging.New(&buf, slog.LevelInfo).Info("hello", "n", 1)

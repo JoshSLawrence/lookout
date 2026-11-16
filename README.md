@@ -25,7 +25,7 @@ Then run the stack, in fake mode, either way:
 - **From source:** `mise run dev` starts Postgres and Mailpit in Docker,
   applies migrations, and runs the API, worker and Vite dev server with
   reloading.
-- **In containers:** `docker compose up --build` builds and runs everything.
+- **In containers:** `docker compose up` builds and runs everything.
   Stop it with `docker compose down`.
 
 Either way, open <http://localhost:8080>. Mailpit's inbox is at
@@ -39,6 +39,7 @@ Either way, open <http://localhost:8080>. Mailpit's inbox is at
 | `server/`       | The Go server: one binary with `api`, `worker` and `migrate` modes |
 | `web/`          | The React web app (Vite, TanStack Router and Query, Tailwind)     |
 | `compose.yaml`  | Postgres, migrate, api, worker, web and Mailpit                   |
+| `compose.test.yaml` | Test-only override that publishes the API for Schemathesis     |
 | `mise.toml`     | Pinned tool versions and every task                               |
 | `mise-tasks/`   | The scripts behind the longer tasks                               |
 
@@ -54,7 +55,7 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run fmt`          | Format Go, web and shell code                                       |
 | `mise run test`         | Go tests (with Postgres from Compose) and web unit tests             |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
-| `mise run test:contract`| Schemathesis against the Compose stack in fake mode                 |
+| `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |
 
 Generated code is committed. After changing `openapi.yaml` or a SQL query,

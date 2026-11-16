@@ -67,7 +67,14 @@ func normaliseKey(key string) string {
 	}, strings.ToLower(key))
 }
 
+// secretValueMarkers redact keys that hold a secret's value under another
+// name: Graph returns a new client secret as "secretText", and code tends to
+// say "client_secret_value" or "keyVaultSecretValue". A key matches when one
+// of these follows "secret" anywhere in it.
+var secretValueMarkers = []string{"value", "text"}
+
 // IsSensitiveKey reports whether an attribute with this key is redacted.
+// Matching ignores case and the separators _ - . and space.
 func IsSensitiveKey(key string) bool {
 	k := normaliseKey(key)
 	if sensitiveKeys[k] {
@@ -76,6 +83,14 @@ func IsSensitiveKey(key string) bool {
 	for _, s := range sensitiveSuffixes {
 		if strings.HasSuffix(k, s) {
 			return true
+		}
+	}
+	if i := strings.Index(k, "secret"); i >= 0 {
+		rest := k[i+len("secret"):]
+		for _, m := range secretValueMarkers {
+			if strings.Contains(rest, m) {
+				return true
+			}
 		}
 	}
 	return false

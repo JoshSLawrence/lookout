@@ -1,8 +1,0 @@
-# Schemathesis runs against the Compose stack through the web container, the
-# origin the browser uses (`mise run test:contract`).
-#
-# nginx refuses TRACE itself, before proxying, with a 405 that has no Allow
-# header, so the API never sees it. Every other undeclared method still goes
-# through to the API and must get a 405 with an Allow header.
-[phases.coverage]
-unexpected-methods = ["get", "put", "post", "delete", "options", "patch"]

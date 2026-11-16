@@ -24,4 +24,4 @@ fi
 log_step "Installing the Playwright browser"
 run pnpm --dir web exec playwright install chromium
 
-log_ok "Ready. Start the stack with 'mise run dev' or 'docker compose up --build'."
+log_ok "Ready. Start the stack with 'mise run dev' or 'docker compose up'."
