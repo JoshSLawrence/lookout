@@ -110,6 +110,26 @@ describe("SignInPage", () => {
     );
   });
 
+  it("says how long to wait after too many sign-in attempts", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?error=too_many_attempts&retryAfter=12");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many sign-in attempts from your network in a short time. Wait 12 seconds, then sign in again.",
+    );
+    // Starting sign-in again would only be refused again.
+    expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toBeInTheDocument();
+    expect(browser.replace).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("lookout.autoSignInAt")).toBeNull();
+  });
+
+  it("says to wait a minute when it doesn't know how long", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?error=too_many_attempts&retryAfter=soon");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Wait a minute, then sign in again.",
+    );
+  });
+
   it("falls back to a generic message for an unknown reason", async () => {
     server.use(handlers.getMeta());
     renderApp("/sign-in?error=something_new");

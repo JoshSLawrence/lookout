@@ -534,3 +534,28 @@ func TestSignInMarkerNeverRedirectsToTheRequestHost(t *testing.T) {
 		}
 	}
 }
+
+// The rate limit covers every sign-in start, on any host: the move to the
+// public base URL, and the moved=1 loop breaker, which starts sign-in.
+func TestSignInStartsAreRateLimitedOnEveryHost(t *testing.T) {
+	clock := signInClock()
+	h := newHarness(t, harnessOptions{signInStarts: httpapi.NewSignInStartLimiter(clock.Now)})
+	const proxied = "lookout-web:8080"
+
+	for range 20 {
+		loc := loginVia(t, h, proxied, "/api/v1/auth/login?moved=1").Header().Get("Location")
+		if !strings.HasPrefix(loc, h.base+"/api/v1/auth/fake/authorize?") {
+			t.Fatalf("Location = %q, want the fake sign-in page within the burst", loc)
+		}
+	}
+	want := h.base + "/sign-in?error=too_many_attempts&retryAfter=6"
+	for _, tc := range []struct{ host, target string }{
+		{proxied, "/api/v1/auth/login?moved=1"},
+		{proxied, "/api/v1/auth/login"},
+		{"127.0.0.1", "/api/v1/auth/login"},
+	} {
+		if loc := loginVia(t, h, tc.host, tc.target).Header().Get("Location"); loc != want {
+			t.Errorf("Host %s, GET %s: Location = %q, want %q", tc.host, tc.target, loc, want)
+		}
+	}
+}

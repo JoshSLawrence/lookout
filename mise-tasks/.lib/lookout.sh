@@ -52,6 +52,28 @@ load_env() {
   if [[ -z "${LOOKOUT_MIGRATE_DATABASE_URL_FILE:-}" ]]; then
     export LOOKOUT_MIGRATE_DATABASE_URL="${LOOKOUT_MIGRATE_DATABASE_URL:-postgres://lookout_owner:${POSTGRES_OWNER_PASSWORD}@${db}}"
   fi
+  use_worktree_compose_subnet
+}
+
+# use_worktree_compose_subnet -> in a linked git worktree, export
+# LOOKOUT_COMPOSE_SUBNET as 172.16.<n>.0/24, with n taken from the checkout
+# directory's name, unless it's already set, so Compose stacks in parallel
+# worktrees don't claim the same subnet. The main checkout and CI keep
+# compose.yaml's default, 172.16.123.0/24.
+use_worktree_compose_subnet() {
+  local root git_dir common_dir n
+  if [[ -n "${LOOKOUT_COMPOSE_SUBNET:-}" || -n "${CI:-}" ]]; then
+    return 0
+  fi
+  root="$(project_root)"
+  git_dir="$(git -C "$root" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 0
+  common_dir="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  [[ "$git_dir" != "$common_dir" ]] || return 0
+  n="$(basename "$root" | cksum | cut -d ' ' -f 1)"
+  n=$((n % 254 + 1))
+  [[ "$n" -ne 123 ]] || n=124
+  export LOOKOUT_COMPOSE_SUBNET="172.16.${n}.0/24"
+  log_info "Using the Compose subnet ${LOOKOUT_COMPOSE_SUBNET}"
 }
 
 # use_worktree_image_tag -> export LOOKOUT_IMAGE_TAG as dev-<checkout

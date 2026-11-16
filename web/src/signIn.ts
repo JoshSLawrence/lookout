@@ -53,6 +53,8 @@ export function publicOriginURL(current: string, publicBaseUrl: string): string 
 export interface SignInSearch {
   /** Why the last sign-in failed (openapi.yaml lists the reasons). */
   error?: string;
+  /** Seconds to wait, with error=too_many_attempts. */
+  retryAfter?: number;
   /** The person just signed out. */
   signedOut?: true;
 }

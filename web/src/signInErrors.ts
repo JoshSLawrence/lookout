@@ -27,7 +27,27 @@ function attemptCookieMissing(publicBaseUrl: string | undefined): string {
   return `Lookout couldn’t finish signing you in, because your browser didn’t send back the cookie Lookout set when sign-in started. This usually means sign-in started at a different address. Open Lookout ${where} and sign in again. If that’s where you started, check that your browser allows cookies for it.`;
 }
 
-export function signInErrorMessage(code: string, publicBaseUrl?: string): string {
-  if (code === "attempt_cookie_missing") return attemptCookieMissing(publicBaseUrl);
+/** What some sign-in error messages say besides the code. */
+export interface SignInErrorDetails {
+  /** Seconds to wait, which comes with too_many_attempts. */
+  retryAfter?: number;
+  /** LOOKOUT_PUBLIC_BASE_URL, for attempt_cookie_missing. */
+  publicBaseUrl?: string;
+}
+
+/**
+ * The message for a sign-in error code. too_many_attempts is what GET
+ * /api/v1/auth/login gives when this network started signing in too often.
+ */
+export function signInErrorMessage(code: string, details: SignInErrorDetails = {}): string {
+  if (code === "attempt_cookie_missing") return attemptCookieMissing(details.publicBaseUrl);
+  if (code === "too_many_attempts") {
+    const { retryAfter } = details;
+    const wait =
+      retryAfter === undefined
+        ? "a minute"
+        : `${String(retryAfter)} ${retryAfter === 1 ? "second" : "seconds"}`;
+    return `Too many sign-in attempts from your network in a short time. Wait ${wait}, then sign in again.`;
+  }
   return signInErrors[code] ?? genericSignInError;
 }

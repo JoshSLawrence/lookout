@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { actAsNewClient } from "./helpers";
+
 // The fake Graph's Contoso connection (docs/setup/entra-connection.md). In
 // fake mode any tenant ID works with it, as a copy of the fake Contoso
 // tenant, so each run registers an Entra tenant of its own.
@@ -11,6 +13,7 @@ const fakeContoso = {
 };
 
 async function signIn(page: Page) {
+  await actAsNewClient(page);
   await page.goto("/");
   await page.getByRole("link", { name: /Avery Operator/ }).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();

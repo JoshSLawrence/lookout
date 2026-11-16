@@ -6566,6 +6566,28 @@ func (response StartSignIn302Response) VisitStartSignInResponse(w http.ResponseW
 	return nil
 }
 
+type StartSignIn429ResponseHeaders struct {
+	RetryAfter int
+}
+
+type StartSignIn429JSONResponse struct {
+	Body    Error
+	Headers StartSignIn429ResponseHeaders
+}
+
+func (response StartSignIn429JSONResponse) VisitStartSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SignOutRequestObject struct {
 }
 

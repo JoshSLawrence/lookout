@@ -53,15 +53,22 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
 });
 
 // Without a session, every page lands here. It starts sign-in straight
-// away, unless the person just signed out, there's an error to show, or
-// this tab already tried a moment ago (see claimAutoSignIn).
+// away, unless the person just signed out, there's an error to show, such
+// as too_many_attempts, or this tab already tried a moment ago (see
+// claimAutoSignIn).
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
-  validateSearch: (search: Record<string, unknown>): SignInSearch => ({
-    ...(typeof search.error === "string" && { error: search.error }),
-    ...((search.signedOut === true || search.signedOut === "true") && { signedOut: true }),
-  }),
+  validateSearch: (search: Record<string, unknown>): SignInSearch => {
+    // The router parses ?retryAfter=12 as a number.
+    const retryAfter = Number(search.retryAfter);
+    // Every key, even when undefined, so an invalid value doesn't survive.
+    return {
+      error: typeof search.error === "string" ? search.error : undefined,
+      retryAfter: Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+      signedOut: search.signedOut === true || search.signedOut === "true" ? true : undefined,
+    };
+  },
   beforeLoad: ({ search }) => {
     const signingIn = claimAutoSignIn(search);
     if (signingIn) browser.replace(signInPath);

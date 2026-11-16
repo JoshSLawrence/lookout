@@ -6,7 +6,7 @@ import { signInPath } from "../signIn";
 import { signInErrorMessage } from "../signInErrors";
 
 export function SignInPage() {
-  const { error, signedOut } = useSearch({ from: "/sign-in" });
+  const { error, retryAfter, signedOut } = useSearch({ from: "/sign-in" });
   const signingIn = useRouteContext({ from: "/sign-in", select: (c) => c.signingIn });
   const meta = useQuery(metaQuery);
 
@@ -34,7 +34,7 @@ export function SignInPage() {
           role="alert"
           className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
         >
-          {signInErrorMessage(error, meta.data?.publicBaseUrl)}
+          {signInErrorMessage(error, { retryAfter, publicBaseUrl: meta.data?.publicBaseUrl })}
         </p>
       )}
       {/* A full page navigation: the API redirects to Entra and back. */}

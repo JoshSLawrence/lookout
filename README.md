@@ -109,7 +109,11 @@ can be verified in only one tenant. Guest UPNs (`…#EXT#@…`) never match, and
 guest (B2B) tokens can't sign in at all
 ([ADR-0010](docs/adr/0010-invitations-match-upn-only.md)).
 Sessions live in Postgres behind an HttpOnly, Secure, SameSite=Lax cookie;
-they end after 12 hours, or 2 hours unused.
+they end after 12 hours, or 2 hours unused. Each client IP may start signing
+in about 10 times a minute, in bursts of up to 20; past that, the sign-in page
+says how long to wait. `LOOKOUT_TRUSTED_PROXIES` says whose `X-Forwarded-For`
+to believe: `web`'s nginx, and any reverse proxy in front of it
+([Client IPs](docs/self-hosting.md#client-ips)).
 
 Sign-in only works at `LOOKOUT_PUBLIC_BASE_URL`, where Entra sends people
 back, so the web app moves there when it's opened at any other address, such

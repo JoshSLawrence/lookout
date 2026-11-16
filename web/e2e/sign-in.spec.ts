@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { actAsNewClient } from "./helpers";
+
 // These run against the Compose stack in fake mode, whose fake sign-in page
 // stands in for Entra. Everything after it is the real code path.
 
@@ -7,6 +9,7 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
   page,
   context,
 }) => {
+  await actAsNewClient(page);
   // With no session, the app starts sign-in by itself.
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
@@ -68,6 +71,7 @@ test("opening Lookout at another address signs in at the public URL", async ({ p
   const other = new URL(publicURL.href);
   other.hostname = "127.0.0.1";
 
+  await actAsNewClient(page);
   await page.goto(new URL("/account", other).href);
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
   expect(new URL(page.url()).origin).toBe(publicURL.origin);
@@ -92,6 +96,7 @@ test("starting sign-in at another address moves it to the public URL", async ({
   const other = new URL(publicURL.href);
   other.hostname = "127.0.0.1";
 
+  await actAsNewClient(page);
   await page.goto(new URL("/api/v1/auth/login", other).href);
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
   expect(new URL(page.url()).origin).toBe(publicURL.origin);
@@ -101,6 +106,7 @@ test("starting sign-in at another address moves it to the public URL", async ({
 });
 
 test("the app doesn't start sign-in by itself twice in a minute", async ({ page }) => {
+  await actAsNewClient(page);
   await page.goto("/sign-in");
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
 
@@ -111,6 +117,7 @@ test("the app doesn't start sign-in by itself twice in a minute", async ({ page 
 });
 
 test("someone whose Entra tenant isn't registered is told what to do", async ({ page }) => {
+  await actAsNewClient(page);
   await page.goto("/");
   await page.getByRole("link", { name: /Blake Member/ }).click();
 
@@ -123,9 +130,38 @@ test("someone whose Entra tenant isn't registered is told what to do", async ({ 
 });
 
 test("a personal Microsoft account is turned away", async ({ page }) => {
+  await actAsNewClient(page);
   await page.goto("/");
   await page.getByRole("link", { name: /Casey Personal/ }).click();
 
   await expect(page).toHaveURL(/\/sign-in\?error=personal_account$/);
   await expect(page.getByRole("alert")).toContainText("Sign in with your work or school account");
+});
+
+test("someone who starts signing in too often is told how long to wait", async ({ page }) => {
+  const address = await actAsNewClient(page);
+  // Spend this address's burst of 20.
+  for (let i = 0; i < 20; i++) {
+    const res = await page.request.get("/api/v1/auth/login", {
+      headers: { "X-Forwarded-For": address },
+      maxRedirects: 0,
+    });
+    expect(res.status()).toBe(302);
+  }
+
+  // Opening the app starts sign-in by itself, which is refused.
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/sign-in\?error=too_many_attempts&retryAfter=\d+$/);
+  const tooMany =
+    /Too many sign-in attempts from your network in a short time\. Wait \d+ seconds?, then sign in again\./;
+  await expect(page.getByRole("alert")).toContainText(tooMany);
+  // The error stays on screen, rather than starting sign-in again.
+  await page.reload();
+  await expect(page).toHaveURL(/\/sign-in\?error=too_many_attempts&retryAfter=\d+$/);
+  await expect(page.getByRole("alert")).toContainText(tooMany);
+
+  // Another address isn't held back.
+  await actAsNewClient(page);
+  await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
+  await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
 });
