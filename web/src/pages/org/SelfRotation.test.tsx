@@ -122,7 +122,7 @@ describe("self-rotation", () => {
     );
     renderApp("/o/contoso/entra-tenants");
 
-    const section = await screen.findByRole("region", {
+    const section = await screen.findByRole("group", {
       name: "Self-rotation of the Entra connection of Contoso",
     });
     expect(within(section).getByText("Self-rotation: On")).toBeInTheDocument();
@@ -160,7 +160,7 @@ describe("self-rotation", () => {
     );
     renderApp("/o/contoso/mail");
 
-    const section = await screen.findByRole("region", {
+    const section = await screen.findByRole("group", {
       name: "Self-rotation of the Mail connection",
     });
     expect(within(section).getByText("Self-rotation: Failing")).toBeInTheDocument();

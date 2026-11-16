@@ -65,7 +65,7 @@ export function SelfRotationStatus({
   onToggle?: (enabled: boolean) => Promise<unknown>;
 }) {
   return (
-    <section aria-label={`Self-rotation of ${label}`} className="mt-3">
+    <div role="group" aria-label={`Self-rotation of ${label}`} className="mt-3">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="font-medium text-stone-900">Self-rotation</h4>
         <SelfRotationBadge selfRotation={sr} />
@@ -112,7 +112,7 @@ export function SelfRotationStatus({
         </p>
       )}
       {onToggle && <SelfRotationToggle enabled={sr.enabled} label={label} onToggle={onToggle} />}
-    </section>
+    </div>
   );
 }
 

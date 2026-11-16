@@ -384,6 +384,11 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 				if found != nil {
 					keyID, endAt = &found.KeyID, found.EndAt
 				}
+				if st != ExpiryKnown && (t.writer.LastSyncSucceededAt == nil || !t.writer.LastSyncSucceededAt.After(since)) {
+					// A client secret created just before it was saved may not
+					// be in the mirror yet: wait for a sync before saying so.
+					status = ExpiryUnchecked
+				}
 			}
 		}
 	}
