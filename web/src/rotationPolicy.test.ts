@@ -16,21 +16,25 @@ import {
 
 // The same vectors the Go tests run against server/internal/rotationpolicy,
 // so the mirror can't drift from the API's rules.
+interface Expectation {
+  violations: [string, string][];
+  forbiddenHints?: string[];
+  requiredHints?: string[];
+}
+
 interface Vectors {
-  validateDefaults: {
+  validateDefaults: (Expectation & {
     name: string;
     defaults: Partial<OrganizationDefaults>;
     policy?: TenantPolicy;
-    violations: [string, string][];
-  }[];
-  resolve: {
+  })[];
+  resolve: (Expectation & {
     name: string;
     defaults: Partial<OrganizationDefaults>;
     overrides: Overrides;
     policy?: TenantPolicy;
-    violations: [string, string][];
     effective?: Effective;
-  }[];
+  })[];
 }
 
 const vectors = JSON.parse(
@@ -45,13 +49,21 @@ function defaultsFrom(patch: Partial<OrganizationDefaults>): OrganizationDefault
   return { ...builtinDefaults(), ...patch };
 }
 
-function pairs(violations: Violation[]): string[] {
+function check(violations: Violation[], want: Expectation) {
   for (const v of violations) expect(v.message, `${v.field} ${v.rule}`).not.toBe("");
-  return violations.map((v) => `${v.field} ${v.rule}`).sort();
-}
-
-function wantPairs(want: [string, string][]): string[] {
-  return want.map(([field, rule]) => `${field} ${rule}`).sort();
+  expect(violations.map((v) => `${v.field} ${v.rule}`).sort()).toEqual(
+    want.violations.map(([field, rule]) => `${field} ${rule}`).sort(),
+  );
+  const messages = violations.map((v) => v.message.toLowerCase());
+  for (const hint of want.forbiddenHints ?? []) {
+    for (const m of messages) expect(m).not.toContain(hint.toLowerCase());
+  }
+  for (const hint of want.requiredHints ?? []) {
+    expect(
+      messages.some((m) => m.includes(hint.toLowerCase())),
+      `no message suggests "${hint}":\n${messages.join("\n")}`,
+    ).toBe(true);
+  }
 }
 
 describe("the shared rotation policy vectors", () => {
@@ -62,16 +74,14 @@ describe("the shared rotation policy vectors", () => {
 
   describe("validateDefaults", () => {
     it.each(vectors.validateDefaults.map((v) => [v.name, v] as const))("%s", (_, v) => {
-      expect(pairs(validateDefaults(defaultsFrom(v.defaults), v.policy))).toEqual(
-        wantPairs(v.violations),
-      );
+      check(validateDefaults(defaultsFrom(v.defaults), v.policy), v);
     });
   });
 
   describe("resolve", () => {
     it.each(vectors.resolve.map((v) => [v.name, v] as const))("%s", (_, v) => {
       const got = resolve(defaultsFrom(v.defaults), v.overrides, v.policy);
-      expect(pairs(got.violations)).toEqual(wantPairs(v.violations));
+      check(got.violations, v);
       if (v.violations.length === 0) expect(got.effective).toEqual(v.effective);
     });
   });

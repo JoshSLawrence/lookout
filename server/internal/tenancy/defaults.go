@@ -15,11 +15,9 @@ import (
 )
 
 // Defaults returns the Organization defaults for rotation and notification
-// timing. Only Organization admins can read them here.
+// timing. Any Organization member can read them: Team owners need them to
+// create Rotation bindings.
 func (s *Service) Defaults(ctx context.Context, m Membership) (rotationpolicy.Defaults, error) {
-	if !m.IsAdmin() {
-		return rotationpolicy.Defaults{}, ErrForbidden
-	}
 	return loadDefaults(ctx, s.q, m.OrgID)
 }
 
@@ -86,12 +84,10 @@ func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (rotatio
 		Lifetime: rotationpolicy.LifetimeDefault{
 			Days: int(r.LifetimeDays), Locked: r.LifetimeLocked, AllowedDays: ints(r.AllowedLifetimeDays),
 		},
-		RotationThreshold:     rotationpolicy.DaysDefault{Days: int(r.RotationThresholdDays), Locked: r.RotationThresholdLocked},
-		HeadsUpOffset:         rotationpolicy.DaysDefault{Days: int(r.HeadsUpOffsetDays), Locked: r.HeadsUpOffsetLocked},
-		DeletionWarningOffset: rotationpolicy.DaysDefault{Days: int(r.DeletionWarningOffsetDays), Locked: r.DeletionWarningOffsetLocked},
-		UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{
-			Days: ints(r.UnmanagedExpiryWarningOffsetDays), Locked: r.UnmanagedExpiryWarningOffsetsLocked,
-		},
+		RotationThreshold:             rotationpolicy.DaysDefault{Days: int(r.RotationThresholdDays), Locked: r.RotationThresholdLocked},
+		HeadsUpOffset:                 rotationpolicy.DaysDefault{Days: int(r.HeadsUpOffsetDays), Locked: r.HeadsUpOffsetLocked},
+		DeletionWarningOffset:         rotationpolicy.DaysDefault{Days: int(r.DeletionWarningOffsetDays), Locked: r.DeletionWarningOffsetLocked},
+		UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: ints(r.UnmanagedExpiryWarningOffsetDays)},
 	}, nil
 }
 
@@ -111,18 +107,17 @@ func defaultsRow(orgID uuid.UUID, d rotationpolicy.Defaults) (dbq.UpsertOrganiza
 		return dbq.UpsertOrganizationDefaultsParams{}, err
 	}
 	return dbq.UpsertOrganizationDefaultsParams{
-		OrganizationID:                      orgID,
-		LifetimeDays:                        days32[0],
-		LifetimeLocked:                      d.Lifetime.Locked,
-		AllowedLifetimeDays:                 allowed,
-		RotationThresholdDays:               days32[1],
-		RotationThresholdLocked:             d.RotationThreshold.Locked,
-		HeadsUpOffsetDays:                   days32[2],
-		HeadsUpOffsetLocked:                 d.HeadsUpOffset.Locked,
-		DeletionWarningOffsetDays:           days32[3],
-		DeletionWarningOffsetLocked:         d.DeletionWarningOffset.Locked,
-		UnmanagedExpiryWarningOffsetDays:    offsets,
-		UnmanagedExpiryWarningOffsetsLocked: d.UnmanagedExpiryWarningOffsets.Locked,
+		OrganizationID:                   orgID,
+		LifetimeDays:                     days32[0],
+		LifetimeLocked:                   d.Lifetime.Locked,
+		AllowedLifetimeDays:              allowed,
+		RotationThresholdDays:            days32[1],
+		RotationThresholdLocked:          d.RotationThreshold.Locked,
+		HeadsUpOffsetDays:                days32[2],
+		HeadsUpOffsetLocked:              d.HeadsUpOffset.Locked,
+		DeletionWarningOffsetDays:        days32[3],
+		DeletionWarningOffsetLocked:      d.DeletionWarningOffset.Locked,
+		UnmanagedExpiryWarningOffsetDays: offsets,
 	}, nil
 }
 

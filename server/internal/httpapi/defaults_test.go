@@ -51,14 +51,15 @@ func TestOrganizationDefaults(t *testing.T) {
 		t.Fatalf("new Organization's defaults = %+v, want the built-in ones", got)
 	}
 
-	// An Organization admin changes and locks them. Lists come back in
-	// order: allowed Lifetimes ascending, Expiry warning offsets descending.
+	// An Organization admin changes them, locks some, and narrows the
+	// Lifetimes. Lists come back in order: allowed Lifetimes ascending,
+	// Expiry warning offsets descending.
 	want := builtinDefaults()
-	want.Lifetime = api.LifetimeDefault{Days: 90, Locked: true, AllowedDays: []api.LifetimeDays{180, 90}}
+	want.Lifetime = api.LifetimeDefault{Days: 90, AllowedDays: []api.LifetimeDays{180, 90}}
 	want.RotationThreshold = api.DaysDefault{Days: 20, Locked: true}
 	want.HeadsUpOffset = api.DaysDefault{Days: 45}
 	want.DeletionWarningOffset = api.DaysDefault{Days: 10, Locked: true}
-	want.UnmanagedExpiryWarningOffsets = api.OffsetsDefault{Days: []int{7, 60, 30}, Locked: true}
+	want.UnmanagedExpiryWarningOffsets = api.OffsetsDefault{Days: []int{7, 60, 30}}
 	res := h.setDefaults(avery, "contoso", want)
 	wantStatus(t, res, http.StatusOK)
 	want.Lifetime.AllowedDays = []api.LifetimeDays{90, 180}
@@ -102,9 +103,12 @@ func TestOrganizationDefaults(t *testing.T) {
 		t.Errorf("saving unchanged defaults wrote an audit entry: %v", h.auditActions(org.Id))
 	}
 
-	// Organization admins only.
+	// Any member reads them, for creating Rotation bindings; only
+	// Organization admins change them.
 	blake := h.join(avery, "contoso", "member")
-	wantError(t, h.get(blake.Client, "/api/v1/orgs/contoso/defaults"), http.StatusForbidden, "organization_admin_required")
+	if got := h.defaults(blake, "contoso"); !sameDefaults(got, want) {
+		t.Errorf("a member reads %+v, want %+v", got, want)
+	}
 	wantError(t, h.setDefaults(blake, "contoso", builtinDefaults()), http.StatusForbidden, "organization_admin_required")
 	if got := h.defaults(avery, "contoso"); !sameDefaults(got, want) {
 		t.Errorf("a member changed the defaults: %+v", got)
@@ -142,9 +146,9 @@ func TestOrganizationDefaultsValidation(t *testing.T) {
 		{"duplicate Expiry warning offsets", func(d *api.OrganizationDefaults) {
 			d.UnmanagedExpiryWarningOffsets.Days = []int{30, 30}
 		}, []violation{{"unmanagedExpiryWarningOffsets.days", "unmanaged_offset_duplicate"}}},
-		{"narrowed Lifetimes without a lock", func(d *api.OrganizationDefaults) {
-			d.Lifetime.AllowedDays = []api.LifetimeDays{180}
-		}, []violation{{"lifetime.allowedDays", "allowed_lifetimes_need_lock"}}},
+		{"allowed Lifetimes without the default", func(d *api.OrganizationDefaults) {
+			d.Lifetime.AllowedDays = []api.LifetimeDays{90}
+		}, []violation{{"lifetime.allowedDays", "allowed_lifetimes_exclude_default"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := builtinDefaults()
@@ -176,8 +180,9 @@ func TestOrganizationDefaultsValidation(t *testing.T) {
 }
 
 // TestLockedDefaultsCantBeOverridden proves that a default an Organization
-// admin Locks through the API refuses a Rotation binding's override, and
-// that only Organization admins can unlock it.
+// admin Locks through the API refuses a Rotation binding's override, even
+// for a Locked Lifetime that allows every Lifetime, and that only
+// Organization admins can unlock it.
 func TestLockedDefaultsCantBeOverridden(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
@@ -185,13 +190,15 @@ func TestLockedDefaultsCantBeOverridden(t *testing.T) {
 	blake := h.join(avery, "contoso", "member")
 
 	d := builtinDefaults()
-	d.Lifetime = api.LifetimeDefault{Days: 180, Locked: true, AllowedDays: []api.LifetimeDays{90, 180}}
+	d.Lifetime.Locked = true
 	d.RotationThreshold.Locked = true
 	wantStatus(t, h.setDefaults(avery, "contoso", d), http.StatusOK)
 
-	// A member can't unlock it.
-	unlocked := builtinDefaults()
-	wantStatus(t, h.setDefaults(blake, "contoso", unlocked), http.StatusForbidden)
+	// A member sees the locks, but can't unlock them.
+	if got := h.defaults(blake, "contoso"); !got.Lifetime.Locked || !got.RotationThreshold.Locked {
+		t.Errorf("a member reads %+v, want the Lifetime and rotation threshold Locked", got)
+	}
+	wantStatus(t, h.setDefaults(blake, "contoso", builtinDefaults()), http.StatusForbidden)
 
 	// What Rotation bindings resolve against: the defaults as saved.
 	svc := tenancy.New(h.pool, nil, slog.New(slog.DiscardHandler))
@@ -209,7 +216,8 @@ func TestLockedDefaultsCantBeOverridden(t *testing.T) {
 		rule rotationpolicy.Rule
 	}{
 		{"Locked rotation threshold", rotationpolicy.Overrides{RotationThresholdDays: ptr(60)}, rotationpolicy.RuleLocked},
-		{"Lifetime the lock doesn't allow", rotationpolicy.Overrides{LifetimeDays: ptr(365)}, rotationpolicy.RuleLocked},
+		{"Locked Lifetime, to a longer one", rotationpolicy.Overrides{LifetimeDays: ptr(730)}, rotationpolicy.RuleLocked},
+		{"Locked Lifetime, to a shorter one", rotationpolicy.Overrides{LifetimeDays: ptr(90)}, rotationpolicy.RuleLocked},
 	} {
 		_, err := rotationpolicy.Resolve(saved, tc.o, rotationpolicy.TenantPolicy{})
 		var v rotationpolicy.Violations
@@ -217,8 +225,8 @@ func TestLockedDefaultsCantBeOverridden(t *testing.T) {
 			t.Errorf("%s: Resolve = %v, want one %s violation", tc.name, err, tc.rule)
 		}
 	}
-	if e, err := rotationpolicy.Resolve(saved, rotationpolicy.Overrides{LifetimeDays: ptr(90), HeadsUpOffsetDays: ptr(50)}, rotationpolicy.TenantPolicy{}); err != nil || e.LifetimeDays != 90 || e.HeadsUpOffsetDays != 50 {
-		t.Errorf("an allowed Lifetime and an unlocked offset: Resolve = %+v, %v", e, err)
+	if e, err := rotationpolicy.Resolve(saved, rotationpolicy.Overrides{LifetimeDays: ptr(180), HeadsUpOffsetDays: ptr(50)}, rotationpolicy.TenantPolicy{}); err != nil || e.LifetimeDays != 180 || e.HeadsUpOffsetDays != 50 {
+		t.Errorf("the Locked Lifetime itself and an unlocked offset: Resolve = %+v, %v", e, err)
 	}
 }
 

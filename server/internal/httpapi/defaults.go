@@ -61,7 +61,7 @@ func defaultsJSON(d rotationpolicy.Defaults) api.OrganizationDefaults {
 		RotationThreshold:             api.DaysDefault(d.RotationThreshold),
 		HeadsUpOffset:                 api.DaysDefault(d.HeadsUpOffset),
 		DeletionWarningOffset:         api.DaysDefault(d.DeletionWarningOffset),
-		UnmanagedExpiryWarningOffsets: api.OffsetsDefault{Days: offsets, Locked: d.UnmanagedExpiryWarningOffsets.Locked},
+		UnmanagedExpiryWarningOffsets: api.OffsetsDefault{Days: offsets},
 	}
 }
 
@@ -79,6 +79,6 @@ func defaultsFromJSON(b api.OrganizationDefaults) rotationpolicy.Defaults {
 		RotationThreshold:             rotationpolicy.DaysDefault(b.RotationThreshold),
 		HeadsUpOffset:                 rotationpolicy.DaysDefault(b.HeadsUpOffset),
 		DeletionWarningOffset:         rotationpolicy.DaysDefault(b.DeletionWarningOffset),
-		UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: offsets, Locked: b.UnmanagedExpiryWarningOffsets.Locked},
+		UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: offsets},
 	}
 }

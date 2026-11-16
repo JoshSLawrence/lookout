@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 )
 
@@ -17,19 +18,66 @@ import (
 type vectors struct {
 	Comment          []string `json:"$comment"`
 	ValidateDefaults []struct {
-		Name       string                      `json:"name"`
-		Defaults   json.RawMessage             `json:"defaults"`
-		Policy     rotationpolicy.TenantPolicy `json:"policy"`
-		Violations [][2]string                 `json:"violations"`
+		Name     string                      `json:"name"`
+		Defaults json.RawMessage             `json:"defaults"`
+		Policy   rotationpolicy.TenantPolicy `json:"policy"`
+		expectation
 	} `json:"validateDefaults"`
 	Resolve []struct {
-		Name       string                      `json:"name"`
-		Defaults   json.RawMessage             `json:"defaults"`
-		Overrides  rotationpolicy.Overrides    `json:"overrides"`
-		Policy     rotationpolicy.TenantPolicy `json:"policy"`
-		Violations [][2]string                 `json:"violations"`
-		Effective  *rotationpolicy.Effective   `json:"effective"`
+		Name      string                      `json:"name"`
+		Defaults  json.RawMessage             `json:"defaults"`
+		Overrides rotationpolicy.Overrides    `json:"overrides"`
+		Policy    rotationpolicy.TenantPolicy `json:"policy"`
+		Effective *rotationpolicy.Effective   `json:"effective"`
+		expectation
 	} `json:"resolve"`
+}
+
+// expectation is what a vector expects of the violations.
+type expectation struct {
+	Violations [][2]string `json:"violations"`
+	// No message may contain any of ForbiddenHints, and some message must
+	// contain each of RequiredHints, ignoring case.
+	ForbiddenHints []string `json:"forbiddenHints"`
+	RequiredHints  []string `json:"requiredHints"`
+}
+
+func (x expectation) check(t *testing.T, err error) {
+	t.Helper()
+	var v rotationpolicy.Violations
+	if err != nil && !errors.As(err, &v) {
+		t.Fatalf("error %v isn't Violations", err)
+	}
+	got := make([]string, len(v))
+	var messages []string
+	for i, y := range v {
+		if y.Message == "" {
+			t.Errorf("%s %s has no message", y.Field, y.Rule)
+		}
+		got[i] = y.Field + " " + string(y.Rule)
+		messages = append(messages, strings.ToLower(y.Message))
+	}
+	want := make([]string, len(x.Violations))
+	for i, w := range x.Violations {
+		want[i] = w[0] + " " + w[1]
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("violations = %q, want %q\n%v", got, want, err)
+	}
+	for _, h := range x.ForbiddenHints {
+		for _, m := range messages {
+			if strings.Contains(m, strings.ToLower(h)) {
+				t.Errorf("a message suggests %q, which it mustn't: %s", h, m)
+			}
+		}
+	}
+	for _, h := range x.RequiredHints {
+		if !slices.ContainsFunc(messages, func(m string) bool { return strings.Contains(m, strings.ToLower(h)) }) {
+			t.Errorf("no message suggests %q:\n%s", h, strings.Join(messages, "\n"))
+		}
+	}
 }
 
 func loadVectors(t *testing.T) vectors {
@@ -59,26 +107,26 @@ func defaultsFrom(t *testing.T, patch json.RawMessage) rotationpolicy.Defaults {
 		t.Fatal(err)
 	}
 	d := rotationpolicy.Builtin()
-	fields := map[string]any{
-		"lifetime":                      &d.Lifetime,
-		"rotationThreshold":             &d.RotationThreshold,
-		"headsUpOffset":                 &d.HeadsUpOffset,
-		"deletionWarningOffset":         &d.DeletionWarningOffset,
-		"unmanagedExpiryWarningOffsets": &d.UnmanagedExpiryWarningOffsets,
-	}
 	for k, raw := range keys {
-		dst, ok := fields[k]
-		if !ok {
+		var dst any
+		switch k {
+		case "lifetime":
+			d.Lifetime = rotationpolicy.LifetimeDefault{}
+			dst = &d.Lifetime
+		case "rotationThreshold":
+			d.RotationThreshold = rotationpolicy.DaysDefault{}
+			dst = &d.RotationThreshold
+		case "headsUpOffset":
+			d.HeadsUpOffset = rotationpolicy.DaysDefault{}
+			dst = &d.HeadsUpOffset
+		case "deletionWarningOffset":
+			d.DeletionWarningOffset = rotationpolicy.DaysDefault{}
+			dst = &d.DeletionWarningOffset
+		case "unmanagedExpiryWarningOffsets":
+			d.UnmanagedExpiryWarningOffsets = rotationpolicy.OffsetsDefault{}
+			dst = &d.UnmanagedExpiryWarningOffsets
+		default:
 			t.Fatalf("vector defaults have an unknown key %q", k)
-		}
-		// Decode into a zero value, so the key replaces the default whole.
-		switch p := dst.(type) {
-		case *rotationpolicy.LifetimeDefault:
-			*p = rotationpolicy.LifetimeDefault{}
-		case *rotationpolicy.DaysDefault:
-			*p = rotationpolicy.DaysDefault{}
-		case *rotationpolicy.OffsetsDefault:
-			*p = rotationpolicy.OffsetsDefault{}
 		}
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
@@ -89,44 +137,10 @@ func defaultsFrom(t *testing.T, patch json.RawMessage) rotationpolicy.Defaults {
 	return d
 }
 
-// pairs turns an error from the package into sorted "field rule" pairs,
-// checking each violation has a message.
-func pairs(t *testing.T, err error) []string {
-	t.Helper()
-	if err == nil {
-		return []string{}
-	}
-	var v rotationpolicy.Violations
-	if !errors.As(err, &v) {
-		t.Fatalf("error %v isn't Violations", err)
-	}
-	out := make([]string, len(v))
-	for i, x := range v {
-		if x.Message == "" {
-			t.Errorf("%s %s has no message", x.Field, x.Rule)
-		}
-		out[i] = x.Field + " " + string(x.Rule)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func wantPairs(want [][2]string) []string {
-	out := make([]string, len(want))
-	for i, w := range want {
-		out[i] = w[0] + " " + w[1]
-	}
-	slices.Sort(out)
-	return out
-}
-
 func TestValidateDefaultsVectors(t *testing.T) {
 	for _, tc := range loadVectors(t).ValidateDefaults {
 		t.Run(tc.Name, func(t *testing.T) {
-			err := rotationpolicy.ValidateDefaults(defaultsFrom(t, tc.Defaults), tc.Policy)
-			if got, want := pairs(t, err), wantPairs(tc.Violations); !slices.Equal(got, want) {
-				t.Errorf("violations = %q, want %q\n%v", got, want, err)
-			}
+			tc.check(t, rotationpolicy.ValidateDefaults(defaultsFrom(t, tc.Defaults), tc.Policy))
 		})
 	}
 }
@@ -135,24 +149,48 @@ func TestResolveVectors(t *testing.T) {
 	for _, tc := range loadVectors(t).Resolve {
 		t.Run(tc.Name, func(t *testing.T) {
 			got, err := rotationpolicy.Resolve(defaultsFrom(t, tc.Defaults), tc.Overrides, tc.Policy)
-			if g, w := pairs(t, err), wantPairs(tc.Violations); !slices.Equal(g, w) {
-				t.Errorf("violations = %q, want %q\n%v", g, w, err)
-			}
+			tc.check(t, err)
 			if err != nil {
 				return
 			}
 			if tc.Effective == nil {
 				t.Fatal("a vector with no violations needs an effective result")
 			}
-			if fmt.Sprint(got) != fmt.Sprint(*tc.Effective) {
+			if got != *tc.Effective {
 				t.Errorf("effective = %+v, want %+v", got, *tc.Effective)
 			}
 		})
 	}
 }
 
-// TestVectorsCoverEveryRule fails when a rule has no vector that breaks it,
-// so a new rule can't go untested in either implementation.
+// specRules are the rules in openapi.yaml's ViolationRule enum: every rule
+// the API can return.
+func specRules(t *testing.T) []string {
+	t.Helper()
+	spec, err := api.GetSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, ok := spec.Components.Schemas["ViolationRule"]
+	if !ok || schema.Value == nil || len(schema.Value.Enum) == 0 {
+		t.Fatal("openapi.yaml has no ViolationRule enum")
+	}
+	rules := make([]string, len(schema.Value.Enum))
+	for i, r := range schema.Value.Enum {
+		s, ok := r.(string)
+		if !ok {
+			t.Fatalf("ViolationRule enum value %v isn't a string", r)
+		}
+		rules[i] = s
+	}
+	return rules
+}
+
+// TestVectorsCoverEveryRule fails when a rule in openapi.yaml has no vector
+// that breaks it, so a new rule can't go untested in either
+// implementation, or when a vector expects a rule the API doesn't
+// document. The vector tests already fail if an implementation returns a
+// rule the vectors don't expect.
 func TestVectorsCoverEveryRule(t *testing.T) {
 	v := loadVectors(t)
 	seen := map[string]bool{}
@@ -166,24 +204,15 @@ func TestVectorsCoverEveryRule(t *testing.T) {
 			seen[p[1]] = true
 		}
 	}
-	for _, r := range []rotationpolicy.Rule{
-		rotationpolicy.RuleLifetimeMax,
-		rotationpolicy.RuleLifetimeNotOffered,
-		rotationpolicy.RuleLifetimePolicyCap,
-		rotationpolicy.RuleAllowedLifetimesInvalid,
-		rotationpolicy.RuleAllowedLifetimesExcludeDefault,
-		rotationpolicy.RuleAllowedLifetimesNeedLock,
-		rotationpolicy.RuleDaysPositive,
-		rotationpolicy.RuleThresholdBelowLifetime,
-		rotationpolicy.RuleHeadsUpAboveThreshold,
-		rotationpolicy.RuleHeadsUpBelowLifetime,
-		rotationpolicy.RuleDeletionWarningBelowThreshold,
-		rotationpolicy.RuleUnmanagedOffsetRange,
-		rotationpolicy.RuleUnmanagedOffsetDuplicate,
-		rotationpolicy.RuleLocked,
-	} {
-		if !seen[string(r)] {
+	rules := specRules(t)
+	for _, r := range rules {
+		if !seen[r] {
 			t.Errorf("no vector breaks rule %s: add one to testdata/vectors.json", r)
+		}
+	}
+	for r := range seen {
+		if !slices.Contains(rules, r) {
+			t.Errorf("a vector expects rule %s, which isn't in openapi.yaml's ViolationRule enum", r)
 		}
 	}
 }

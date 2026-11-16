@@ -9,8 +9,8 @@ INSERT INTO organization_defaults (
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
-    unmanaged_expiry_warning_offset_days, unmanaged_expiry_warning_offsets_locked
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    unmanaged_expiry_warning_offset_days
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (organization_id) DO UPDATE SET
     lifetime_days = EXCLUDED.lifetime_days,
     lifetime_locked = EXCLUDED.lifetime_locked,
@@ -22,5 +22,4 @@ ON CONFLICT (organization_id) DO UPDATE SET
     deletion_warning_offset_days = EXCLUDED.deletion_warning_offset_days,
     deletion_warning_offset_locked = EXCLUDED.deletion_warning_offset_locked,
     unmanaged_expiry_warning_offset_days = EXCLUDED.unmanaged_expiry_warning_offset_days,
-    unmanaged_expiry_warning_offsets_locked = EXCLUDED.unmanaged_expiry_warning_offsets_locked,
     updated_at = now();

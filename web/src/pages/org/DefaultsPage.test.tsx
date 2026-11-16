@@ -67,19 +67,32 @@ describe("Organization defaults", () => {
     expect(offsets).toHaveAccessibleDescription(/can appear only once/);
   });
 
-  it("locks the Lifetime and narrows what Rotation bindings may choose", async () => {
+  it("narrows what Rotation bindings may choose, unless the Lifetime is Locked", async () => {
     useDefaults();
     renderApp("/o/contoso/defaults");
     await field("Rotation threshold (days)");
-    expect(screen.queryByRole("group", { name: /may choose/ })).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
+    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
     const allowed = screen.getByRole("group", { name: "Lifetimes a Rotation binding may choose" });
     await userEvent.click(within(allowed).getByRole("checkbox", { name: "180 days" }));
-    expect(screen.getByRole("combobox", { name: "Lifetime" })).toHaveAccessibleDescription(
-      /don't include the default Lifetime of 180 days/,
-    );
+    expect(lifetime).toHaveAccessibleDescription(/don't include the default Lifetime of 180 days/);
     expect(screen.getByRole("button", { name: "Save defaults" })).toBeDisabled();
+
+    // Locked, every Rotation binding uses the default, so the allowed
+    // Lifetimes don't matter.
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
+    expect(allowed).toHaveTextContent(/Ignored while the Lifetime is Locked/);
+    expect(lifetime).toHaveAttribute("aria-invalid", "false");
+    expect(screen.getByRole("button", { name: "Save defaults" })).toBeEnabled();
+  });
+
+  it("has no lock for the Expiry warning offsets", async () => {
+    useDefaults();
+    renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    expect(screen.getAllByRole("checkbox", { name: /^Lock the / })).toHaveLength(4);
+    expect(
+      screen.queryByRole("checkbox", { name: /Lock the Expiry warning offsets/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("saves the defaults and locks with the CSRF token", async () => {
@@ -95,13 +108,12 @@ describe("Organization defaults", () => {
     await userEvent.clear(headsUp);
     await userEvent.type(headsUp, "45");
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation threshold" }));
-    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "730 days" }));
     await userEvent.click(screen.getByRole("button", { name: "Save defaults" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
     const want = builtinDefaults();
-    want.lifetime = { days: 180, locked: true, allowedDays: [90, 180, 365, 545] };
+    want.lifetime = { days: 180, locked: false, allowedDays: [90, 180, 365, 545] };
     want.rotationThreshold.locked = true;
     want.headsUpOffset.days = 45;
     await waitFor(() => {

@@ -5,7 +5,9 @@ import type { components } from "./api/schema.gen";
 // can check them as people type. The API checks them again and is the
 // authority. Both test suites run server/internal/rotationpolicy/testdata/
 // vectors.json, so the two can't drift apart: change a rule in both places
-// and in the vectors together.
+// and in the vectors together. Rule names come from openapi.yaml's
+// ViolationRule enum, so TypeScript refuses any rule the API doesn't
+// document.
 
 type Schemas = components["schemas"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
@@ -29,7 +31,7 @@ export function builtinDefaults(): OrganizationDefaults {
     rotationThreshold: { days: 30, locked: false },
     headsUpOffset: { days: 40, locked: false },
     deletionWarningOffset: { days: 15, locked: false },
-    unmanagedExpiryWarningOffsets: { days: [30, 14, 7], locked: false },
+    unmanagedExpiryWarningOffsets: { days: [30, 14, 7] },
   };
 }
 
@@ -45,16 +47,14 @@ export interface Overrides {
   rotationThresholdDays?: number;
   headsUpOffsetDays?: number;
   deletionWarningOffsetDays?: number;
-  unmanagedExpiryWarningOffsetsDays?: number[];
 }
 
-/** The values that apply once overrides are resolved against the defaults. */
+/** A Rotation binding's values once its overrides are resolved. */
 export interface Effective {
   lifetimeDays: number;
   rotationThresholdDays: number;
   headsUpOffsetDays: number;
   deletionWarningOffsetDays: number;
-  unmanagedExpiryWarningOffsetsDays: number[];
 }
 
 interface FieldNames {
@@ -62,7 +62,6 @@ interface FieldNames {
   threshold: string;
   headsUp: string;
   deletionWarning: string;
-  unmanagedOffsets: string;
 }
 
 const defaultsFields: FieldNames = {
@@ -70,7 +69,6 @@ const defaultsFields: FieldNames = {
   threshold: "rotationThreshold.days",
   headsUp: "headsUpOffset.days",
   deletionWarning: "deletionWarningOffset.days",
-  unmanagedOffsets: "unmanagedExpiryWarningOffsets.days",
 };
 
 const overrideFields: FieldNames = {
@@ -78,15 +76,38 @@ const overrideFields: FieldNames = {
   threshold: "rotationThresholdDays",
   headsUp: "headsUpOffsetDays",
   deletionWarning: "deletionWarningOffsetDays",
-  unmanagedOffsets: "unmanagedExpiryWarningOffsetsDays",
 };
 
-/** The field of OrganizationDefaults that the allowed-Lifetime rules name. */
 export const ALLOWED_LIFETIMES_FIELD = "lifetime.allowedDays";
+export const UNMANAGED_OFFSETS_FIELD = "unmanagedExpiryWarningOffsets.days";
 
-/** Checks Organization defaults and returns every rule they break. */
+/** What checkValues needs besides the values. */
+interface CheckContext {
+  fields: FieldNames;
+  /** Which values are Locked, so fixes never ask to change them. */
+  lifetime: boolean;
+  threshold: boolean;
+  headsUp: boolean;
+  deletionWarning: boolean;
+  /** The Lifetimes to offer. */
+  choices: readonly number[];
+}
+
+const ASK_ADMIN = "Ask an Organization admin to change the Organization defaults.";
+
+/**
+ * Checks Organization defaults and returns every rule they break. An
+ * Organization admin can change any of them, Locked or not.
+ */
 export function validateDefaults(d: OrganizationDefaults, policy: TenantPolicy = {}): Violation[] {
-  const v = checkValues(effectiveOf(d), policy, defaultsFields);
+  const v = checkValues(effectiveOf(d), policy, {
+    fields: defaultsFields,
+    lifetime: false,
+    threshold: false,
+    headsUp: false,
+    deletionWarning: false,
+    choices: LIFETIMES,
+  });
   const allowed: number[] = d.lifetime.allowedDays;
   if (allowed.length === 0 || hasDuplicate(allowed) || allowed.some(notOffered)) {
     v.push({
@@ -94,18 +115,27 @@ export function validateDefaults(d: OrganizationDefaults, policy: TenantPolicy =
       rule: "allowed_lifetimes_invalid",
       message: `Allow one or more of the Lifetimes Lookout offers (${daysList(LIFETIMES, "or")}), each once.`,
     });
-  } else if (!allowed.includes(d.lifetime.days)) {
+  } else if (!d.lifetime.locked && !allowed.includes(d.lifetime.days)) {
     v.push({
       field: ALLOWED_LIFETIMES_FIELD,
       rule: "allowed_lifetimes_exclude_default",
       message: `The allowed Lifetimes don't include the default Lifetime of ${String(d.lifetime.days)} days. Allow it, or choose an allowed Lifetime as the default.`,
     });
-  } else if (!d.lifetime.locked && !sameSet(allowed, LIFETIMES)) {
+  }
+
+  const offsets = d.unmanagedExpiryWarningOffsets.days;
+  if (offsets.some((x) => x < 1 || x > MAX_OFFSET_DAYS)) {
     v.push({
-      field: ALLOWED_LIFETIMES_FIELD,
-      rule: "allowed_lifetimes_need_lock",
-      message:
-        "Only a Locked Lifetime can narrow the allowed Lifetimes. Lock the Lifetime, or allow every Lifetime.",
+      field: UNMANAGED_OFFSETS_FIELD,
+      rule: "unmanaged_offset_range",
+      message: `Each Expiry warning offset must be between 1 and ${String(MAX_OFFSET_DAYS)} days.`,
+    });
+  }
+  if (hasDuplicate(offsets)) {
+    v.push({
+      field: UNMANAGED_OFFSETS_FIELD,
+      rule: "unmanaged_offset_duplicate",
+      message: "Each Expiry warning offset can appear only once. Remove the repeated ones.",
     });
   }
   return v;
@@ -114,8 +144,8 @@ export function validateDefaults(d: OrganizationDefaults, policy: TenantPolicy =
 /**
  * Applies a Rotation binding's overrides to the Organization defaults and
  * checks the result. An override of a Locked default breaks the `locked`
- * rule, unless it equals the default or, for the Lifetime, is one of its
- * allowed Lifetimes.
+ * rule unless it equals the default. An unlocked Lifetime must be one of
+ * the allowed Lifetimes.
  */
 export function resolve(
   d: OrganizationDefaults,
@@ -123,27 +153,22 @@ export function resolve(
   policy: TenantPolicy = {},
 ): { effective: Effective; violations: [] } | { effective: undefined; violations: Violation[] } {
   const e = effectiveOf(d);
-  const v: Violation[] = [];
   const f = overrideFields;
-
-  if (o.lifetimeDays !== undefined) {
-    if (d.lifetime.locked && !(d.lifetime.allowedDays as number[]).includes(o.lifetimeDays)) {
-      v.push({
-        field: f.lifetime,
-        rule: "locked",
-        message: `The Organization defaults lock the Lifetime to ${daysList(d.lifetime.allowedDays, "or")}. Choose one of those, or ask an Organization admin to change the Organization defaults.`,
-      });
-    } else {
-      e.lifetimeDays = o.lifetimeDays;
-    }
-  }
-  const days: {
+  const v: Violation[] = [];
+  const settings: {
     field: string;
     name: string;
     def: { days: number; locked: boolean };
     override: number | undefined;
     set: (n: number) => void;
   }[] = [
+    {
+      field: f.lifetime,
+      name: "Lifetime",
+      def: d.lifetime,
+      override: o.lifetimeDays,
+      set: (n) => (e.lifetimeDays = n),
+    },
     {
       field: f.threshold,
       name: "rotation threshold",
@@ -166,34 +191,38 @@ export function resolve(
       set: (n) => (e.deletionWarningOffsetDays = n),
     },
   ];
-  for (const x of days) {
+  for (const x of settings) {
     if (x.override === undefined) continue;
     if (!x.def.locked) x.set(x.override);
     else if (x.override !== x.def.days) {
-      v.push(lockedViolation(x.field, x.name, `${String(x.def.days)} days`));
-    }
-  }
-  const offsets = o.unmanagedExpiryWarningOffsetsDays;
-  if (offsets !== undefined) {
-    const def = d.unmanagedExpiryWarningOffsets;
-    if (!def.locked) e.unmanagedExpiryWarningOffsetsDays = [...offsets];
-    else if (!sameSet(offsets, def.days) || hasDuplicate(offsets)) {
-      v.push(
-        lockedViolation(f.unmanagedOffsets, "Expiry warning offsets", daysList(def.days, "and")),
-      );
+      const days = String(x.def.days);
+      v.push({
+        field: x.field,
+        rule: "locked",
+        message: `The Organization defaults lock the ${x.name} to ${days} days. Leave it at ${days} days, or ask an Organization admin to unlock it.`,
+      });
     }
   }
 
-  v.push(...checkValues(e, policy, f));
+  const allowed: number[] = d.lifetime.allowedDays;
+  v.push(
+    ...checkValues(e, policy, {
+      fields: f,
+      lifetime: d.lifetime.locked,
+      threshold: d.rotationThreshold.locked,
+      headsUp: d.headsUpOffset.locked,
+      deletionWarning: d.deletionWarningOffset.locked,
+      choices: allowed,
+    }),
+  );
+  if (!d.lifetime.locked && !notOffered(e.lifetimeDays) && !allowed.includes(e.lifetimeDays)) {
+    v.push({
+      field: f.lifetime,
+      rule: "lifetime_not_allowed",
+      message: `The Organization defaults don't allow a Lifetime of ${String(e.lifetimeDays)} days. Choose ${daysList(allowed, "or")}.`,
+    });
+  }
   return v.length > 0 ? { effective: undefined, violations: v } : { effective: e, violations: [] };
-}
-
-function lockedViolation(field: string, name: string, value: string): Violation {
-  return {
-    field,
-    rule: "locked",
-    message: `The Organization defaults lock the ${name} to ${value}. Leave it as it is, or ask an Organization admin to unlock it.`,
-  };
 }
 
 function effectiveOf(d: OrganizationDefaults): Effective {
@@ -202,27 +231,45 @@ function effectiveOf(d: OrganizationDefaults): Effective {
     rotationThresholdDays: d.rotationThreshold.days,
     headsUpOffsetDays: d.headsUpOffset.days,
     deletionWarningOffsetDays: d.deletionWarningOffset.days,
-    unmanagedExpiryWarningOffsetsDays: [...d.unmanagedExpiryWarningOffsets.days],
   };
 }
 
+/** One way to fix a broken rule, unless the value it changes is Locked. */
+interface Fix {
+  locked: boolean;
+  text: string;
+}
+
+/** The fixes that don't change a Locked value, as a sentence. */
+function fixes(...fs: Fix[]): string {
+  const open = fs.filter((f) => !f.locked).map((f) => f.text);
+  if (open.length === 0) return ASK_ADMIN;
+  const s = open.join(" or ");
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
+}
+
 /** The rules that hold for any set of values, each checked on its own. */
-function checkValues(e: Effective, policy: TenantPolicy, f: FieldNames): Violation[] {
+function checkValues(e: Effective, policy: TenantPolicy, c: CheckContext): Violation[] {
   const v: Violation[] = [];
-  const lifetime = e.lifetimeDays;
+  const f = c.fields;
   const n = String;
+  const lifetime = e.lifetimeDays;
+  const threshold = e.rotationThresholdDays;
+  const headsUp = e.headsUpOffsetDays;
+  const deletion = e.deletionWarningOffsetDays;
+  const choose: Fix = { locked: c.lifetime, text: `choose ${daysList(c.choices, "or")}` };
 
   if (lifetime > MAX_LIFETIME_DAYS) {
     v.push({
       field: f.lifetime,
       rule: "lifetime_max",
-      message: `A Lifetime can't be longer than ${n(MAX_LIFETIME_DAYS)} days (24 months). Choose ${daysList(LIFETIMES, "or")}.`,
+      message: `A Lifetime can't be longer than ${n(MAX_LIFETIME_DAYS)} days (24 months). ${fixes(choose)}`,
     });
   } else if (notOffered(lifetime)) {
     v.push({
       field: f.lifetime,
       rule: "lifetime_not_offered",
-      message: `${n(lifetime)} days isn't a Lifetime Lookout offers. Choose ${daysList(LIFETIMES, "or")}.`,
+      message: `${n(lifetime)} days isn't a Lifetime Lookout offers. ${fixes(choose)}`,
     });
   }
   const limit = policy.maxPasswordLifetimeDays;
@@ -230,64 +277,61 @@ function checkValues(e: Effective, policy: TenantPolicy, f: FieldNames): Violati
     v.push({
       field: f.lifetime,
       rule: "lifetime_policy_cap",
-      message: `The Entra tenant's app management policy limits client secrets to ${n(limit)} days (passwordLifetime), so a Lifetime of ${n(lifetime)} days would be refused. Choose a Lifetime of ${n(limit)} days or less, or ask an Entra admin to relax the policy.`,
+      message: `The Entra tenant's app management policy limits client secrets to ${n(limit)} days (passwordLifetime), so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
+        { locked: c.lifetime, text: `choose a Lifetime of ${n(limit)} days or less` },
+        { locked: false, text: "ask an Entra admin to relax the policy" },
+      )}`,
     });
   }
 
   for (const [field, name, days] of [
-    [f.threshold, "Rotation threshold", e.rotationThresholdDays],
-    [f.headsUp, "Heads-up offset", e.headsUpOffsetDays],
-    [f.deletionWarning, "Deletion-warning offset", e.deletionWarningOffsetDays],
+    [f.threshold, "Rotation threshold", threshold],
+    [f.headsUp, "Heads-up offset", headsUp],
+    [f.deletionWarning, "Deletion-warning offset", deletion],
   ] as const) {
     if (days < 1)
       v.push({ field, rule: "days_positive", message: `${name} must be at least 1 day.` });
   }
 
-  const threshold = e.rotationThresholdDays;
-  const headsUp = e.headsUpOffsetDays;
-  const deletion = e.deletionWarningOffsetDays;
+  const longerLifetime: Fix = { locked: c.lifetime, text: "choose a longer Lifetime" };
   if (threshold >= lifetime) {
     v.push({
       field: f.threshold,
       rule: "threshold_below_lifetime",
-      message: `The rotation threshold (${n(threshold)} days) must be less than the Lifetime (${n(lifetime)} days), or a new client secret would be rotated as soon as it's created. Lower the rotation threshold or choose a longer Lifetime.`,
+      message: `The rotation threshold (${n(threshold)} days) must be less than the Lifetime (${n(lifetime)} days), or a new client secret would be rotated as soon as it's created. ${fixes(
+        { locked: c.threshold, text: "lower the rotation threshold" },
+        longerLifetime,
+      )}`,
     });
   }
   if (headsUp <= threshold) {
     v.push({
       field: f.headsUp,
       rule: "heads_up_above_threshold",
-      message: `The heads-up offset (${n(headsUp)} days) must be more than the rotation threshold (${n(threshold)} days), so the Heads-up goes out before the rotation. Raise the heads-up offset or lower the rotation threshold.`,
+      message: `The heads-up offset (${n(headsUp)} days) must be more than the rotation threshold (${n(threshold)} days), so the Heads-up goes out before the rotation. ${fixes(
+        { locked: c.headsUp, text: "raise the heads-up offset" },
+        { locked: c.threshold, text: "lower the rotation threshold" },
+      )}`,
     });
   }
   if (headsUp >= lifetime) {
     v.push({
       field: f.headsUp,
       rule: "heads_up_below_lifetime",
-      message: `The heads-up offset (${n(headsUp)} days) must be less than the Lifetime (${n(lifetime)} days). Lower the heads-up offset or choose a longer Lifetime.`,
+      message: `The heads-up offset (${n(headsUp)} days) must be less than the Lifetime (${n(lifetime)} days). ${fixes(
+        { locked: c.headsUp, text: "lower the heads-up offset" },
+        longerLifetime,
+      )}`,
     });
   }
   if (deletion >= threshold) {
     v.push({
       field: f.deletionWarning,
       rule: "deletion_warning_below_threshold",
-      message: `The deletion-warning offset (${n(deletion)} days) must be less than the rotation threshold (${n(threshold)} days), so the Deletion warning comes after the client secret is superseded. Lower the deletion-warning offset or raise the rotation threshold.`,
-    });
-  }
-
-  const offsets = e.unmanagedExpiryWarningOffsetsDays;
-  if (offsets.some((d) => d < 1 || d > MAX_OFFSET_DAYS)) {
-    v.push({
-      field: f.unmanagedOffsets,
-      rule: "unmanaged_offset_range",
-      message: `Each Expiry warning offset must be between 1 and ${n(MAX_OFFSET_DAYS)} days.`,
-    });
-  }
-  if (hasDuplicate(offsets)) {
-    v.push({
-      field: f.unmanagedOffsets,
-      rule: "unmanaged_offset_duplicate",
-      message: "Each Expiry warning offset can appear only once. Remove the repeated ones.",
+      message: `The deletion-warning offset (${n(deletion)} days) must be less than the rotation threshold (${n(threshold)} days), so the Deletion warning comes after the client secret is superseded. ${fixes(
+        { locked: c.deletionWarning, text: "lower the deletion-warning offset" },
+        { locked: c.threshold, text: "raise the rotation threshold" },
+      )}`,
     });
   }
   return v;
@@ -299,11 +343,6 @@ function notOffered(days: number): boolean {
 
 function hasDuplicate(xs: readonly number[]): boolean {
   return new Set(xs).size !== xs.length;
-}
-
-/** Whether a and b hold the same values, ignoring order and repeats. */
-function sameSet(a: readonly number[], b: readonly number[]): boolean {
-  return a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
 }
 
 /** Writes days as "90, 180 or 365 days". */

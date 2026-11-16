@@ -35,6 +35,9 @@ const (
 var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}":         true,
 	"GET " + OrgPrefix + "{orgSlug}/members": true,
+	// Team owners need the Organization defaults to create Rotation
+	// bindings. Only Organization admins change them.
+	"GET " + OrgPrefix + "{orgSlug}/defaults": true,
 }
 
 func (s *Server) authorize(next http.Handler) http.Handler {

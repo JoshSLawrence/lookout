@@ -21,9 +21,9 @@ export function DefaultsPage() {
     <main className="mx-auto max-w-4xl px-6 py-8">
       <h2 className="text-lg font-semibold text-stone-900">Organization defaults</h2>
       <p className="mt-1 text-sm text-stone-600">
-        These apply to every Rotation binding that doesn’t set its own. Lock one so that nobody can
-        override it. Lookout also checks each Lifetime against the Entra tenant’s passwordLifetime
-        policy when a Rotation binding uses it.
+        These apply to every Rotation binding that doesn’t set its own. Lock one and every Rotation
+        binding uses it. Lookout also checks each Lifetime against the Entra tenant’s
+        passwordLifetime policy when a Rotation binding uses it.
       </p>
       {defaults.isPending && <Loading />}
       <ErrorAlert error={defaults.error} />
@@ -44,7 +44,6 @@ interface Draft {
   deletionWarning: string;
   deletionWarningLocked: boolean;
   offsets: string;
-  offsetsLocked: boolean;
 }
 
 function draftOf(d: OrganizationDefaults): Draft {
@@ -59,7 +58,6 @@ function draftOf(d: OrganizationDefaults): Draft {
     deletionWarning: String(d.deletionWarningOffset.days),
     deletionWarningLocked: d.deletionWarningOffset.locked,
     offsets: d.unmanagedExpiryWarningOffsets.days.join(", "),
-    offsetsLocked: d.unmanagedExpiryWarningOffsets.locked,
   };
 }
 
@@ -97,7 +95,7 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
       rotationThreshold: { days: threshold, locked: d.thresholdLocked },
       headsUpOffset: { days: headsUp, locked: d.headsUpLocked },
       deletionWarningOffset: { days: deletionWarning, locked: d.deletionWarningLocked },
-      unmanagedExpiryWarningOffsets: { days: parts.map(Number), locked: d.offsetsLocked },
+      unmanagedExpiryWarningOffsets: { days: parts.map(Number) },
     },
   };
 }
@@ -149,15 +147,12 @@ function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: Organization
         label="Lifetime"
         help="How long a new client secret stays valid. Never more than 730 days (24 months)."
         errors={[...(errors["lifetime.days"] ?? []), ...(errors[ALLOWED_LIFETIMES_FIELD] ?? [])]}
-        locked={draft.lifetimeLocked}
-        lockLabel="Lock the Lifetime"
-        onLock={(locked) => {
-          // Unlocking allows every Lifetime again; only a lock narrows them.
-          update(
-            locked
-              ? { lifetimeLocked: true }
-              : { lifetimeLocked: false, allowedDays: [...LIFETIMES] },
-          );
+        lock={{
+          locked: draft.lifetimeLocked,
+          label: "Lock the Lifetime",
+          onChange: (lifetimeLocked) => {
+            update({ lifetimeLocked });
+          },
         }}
         input={(props) => (
           <select
@@ -176,31 +171,34 @@ function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: Organization
           </select>
         )}
       >
-        {draft.lifetimeLocked && (
-          <fieldset className="mt-3">
-            <legend className="text-sm text-stone-700">
-              Lifetimes a Rotation binding may choose
-            </legend>
-            <div className="mt-1 flex flex-wrap gap-4">
-              {LIFETIMES.map((days) => (
-                <label key={days} className="flex items-center gap-1.5 text-sm text-stone-700">
-                  <input
-                    type="checkbox"
-                    checked={draft.allowedDays.includes(days)}
-                    onChange={(e) => {
-                      update({
-                        allowedDays: e.target.checked
-                          ? [...draft.allowedDays, days].sort((a, b) => a - b)
-                          : draft.allowedDays.filter((x) => x !== days),
-                      });
-                    }}
-                  />
-                  {days} days
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        )}
+        <fieldset className="mt-3">
+          <legend className="text-sm text-stone-700">
+            Lifetimes a Rotation binding may choose
+          </legend>
+          <p className="text-sm text-stone-500">
+            {draft.lifetimeLocked
+              ? "Ignored while the Lifetime is Locked: every Rotation binding uses the default."
+              : "Include the default. Lock the Lifetime instead to allow only the default."}
+          </p>
+          <div className="mt-1 flex flex-wrap gap-4">
+            {LIFETIMES.map((days) => (
+              <label key={days} className="flex items-center gap-1.5 text-sm text-stone-700">
+                <input
+                  type="checkbox"
+                  checked={draft.allowedDays.includes(days)}
+                  onChange={(e) => {
+                    update({
+                      allowedDays: e.target.checked
+                        ? [...draft.allowedDays, days].sort((a, b) => a - b)
+                        : draft.allowedDays.filter((x) => x !== days),
+                    });
+                  }}
+                />
+                {days} days
+              </label>
+            ))}
+          </div>
+        </fieldset>
       </Setting>
 
       <DaysSetting
@@ -211,10 +209,12 @@ function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: Organization
         onChange={(threshold) => {
           update({ threshold });
         }}
-        locked={draft.thresholdLocked}
-        lockLabel="Lock the rotation threshold"
-        onLock={(thresholdLocked) => {
-          update({ thresholdLocked });
+        lock={{
+          locked: draft.thresholdLocked,
+          label: "Lock the rotation threshold",
+          onChange: (thresholdLocked) => {
+            update({ thresholdLocked });
+          },
         }}
       />
       <DaysSetting
@@ -225,10 +225,12 @@ function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: Organization
         onChange={(headsUp) => {
           update({ headsUp });
         }}
-        locked={draft.headsUpLocked}
-        lockLabel="Lock the heads-up offset"
-        onLock={(headsUpLocked) => {
-          update({ headsUpLocked });
+        lock={{
+          locked: draft.headsUpLocked,
+          label: "Lock the heads-up offset",
+          onChange: (headsUpLocked) => {
+            update({ headsUpLocked });
+          },
         }}
       />
       <DaysSetting
@@ -239,25 +241,22 @@ function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: Organization
         onChange={(deletionWarning) => {
           update({ deletionWarning });
         }}
-        locked={draft.deletionWarningLocked}
-        lockLabel="Lock the deletion-warning offset"
-        onLock={(deletionWarningLocked) => {
-          update({ deletionWarningLocked });
+        lock={{
+          locked: draft.deletionWarningLocked,
+          label: "Lock the deletion-warning offset",
+          onChange: (deletionWarningLocked) => {
+            update({ deletionWarningLocked });
+          },
         }}
       />
       <DaysSetting
         label="Expiry warning offsets for unmanaged client secrets (days)"
-        help="How many days before an unmanaged client secret expires each Expiry warning goes out, such as 30, 14, 7. Each 1 to 730 days, once."
+        help="How many days before an unmanaged client secret expires each Expiry warning goes out, such as 30, 14, 7. Each 1 to 730 days, once. They apply to the whole Organization, so they have no lock."
         value={draft.offsets}
         inputMode="text"
         errors={errors["unmanagedExpiryWarningOffsets.days"]}
         onChange={(offsets) => {
           update({ offsets });
-        }}
-        locked={draft.offsetsLocked}
-        lockLabel="Lock the Expiry warning offsets"
-        onLock={(offsetsLocked) => {
-          update({ offsetsLocked });
         }}
       />
 
@@ -276,6 +275,13 @@ function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: Organization
   );
 }
 
+/** A default's lock. Without one, the default has no lock. */
+interface Lock {
+  locked: boolean;
+  label: string;
+  onChange: (locked: boolean) => void;
+}
+
 interface InputProps {
   id: string;
   "aria-describedby": string;
@@ -287,18 +293,14 @@ function Setting({
   label,
   help,
   errors = [],
-  locked,
-  lockLabel,
-  onLock,
+  lock,
   input,
   children,
 }: {
   label: string;
   help: string;
   errors?: string[];
-  locked: boolean;
-  lockLabel: string;
-  onLock: (locked: boolean) => void;
+  lock?: Lock;
   input: (props: InputProps) => ReactNode;
   children?: ReactNode;
 }) {
@@ -316,17 +318,19 @@ function Setting({
             "aria-invalid": errors.length > 0,
           })}
         </div>
-        <label className="flex items-center gap-1.5 pb-1.5 text-sm text-stone-700">
-          <input
-            type="checkbox"
-            checked={locked}
-            aria-label={lockLabel}
-            onChange={(e) => {
-              onLock(e.target.checked);
-            }}
-          />
-          Locked
-        </label>
+        {lock && (
+          <label className="flex items-center gap-1.5 pb-1.5 text-sm text-stone-700">
+            <input
+              type="checkbox"
+              checked={lock.locked}
+              aria-label={lock.label}
+              onChange={(e) => {
+                lock.onChange(e.target.checked);
+              }}
+            />
+            Locked
+          </label>
+        )}
       </div>
       <p id={`${id}-help`} className="mt-1 text-sm text-stone-500">
         {help}
@@ -355,9 +359,7 @@ function DaysSetting({
   inputMode?: "numeric" | "text";
   errors?: string[];
   onChange: (value: string) => void;
-  locked: boolean;
-  lockLabel: string;
-  onLock: (locked: boolean) => void;
+  lock?: Lock;
 }) {
   return (
     <Setting

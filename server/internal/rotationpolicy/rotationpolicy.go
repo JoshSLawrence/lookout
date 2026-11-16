@@ -10,7 +10,8 @@
 // The web client mirrors these rules in web/src/rotationPolicy.ts, for
 // inline validation. Both test suites run the vectors in
 // testdata/vectors.json, so the two can't drift apart: change a rule here,
-// there and in the vectors together.
+// there and in the vectors together. The rules themselves are the
+// ViolationRule enum in openapi.yaml.
 package rotationpolicy
 
 import (
@@ -18,6 +19,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // MaxLifetimeDays is the longest Lifetime Lookout ever gives a client
@@ -31,36 +34,37 @@ var Lifetimes = []int{90, 180, 365, 545, MaxLifetimeDays}
 const MaxOffsetDays = MaxLifetimeDays
 
 // Defaults are an Organization's defaults for rotation and notification
-// timing. Each can be Locked so that nothing below the Organization can
-// override it. The JSON form is the API's.
+// timing. The JSON form is the API's.
 type Defaults struct {
-	Lifetime                      LifetimeDefault `json:"lifetime"`
-	RotationThreshold             DaysDefault     `json:"rotationThreshold"`
-	HeadsUpOffset                 DaysDefault     `json:"headsUpOffset"`
-	DeletionWarningOffset         DaysDefault     `json:"deletionWarningOffset"`
-	UnmanagedExpiryWarningOffsets OffsetsDefault  `json:"unmanagedExpiryWarningOffsets"`
+	Lifetime              LifetimeDefault `json:"lifetime"`
+	RotationThreshold     DaysDefault     `json:"rotationThreshold"`
+	HeadsUpOffset         DaysDefault     `json:"headsUpOffset"`
+	DeletionWarningOffset DaysDefault     `json:"deletionWarningOffset"`
+	// UnmanagedExpiryWarningOffsets apply Organization-wide: nothing below
+	// the Organization sets its own, so they have no lock.
+	UnmanagedExpiryWarningOffsets OffsetsDefault `json:"unmanagedExpiryWarningOffsets"`
 }
 
-// LifetimeDefault is the default Lifetime. Locking it limits a Rotation
-// binding's Lifetime to AllowedDays; allowing only Days locks it outright.
+// LifetimeDefault is the default Lifetime. Locked, every Rotation binding
+// uses Days. Unlocked, a Rotation binding may choose any of AllowedDays.
 type LifetimeDefault struct {
 	Days   int  `json:"days"`
 	Locked bool `json:"locked"`
-	// AllowedDays are the Lifetimes a Rotation binding may choose. Unless
-	// the Lifetime is Locked, they're every one of Lifetimes.
+	// AllowedDays are the Lifetimes a Rotation binding may choose while the
+	// Lifetime isn't Locked. They include Days.
 	AllowedDays []int `json:"allowedDays"`
 }
 
-// DaysDefault is a default number of days.
+// DaysDefault is a default number of days. Locked, every Rotation binding
+// uses it.
 type DaysDefault struct {
 	Days   int  `json:"days"`
 	Locked bool `json:"locked"`
 }
 
-// OffsetsDefault is a default list of offsets, in days before expiry.
+// OffsetsDefault is a list of offsets, in days before expiry.
 type OffsetsDefault struct {
-	Days   []int `json:"days"`
-	Locked bool  `json:"locked"`
+	Days []int `json:"days"`
 }
 
 // Builtin returns the defaults an Organization starts with.
@@ -95,7 +99,6 @@ func (d Defaults) Equal(o Defaults) bool {
 		d.RotationThreshold == o.RotationThreshold &&
 		d.HeadsUpOffset == o.HeadsUpOffset &&
 		d.DeletionWarningOffset == o.DeletionWarningOffset &&
-		d.UnmanagedExpiryWarningOffsets.Locked == o.UnmanagedExpiryWarningOffsets.Locked &&
 		slices.Equal(d.UnmanagedExpiryWarningOffsets.Days, o.UnmanagedExpiryWarningOffsets.Days)
 }
 
@@ -114,22 +117,20 @@ type Overrides struct {
 	RotationThresholdDays     *int `json:"rotationThresholdDays,omitempty"`
 	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
-	// UnmanagedExpiryWarningOffsetsDays is nil to take the default.
-	UnmanagedExpiryWarningOffsetsDays []int `json:"unmanagedExpiryWarningOffsetsDays"`
 }
 
-// Effective are the values that apply once overrides are resolved against
-// the Organization defaults.
+// Effective are a Rotation binding's values once its overrides are
+// resolved against the Organization defaults.
 type Effective struct {
-	LifetimeDays                      int   `json:"lifetimeDays"`
-	RotationThresholdDays             int   `json:"rotationThresholdDays"`
-	HeadsUpOffsetDays                 int   `json:"headsUpOffsetDays"`
-	DeletionWarningOffsetDays         int   `json:"deletionWarningOffsetDays"`
-	UnmanagedExpiryWarningOffsetsDays []int `json:"unmanagedExpiryWarningOffsetsDays"`
+	LifetimeDays              int `json:"lifetimeDays"`
+	RotationThresholdDays     int `json:"rotationThresholdDays"`
+	HeadsUpOffsetDays         int `json:"headsUpOffsetDays"`
+	DeletionWarningOffsetDays int `json:"deletionWarningOffsetDays"`
 }
 
 // Rule names a validation rule. Rules are stable: the API returns them and
-// the web client matches on them.
+// the web client matches on them. openapi.yaml's ViolationRule enum lists
+// every one.
 type Rule string
 
 // Rules.
@@ -138,18 +139,18 @@ const (
 	RuleLifetimeMax Rule = "lifetime_max"
 	// RuleLifetimeNotOffered: the Lifetime is one of Lifetimes.
 	RuleLifetimeNotOffered Rule = "lifetime_not_offered"
+	// RuleLifetimeNotAllowed: a Rotation binding's Lifetime is one of the
+	// Organization's allowed Lifetimes.
+	RuleLifetimeNotAllowed Rule = "lifetime_not_allowed"
 	// RuleLifetimePolicyCap: the Lifetime is at most the Entra tenant's
 	// passwordLifetime policy, when it has one.
 	RuleLifetimePolicyCap Rule = "lifetime_policy_cap"
 	// RuleAllowedLifetimesInvalid: the allowed Lifetimes are one or more of
 	// Lifetimes, each once.
 	RuleAllowedLifetimesInvalid Rule = "allowed_lifetimes_invalid"
-	// RuleAllowedLifetimesExcludeDefault: the allowed Lifetimes include the
-	// default Lifetime.
+	// RuleAllowedLifetimesExcludeDefault: an unlocked Lifetime's allowed
+	// Lifetimes include the default Lifetime.
 	RuleAllowedLifetimesExcludeDefault Rule = "allowed_lifetimes_exclude_default"
-	// RuleAllowedLifetimesNeedLock: only a Locked Lifetime narrows the
-	// allowed Lifetimes.
-	RuleAllowedLifetimesNeedLock Rule = "allowed_lifetimes_need_lock"
 	// RuleDaysPositive: the rotation threshold and each offset are at least
 	// one day.
 	RuleDaysPositive Rule = "days_positive"
@@ -172,7 +173,8 @@ const (
 )
 
 // Violation is one broken rule: the field it's about, which rule, and a
-// message saying what's wrong and how to fix it.
+// message saying what's wrong and how to fix it. The fix never asks for a
+// change to a Locked value.
 type Violation struct {
 	Field   string `json:"field"`
 	Rule    Rule   `json:"rule"`
@@ -198,49 +200,57 @@ func (v Violations) err() error {
 	return v
 }
 
-// The field names that violations use. ValidateDefaults names fields of
-// Defaults; Resolve names fields of Overrides.
-type fieldNames struct {
-	lifetime, threshold, headsUp, deletionWarning, unmanagedOffsets string
-}
-
-var (
-	defaultsFields = fieldNames{
-		lifetime:         "lifetime.days",
-		threshold:        "rotationThreshold.days",
-		headsUp:          "headsUpOffset.days",
-		deletionWarning:  "deletionWarningOffset.days",
-		unmanagedOffsets: "unmanagedExpiryWarningOffsets.days",
-	}
-	overrideFields = fieldNames{
-		lifetime:         "lifetimeDays",
-		threshold:        "rotationThresholdDays",
-		headsUp:          "headsUpOffsetDays",
-		deletionWarning:  "deletionWarningOffsetDays",
-		unmanagedOffsets: "unmanagedExpiryWarningOffsetsDays",
-	}
+// Field names used in violations: ValidateDefaults names fields of
+// Defaults, and Resolve fields of Overrides.
+const (
+	AllowedLifetimesField = "lifetime.allowedDays"
+	UnmanagedOffsetsField = "unmanagedExpiryWarningOffsets.days"
 )
 
-// AllowedLifetimesField is the field of Defaults that the allowed-Lifetime
-// rules name.
-const AllowedLifetimesField = "lifetime.allowedDays"
+type fieldNames struct{ lifetime, threshold, headsUp, deletionWarning string }
+
+var (
+	defaultsFields = fieldNames{"lifetime.days", "rotationThreshold.days", "headsUpOffset.days", "deletionWarningOffset.days"}
+	overrideFields = fieldNames{"lifetimeDays", "rotationThresholdDays", "headsUpOffsetDays", "deletionWarningOffsetDays"}
+)
+
+// checkContext is what checkValues needs besides the values: the field
+// names, which values are Locked (so fixes never ask to change them), and
+// the Lifetimes to offer.
+type checkContext struct {
+	fields fieldNames
+	// Which values are Locked.
+	lifetime, threshold, headsUp, deletionWarning bool
+	choices                                       []int
+}
+
+// askAdmin is the fix when every value a rule involves is Locked.
+const askAdmin = "Ask an Organization admin to change the Organization defaults."
 
 // ValidateDefaults checks Organization defaults, against the Entra tenant
-// policy if there is one, and returns every rule they break, or nil.
+// policy if there is one, and returns every rule they break, or nil. An
+// Organization admin can change any of them, Locked or not.
 func ValidateDefaults(d Defaults, policy TenantPolicy) error {
-	v := checkValues(d.effective(), policy, defaultsFields)
+	v := checkValues(d.effective(), policy, checkContext{fields: defaultsFields, choices: Lifetimes})
 
 	allowed := d.Lifetime.AllowedDays
 	switch {
 	case len(allowed) == 0 || hasDuplicate(allowed) || slices.ContainsFunc(allowed, notOffered):
 		v = append(v, Violation{AllowedLifetimesField, RuleAllowedLifetimesInvalid,
 			"Allow one or more of the Lifetimes Lookout offers (" + daysList(Lifetimes, "or") + "), each once."})
-	case !slices.Contains(allowed, d.Lifetime.Days):
+	case !d.Lifetime.Locked && !slices.Contains(allowed, d.Lifetime.Days):
 		v = append(v, Violation{AllowedLifetimesField, RuleAllowedLifetimesExcludeDefault,
 			fmt.Sprintf("The allowed Lifetimes don't include the default Lifetime of %d days. Allow it, or choose an allowed Lifetime as the default.", d.Lifetime.Days)})
-	case !d.Lifetime.Locked && !sameSet(allowed, Lifetimes):
-		v = append(v, Violation{AllowedLifetimesField, RuleAllowedLifetimesNeedLock,
-			"Only a Locked Lifetime can narrow the allowed Lifetimes. Lock the Lifetime, or allow every Lifetime."})
+	}
+
+	offsets := d.UnmanagedExpiryWarningOffsets.Days
+	if slices.ContainsFunc(offsets, func(d int) bool { return d < 1 || d > MaxOffsetDays }) {
+		v = append(v, Violation{UnmanagedOffsetsField, RuleUnmanagedOffsetRange,
+			fmt.Sprintf("Each Expiry warning offset must be between 1 and %d days.", MaxOffsetDays)})
+	}
+	if hasDuplicate(offsets) {
+		v = append(v, Violation{UnmanagedOffsetsField, RuleUnmanagedOffsetDuplicate,
+			"Each Expiry warning offset can appear only once. Remove the repeated ones."})
 	}
 	return v.err()
 }
@@ -250,134 +260,140 @@ func ValidateDefaults(d Defaults, policy TenantPolicy) error {
 // policy, and returns the effective values. If any rule fails, it returns
 // Violations naming Overrides fields instead.
 //
-// An override of a Locked default fails with RuleLocked, unless it equals
-// the default or, for the Lifetime, is one of its allowed Lifetimes.
+// An override of a Locked default fails with RuleLocked unless it equals
+// the default. An unlocked Lifetime must be one of the allowed Lifetimes.
 func Resolve(d Defaults, o Overrides, policy TenantPolicy) (Effective, error) {
 	e := d.effective()
-	var v Violations
 	f := overrideFields
-
-	if o.LifetimeDays != nil {
-		if d.Lifetime.Locked && !slices.Contains(d.Lifetime.AllowedDays, *o.LifetimeDays) {
-			v = append(v, Violation{f.lifetime, RuleLocked,
-				"The Organization defaults lock the Lifetime to " + daysList(d.Lifetime.AllowedDays, "or") +
-					". Choose one of those, or ask an Organization admin to change the Organization defaults."})
-		} else {
-			e.LifetimeDays = *o.LifetimeDays
-		}
-	}
+	var v Violations
 	for _, x := range []struct {
 		field, name string
 		def         DaysDefault
 		override    *int
 		effective   *int
 	}{
+		{f.lifetime, "Lifetime", DaysDefault{d.Lifetime.Days, d.Lifetime.Locked}, o.LifetimeDays, &e.LifetimeDays},
 		{f.threshold, "rotation threshold", d.RotationThreshold, o.RotationThresholdDays, &e.RotationThresholdDays},
 		{f.headsUp, "heads-up offset", d.HeadsUpOffset, o.HeadsUpOffsetDays, &e.HeadsUpOffsetDays},
 		{f.deletionWarning, "deletion-warning offset", d.DeletionWarningOffset, o.DeletionWarningOffsetDays, &e.DeletionWarningOffsetDays},
 	} {
-		if x.override == nil {
-			continue
-		}
 		switch {
+		case x.override == nil:
 		case !x.def.Locked:
 			*x.effective = *x.override
 		case *x.override != x.def.Days:
-			v = append(v, lockedViolation(x.field, x.name, strconv.Itoa(x.def.Days)+" days"))
-		}
-	}
-	if o.UnmanagedExpiryWarningOffsetsDays != nil {
-		def := d.UnmanagedExpiryWarningOffsets
-		switch {
-		case !def.Locked:
-			e.UnmanagedExpiryWarningOffsetsDays = slices.Clone(o.UnmanagedExpiryWarningOffsetsDays)
-		case !sameSet(o.UnmanagedExpiryWarningOffsetsDays, def.Days) || hasDuplicate(o.UnmanagedExpiryWarningOffsetsDays):
-			v = append(v, lockedViolation(f.unmanagedOffsets, "Expiry warning offsets", daysList(def.Days, "and")))
+			v = append(v, Violation{x.field, RuleLocked, fmt.Sprintf(
+				"The Organization defaults lock the %s to %d days. Leave it at %d days, or ask an Organization admin to unlock it.",
+				x.name, x.def.Days, x.def.Days)})
 		}
 	}
 
-	v = append(v, checkValues(e, policy, f)...)
+	ctx := checkContext{
+		fields:          f,
+		lifetime:        d.Lifetime.Locked,
+		threshold:       d.RotationThreshold.Locked,
+		headsUp:         d.HeadsUpOffset.Locked,
+		deletionWarning: d.DeletionWarningOffset.Locked,
+		choices:         d.Lifetime.AllowedDays,
+	}
+	v = append(v, checkValues(e, policy, ctx)...)
+	if !d.Lifetime.Locked && !notOffered(e.LifetimeDays) && !slices.Contains(d.Lifetime.AllowedDays, e.LifetimeDays) {
+		v = append(v, Violation{f.lifetime, RuleLifetimeNotAllowed, fmt.Sprintf(
+			"The Organization defaults don't allow a Lifetime of %d days. Choose %s.", e.LifetimeDays, daysList(d.Lifetime.AllowedDays, "or"))})
+	}
 	if len(v) > 0 {
 		return Effective{}, v
 	}
 	return e, nil
 }
 
-func lockedViolation(field, name, value string) Violation {
-	return Violation{field, RuleLocked,
-		"The Organization defaults lock the " + name + " to " + value +
-			". Leave it as it is, or ask an Organization admin to unlock it."}
-}
-
 func (d Defaults) effective() Effective {
 	return Effective{
-		LifetimeDays:                      d.Lifetime.Days,
-		RotationThresholdDays:             d.RotationThreshold.Days,
-		HeadsUpOffsetDays:                 d.HeadsUpOffset.Days,
-		DeletionWarningOffsetDays:         d.DeletionWarningOffset.Days,
-		UnmanagedExpiryWarningOffsetsDays: slices.Clone(d.UnmanagedExpiryWarningOffsets.Days),
+		LifetimeDays:              d.Lifetime.Days,
+		RotationThresholdDays:     d.RotationThreshold.Days,
+		HeadsUpOffsetDays:         d.HeadsUpOffset.Days,
+		DeletionWarningOffsetDays: d.DeletionWarningOffset.Days,
 	}
+}
+
+// fix is one way to fix a broken rule, unless the value it changes is
+// Locked.
+type fix struct {
+	locked bool
+	text   string
+}
+
+// fixes writes the fixes that don't change a Locked value as a sentence,
+// or says to ask an Organization admin if there are none.
+func fixes(fs ...fix) string {
+	var open []string
+	for _, f := range fs {
+		if !f.locked {
+			open = append(open, f.text)
+		}
+	}
+	if len(open) == 0 {
+		return askAdmin
+	}
+	return capitalize(strings.Join(open, " or ")) + "."
 }
 
 // checkValues checks the rules that hold for any set of values, whether
 // Organization defaults or a Rotation binding's effective values. Each rule
 // is checked on its own, so one bad value can break more than one rule.
-func checkValues(e Effective, policy TenantPolicy, f fieldNames) Violations {
+func checkValues(e Effective, policy TenantPolicy, c checkContext) Violations {
 	var v Violations
-	lifetime := e.LifetimeDays
+	f := c.fields
+	lifetime, threshold, headsUp, deletion := e.LifetimeDays, e.RotationThresholdDays, e.HeadsUpOffsetDays, e.DeletionWarningOffsetDays
+	choose := fix{c.lifetime, "choose " + daysList(c.choices, "or")}
 
 	switch {
 	case lifetime > MaxLifetimeDays:
 		v = append(v, Violation{f.lifetime, RuleLifetimeMax,
-			fmt.Sprintf("A Lifetime can't be longer than %d days (24 months). Choose %s.", MaxLifetimeDays, daysList(Lifetimes, "or"))})
+			fmt.Sprintf("A Lifetime can't be longer than %d days (24 months). %s", MaxLifetimeDays, fixes(choose))})
 	case notOffered(lifetime):
 		v = append(v, Violation{f.lifetime, RuleLifetimeNotOffered,
-			fmt.Sprintf("%d days isn't a Lifetime Lookout offers. Choose %s.", lifetime, daysList(Lifetimes, "or"))})
+			fmt.Sprintf("%d days isn't a Lifetime Lookout offers. %s", lifetime, fixes(choose))})
 	}
 	if limit := policy.MaxPasswordLifetimeDays; limit != nil && lifetime > *limit {
-		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap,
-			fmt.Sprintf("The Entra tenant's app management policy limits client secrets to %d days (passwordLifetime), so a Lifetime of %d days would be refused. Choose a Lifetime of %d days or less, or ask an Entra admin to relax the policy.", *limit, lifetime, *limit)})
+		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap, fmt.Sprintf(
+			"The Entra tenant's app management policy limits client secrets to %d days (passwordLifetime), so a Lifetime of %d days would be refused. %s",
+			*limit, lifetime, fixes(fix{c.lifetime, fmt.Sprintf("choose a Lifetime of %d days or less", *limit)}, fix{false, "ask an Entra admin to relax the policy"}))})
 	}
 
 	for _, x := range []struct {
 		field, name string
 		days        int
 	}{
-		{f.threshold, "Rotation threshold", e.RotationThresholdDays},
-		{f.headsUp, "Heads-up offset", e.HeadsUpOffsetDays},
-		{f.deletionWarning, "Deletion-warning offset", e.DeletionWarningOffsetDays},
+		{f.threshold, "Rotation threshold", threshold},
+		{f.headsUp, "Heads-up offset", headsUp},
+		{f.deletionWarning, "Deletion-warning offset", deletion},
 	} {
 		if x.days < 1 {
 			v = append(v, Violation{x.field, RuleDaysPositive, x.name + " must be at least 1 day."})
 		}
 	}
 
-	threshold, headsUp, deletion := e.RotationThresholdDays, e.HeadsUpOffsetDays, e.DeletionWarningOffsetDays
+	longerLifetime := fix{c.lifetime, "choose a longer Lifetime"}
 	if threshold >= lifetime {
-		v = append(v, Violation{f.threshold, RuleThresholdBelowLifetime,
-			fmt.Sprintf("The rotation threshold (%d days) must be less than the Lifetime (%d days), or a new client secret would be rotated as soon as it's created. Lower the rotation threshold or choose a longer Lifetime.", threshold, lifetime)})
+		v = append(v, Violation{f.threshold, RuleThresholdBelowLifetime, fmt.Sprintf(
+			"The rotation threshold (%d days) must be less than the Lifetime (%d days), or a new client secret would be rotated as soon as it's created. %s",
+			threshold, lifetime, fixes(fix{c.threshold, "lower the rotation threshold"}, longerLifetime))})
 	}
 	if headsUp <= threshold {
-		v = append(v, Violation{f.headsUp, RuleHeadsUpAboveThreshold,
-			fmt.Sprintf("The heads-up offset (%d days) must be more than the rotation threshold (%d days), so the Heads-up goes out before the rotation. Raise the heads-up offset or lower the rotation threshold.", headsUp, threshold)})
+		v = append(v, Violation{f.headsUp, RuleHeadsUpAboveThreshold, fmt.Sprintf(
+			"The heads-up offset (%d days) must be more than the rotation threshold (%d days), so the Heads-up goes out before the rotation. %s",
+			headsUp, threshold, fixes(fix{c.headsUp, "raise the heads-up offset"}, fix{c.threshold, "lower the rotation threshold"}))})
 	}
 	if headsUp >= lifetime {
-		v = append(v, Violation{f.headsUp, RuleHeadsUpBelowLifetime,
-			fmt.Sprintf("The heads-up offset (%d days) must be less than the Lifetime (%d days). Lower the heads-up offset or choose a longer Lifetime.", headsUp, lifetime)})
+		v = append(v, Violation{f.headsUp, RuleHeadsUpBelowLifetime, fmt.Sprintf(
+			"The heads-up offset (%d days) must be less than the Lifetime (%d days). %s",
+			headsUp, lifetime, fixes(fix{c.headsUp, "lower the heads-up offset"}, longerLifetime))})
 	}
 	if deletion >= threshold {
-		v = append(v, Violation{f.deletionWarning, RuleDeletionWarningBelowThreshold,
-			fmt.Sprintf("The deletion-warning offset (%d days) must be less than the rotation threshold (%d days), so the Deletion warning comes after the client secret is superseded. Lower the deletion-warning offset or raise the rotation threshold.", deletion, threshold)})
-	}
-
-	offsets := e.UnmanagedExpiryWarningOffsetsDays
-	if slices.ContainsFunc(offsets, func(d int) bool { return d < 1 || d > MaxOffsetDays }) {
-		v = append(v, Violation{f.unmanagedOffsets, RuleUnmanagedOffsetRange,
-			fmt.Sprintf("Each Expiry warning offset must be between 1 and %d days.", MaxOffsetDays)})
-	}
-	if hasDuplicate(offsets) {
-		v = append(v, Violation{f.unmanagedOffsets, RuleUnmanagedOffsetDuplicate,
-			"Each Expiry warning offset can appear only once. Remove the repeated ones."})
+		v = append(v, Violation{f.deletionWarning, RuleDeletionWarningBelowThreshold, fmt.Sprintf(
+			"The deletion-warning offset (%d days) must be less than the rotation threshold (%d days), so the Deletion warning comes after the client secret is superseded. %s",
+			deletion, threshold, fixes(fix{c.deletionWarning, "lower the deletion-warning offset"}, fix{c.threshold, "raise the rotation threshold"}))})
 	}
 	return v
 }
@@ -395,20 +411,9 @@ func hasDuplicate(xs []int) bool {
 	return false
 }
 
-// sameSet reports whether a and b hold the same values, ignoring order and
-// repeats.
-func sameSet(a, b []int) bool {
-	for _, x := range a {
-		if !slices.Contains(b, x) {
-			return false
-		}
-	}
-	for _, x := range b {
-		if !slices.Contains(a, x) {
-			return false
-		}
-	}
-	return true
+func capitalize(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 // daysList writes days as "90, 180 or 365 days".

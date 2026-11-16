@@ -12,7 +12,7 @@ import (
 )
 
 const getOrganizationDefaults = `-- name: GetOrganizationDefaults :one
-SELECT organization_id, lifetime_days, lifetime_locked, allowed_lifetime_days, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days, unmanaged_expiry_warning_offsets_locked, updated_at FROM organization_defaults WHERE organization_id = $1
+SELECT organization_id, lifetime_days, lifetime_locked, allowed_lifetime_days, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days, updated_at FROM organization_defaults WHERE organization_id = $1
 `
 
 // The Organization's saved defaults. No row means the built-in ones.
@@ -31,7 +31,6 @@ func (q *Queries) GetOrganizationDefaults(ctx context.Context, organizationID uu
 		&i.DeletionWarningOffsetDays,
 		&i.DeletionWarningOffsetLocked,
 		&i.UnmanagedExpiryWarningOffsetDays,
-		&i.UnmanagedExpiryWarningOffsetsLocked,
 		&i.UpdatedAt,
 	)
 	return i, err
@@ -44,8 +43,8 @@ INSERT INTO organization_defaults (
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
-    unmanaged_expiry_warning_offset_days, unmanaged_expiry_warning_offsets_locked
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    unmanaged_expiry_warning_offset_days
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (organization_id) DO UPDATE SET
     lifetime_days = EXCLUDED.lifetime_days,
     lifetime_locked = EXCLUDED.lifetime_locked,
@@ -57,23 +56,21 @@ ON CONFLICT (organization_id) DO UPDATE SET
     deletion_warning_offset_days = EXCLUDED.deletion_warning_offset_days,
     deletion_warning_offset_locked = EXCLUDED.deletion_warning_offset_locked,
     unmanaged_expiry_warning_offset_days = EXCLUDED.unmanaged_expiry_warning_offset_days,
-    unmanaged_expiry_warning_offsets_locked = EXCLUDED.unmanaged_expiry_warning_offsets_locked,
     updated_at = now()
 `
 
 type UpsertOrganizationDefaultsParams struct {
-	OrganizationID                      uuid.UUID
-	LifetimeDays                        int32
-	LifetimeLocked                      bool
-	AllowedLifetimeDays                 []int32
-	RotationThresholdDays               int32
-	RotationThresholdLocked             bool
-	HeadsUpOffsetDays                   int32
-	HeadsUpOffsetLocked                 bool
-	DeletionWarningOffsetDays           int32
-	DeletionWarningOffsetLocked         bool
-	UnmanagedExpiryWarningOffsetDays    []int32
-	UnmanagedExpiryWarningOffsetsLocked bool
+	OrganizationID                   uuid.UUID
+	LifetimeDays                     int32
+	LifetimeLocked                   bool
+	AllowedLifetimeDays              []int32
+	RotationThresholdDays            int32
+	RotationThresholdLocked          bool
+	HeadsUpOffsetDays                int32
+	HeadsUpOffsetLocked              bool
+	DeletionWarningOffsetDays        int32
+	DeletionWarningOffsetLocked      bool
+	UnmanagedExpiryWarningOffsetDays []int32
 }
 
 func (q *Queries) UpsertOrganizationDefaults(ctx context.Context, arg UpsertOrganizationDefaultsParams) error {
@@ -89,7 +86,6 @@ func (q *Queries) UpsertOrganizationDefaults(ctx context.Context, arg UpsertOrga
 		arg.DeletionWarningOffsetDays,
 		arg.DeletionWarningOffsetLocked,
 		arg.UnmanagedExpiryWarningOffsetDays,
-		arg.UnmanagedExpiryWarningOffsetsLocked,
 	)
 	return err
 }

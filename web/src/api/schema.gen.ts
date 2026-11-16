@@ -410,7 +410,7 @@ export interface paths {
         };
         /**
          * Get the Organization defaults
-         * @description Organization admins only. The Organization's defaults for rotation
+         * @description Any Organization member. The Organization's defaults for rotation
          *     and notification timing, and which are Locked. An Organization that
          *     has never saved its defaults has the built-in ones.
          */
@@ -432,10 +432,9 @@ export interface paths {
          *       (`days_positive`).
          *     - Expiry warning offsets are 1 to 730 days, each once
          *       (`unmanaged_offset_range`, `unmanaged_offset_duplicate`).
-         *     - The allowed Lifetimes are Lifetimes Lookout offers, each once,
-         *       and include the default (`allowed_lifetimes_invalid`,
-         *       `allowed_lifetimes_exclude_default`). Only a Locked Lifetime
-         *       narrows them (`allowed_lifetimes_need_lock`).
+         *     - The allowed Lifetimes are Lifetimes Lookout offers, each once
+         *       (`allowed_lifetimes_invalid`). Unless the Lifetime is Locked, they
+         *       include the default (`allowed_lifetimes_exclude_default`).
          *
          *     Every change is audited, with the old and new defaults. Saving the
          *     same defaults again records nothing.
@@ -821,11 +820,12 @@ export interface components {
         };
         /**
          * @description The rule broken. `lifetime_policy_cap` (the Lifetime is over the
-         *     Entra tenant's passwordLifetime policy) and `locked` (an override
+         *     Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
+         *     Lifetime the Organization doesn't allow) and `locked` (an override
          *     of a Locked Organization default) apply to Rotation bindings.
          * @enum {string}
          */
-        ViolationRule: "lifetime_max" | "lifetime_not_offered" | "lifetime_policy_cap" | "allowed_lifetimes_invalid" | "allowed_lifetimes_exclude_default" | "allowed_lifetimes_need_lock" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked";
+        ViolationRule: "lifetime_max" | "lifetime_not_offered" | "lifetime_not_allowed" | "lifetime_policy_cap" | "allowed_lifetimes_invalid" | "allowed_lifetimes_exclude_default" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked";
         /**
          * @description A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
          * @enum {integer}
@@ -835,9 +835,10 @@ export interface components {
         DefaultDays: number;
         /**
          * @description An Organization's defaults for rotation and notification timing.
-         *     Each applies when a Rotation binding doesn't set its own, and each
-         *     can be Locked so that nothing below the Organization can override
-         *     it. The rotation threshold is how many days before a managed client
+         *     Each applies when a Rotation binding doesn't set its own. A Locked
+         *     one can't be overridden: every Rotation binding uses it. The
+         *     Expiry warning offsets apply to the whole Organization, so nothing
+         *     overrides them. The rotation threshold is how many days before a managed client
          *     secret expires its replacement is created; the Heads-up and the
          *     Deletion warning go out the heads-up offset and the
          *     deletion-warning offset days before it expires.
@@ -850,9 +851,9 @@ export interface components {
             unmanagedExpiryWarningOffsets: components["schemas"]["OffsetsDefault"];
         };
         /**
-         * @description How long a new client secret stays valid. Locking it limits a
-         *     Rotation binding to `allowedDays`; allowing only `days` locks it
-         *     outright.
+         * @description How long a new client secret stays valid. Locked, every Rotation
+         *     binding uses `days`. Unlocked, a Rotation binding may choose any of
+         *     `allowedDays`.
          * @example {
          *       "days": 180,
          *       "locked": false,
@@ -868,7 +869,7 @@ export interface components {
         LifetimeDefault: {
             days: components["schemas"]["LifetimeDays"];
             locked: boolean;
-            /** @description The Lifetimes a Rotation binding may choose. Unless the Lifetime is Locked, every Lifetime Lookout offers. */
+            /** @description The Lifetimes a Rotation binding may choose while the Lifetime isn't Locked. They include `days`. Ignored while it's Locked. */
             allowedDays: components["schemas"]["LifetimeDays"][];
         };
         /** @description A number of days before a managed client secret expires, and whether it's Locked. */
@@ -883,13 +884,11 @@ export interface components {
          *         30,
          *         14,
          *         7
-         *       ],
-         *       "locked": false
+         *       ]
          *     }
          */
         OffsetsDefault: {
             days: components["schemas"]["DefaultDays"][];
-            locked: boolean;
         };
     };
     responses: {
@@ -1496,7 +1495,6 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
