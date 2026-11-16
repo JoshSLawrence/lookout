@@ -20,14 +20,22 @@ export function SelfRotationBadge({ selfRotation }: { selfRotation: SelfRotation
 }
 
 /**
- * A connection's self-rotation in one line, for the master list: whether it's
- * on, when the stored client secret expires, when Lookout last rotated it, and
- * whether something needs fixing.
+ * A connection's self-rotation in one line, for the master list, beside its
+ * SelfRotationBadge, which says whether it's on: which connection it is, when
+ * the stored client secret expires, when Lookout last rotated it, and whether
+ * something needs fixing.
  */
-export function SelfRotationSummary({ selfRotation: sr }: { selfRotation: SelfRotation }) {
+export function SelfRotationSummary({
+  selfRotation: sr,
+  connection,
+}: {
+  selfRotation: SelfRotation;
+  /** Which connection it is, such as "Entra connection". */
+  connection: string;
+}) {
   const parts = [
-    `Self-rotation ${selfRotationStatusLabel[sr.status].toLowerCase()}`,
-    sr.expiresAt ? describeExpiry(sr.expiresAt).toLowerCase() : null,
+    connection,
+    sr.expiresAt ? `client secret ${describeExpiry(sr.expiresAt).toLowerCase()}` : null,
   ].filter(Boolean);
   return (
     <p className="mt-1 text-xs text-stone-600">
@@ -68,7 +76,8 @@ export function SelfRotationStatus({
     <div role="group" aria-label={`Self-rotation of ${label}`} className="mt-3">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="font-medium text-stone-900">Self-rotation</h4>
-        <SelfRotationBadge selfRotation={sr} />
+        {/* The heading already says what it's the status of. */}
+        <Badge>{selfRotationStatusLabel[sr.status]}</Badge>
       </div>
       <dl className="mt-1 grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
         <Item term="Client secret expires">

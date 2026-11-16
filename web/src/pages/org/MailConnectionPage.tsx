@@ -10,7 +10,7 @@ import {
   setMailSelfRotation,
 } from "../../api/queries";
 import { SelfRotationStatus } from "../../components/SelfRotation";
-import { Button, ErrorAlert, Loading, Time, inputStyles } from "../../components/ui";
+import { Button, ErrorAlert, Loading, Time, inputStyles, pageWidth } from "../../components/ui";
 import { useOrgSlug } from "./useOrgSlug";
 
 function Field({
@@ -41,7 +41,7 @@ export function MailConnectionPage() {
   const connection = useQuery(mailConnectionQuery(orgSlug));
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h2 className="text-lg font-semibold text-stone-900">Mail connection</h2>
       <p className="mt-1 text-sm text-stone-600">
         Lookout sends notification email, such as Invitations, as a shared mailbox, through an app

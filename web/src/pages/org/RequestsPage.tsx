@@ -14,6 +14,7 @@ import {
   Table,
   Time,
   inputStyles,
+  pageWidth,
 } from "../../components/ui";
 import { claimRequestStatusLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
@@ -29,7 +30,7 @@ export function RequestsPage() {
   const decided = useQuery(claimRequestsQuery(orgSlug, "decided"));
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h2 className="text-lg font-semibold text-stone-900">Claim requests</h2>
       <p className="mt-1 text-sm text-stone-600">
         Teams ask here to claim app registrations they aren’t Entra owners of. Approving one lets

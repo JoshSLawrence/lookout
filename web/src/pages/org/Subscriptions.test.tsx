@@ -149,7 +149,9 @@ describe("turning the master list's filters into a Subscription", () => {
 
     const form = await screen.findByRole("form", { name: "New Subscription" });
     expect(window.location.pathname).toBe("/o/contoso/subscriptions");
-    expect(screen.getByText(/“Expiring within days” is a window from today/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/“Expiring within \(days\)” is a window from today/),
+    ).toBeInTheDocument();
     expect(within(form).getByRole("checkbox", { name: "Contoso production" })).toBeChecked();
     expect(
       within(form).getByRole("textbox", { name: "App registration name pattern" }),

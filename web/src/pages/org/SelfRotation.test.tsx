@@ -125,7 +125,7 @@ describe("self-rotation", () => {
     const section = await screen.findByRole("group", {
       name: "Self-rotation of the Entra connection of Contoso",
     });
-    expect(within(section).getByText("Self-rotation: On")).toBeInTheDocument();
+    expect(within(section).getByText("On", { exact: true })).toBeInTheDocument();
     expect(within(section).getByText("6d6d6d6d-0000-4000-8000-000000000001")).toBeInTheDocument();
     expect(within(section).queryByRole("alert")).not.toBeInTheDocument();
     await userEvent.click(
@@ -163,7 +163,7 @@ describe("self-rotation", () => {
     const section = await screen.findByRole("group", {
       name: "Self-rotation of the Mail connection",
     });
-    expect(within(section).getByText("Self-rotation: Failing")).toBeInTheDocument();
+    expect(within(section).getByText("Failing", { exact: true })).toBeInTheDocument();
     expect(within(section).getByRole("alert")).toHaveTextContent(
       "The last self-rotation failed (5 in a row): Entra didn't issue a token",
     );
@@ -187,6 +187,11 @@ describe("self-rotation", () => {
     if (!row) throw new Error("the connection app registration has no row");
     expect(within(row).getByText("Self-rotation: Can’t rotate")).toBeInTheDocument();
     expect(within(row).getByText(/needs attention/)).toBeInTheDocument();
+    // It's a Lookout connection, not managed or unmanaged, and the line
+    // beneath doesn't repeat the self-rotation status.
+    expect(within(row).getByText("Lookout connection")).toBeInTheDocument();
+    expect(within(row).queryByText(/^(Managed|Unmanaged)$/)).toBeNull();
+    expect(within(row).getByText(/^Entra connection/)).not.toHaveTextContent(/self-rotation/i);
   });
 
   it("never offers a Rotation binding on a connection's app registration", async () => {

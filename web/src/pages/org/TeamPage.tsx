@@ -23,6 +23,7 @@ import {
   Table,
   Time,
   inputStyles,
+  pageWidth,
 } from "../../components/ui";
 import { TeamDigestPanel } from "../../components/Digests";
 import { SubscriptionsPanel } from "../../components/Subscriptions";
@@ -92,14 +93,14 @@ export function TeamPage() {
 
   if (team.isPending) {
     return (
-      <main className="mx-auto max-w-4xl px-6 py-8">
+      <main className={`${pageWidth} py-8`}>
         <Loading />
       </main>
     );
   }
   if (team.isError) {
     return (
-      <main className="mx-auto max-w-4xl px-6 py-8">
+      <main className={`${pageWidth} py-8`}>
         <ErrorAlert error={team.error} />
       </main>
     );
@@ -119,7 +120,7 @@ export function TeamPage() {
   };
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold text-stone-900">{team.data.name}</h2>
         <Link

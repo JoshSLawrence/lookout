@@ -30,7 +30,7 @@ import {
   vaultUriProblem,
   whyNotRotatable,
 } from "../bindings";
-import { bindingStateLabel, describeExpiry } from "../labels";
+import { bindingStateLabel, describeCleanup, describeExpiry } from "../labels";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
 import { Badge, Button, ErrorAlert, Loading, Notice, Time, inputStyles } from "./ui";
@@ -252,7 +252,7 @@ function BindingCard({
             >
               {b.supersededClientSecrets.map((s) => (
                 <li key={s.keyId}>
-                  <ClientSecretLine secret={s} />
+                  <ClientSecretLine secret={s} superseded />
                   {s.cleanupQueued && (
                     <>
                       {" "}
@@ -602,7 +602,17 @@ function RepairForm({
   );
 }
 
-function ClientSecretLine({ secret: s }: { secret: ManagedClientSecret }) {
+/**
+ * A binding's client secret in one line. A superseded one says when it's
+ * cleaned up, which is when it expires, rather than warning that it expires.
+ */
+function ClientSecretLine({
+  secret: s,
+  superseded = false,
+}: {
+  secret: ManagedClientSecret;
+  superseded?: boolean;
+}) {
   return (
     <span>
       {s.displayName ?? "A client secret Lookout hasn’t synced yet"}{" "}
@@ -613,7 +623,7 @@ function ClientSecretLine({ secret: s }: { secret: ManagedClientSecret }) {
             , <code>{s.hint}…</code>
           </>
         )}
-        ) · {describeExpiry(s.endAt)}
+        ) · {superseded ? describeCleanup(s.endAt) : describeExpiry(s.endAt)}
       </span>
     </span>
   );

@@ -71,6 +71,7 @@ const payroll: AppRegistration = {
       startAt: "2026-01-01T00:00:00Z",
       endAt: inDays(20),
       managed: false,
+      superseded: false,
     },
     {
       id: "a1a1a1a1-0000-4000-8000-000000000002",
@@ -80,6 +81,7 @@ const payroll: AppRegistration = {
       startAt: "2025-01-01T00:00:00Z",
       endAt: inDays(-3),
       managed: false,
+      superseded: false,
     },
   ],
   certificates: [
@@ -160,7 +162,8 @@ describe("the master list", () => {
     expect(within(payrollRow).getByText("Contoso production")).toBeInTheDocument();
     expect(within(payrollRow).getByText("No: deleted in Entra")).toBeInTheDocument();
     const connRow = screen.getByRole("row", { name: /Lookout Entra connection/ });
-    expect(within(connRow).getByText("Entra connection")).toBeInTheDocument();
+    expect(within(connRow).getByText("Lookout connection")).toBeInTheDocument();
+    expect(within(connRow).queryByText("Unmanaged")).toBeNull();
     expect(within(connRow).getByText("Yes, as an Entra owner")).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Name contains" })).toHaveValue("pay");
     expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("unclaimed");
@@ -211,6 +214,62 @@ describe("the master list", () => {
 });
 
 describe("an app registration", () => {
+  it("says when a superseded client secret is cleaned up, rather than warning it expires", async () => {
+    useOrg();
+    const [prod, old] = payroll.clientSecrets;
+    if (!prod || !old) throw new Error("payroll needs two client secrets");
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: {
+            ...payroll,
+            clientSecrets: [
+              { ...prod, managed: true },
+              { ...old, managed: true, superseded: true, endAt: inDays(12) },
+            ],
+          },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    const secrets = await screen.findByRole("heading", { name: "Client secrets" });
+    const list = secrets.parentElement;
+    if (!list) throw new Error("no Client secrets section");
+    const cleanup = within(list).getByText("Cleanup in 12 days");
+    expect(cleanup).not.toHaveClass("text-red-700");
+    expect(within(list).getByText("Superseded")).toBeInTheDocument();
+    // The current one, 20 days off, is still a warning.
+    expect(within(list).getByText("Expires in 20 days")).toHaveClass("text-red-700");
+  });
+
+  it("says whether Lookout is an Entra owner only when the Entra tenant is Owned-only", async () => {
+    useOrg();
+    server.use(handlers.appRegistration(detail()));
+    const { unmount } = renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    expect(
+      await screen.findByText(/Lookout’s Entra connection isn’t one of them/),
+    ).toBeInTheDocument();
+    unmount();
+
+    server.use(
+      handlers.entraTenants({
+        entraTenants: [
+          {
+            ...tenant,
+            writeMode: {
+              ...tenant.writeMode,
+              mode: "tenant_wide",
+              grantedPermissions: ["Application.ReadWrite.All"],
+            },
+          },
+        ],
+      }),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    expect(await screen.findByText(/Lookout shows their object IDs/)).toBeInTheDocument();
+    expect(screen.queryByText(/Lookout’s Entra connection is/)).toBeNull();
+  });
+
   it("renders Notes as Markdown, without any HTML", async () => {
     useOrg();
     server.use(

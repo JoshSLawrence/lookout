@@ -7,8 +7,16 @@ import { appRegistrationsQuery, entraTenantsQuery, teamsQuery } from "../../api/
 import { AppRegistrationBadges, Credentials } from "../../components/AppRegistrationParts";
 import { SelfRotationSummary } from "../../components/SelfRotation";
 import { ClaimActions } from "../../components/Claims";
-import { Button, Cell, ErrorAlert, Loading, Table, inputStyles } from "../../components/ui";
-import { describeExpiry, expiresWithin, writeAccessLabel } from "../../labels";
+import {
+  Button,
+  Cell,
+  ErrorAlert,
+  Loading,
+  Table,
+  inputStyles,
+  pageWidth,
+} from "../../components/ui";
+import { connectionKind, describeExpiry, expiresWithin, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { isFiltered, validateMasterListSearch, type MasterListSearch } from "./masterListSearch";
 import { useOrgSlug } from "./useOrgSlug";
@@ -37,7 +45,7 @@ export function AppRegistrationsPage() {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
 
   return (
-    <main className="mx-auto max-w-6xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h2 className="text-lg font-semibold text-stone-900">App registrations</h2>
       <p className="mt-1 text-sm text-stone-600">
         Every app registration in this Organization’s Entra tenants, as Lookout last synced them.
@@ -339,11 +347,11 @@ function Filters({
         }}
       />
       <NumberFilter
-        label="Expiring within days"
+        label="Expiring within (days)"
         value={search.expiringWithinDays}
         min={1}
         max={3650}
-        placeholder="30"
+        placeholder="Any"
         onChange={(expiringWithinDays) => {
           set({ expiringWithinDays });
         }}
@@ -446,7 +454,9 @@ function Row({
             </Link>
             <AppRegistrationBadges app={app} />
           </div>
-          {app.selfRotation && <SelfRotationSummary selfRotation={app.selfRotation} />}
+          {app.selfRotation && (
+            <SelfRotationSummary selfRotation={app.selfRotation} connection={connectionKind(app)} />
+          )}
         </Cell>
         <Cell>{tenant?.displayName ?? "—"}</Cell>
         <Cell>
@@ -463,7 +473,9 @@ function Row({
           )}
         </Cell>
         <Cell>{String(app.clientSecretCount)}</Cell>
-        <Cell className={soon ? "text-red-700" : ""}>{describeExpiry(app.nextExpiryAt)}</Cell>
+        <Cell className={`whitespace-nowrap ${soon ? "text-red-700" : ""}`}>
+          {describeExpiry(app.nextExpiryAt)}
+        </Cell>
         <Cell>{writeAccessLabel(app, tenant)}</Cell>
         <Cell>
           <ClaimActions orgSlug={orgSlug} app={app} />

@@ -1,9 +1,27 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
+/**
+ * The one column every part of the shell sits in: the header, an
+ * Organization's tabs and each page's content, so their edges line up. It's
+ * wide enough for the master list's table.
+ */
+export const pageWidth = "mx-auto w-full max-w-6xl px-6";
+
+/**
+ * A row of tabs under a page's heading. Labels never wrap; when the row is
+ * wider than the page, as on a narrow screen, it scrolls sideways.
+ */
+export const tabNavStyles =
+  "mt-4 flex gap-x-4 overflow-x-auto text-sm text-stone-600 [scrollbar-width:thin]";
+
+/** One tab in a row of tabs, underlined when it's the open page. */
+export const tabStyles =
+  "shrink-0 whitespace-nowrap border-b-2 border-transparent pb-2 hover:text-stone-900 [&.active]:border-orange-600 [&.active]:text-stone-900";
+
 /** The main column of a page. */
 export function Page({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h1 className="text-2xl font-semibold tracking-tight text-stone-900">{title}</h1>
       {children}
     </main>

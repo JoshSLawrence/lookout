@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { deliveriesQuery } from "../../api/queries";
-import { Button, Cell, ErrorAlert, Loading, Table, Time } from "../../components/ui";
+import { Button, Cell, ErrorAlert, Loading, Table, Time, pageWidth } from "../../components/ui";
 import { deliveryStatusLabel, eventKindLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -22,7 +22,7 @@ export function DeliveriesPage() {
   const deliveries = useQuery(deliveriesQuery(orgSlug));
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <div className="flex items-center justify-between gap-4">
         <h2 className="text-lg font-semibold text-stone-900">Email deliveries</h2>
         <Button

@@ -2,10 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
 
 import { meQuery } from "../../api/queries";
-import { Page } from "../../components/ui";
+import { Page, pageWidth, tabNavStyles, tabStyles } from "../../components/ui";
 
-const tab =
-  "border-b-2 border-transparent pb-2 hover:text-stone-900 [&.active]:border-orange-600 [&.active]:text-stone-900";
+const tab = tabStyles;
 
 /** The Platform operator console at /platform. */
 export function PlatformLayout() {
@@ -24,13 +23,13 @@ export function PlatformLayout() {
   return (
     <div>
       <div className="border-b border-stone-200">
-        <div className="mx-auto max-w-4xl px-6 pt-6">
+        <div className={`${pageWidth} pt-6`}>
           <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Operator console</h1>
           <p className="mt-1 text-sm text-stone-600">
             Platform operators create Organizations and manage who else is a Platform operator.
             Being one gives no access to Organizations you aren’t a member of.
           </p>
-          <nav aria-label="Operator console" className="mt-4 flex gap-6 text-sm text-stone-600">
+          <nav aria-label="Operator console" className={tabNavStyles}>
             <Link to="/platform" activeOptions={{ exact: true }} className={tab}>
               Organizations
             </Link>

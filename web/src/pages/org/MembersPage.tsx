@@ -3,7 +3,16 @@ import { Link } from "@tanstack/react-router";
 
 import type { Member, Role } from "../../api/client";
 import { membersQuery, orgQuery, removeMember, setMemberRole } from "../../api/queries";
-import { Button, Cell, ConfirmButton, ErrorAlert, Loading, Table, Time } from "../../components/ui";
+import {
+  Button,
+  Cell,
+  ConfirmButton,
+  ErrorAlert,
+  Loading,
+  Table,
+  Time,
+  pageWidth,
+} from "../../components/ui";
 import { roleLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -33,7 +42,7 @@ export function MembersPage() {
   const busy = roleMutation.isPending || removeMutation.isPending;
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h2 className="text-lg font-semibold text-stone-900">Members</h2>
       {isAdmin && (
         <p className="mt-1 text-sm text-stone-600">

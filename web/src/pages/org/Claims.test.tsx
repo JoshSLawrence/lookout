@@ -166,7 +166,7 @@ describe("claiming an app registration", () => {
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     expect(await screen.findByText(/app registration of the Mail connection/)).toBeInTheDocument();
-    expect(screen.getByText("Mail connection")).toBeInTheDocument();
+    expect(screen.getByText("Lookout connection")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Claim|Request/ })).toBeNull();
   });
 

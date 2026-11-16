@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
@@ -7,11 +7,13 @@ import {
   acceptInvitation,
   declineInvitation,
   meQuery,
+  memberQuery,
   myInvitationsQuery,
   setDefaultOrganization,
 } from "../api/queries";
 import { OrganizationDigestSection } from "../components/Digests";
-import { Button, ErrorAlert, Loading, Section, Time } from "../components/ui";
+import { teamRoleLabel } from "../labels";
+import { Button, ErrorAlert, Loading, Section, Time, pageWidth } from "../components/ui";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -34,7 +36,7 @@ export function AccountPage() {
   const { account, isPlatformOperator } = me.data;
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Account</h1>
       <dl className="mt-6 divide-y divide-stone-200 border-y border-stone-200">
         <Field label="Name">{account.displayName}</Field>
@@ -50,13 +52,62 @@ export function AccountPage() {
         <Field label="Last sign-in">
           <Time at={account.lastSignInAt} />
         </Field>
-        <Field label="Roles">{isPlatformOperator ? "Platform operator" : none}</Field>
+        <Field label="Roles">
+          <Roles me={me.data} isPlatformOperator={isPlatformOperator} />
+        </Field>
       </dl>
       <PendingInvitations />
       <DefaultOrganization me={me.data} />
       <OrganizationDigestSection me={me.data} />
       <Subscriptions me={me.data} />
     </main>
+  );
+}
+
+/**
+ * Every role the Account holds: Platform operator, its Organization role in
+ * each Organization, and its role on each Team there.
+ */
+function Roles({ me, isPlatformOperator }: { me: Me; isPlatformOperator: boolean }) {
+  const details = useQueries({
+    queries: me.organizations.map((o) => memberQuery(o.slug, me.account.id)),
+  });
+  if (!isPlatformOperator && me.organizations.length === 0) return none;
+  return (
+    <ul aria-label="Your roles" className="space-y-1">
+      {isPlatformOperator && <li>Platform operator</li>}
+      {me.organizations.map((o, i) => {
+        const teams = details[i]?.data?.teams ?? [];
+        return (
+          <li key={o.slug}>
+            {o.role === "admin" ? "Organization admin" : "Organization member"} of{" "}
+            <Link
+              to="/o/$orgSlug"
+              params={{ orgSlug: o.slug }}
+              className="text-orange-700 hover:underline"
+            >
+              {o.name}
+            </Link>
+            {teams.length > 0 && (
+              <ul className="mt-1 ml-4 space-y-1 text-stone-700">
+                {teams.map((t) => (
+                  <li key={t.team.id}>
+                    {teamRoleLabel[t.role]} of{" "}
+                    <Link
+                      to="/o/$orgSlug/teams/$teamId"
+                      params={{ orgSlug: o.slug, teamId: t.team.id }}
+                      className="text-orange-700 hover:underline"
+                    >
+                      {t.team.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

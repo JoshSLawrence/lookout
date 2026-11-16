@@ -18,6 +18,7 @@ import {
   Table,
   Time,
   inputStyles,
+  pageWidth,
 } from "../../components/ui";
 
 /** Who's a Platform operator, and granting and revoking the role. */
@@ -38,7 +39,7 @@ export function PlatformOperatorsPage() {
   const revoke = useMutation({ mutationFn: revokePlatformOperator, onSuccess: refresh });
 
   return (
-    <main className="mx-auto max-w-4xl px-6 pb-8">
+    <main className={`${pageWidth} pb-8`}>
       <Section
         title="Grant the Platform operator role"
         description="They must have signed in to Lookout at least once."
