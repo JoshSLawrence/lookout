@@ -338,6 +338,35 @@ export const handlers = {
   setOrgDefaultsInvalid: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "put", 422>) =>
     json("put", "/api/v1/orgs/{orgSlug}/defaults", 422, body),
 
+  orgTimeZone: (timeZone: string) =>
+    json("get", "/api/v1/orgs/{orgSlug}/time-zone", 200, { timeZone }),
+
+  /** Answers each PUT with the time zone it was sent. */
+  setOrgTimeZone: (onRequest: (body: unknown) => void = () => undefined) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/time-zone"), async ({ request }) => {
+      const body: unknown = await request.clone().json();
+      onRequest(body);
+      return HttpResponse.json(body as object, { status: 200 });
+    }),
+
+  teamDigest: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", 200, body),
+
+  setTeamDigest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", "put", 200>,
+    onRequest?: (r: Request) => void,
+  ) => json("put", "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", 200, body, onRequest),
+
+  organizationDigest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest", "get", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/organization-digest", 200, body, onRequest),
+
+  setOrganizationDigest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest", "put", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("put", "/api/v1/orgs/{orgSlug}/organization-digest", 200, body, onRequest),
+
   appRegistrations: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations", "get", 200>,
     onRequest?: (r: Request) => void,

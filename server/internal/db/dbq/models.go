@@ -199,6 +199,19 @@ type ConnectionSupersededClientSecret struct {
 	SupersededAt   time.Time
 }
 
+type DigestRun struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	TeamID         *uuid.UUID
+	AccountID      *uuid.UUID
+	PeriodStart    time.Time
+	PeriodEnd      time.Time
+	NextAt         time.Time
+	Status         string
+	EventID        *uuid.UUID
+	CreatedAt      time.Time
+}
+
 type EntraTenant struct {
 	TenantID               uuid.UUID
 	OrganizationID         uuid.UUID
@@ -317,6 +330,7 @@ type Organization struct {
 	CreatedBy           uuid.UUID
 	CreatedAt           time.Time
 	SyncIntervalSeconds int32
+	TimeZone            string
 }
 
 type OrganizationDefault struct {
@@ -332,6 +346,17 @@ type OrganizationDefault struct {
 	DeletionWarningOffsetLocked      bool
 	UnmanagedExpiryWarningOffsetDays []int32
 	UpdatedAt                        time.Time
+}
+
+type OrganizationDigestSetting struct {
+	OrganizationID uuid.UUID
+	AccountID      uuid.UUID
+	Cadence        string
+	SendMinute     int32
+	Weekday        int32
+	TimeZone       string
+	EnabledAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type OrganizationMember struct {
@@ -435,6 +460,17 @@ type Team struct {
 	Name           string
 	CreatedBy      uuid.UUID
 	CreatedAt      time.Time
+}
+
+type TeamDigestSetting struct {
+	TeamID         uuid.UUID
+	OrganizationID uuid.UUID
+	Cadence        string
+	SendMinute     int32
+	Weekday        int32
+	EnabledAt      time.Time
+	UpdatedAt      time.Time
+	UpdatedBy      *uuid.UUID
 }
 
 type TeamMember struct {

@@ -12,6 +12,8 @@ import {
   type CreateRotationBindingRequest,
   type Note,
   type SetAppRegistrationDefaultRequest,
+  type SetOrganizationDigestRequest,
+  type SetTeamDigestRequest,
   type UpdateRotationBindingRequest,
   type MailConnection,
   type RegisterEntraTenantRequest,
@@ -912,6 +914,80 @@ export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefa
     await api.PUT("/api/v1/orgs/{orgSlug}/defaults", {
       params: { path: { orgSlug } },
       body: defaults,
+    }),
+  );
+}
+
+// --- Digests and the Organization's time zone -------------------------------
+
+/** The IANA time zone Team digests are scheduled in. Any member reads it. */
+export const orgTimeZoneQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "time-zone"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Organization’s time zone",
+        await api.GET("/api/v1/orgs/{orgSlug}/time-zone", { params: { path: { orgSlug } } }),
+      ).timeZone,
+    retry: retryTransient,
+  });
+
+/** Changes the Organization's time zone. Organization admins only. */
+export async function setOrgTimeZone(orgSlug: string, timeZone: string) {
+  return unwrap(
+    "Saving the Organization’s time zone",
+    await api.PUT("/api/v1/orgs/{orgSlug}/time-zone", {
+      params: { path: { orgSlug } },
+      body: { timeZone },
+    }),
+  ).timeZone;
+}
+
+export const teamDigestQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "digest"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Team digest settings",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** Changes a Team's Team digest. Team owners and Organization admins only. */
+export async function setTeamDigest(orgSlug: string, teamId: string, body: SetTeamDigestRequest) {
+  return unwrap(
+    "Saving the Team digest settings",
+    await api.PUT("/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", {
+      params: { path: { orgSlug, teamId } },
+      body,
+    }),
+  );
+}
+
+/** The signed-in member's own Organization digest settings. */
+export const organizationDigestQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "organization-digest"],
+    queryFn: async () =>
+      unwrap(
+        "Loading your Organization digest settings",
+        await api.GET("/api/v1/orgs/{orgSlug}/organization-digest", {
+          params: { path: { orgSlug } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** Opts in to or out of the Organization digest, or changes it. */
+export async function setOrganizationDigest(orgSlug: string, body: SetOrganizationDigestRequest) {
+  return unwrap(
+    "Saving your Organization digest settings",
+    await api.PUT("/api/v1/orgs/{orgSlug}/organization-digest", {
+      params: { path: { orgSlug } },
+      body,
     }),
   );
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
@@ -62,6 +63,9 @@ type Server struct {
 	// SelfRotation reads and turns on or off the self-rotation of
 	// connection client secrets.
 	SelfRotation *selfrotation.Service
+	// Digests reads and changes Team digest and Organization digest
+	// settings, and the Organization's time zone.
+	Digests *digest.Service
 	// Subscriptions manages Accounts' and Teams' Subscriptions.
 	Subscriptions *subscriptions.Service
 }

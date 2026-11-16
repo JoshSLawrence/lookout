@@ -14,6 +14,7 @@ function useDefaults(entraTenants: EntraTenant[] = []) {
     handlers.getOrganization(contoso),
     handlers.orgDefaults(builtinDefaults()),
     handlers.entraTenants({ entraTenants }),
+    handlers.orgTimeZone("UTC"),
   );
 }
 

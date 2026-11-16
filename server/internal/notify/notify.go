@@ -108,6 +108,14 @@ const (
 	// KindExpired is an unmanaged client secret having expired. It goes to
 	// the same recipients as KindExpiryWarning.
 	KindExpired Kind = "expired"
+	// KindTeamDigest is a Team digest: what happened to the Team's claimed
+	// app registrations since its last one, and what's coming up before
+	// its next. It goes to the Team's members. Package digest sends it.
+	KindTeamDigest Kind = "team_digest"
+	// KindOrganizationDigest is an Organization digest, the same for the
+	// whole Organization. It goes to the one Organization member who opted
+	// in, by address.
+	KindOrganizationDigest Kind = "organization_digest"
 )
 
 // SubscribableKinds are the kinds a Subscription can choose: the events

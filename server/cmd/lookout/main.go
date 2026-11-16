@@ -28,6 +28,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
@@ -181,6 +182,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
 		SelfRotation:    selfrotation.New(pool),
+		Digests:         digest.New(pool, log),
 		Subscriptions:   subscriptions.New(pool, entraTenants),
 	})
 	ops.Register(mux, reg, readiness(pool), log)
@@ -232,7 +234,8 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	scheduler := lifecycle.New(pool, recorder, cfg.PublicBaseURL, log)
-	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler)
+	digests := digest.NewScheduler(pool, recorder, cfg.PublicBaseURL, log)
+	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler, digests)
 	if err != nil {
 		return err
 	}
