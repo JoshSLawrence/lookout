@@ -82,7 +82,7 @@ a message saying what to fix, if any are wrong.
 | `LOOKOUT_SIGNIN_CLIENT_ID`   | none (a fake ID in fake mode) | Client ID of the sign-in app registration          |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`, `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | none (unused in fake mode) | Its client secret, or a file holding it. Set one, not both |
 | `LOOKOUT_PLATFORM_OPERATORS` | none (the seeded fake operator in fake mode) | Comma-separated `<tenant ID>:<object ID>` pairs that are Platform operators |
-| `LOOKOUT_MASTER_KEY`, `LOOKOUT_MASTER_KEY_FILE` | none (a well-known key in fake mode) | The master key that encrypts connection client secrets: a base64-encoded 32-byte key (`openssl rand -base64 32`), or a file holding it. `api` and `worker` need the same one. Set one, not both |
+| `LOOKOUT_MASTER_KEY`, `LOOKOUT_MASTER_KEY_FILE` | none (a well-known key in fake mode) | The master key that encrypts connection client secrets: a base64-encoded 32-byte key (`openssl rand -base64 32`), or a file holding it. `api` and `worker` need the same one. To rotate it, list `2:<new key>,1:<old key>`; the worker reseals stored values with the new key as it starts, and the old one can then be dropped. Set one, not both |
 
 ### Sign-in
 

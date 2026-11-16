@@ -113,12 +113,21 @@ and enter:
 - **Users may sign in:** whether people whose home Entra tenant this is may
   sign in to Lookout. They still need an Invitation to join an Organization.
 
+Before saving, Lookout asks Entra for a token with the connection in that
+tenant. A tenant ID is public, so this is what proves you hold a credential
+there; if Entra refuses, Lookout saves nothing and says why, using the
+problems below. Changing the client ID or client secret later is checked the
+same way.
+
 An Entra tenant can belong to only one Organization. Lookout stores the client
 secret encrypted with the deployment's master key (`LOOKOUT_MASTER_KEY`) and
 never shows it again: to change it, edit the Entra tenant and enter a new one.
+When the master key is rotated, the worker reseals stored client secrets with
+the new key as it starts; after that, the old key can be dropped.
 
-Then choose **Test connection**. It gets a token through the connection and
-reads its permissions, and either shows the write mode or says what's wrong:
+Then choose **Test connection**, at most once every 10 seconds per tenant. It
+gets a new token through the connection and reads its permissions, and
+either shows the write mode or says what's wrong:
 
 | Problem              | What to do                                                                         |
 | -------------------- | ---------------------------------------------------------------------------------- |
@@ -137,7 +146,9 @@ sync after 02:00 UTC each night, after a connection change, and whenever
 Graph no longer accepts the last delta link. A full sync also notices app
 registrations deleted in Entra that a delta query missed. An app registration
 deleted in Entra stays in Lookout, marked deleted, and comes back if it's
-restored. Lookout honours Graph's throttling (`Retry-After`).
+restored. Delta queries don't report changes to app registrations' Entra
+owners, so every sync also reads all owners, in a few paged requests.
+Lookout honours Graph's throttling (`Retry-After`).
 
 Each Entra tenant shows when it last synced, when it last had a full sync,
 and, if the last sync failed, why. The worker's `/metrics` export

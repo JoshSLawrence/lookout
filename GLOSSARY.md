@@ -30,6 +30,10 @@ _Avoid_: Tenant (unqualified), directory, Azure tenant
 The app registration and client secret that Lookout uses to read and manage one Entra tenant. Lookout rotates that client secret itself, and the app registration can't be claimed by a Team.
 _Avoid_: Credential, service connection, integration
 
+**Write mode**:
+What an Entra connection may change in its Entra tenant, detected from the Microsoft Graph permissions granted to it and never set in Lookout. **Tenant-wide** can rotate client secrets on every app registration; **Owned-only** only on app registrations the connection is an Entra owner of; **Read-only** on none, though Lookout still shows the tenant; and **Insufficient** means Lookout can't sync the tenant at all.
+_Avoid_: Permission level, access mode
+
 **Mail connection**:
 The app registration, client secret and shared mailbox that an Organization sends notification email through. It is kept separate from every Entra connection, its client secret is rotated through the Entra connection of the same Entra tenant, and its app registration can't be claimed by a Team.
 _Avoid_: Mailer, SMTP settings

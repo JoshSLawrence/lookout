@@ -9,3 +9,14 @@ The UI never causes Graph calls. A background worker keeps a Postgres mirror of 
 - **Graph change notifications (webhooks)**: deferred. They need a publicly reachable endpoint, which private self-hosted clusters usually don't have.
 
 The job queue (River) also runs on Postgres, so jobs commit in the same transaction as the state they change.
+
+Delta queries of app registrations don't report changes to their Entra owners, so every sync also reads all owners, which takes a few paged requests per Entra tenant.
+
+## Exception: checking an Entra connection
+
+The API calls Graph in two bounded cases, both actions only an Organization admin can take, and neither ever reads app registrations:
+
+- **Saving a connection.** Registering an Entra tenant, or changing its client ID or client secret, first asks Entra for a token with that connection in that tenant. A tenant ID is public, so without this an Organization admin could claim someone else's tenant, open sign-in to its users and lock out its real owner. Getting a token proves they hold a credential for an app registration there.
+- **Test connection.** It requests a new token and reads the connection's granted permissions, so an admin can check a connection on demand. It runs at most once every 10 seconds per Entra tenant.
+
+Both are a few requests per admin action, so Graph traffic still doesn't grow with the number of users.
