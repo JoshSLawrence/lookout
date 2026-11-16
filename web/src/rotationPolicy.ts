@@ -24,7 +24,13 @@ export const LIFETIMES: readonly LifetimeDays[] = [90, 180, 365, 545, 730];
 /** Bounds every notification offset. */
 export const MAX_OFFSET_DAYS = MAX_LIFETIME_DAYS;
 
-/** The defaults an Organization starts with. */
+/**
+ * The Organization defaults these rules check: all of them but the sync
+ * interval, which isn't about rotation.
+ */
+export type RotationDefaults = Omit<OrganizationDefaults, "syncIntervalSeconds">;
+
+/** The defaults an Organization starts with, and its starting sync interval. */
 export function builtinDefaults(): OrganizationDefaults {
   return {
     lifetime: { days: 180, locked: false, allowedDays: [...LIFETIMES] },
@@ -32,13 +38,63 @@ export function builtinDefaults(): OrganizationDefaults {
     headsUpOffset: { days: 40, locked: false },
     deletionWarningOffset: { days: 15, locked: false },
     unmanagedExpiryWarningOffsets: { days: [30, 14, 7] },
+    syncIntervalSeconds: 60,
   };
+}
+
+/**
+ * The rules that check the Lifetime against the Entra tenants'
+ * passwordLifetime policies. The API applies them to Organization defaults
+ * only when the Lifetime changes.
+ */
+export const POLICY_CAP_RULES: readonly ViolationRule[] = [
+  "lifetime_policy_cap",
+  "allowed_lifetimes_policy_cap",
+];
+
+/**
+ * Whether a and b are the same Lifetime default, ignoring the order of the
+ * allowed Lifetimes.
+ */
+export function sameLifetime(
+  a: RotationDefaults["lifetime"],
+  b: RotationDefaults["lifetime"],
+): boolean {
+  const sorted = (xs: readonly number[]) => [...xs].sort((x, y) => x - y).join(",");
+  return (
+    a.days === b.days && a.locked === b.locked && sorted(a.allowedDays) === sorted(b.allowedDays)
+  );
 }
 
 /** What an Entra tenant's app management policy says about client secrets. */
 export interface TenantPolicy {
-  /** The policy's passwordLifetime restriction, in days, if it has one. */
+  /**
+   * The Entra tenant's display name, which messages about its policy name.
+   * Missing, they say "the Entra tenant".
+   */
+  entraTenant?: string;
+  /**
+   * The policy's passwordLifetime restriction, in days, if it has one and
+   * Lookout knows it.
+   */
   maxPasswordLifetimeDays?: number;
+}
+
+/** What the policy limits client secrets to. Only for a policy with a limit. */
+function limits(p: TenantPolicy, limit: number): string {
+  const who =
+    p.entraTenant === undefined || p.entraTenant === ""
+      ? "The Entra tenant's app management policy"
+      : `The app management policy of Entra tenant "${p.entraTenant}"`;
+  return `${who} limits client secrets to ${String(limit)} days (passwordLifetime)`;
+}
+
+/** The lowest limit of any of the policies, if any has one. */
+function strictest(policies: readonly TenantPolicy[]): number | undefined {
+  const caps = policies.flatMap((p) =>
+    p.maxPasswordLifetimeDays === undefined ? [] : [p.maxPasswordLifetimeDays],
+  );
+  return caps.length > 0 ? Math.min(...caps) : undefined;
 }
 
 /** The values a Rotation binding sets for itself. Missing means the default. */
@@ -96,11 +152,16 @@ interface CheckContext {
 const ASK_ADMIN = "Ask an Organization admin to change the Organization defaults.";
 
 /**
- * Checks Organization defaults and returns every rule they break. An
- * Organization admin can change any of them, Locked or not.
+ * Checks Organization defaults against the rules and the passwordLifetime
+ * policies of the Organization's Entra tenants, and returns every rule they
+ * break. Policies without a limit are skipped. An Organization admin can
+ * change any of the defaults, Locked or not.
  */
-export function validateDefaults(d: OrganizationDefaults, policy: TenantPolicy = {}): Violation[] {
-  const v = checkValues(effectiveOf(d), policy, {
+export function validateDefaults(
+  d: RotationDefaults,
+  policies: readonly TenantPolicy[] = [],
+): Violation[] {
+  const v = checkValues(effectiveOf(d), policies, {
     fields: defaultsFields,
     lifetime: false,
     threshold: false,
@@ -109,7 +170,8 @@ export function validateDefaults(d: OrganizationDefaults, policy: TenantPolicy =
     choices: LIFETIMES,
   });
   const allowed: number[] = d.lifetime.allowedDays;
-  if (allowed.length === 0 || hasDuplicate(allowed) || allowed.some(notOffered)) {
+  const invalid = allowed.length === 0 || hasDuplicate(allowed) || allowed.some(notOffered);
+  if (invalid) {
     v.push({
       field: ALLOWED_LIFETIMES_FIELD,
       rule: "allowed_lifetimes_invalid",
@@ -122,6 +184,8 @@ export function validateDefaults(d: OrganizationDefaults, policy: TenantPolicy =
       message: `The allowed Lifetimes don't include the default Lifetime of ${String(d.lifetime.days)} days. Allow it, or choose an allowed Lifetime as the default.`,
     });
   }
+  // While the Lifetime is Locked, the allowed Lifetimes are ignored.
+  if (!invalid && !d.lifetime.locked) v.push(...checkAllowedLifetimes(allowed, policies));
 
   const offsets = d.unmanagedExpiryWarningOffsets.days;
   if (offsets.some((x) => x < 1 || x > MAX_OFFSET_DAYS)) {
@@ -142,13 +206,46 @@ export function validateDefaults(d: OrganizationDefaults, policy: TenantPolicy =
 }
 
 /**
+ * Checks an unlocked Lifetime's allowed Lifetimes against each policy,
+ * naming the allowed Lifetimes over its limit. The fix it suggests meets
+ * every policy, not just that one.
+ */
+function checkAllowedLifetimes(
+  allowed: readonly number[],
+  policies: readonly TenantPolicy[],
+): Violation[] {
+  const v: Violation[] = [];
+  for (const p of policies) {
+    const limit = p.maxPasswordLifetimeDays;
+    if (limit === undefined) continue;
+    const over = allowed.filter((d) => d > limit).sort((a, b) => a - b);
+    if (over.length === 0) continue;
+    const strict = Math.min(limit, strictest(policies) ?? limit);
+    const which = over.length > 1 ? "the allowed Lifetimes of " : "the allowed Lifetime of ";
+    v.push({
+      field: ALLOWED_LIFETIMES_FIELD,
+      rule: "allowed_lifetimes_policy_cap",
+      message: `${limits(p, limit)}, so it would refuse ${which}${daysList(over, "and")}. ${fixes(
+        // Only if some Lifetime on offer meets every policy.
+        {
+          locked: !LIFETIMES.some((d) => d <= strict),
+          text: `allow only Lifetimes of ${String(strict)} days or less`,
+        },
+        { locked: false, text: "ask an Entra admin to relax the policy" },
+      )}`,
+    });
+  }
+  return v;
+}
+
+/**
  * Applies a Rotation binding's overrides to the Organization defaults and
  * checks the result. An override of a Locked default breaks the `locked`
  * rule unless it equals the default. An unlocked Lifetime must be one of
  * the allowed Lifetimes.
  */
 export function resolve(
-  d: OrganizationDefaults,
+  d: RotationDefaults,
   o: Overrides,
   policy: TenantPolicy = {},
 ): { effective: Effective; violations: [] } | { effective: undefined; violations: Violation[] } {
@@ -206,7 +303,7 @@ export function resolve(
 
   const allowed: number[] = d.lifetime.allowedDays;
   v.push(
-    ...checkValues(e, policy, {
+    ...checkValues(e, [policy], {
       fields: f,
       lifetime: d.lifetime.locked,
       threshold: d.rotationThreshold.locked,
@@ -225,7 +322,7 @@ export function resolve(
   return v.length > 0 ? { effective: undefined, violations: v } : { effective: e, violations: [] };
 }
 
-function effectiveOf(d: OrganizationDefaults): Effective {
+function effectiveOf(d: RotationDefaults): Effective {
   return {
     lifetimeDays: d.lifetime.days,
     rotationThresholdDays: d.rotationThreshold.days,
@@ -248,8 +345,15 @@ function fixes(...fs: Fix[]): string {
   return `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
 }
 
-/** The rules that hold for any set of values, each checked on its own. */
-function checkValues(e: Effective, policy: TenantPolicy, c: CheckContext): Violation[] {
+/**
+ * The rules that hold for any set of values, against each policy, each
+ * checked on its own.
+ */
+function checkValues(
+  e: Effective,
+  policies: readonly TenantPolicy[],
+  c: CheckContext,
+): Violation[] {
   const v: Violation[] = [];
   const f = c.fields;
   const n = String;
@@ -272,16 +376,21 @@ function checkValues(e: Effective, policy: TenantPolicy, c: CheckContext): Viola
       message: `${n(lifetime)} days isn't a Lifetime Lookout offers. ${fixes(choose)}`,
     });
   }
-  const limit = policy.maxPasswordLifetimeDays;
-  if (limit !== undefined && lifetime > limit) {
+  // The strictest limit of all the policies, so that a fix suggested for
+  // one policy doesn't break another.
+  const limit = strictest(policies);
+  for (const p of policies) {
+    const own = p.maxPasswordLifetimeDays;
+    if (own === undefined || lifetime <= own) continue;
+    const strict = Math.min(own, limit ?? own);
     v.push({
       field: f.lifetime,
       rule: "lifetime_policy_cap",
-      message: `The Entra tenant's app management policy limits client secrets to ${n(limit)} days (passwordLifetime), so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
-        // Only if some Lifetime on offer meets the policy.
+      message: `${limits(p, own)}, so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
+        // Only if some Lifetime on offer meets every policy.
         {
-          locked: c.lifetime || !c.choices.some((d) => d <= limit),
-          text: `choose a Lifetime of ${n(limit)} days or less`,
+          locked: c.lifetime || !c.choices.some((d) => d <= strict),
+          text: `choose a Lifetime of ${n(strict)} days or less`,
         },
         { locked: false, text: "ask an Entra admin to relax the policy" },
       )}`,
@@ -297,8 +406,8 @@ function checkValues(e: Effective, policy: TenantPolicy, c: CheckContext): Viola
       v.push({ field, rule: "days_positive", message: `${name} must be at least 1 day.` });
   }
 
-  // A longer Lifetime is a fix only if one on offer, within the policy, is
-  // longer than days.
+  // A longer Lifetime is a fix only if one on offer, within every policy,
+  // is longer than days.
   const longerLifetime = (days: number): Fix => ({
     locked: c.lifetime || !c.choices.some((d) => d > days && (limit === undefined || d <= limit)),
     text: "choose a longer Lifetime",

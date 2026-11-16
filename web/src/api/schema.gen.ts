@@ -603,14 +603,14 @@ export interface paths {
         /**
          * Get the Organization defaults
          * @description Any Organization member. The Organization's defaults for rotation
-         *     and notification timing, and which are Locked. An Organization that
-         *     has never saved its defaults has the built-in ones.
+         *     and notification timing, which are Locked, and its sync interval. An
+         *     Organization that has never saved its defaults has the built-in ones.
          */
         get: operations["getOrganizationDefaults"];
         /**
          * Change the Organization defaults
-         * @description Organization admins only. Replaces every Organization default. The
-         *     values must satisfy these rules, or the request answers 422 with a
+         * @description Organization admins only. Replaces every Organization default and
+         *     the sync interval. The values must satisfy these rules, or the request answers 422 with a
          *     violation for each rule broken, and nothing changes:
          *
          *     - The Lifetime is one of 90, 180, 365, 545 or 730 days, and never
@@ -627,6 +627,20 @@ export interface paths {
          *     - The allowed Lifetimes are Lifetimes Lookout offers, each once
          *       (`allowed_lifetimes_invalid`). Unless the Lifetime is Locked, they
          *       include the default (`allowed_lifetimes_exclude_default`).
+         *     - If the Lifetime changes (its `days`, `locked` or `allowedDays`),
+         *       neither its `days` (`lifetime_policy_cap`) nor, unless it's
+         *       Locked, any allowed Lifetime (`allowed_lifetimes_policy_cap`) is
+         *       longer than the `passwordLifetime` policy of any of the
+         *       Organization's Entra tenants. Each violation names the Entra
+         *       tenant, and suggests Lifetimes within the strictest policy.
+         *       Entra tenants whose policy Lookout doesn't know
+         *       (`passwordLifetime.status` other than `set`) are skipped. A saved
+         *       Lifetime that a policy has since tightened below doesn't block
+         *       other changes; each Rotation binding is still held to its own
+         *       Entra tenant's policy.
+         *
+         *     A sync interval outside 30 to 3600 seconds answers 400
+         *     `invalid_sync_interval`.
          *
          *     Every change is audited, with the old and new defaults. Saving the
          *     same defaults again records nothing.
@@ -1431,13 +1445,16 @@ export interface components {
             message: string;
         };
         /**
-         * @description The rule broken. `lifetime_policy_cap` (the Lifetime is over the
-         *     Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
-         *     Lifetime the Organization doesn't allow) and `locked` (an override
-         *     of a Locked Organization default) apply to Rotation bindings.
+         * @description The rule broken. `lifetime_policy_cap` (the Lifetime is over an
+         *     Entra tenant's passwordLifetime policy) applies to Organization
+         *     defaults and Rotation bindings; `allowed_lifetimes_policy_cap` (an
+         *     allowed Lifetime is over an Entra tenant's passwordLifetime policy)
+         *     to Organization defaults only. `lifetime_not_allowed` (a Lifetime
+         *     the Organization doesn't allow) and `locked` (an override of a
+         *     Locked Organization default) apply to Rotation bindings.
          * @enum {string}
          */
-        ViolationRule: "lifetime_max" | "lifetime_not_offered" | "lifetime_not_allowed" | "lifetime_policy_cap" | "allowed_lifetimes_invalid" | "allowed_lifetimes_exclude_default" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked";
+        ViolationRule: "lifetime_max" | "lifetime_not_offered" | "lifetime_not_allowed" | "lifetime_policy_cap" | "allowed_lifetimes_policy_cap" | "allowed_lifetimes_invalid" | "allowed_lifetimes_exclude_default" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked";
         /**
          * @description A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
          * @enum {integer}
@@ -1453,7 +1470,8 @@ export interface components {
          *     overrides them. The rotation threshold is how many days before a managed client
          *     secret expires its replacement is created; the Heads-up and the
          *     Deletion warning go out the heads-up offset and the
-         *     deletion-warning offset days before it expires.
+         *     deletion-warning offset days before it expires. The sync interval
+         *     is an Organization setting, which nothing overrides either.
          */
         OrganizationDefaults: {
             lifetime: components["schemas"]["LifetimeDefault"];
@@ -1461,6 +1479,14 @@ export interface components {
             headsUpOffset: components["schemas"]["DaysDefault"];
             deletionWarningOffset: components["schemas"]["DaysDefault"];
             unmanagedExpiryWarningOffsets: components["schemas"]["OffsetsDefault"];
+            /**
+             * @description How often, in seconds, the worker runs a delta sync of each of
+             *     the Organization's Entra tenants. 60 to start with; 30 is the
+             *     platform minimum and 3600 (an hour) the maximum. A full sync
+             *     still runs nightly.
+             * @example 60
+             */
+            syncIntervalSeconds: number;
         };
         /**
          * @description How long a new client secret stays valid. Locked, every Rotation
