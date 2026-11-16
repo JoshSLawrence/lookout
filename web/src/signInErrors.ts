@@ -18,6 +18,18 @@ const signInErrors: Record<string, string> = {
 const genericSignInError =
   "Sign-in failed. Try again. If it keeps failing, ask whoever runs Lookout to check the server’s logs.";
 
-export function signInErrorMessage(code: string): string {
+/**
+ * The message for a sign-in error code. retryAfter, in seconds, comes with
+ * too_many_attempts, which GET /api/v1/auth/login gives when this network
+ * started signing in too often.
+ */
+export function signInErrorMessage(code: string, retryAfter?: number): string {
+  if (code === "too_many_attempts") {
+    const wait =
+      retryAfter === undefined
+        ? "a minute"
+        : `${String(retryAfter)} ${retryAfter === 1 ? "second" : "seconds"}`;
+    return `Too many sign-in attempts from your network in a short time. Wait ${wait}, then sign in again.`;
+  }
   return signInErrors[code] ?? genericSignInError;
 }

@@ -13,7 +13,25 @@ export function unique(prefix: string) {
   };
 }
 
+/**
+ * Makes page's browser context look like a client of its own, so its
+ * sign-in starts have their own rate-limit budget rather than sharing the
+ * one every test's browser would otherwise share. It sends X-Forwarded-For
+ * with a random address in 198.18.0.0/15, which the web container's nginx
+ * appends to. The browser reaches nginx through the published port, from
+ * the Compose network's gateway, which is in LOOKOUT_TRUSTED_PROXIES as
+ * any proxy on the host would be; so the API skips that hop and takes this
+ * address, which isn't trusted, as the client. Returns the address.
+ */
+export async function actAsNewClient(page: Page): Promise<string> {
+  const byte = () => Math.floor(Math.random() * 256);
+  const address = [198, 18 + (byte() % 2), byte(), byte()].join(".");
+  await page.context().setExtraHTTPHeaders({ "X-Forwarded-For": address });
+  return address;
+}
+
 export async function signIn(page: Page, who: RegExp) {
+  await actAsNewClient(page);
   await page.goto("/sign-in");
   await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
   await page.getByRole("link", { name: who }).click();
