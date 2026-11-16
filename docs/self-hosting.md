@@ -200,7 +200,14 @@ The redirect URI must be exactly `<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback
 `api` logs the one it uses in its `sign-in` log line at start-up.
 
 Set `LOOKOUT_SIGNIN_CLIENT_ID` to the client ID, and put the client secret's
-value in a file that `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` names.
+value in a file that `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` names. `read -rs`
+keeps it out of your shell history and off the screen:
+
+```sh
+mkdir -p secrets && chmod 700 secrets
+printf 'Sign-in client secret: '; read -rs secret; echo
+printf '%s' "$secret" > secrets/signin_client_secret; unset secret
+```
 
 People from other tenants consent to these permissions for themselves the
 first time they sign in, unless their tenant blocks user consent; then one of
@@ -222,11 +229,12 @@ safe and separate from your database backups: without it, every connection's
 client secret has to be entered again.
 
 ```sh
-umask 077
-openssl rand -base64 32 > master_key
+(umask 077 && openssl rand -base64 32 > secrets/master_key)
 ```
 
-Point `LOOKOUT_MASTER_KEY_FILE` at it, for both `api` and `worker`.
+Point `LOOKOUT_MASTER_KEY_FILE` at it, for both `api` and `worker`. The
+Compose and Kubernetes instructions below use `secrets/master_key` and
+`secrets/signin_client_secret` as they are.
 
 ### 3. Name the first Platform operator
 
@@ -360,14 +368,12 @@ fake mode, builds the images from your checkout, and adds Mailpit to catch
 email. For a real deployment, add an override file that switches to real
 mode, mounts the secrets as files, drops Mailpit, and puts TLS in front.
 
-On the host, put the secrets in files the containers' users can read: UID
-`65532` runs the server image. In a checkout, Git ignores `secrets/` and
-`.env`.
+Use the `secrets/master_key` and `secrets/signin_client_secret` files from
+steps 1 and 2, next to `compose.yaml`; in a checkout, Git ignores `secrets/`
+and `.env`. Compose mounts them as they are, so let the server image's user,
+UID `65532`, read them:
 
 ```sh
-mkdir -p secrets && chmod 700 secrets
-openssl rand -base64 32 > secrets/master_key            # step 2
-printf '%s' '<sign-in client secret value>' > secrets/signin_client_secret
 sudo chown 65532:65532 secrets/master_key secrets/signin_client_secret
 sudo chmod 400 secrets/master_key secrets/signin_client_secret
 ```
@@ -467,6 +473,12 @@ Lookout needs no operator or chart. Run:
   with plain `kubectl`, apply it, wait for it, then apply the rest. A Job's
   pod template can't change, so give each release's Job its own name or
   delete the old one first.
+- **A hook runs before the release's other resources exist**, so the Job's
+  ConfigMap and Secret must exist first: create them beforehand, as below, or
+  make them hooks too, with a lower `helm.sh/hook-weight` than the Job's (and
+  `helm.sh/hook-delete-policy: before-hook-creation`, so upgrades replace
+  them), or with Argo CD, an earlier `argocd.argoproj.io/sync-wave` in the
+  same `PreSync` phase.
 - `api` and `worker` as **Deployments**. Both are stateless; one replica of
   each is enough, and more are safe.
 - `web` as a Deployment behind your ingress, which terminates TLS. Route
@@ -486,19 +498,22 @@ kubectl -n kube-system get service kube-dns -o jsonpath='{.spec.clusterIP}'
 ```
 
 A minimal example, in the `lookout` namespace, with Postgres outside the
-cluster. Replace the image tags, names and the resolver IP with your own.
+cluster. Create the Secret from the files of steps 1 and 2, and a `.pgpass`
+line for the database, so no secret is in a manifest or your shell history:
+
+```sh
+printf 'Database password: '; read -rs pw; echo
+(umask 077 && printf 'db.contoso.example:5432:lookout:lookout:%s\n' "$pw" > secrets/pgpass); unset pw
+kubectl -n lookout create secret generic lookout \
+  --from-file=master-key=secrets/master_key \
+  --from-file=signin-client-secret=secrets/signin_client_secret \
+  --from-file=pgpass=secrets/pgpass
+```
+
+Then apply the rest. Replace the image tags, names and the resolver IP with
+your own.
 
 ```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: lookout
-  namespace: lookout
-stringData:
-  master-key: "<openssl rand -base64 32>"
-  signin-client-secret: "<sign-in client secret value>"
-  pgpass: "db.contoso.example:5432:lookout:lookout:<database password>"
----
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -527,7 +542,7 @@ spec:
   template:
     spec:
       restartPolicy: Never
-      securityContext: { runAsNonRoot: true, fsGroup: 65532 }
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532 }
       containers:
         - name: migrate
           image: ghcr.io/joshslawrence/lookout-server:1.0.0
@@ -552,7 +567,7 @@ spec:
   template:
     metadata: { labels: { app: lookout-api } }
     spec:
-      securityContext: { runAsNonRoot: true, fsGroup: 65532 }
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532 }
       containers:
         - name: api
           image: ghcr.io/joshslawrence/lookout-server:1.0.0
@@ -589,7 +604,7 @@ spec:
   template:
     metadata: { labels: { app: lookout-worker } }
     spec:
-      securityContext: { runAsNonRoot: true, fsGroup: 65532 }
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532 }
       containers:
         - name: worker
           image: ghcr.io/joshslawrence/lookout-server:1.0.0
@@ -654,8 +669,8 @@ Point your Ingress, or Gateway API route, for `lookout.contoso.example` at
 the `lookout-web` Service on port 8080, with TLS. In practice, keep the
 Secret out of your manifests, for example with the Key Vault provider for the
 Secrets Store CSI driver or External Secrets, and add resource requests,
-NetworkPolicies allowing egress only to Postgres, Entra, Graph and your
-vaults, and a PodDisruptionBudget to suit your cluster.
+NetworkPolicies allowing egress only to cluster DNS, Postgres, Entra, Graph
+and your vaults, and a PodDisruptionBudget to suit your cluster.
 
 ## Rotating the master key
 
@@ -765,6 +780,13 @@ setting that's wrong and how to fix it. Common ones:
 
 **`can't reach Postgres`.** Check Postgres is running, and the host, port,
 credentials and `sslmode` in `LOOKOUT_DATABASE_URL`.
+
+**Postgres rejects the password, or asks for one, with `passfile` set.**
+Lookout's driver silently ignores a `passfile` it can't read, or with no
+line matching the URL's host, port, database and user exactly, and then
+connects with no password. Check UID `65532` can read the file, and that its
+line matches the URL; `*` matches any value in a field. In the password, and
+any other field, escape `:` as `\:` and `\` as `\\`.
 
 **`relation "…" does not exist`, or `worker` exits saying to check that
 `lookout migrate` has run.** The schema is missing or behind: run `migrate`
