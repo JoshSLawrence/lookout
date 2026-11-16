@@ -1,24 +1,89 @@
-import { screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
+import { browser } from "../signIn";
 import { handlers } from "../test/handlers";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
 
 describe("SignInPage", () => {
-  it("starts sign-in at the API", async () => {
+  it("starts sign-in straight away", async () => {
     server.use(handlers.getMeta());
+    renderApp("/sign-in");
+    expect(await screen.findByText("Signing you in…")).toBeInTheDocument();
+    expect(browser.replace).toHaveBeenCalledExactlyOnceWith("/api/v1/auth/login");
+  });
+
+  it("doesn't start sign-in again within a minute, so it can't loop", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in");
+    await screen.findByText("Signing you in…");
+    cleanup();
+
+    // Sign-in came back without a session, for whatever reason.
     renderApp("/sign-in");
     const link = await screen.findByRole("link", { name: "Sign in with Microsoft" });
     expect(link).toHaveAttribute("href", "/api/v1/auth/login");
+    expect(screen.getByRole("heading", { name: "Sign in to Lookout" })).toBeInTheDocument();
+    expect(browser.replace).toHaveBeenCalledOnce();
+  });
+
+  it("starts sign-in again after a minute", async () => {
+    server.use(handlers.getMeta());
+    sessionStorage.setItem("lookout.autoSignInAt", String(Date.now() - 61_000));
+    renderApp("/sign-in");
+    await screen.findByText("Signing you in…");
+    expect(browser.replace).toHaveBeenCalledExactlyOnceWith("/api/v1/auth/login");
+  });
+
+  it("shows the sign-in page when sessionStorage is blocked", async () => {
+    server.use(handlers.getMeta());
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    renderApp("/sign-in");
+    expect(await screen.findByRole("heading", { name: "Sign in to Lookout" })).toBeInTheDocument();
+    expect(browser.replace).not.toHaveBeenCalled();
+  });
+
+  it("says so after Sign out, and doesn't sign straight back in", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?signedOut=true");
+    expect(await screen.findByRole("heading", { name: "You’re signed out" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toHaveAttribute(
+      "href",
+      "/api/v1/auth/login",
+    );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(browser.replace).not.toHaveBeenCalled();
   });
 
   it("shows the Lookout mark", async () => {
     server.use(handlers.getMeta());
-    renderApp("/sign-in");
-    await screen.findByRole("heading", { name: "Sign in to Lookout" });
+    renderApp("/sign-in?signedOut=true");
+    await screen.findByRole("heading", { name: "You’re signed out" });
     expect(screen.getByRole("presentation")).toHaveAttribute("src", "/icon-192.png");
+  });
+
+  it("keeps an error on screen instead of signing in again", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?error=expired");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your sign-in took too long");
+    expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toBeInTheDocument();
+    expect(browser.replace).not.toHaveBeenCalled();
+  });
+
+  it("names the public URL when the sign-in cookie went missing", async () => {
+    server.use(
+      handlers.getMeta({ version: "1.2.3", publicBaseUrl: "https://lookout.contoso.example" }),
+    );
+    renderApp("/sign-in?error=attempt_cookie_missing");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("your browser didn’t send back the cookie");
+    expect(
+      await screen.findByText(/Open Lookout at https:\/\/lookout\.contoso\.example and sign in/),
+    ).toBeInTheDocument();
+    expect(browser.replace).not.toHaveBeenCalled();
   });
 
   it("tells someone from an unregistered Entra tenant what to do", async () => {
@@ -51,6 +116,10 @@ describe("SignInPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Too many sign-in attempts from your network in a short time. Wait 12 seconds, then sign in again.",
     );
+    // Starting sign-in again would only be refused again.
+    expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toBeInTheDocument();
+    expect(browser.replace).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("lookout.autoSignInAt")).toBeNull();
   });
 
   it("says to wait a minute when it doesn't know how long", async () => {

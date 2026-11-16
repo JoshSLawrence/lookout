@@ -115,7 +115,15 @@ says how long to wait. `LOOKOUT_TRUSTED_PROXIES` says whose `X-Forwarded-For`
 to believe: `web`'s nginx, and any reverse proxy in front of it
 ([Client IPs](docs/self-hosting.md#client-ips)).
 
-In fake mode, **Sign in with Microsoft** opens a fake sign-in page that lists
+Sign-in only works at `LOOKOUT_PUBLIC_BASE_URL`, where Entra sends people
+back, so the web app moves there when it's opened at any other address, such
+as `http://127.0.0.1:8080`. Without a session, it starts sign-in straight
+away, so someone already signed in to Entra gets straight in. It shows the
+sign-in page instead after **Sign out**, when there's a sign-in error to
+explain, and when it already tried in that browser tab within the last
+minute, so it can't loop.
+
+In fake mode, sign-in opens a fake sign-in page that lists
 seeded identities instead: a Platform operator, someone whose Entra tenant
 isn't registered, someone from another Entra tenant to invite
 (`dana@fabrikam.example`), someone whose email claim copies Dana's address

@@ -14,8 +14,7 @@ const fakeContoso = {
 
 async function signIn(page: Page) {
   await actAsNewClient(page);
-  await page.goto("/sign-in");
-  await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
+  await page.goto("/");
   await page.getByRole("link", { name: /Avery Operator/ }).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 }
