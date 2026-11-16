@@ -83,10 +83,11 @@ type Filter struct {
 	// inclusive.
 	MinClientSecrets, MaxClientSecrets *int
 	// ExpiringWithinDays keeps those with a client secret that hasn't
-	// expired yet but will within this many days.
+	// expired yet but will within this many days. Superseded client
+	// secrets don't count: they're expected to expire.
 	ExpiringWithinDays *int
 	// HasExpiredClientSecrets keeps those with (true) or without (false) a
-	// client secret that has expired.
+	// client secret that has expired, other than a superseded one.
 	HasExpiredClientSecrets *bool
 	// WriteAccess keeps those Lookout can (true) or can't (false) rotate
 	// client secrets on. In an Owned-only Entra tenant that's whether
@@ -137,7 +138,8 @@ type AppRegistration struct {
 	dbq.AppRegistrationView
 	ClientSecretCount int
 	// NextExpiry is when its next client secret expires, or nil if none is
-	// still to expire.
+	// still to expire. Superseded client secrets don't count: they're
+	// expected to expire, and are then cleaned up.
 	NextExpiry    *time.Time
 	ClientSecrets []dbq.ClientSecretView
 	Certificates  []dbq.Certificate
@@ -166,14 +168,24 @@ const appRegistrationColumns = `a.id, a.organization_id, a.entra_tenant_id, a.ob
 	a.last_synced_at, a.refreshed_at, a.team_id, a.managed, a.is_entra_connection, a.lookout_is_owner,
 	a.write_access, a.team_name, a.claimed_at, a.is_mail_connection`
 
+// notSuperseded is the condition that the client secret aliased %[1]s
+// isn't a superseded one, which is expected to expire and so never counts
+// towards an expiry. It's a probe of binding_client_secrets' unique key per
+// client secret. An uncorrelated NOT IN would run once, but inside the
+// lateral join the planner charges it on every app registration, and the
+// inflated estimate turns on JIT optimization that costs more than the
+// query.
+const notSuperseded = `NOT EXISTS (SELECT 1 FROM superseded_client_secrets u
+	WHERE u.app_registration_id = %[1]s.app_registration_id AND u.key_id = %[1]s.key_id)`
+
 // listFrom is the FROM clause of the page and count queries: each app
 // registration with its client secret count and next expiry, which an
 // index on client_secrets (app_registration_id, end_at) answers per app
 // registration.
-const listFrom = `FROM app_registration_view a
+var listFrom = `FROM app_registration_view a
 CROSS JOIN LATERAL (
 	SELECT count(*)::integer AS client_secret_count,
-		min(c.end_at) FILTER (WHERE c.end_at > @now) AS next_expiry
+		min(c.end_at) FILTER (WHERE c.end_at > @now AND ` + fmt.Sprintf(notSuperseded, "c") + `) AS next_expiry
 	FROM client_secrets c
 	WHERE c.app_registration_id = a.id
 ) s`
@@ -298,12 +310,13 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 	}
 	if f.ExpiringWithinDays != nil {
 		q.add(`EXISTS (SELECT 1 FROM client_secrets x WHERE x.app_registration_id = a.id
-			AND x.end_at > @now AND x.end_at <= @expiring_before)`,
+			AND x.end_at > @now AND x.end_at <= @expiring_before AND `+fmt.Sprintf(notSuperseded, "x")+`)`,
 			"expiring_before", now.AddDate(0, 0, *f.ExpiringWithinDays))
 	}
 	if f.HasExpiredClientSecrets != nil {
 		q.add(either(*f.HasExpiredClientSecrets, "", "NOT ") +
-			"EXISTS (SELECT 1 FROM client_secrets x WHERE x.app_registration_id = a.id AND x.end_at <= @now)")
+			"EXISTS (SELECT 1 FROM client_secrets x WHERE x.app_registration_id = a.id AND x.end_at <= @now AND " +
+			fmt.Sprintf(notSuperseded, "x") + ")")
 	}
 	if f.WriteAccess != nil {
 		q.add(either(*f.WriteAccess, "a.write_access", "NOT a.write_access"))
@@ -489,7 +502,7 @@ func (s *Service) AppRegistration(ctx context.Context, m tenancy.Membership, id 
 	now := s.Now()
 	a.ClientSecretCount = len(a.ClientSecrets)
 	for _, cs := range a.ClientSecrets {
-		if cs.EndAt != nil && cs.EndAt.After(now) && (a.NextExpiry == nil || cs.EndAt.Before(*a.NextExpiry)) {
+		if cs.EndAt != nil && cs.EndAt.After(now) && !cs.Superseded && (a.NextExpiry == nil || cs.EndAt.Before(*a.NextExpiry)) {
 			a.NextExpiry = cs.EndAt
 		}
 	}

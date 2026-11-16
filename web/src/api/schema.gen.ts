@@ -2505,6 +2505,14 @@ export interface components {
             endAt: string | null;
             /** @description Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded. */
             managed: boolean;
+            /**
+             * @description Whether it's a superseded client secret: one a Rotation binding,
+             *     or a connection's Self-rotation, has replaced. It stays valid
+             *     until it expires and is then cleaned up, so it's expected to
+             *     expire and doesn't count towards `nextExpiryAt` or the master
+             *     list's expiry filters.
+             */
+            superseded: boolean;
         };
         Certificate: {
             /** Format: uuid */
@@ -2590,7 +2598,7 @@ export interface components {
             clientSecretCount: number;
             /**
              * Format: date-time
-             * @description When its next client secret expires. Null if none is still to expire.
+             * @description When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
              */
             nextExpiryAt: string | null;
             /** @description Its client secrets, soonest to expire first. */
@@ -4601,9 +4609,9 @@ export interface operations {
                 minClientSecrets?: number;
                 /** @description Only app registrations with at most this many client secrets. */
                 maxClientSecrets?: number;
-                /** @description Only app registrations with a client secret that hasn't expired yet but will within this many days. */
+                /** @description Only app registrations with a client secret that hasn't expired yet but will within this many days. Superseded client secrets don't count. */
                 expiringWithinDays?: number;
-                /** @description Only app registrations with (true), or without (false), a client secret that has expired. */
+                /** @description Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one. */
                 hasExpiredClientSecrets?: boolean;
                 /**
                  * @description Only app registrations whose client secrets Lookout can (true),

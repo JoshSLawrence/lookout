@@ -1627,14 +1627,14 @@ paths:
             maximum: 10000
         - name: expiringWithinDays
           in: query
-          description: Only app registrations with a client secret that hasn't expired yet but will within this many days.
+          description: Only app registrations with a client secret that hasn't expired yet but will within this many days. Superseded client secrets don't count.
           schema:
             type: integer
             minimum: 1
             maximum: 3650
         - name: hasExpiredClientSecrets
           in: query
-          description: Only app registrations with (true), or without (false), a client secret that has expired.
+          description: Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one.
           schema:
             type: boolean
         - name: writeAccess
@@ -4843,6 +4843,7 @@ components:
         - startAt
         - endAt
         - managed
+        - superseded
       properties:
         id:
           type: string
@@ -4868,6 +4869,14 @@ components:
         managed:
           type: boolean
           description: Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded.
+        superseded:
+          type: boolean
+          description: |
+            Whether it's a superseded client secret: one a Rotation binding,
+            or a connection's Self-rotation, has replaced. It stays valid
+            until it expires and is then cleaned up, so it's expected to
+            expire and doesn't count towards `nextExpiryAt` or the master
+            list's expiry filters.
     Certificate:
       type: object
       additionalProperties: false
@@ -5011,7 +5020,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When its next client secret expires. Null if none is still to expire.
+          description: When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
         clientSecrets:
           type: array
           description: Its client secrets, soonest to expire first.

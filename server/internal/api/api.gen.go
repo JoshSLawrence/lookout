@@ -880,7 +880,7 @@ type AppRegistration struct {
 	// Managed Whether it's managed, which is whether a Team claims it.
 	Managed bool `json:"managed"`
 
-	// NextExpiryAt When its next client secret expires. Null if none is still to expire.
+	// NextExpiryAt When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
 	NextExpiryAt *time.Time `json:"nextExpiryAt"`
 
 	// ObjectId The application object's ID in Entra.
@@ -1149,6 +1149,13 @@ type ClientSecret struct {
 	// Managed Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded.
 	Managed bool       `json:"managed"`
 	StartAt *time.Time `json:"startAt"`
+
+	// Superseded Whether it's a superseded client secret: one a Rotation binding,
+	// or a connection's Self-rotation, has replaced. It stays valid
+	// until it expires and is then cleaned up, so it's expected to
+	// expire and doesn't count towards `nextExpiryAt` or the master
+	// list's expiry filters.
+	Superseded bool `json:"superseded"`
 }
 
 // ClientSecretNote defines model for ClientSecretNote.
@@ -2639,10 +2646,10 @@ type ListAppRegistrationsParams struct {
 	// MaxClientSecrets Only app registrations with at most this many client secrets.
 	MaxClientSecrets *int `form:"maxClientSecrets,omitempty" json:"maxClientSecrets,omitempty"`
 
-	// ExpiringWithinDays Only app registrations with a client secret that hasn't expired yet but will within this many days.
+	// ExpiringWithinDays Only app registrations with a client secret that hasn't expired yet but will within this many days. Superseded client secrets don't count.
 	ExpiringWithinDays *int `form:"expiringWithinDays,omitempty" json:"expiringWithinDays,omitempty"`
 
-	// HasExpiredClientSecrets Only app registrations with (true), or without (false), a client secret that has expired.
+	// HasExpiredClientSecrets Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one.
 	HasExpiredClientSecrets *bool `form:"hasExpiredClientSecrets,omitempty" json:"hasExpiredClientSecrets,omitempty"`
 
 	// WriteAccess Only app registrations whose client secrets Lookout can (true),

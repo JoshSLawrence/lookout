@@ -157,6 +157,7 @@ type ClientSecretView struct {
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
 	Managed           *bool
+	Superseded        bool
 }
 
 type ConnectionSelfRotation struct {
@@ -452,6 +453,11 @@ type Subscription struct {
 	CreatedBy                     *uuid.UUID
 	CreatedAt                     time.Time
 	UpdatedAt                     time.Time
+}
+
+type SupersededClientSecret struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
 }
 
 type Team struct {

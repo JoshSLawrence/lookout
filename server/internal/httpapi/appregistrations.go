@@ -281,7 +281,8 @@ func appRegistrationJSON(a entra.AppRegistration) api.AppRegistration {
 		out.ClientSecrets[i] = api.ClientSecret{
 			Id: cs.ID, KeyId: cs.KeyID, DisplayName: cs.DisplayName, Hint: cs.Hint, StartAt: cs.StartAt, EndAt: cs.EndAt,
 			// Never null: sqlc can't tell that an OR of two EXISTS isn't.
-			Managed: cs.Managed != nil && *cs.Managed,
+			Managed:    cs.Managed != nil && *cs.Managed,
+			Superseded: cs.Superseded,
 		}
 	}
 	for i, c := range a.Certificates {
