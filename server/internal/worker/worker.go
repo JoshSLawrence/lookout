@@ -6,7 +6,9 @@
 //     lookout_worker_heartbeats_total;
 //   - a purge of expired sign-in attempts, every 15 minutes;
 //   - delivering notification events (package notify), which domain code
-//     queues in the transaction that records them.
+//     queues in the transaction that records them;
+//   - a purge of notification events and deliveries older than 90 days,
+//     every 6 hours.
 package worker
 
 import (
@@ -69,6 +71,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 	if err := river.AddWorkerSafely(workers, &notify.Worker{Deliverer: deliverer}); err != nil {
 		return nil, fmt.Errorf("register notification worker: %w", err)
 	}
+	if err := river.AddWorkerSafely(workers, &PurgeNotificationsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
+		return nil, fmt.Errorf("register notification purge worker: %w", err)
+	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:  log,
@@ -83,6 +88,11 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 			river.NewPeriodicJob(
 				river.PeriodicInterval(PurgeSignInAttemptsInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return PurgeSignInAttemptsArgs{}, nil },
+				nil,
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(PurgeNotificationsInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return PurgeNotificationsArgs{}, nil },
 				nil,
 			),
 		},

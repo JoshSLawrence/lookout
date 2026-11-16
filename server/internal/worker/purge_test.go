@@ -3,11 +3,13 @@ package worker_test
 import (
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
@@ -47,5 +49,41 @@ func TestPurgeSignInAttemptsDeletesOnlyExpiredOnes(t *testing.T) {
 	}
 	if len(left) != 1 || left[0] != "live" {
 		t.Errorf("attempts left = %v, want only the live one", left)
+	}
+}
+
+func TestPurgeNotificationsDeletesOnlyOldEvents(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := t.Context()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO accounts (id, entra_tenant_id, entra_object_id, display_name)
+		VALUES ('00000000-0000-4000-8000-000000000001', gen_random_uuid(), gen_random_uuid(), 'A')`)
+	exec(`INSERT INTO organizations (id, slug, name, created_by)
+		VALUES ('00000000-0000-4000-8000-000000000002', 'contoso', 'Contoso', '00000000-0000-4000-8000-000000000001')`)
+	for name, age := range map[string]time.Duration{"old": notify.RetentionPeriod + time.Hour, "recent": notify.RetentionPeriod - time.Hour} {
+		exec(`WITH ev AS (
+				INSERT INTO notification_events (organization_id, kind, data, created_at)
+				VALUES ('00000000-0000-4000-8000-000000000002', $1, '{}', now() - make_interval(secs => $2))
+				RETURNING id, organization_id)
+			INSERT INTO notification_deliveries (event_id, organization_id, recipient, recipient_key)
+			SELECT id, organization_id, 'x@contoso.example', 'x@contoso.example' FROM ev`, name, age.Seconds())
+	}
+
+	w := &worker.PurgeNotificationsWorker{Queries: dbq.New(pool), Log: slog.New(slog.DiscardHandler)}
+	if err := w.Work(ctx, &river.Job[worker.PurgeNotificationsArgs]{}); err != nil {
+		t.Fatalf("Work: %v", err)
+	}
+	var kinds string
+	var deliveries int
+	if err := pool.QueryRow(ctx, `SELECT string_agg(kind, ','), (SELECT count(*) FROM notification_deliveries) FROM notification_events`).Scan(&kinds, &deliveries); err != nil {
+		t.Fatal(err)
+	}
+	if kinds != "recent" || deliveries != 1 {
+		t.Errorf("left events %q and %d deliveries, want only the recent event and its delivery", kinds, deliveries)
 	}
 }

@@ -8,7 +8,9 @@ import { useOrgSlug } from "./useOrgSlug";
 const statusStyles = {
   sent: "text-green-700",
   pending: "text-amber-700",
+  sending: "text-amber-700",
   failed: "text-red-700",
+  unknown: "text-red-700",
 };
 
 /**

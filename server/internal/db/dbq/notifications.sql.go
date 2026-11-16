@@ -12,8 +12,81 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimDelivery = `-- name: ClaimDelivery :one
+UPDATE notification_deliveries SET status = 'sending', claimed_at = now(), updated_at = now()
+WHERE id = $1 AND status = 'pending'
+RETURNING id, event_id, organization_id, recipient, recipient_key, status, claimed_at, subject, attempts, last_error, created_at, updated_at, sent_at
+`
+
+// Claims a pending delivery for one send. No row means it isn't pending.
+func (q *Queries) ClaimDelivery(ctx context.Context, id uuid.UUID) (NotificationDelivery, error) {
+	row := q.db.QueryRow(ctx, claimDelivery, id)
+	var i NotificationDelivery
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.OrganizationID,
+		&i.Recipient,
+		&i.RecipientKey,
+		&i.Status,
+		&i.ClaimedAt,
+		&i.Subject,
+		&i.Attempts,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SentAt,
+	)
+	return i, err
+}
+
+const countRecentEvents = `-- name: CountRecentEvents :one
+SELECT count(*) FROM notification_events
+WHERE organization_id = $1 AND kind = $2
+  AND created_at > now() - make_interval(secs => $3::integer)
+`
+
+type CountRecentEventsParams struct {
+	OrganizationID uuid.UUID
+	Kind           string
+	WindowSecs     int32
+}
+
+// How many events of a kind the Organization recorded in the last
+// window_secs seconds, such as test emails in the last minute.
+func (q *Queries) CountRecentEvents(ctx context.Context, arg CountRecentEventsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRecentEvents, arg.OrganizationID, arg.Kind, arg.WindowSecs)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countSendingDeliveries = `-- name: CountSendingDeliveries :one
+SELECT count(*) FROM notification_deliveries WHERE event_id = $1 AND status = 'sending'
+`
+
+func (q *Queries) CountSendingDeliveries(ctx context.Context, eventID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countSendingDeliveries, eventID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteOldNotificationEvents = `-- name: DeleteOldNotificationEvents :execrows
+DELETE FROM notification_events WHERE created_at < $1::timestamptz
+`
+
+// Deletes events recorded before a time, and their deliveries.
+func (q *Queries) DeleteOldNotificationEvents(ctx context.Context, before time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldNotificationEvents, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getEventDelivery = `-- name: GetEventDelivery :one
-SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_events.kind AS event_kind
+SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_events.kind AS event_kind
 FROM notification_deliveries
 JOIN notification_events ON notification_events.id = notification_deliveries.event_id
 WHERE notification_deliveries.organization_id = $1 AND notification_deliveries.event_id = $2
@@ -33,6 +106,7 @@ type GetEventDeliveryRow struct {
 	Recipient      string
 	RecipientKey   string
 	Status         string
+	ClaimedAt      *time.Time
 	Subject        string
 	Attempts       int32
 	LastError      *string
@@ -53,6 +127,7 @@ func (q *Queries) GetEventDelivery(ctx context.Context, arg GetEventDeliveryPara
 		&i.Recipient,
 		&i.RecipientKey,
 		&i.Status,
+		&i.ClaimedAt,
 		&i.Subject,
 		&i.Attempts,
 		&i.LastError,
@@ -140,7 +215,7 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 }
 
 const listPendingDeliveries = `-- name: ListPendingDeliveries :many
-SELECT id, event_id, organization_id, recipient, recipient_key, status, subject, attempts, last_error, created_at, updated_at, sent_at FROM notification_deliveries
+SELECT id, event_id, organization_id, recipient, recipient_key, status, claimed_at, subject, attempts, last_error, created_at, updated_at, sent_at FROM notification_deliveries
 WHERE event_id = $1 AND status = 'pending'
 ORDER BY created_at, id
 `
@@ -161,6 +236,7 @@ func (q *Queries) ListPendingDeliveries(ctx context.Context, eventID uuid.UUID) 
 			&i.Recipient,
 			&i.RecipientKey,
 			&i.Status,
+			&i.ClaimedAt,
 			&i.Subject,
 			&i.Attempts,
 			&i.LastError,
@@ -179,7 +255,7 @@ func (q *Queries) ListPendingDeliveries(ctx context.Context, eventID uuid.UUID) 
 }
 
 const listRecentDeliveries = `-- name: ListRecentDeliveries :many
-SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_events.kind AS event_kind
+SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_events.kind AS event_kind
 FROM notification_deliveries
 JOIN notification_events ON notification_events.id = notification_deliveries.event_id
 WHERE notification_deliveries.organization_id = $1
@@ -199,6 +275,7 @@ type ListRecentDeliveriesRow struct {
 	Recipient      string
 	RecipientKey   string
 	Status         string
+	ClaimedAt      *time.Time
 	Subject        string
 	Attempts       int32
 	LastError      *string
@@ -225,6 +302,7 @@ func (q *Queries) ListRecentDeliveries(ctx context.Context, arg ListRecentDelive
 			&i.Recipient,
 			&i.RecipientKey,
 			&i.Status,
+			&i.ClaimedAt,
 			&i.Subject,
 			&i.Attempts,
 			&i.LastError,
@@ -284,4 +362,42 @@ type MarkDeliverySentParams struct {
 func (q *Queries) MarkDeliverySent(ctx context.Context, arg MarkDeliverySentParams) error {
 	_, err := q.db.Exec(ctx, markDeliverySent, arg.ID, arg.Subject)
 	return err
+}
+
+const markInterruptedDeliveriesUnknown = `-- name: MarkInterruptedDeliveriesUnknown :many
+UPDATE notification_deliveries SET
+    status = 'unknown', updated_at = now(),
+    last_error = 'Lookout was interrupted while sending this email, so it may have been sent. It won''t be sent again, to avoid a second copy: check with the recipient.'
+WHERE event_id = $1 AND status = 'sending'
+  AND ($2::integer IS NULL
+       OR claimed_at <= now() - make_interval(secs => $2::integer))
+RETURNING id
+`
+
+type MarkInterruptedDeliveriesUnknownParams struct {
+	EventID        uuid.UUID
+	ClaimedSecsAgo *int32
+}
+
+// Gives up on the event's deliveries that an attempt claimed but never
+// finished: they may have been sent. With a NULL claimed_secs_ago, all of
+// them; otherwise those claimed at least that many seconds ago.
+func (q *Queries) MarkInterruptedDeliveriesUnknown(ctx context.Context, arg MarkInterruptedDeliveriesUnknownParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, markInterruptedDeliveriesUnknown, arg.EventID, arg.ClaimedSecsAgo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -128,16 +130,40 @@ func NewDeliverer(pool *pgxpool.Pool, conns Connections, mailer mail.Mailer, log
 // tried again.
 var ErrRetry = errors.New("some notification emails couldn't be sent and will be retried")
 
+// InterruptedAfter is how long a delivery can stay claimed (status
+// sending) before a later attempt decides the attempt that claimed it was
+// interrupted. Sending one email takes well under a minute.
+const InterruptedAfter = 15 * time.Minute
+
+// credentials are a Mail connection, or why there isn't a usable one.
+type credentials struct {
+	conn mail.Connection
+	err  error
+}
+
 // Deliver sends an event's emails that haven't been sent. Each recipient
-// gets one delivery row, and a row that's sent is never sent again, so
-// Deliver is safe to repeat. It returns ErrRetry if a recipient failed in
-// a way that might pass, unless final is set, in which case it gives up
-// on them. A failure that won't pass, such as a missing Mail connection,
-// fails the recipient at once.
+// gets one delivery row. Each send first claims the row (status sending),
+// so a row is sent at most once per claim, and a claim is never repeated:
+// a row an interrupted attempt left claimed may have been sent, so it's
+// marked unknown, not sent again. Delivery is therefore at most once, not
+// exactly once, and Deliver is safe to repeat.
+//
+// Deliver returns ErrRetry if a recipient failed in a way that might pass,
+// unless final is set, in which case it gives up on them. It returns other
+// errors, which River also retries, when it can't read or record state,
+// including the Mail connection. A failure that won't pass, such as no Mail
+// connection or a client secret the master key can't decrypt, fails the
+// recipient at once.
 func (d *Deliverer) Deliver(ctx context.Context, eventID uuid.UUID, final bool) error {
+	return d.deliver(ctx, eventID, final, nil)
+}
+
+// deliver is Deliver, with the Mail connection already read if creds isn't
+// nil.
+func (d *Deliverer) deliver(ctx context.Context, eventID uuid.UUID, final bool, creds *credentials) error {
 	ev, err := d.q.GetNotificationEvent(ctx, eventID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Its Organization was deleted.
+		// Its Organization was deleted, or the event was purged.
 		return nil
 	}
 	if err != nil {
@@ -164,28 +190,79 @@ func (d *Deliverer) Deliver(ctx context.Context, eventID uuid.UUID, final bool) 
 		}
 	}
 
-	pending, err := d.q.ListPendingDeliveries(ctx, ev.ID)
-	if err != nil {
-		return fmt.Errorf("list deliveries of notification event %s: %w", ev.ID, err)
+	// An earlier attempt that claimed a delivery and never finished may
+	// have sent it. On the last attempt, give up on every such delivery;
+	// before then, only on those claimed long enough ago.
+	var olderThan *int32
+	if !final {
+		secs := int32(InterruptedAfter / time.Second)
+		olderThan = &secs
 	}
-	if len(pending) == 0 {
-		return nil
+	unknown, err := d.q.MarkInterruptedDeliveriesUnknown(ctx, dbq.MarkInterruptedDeliveriesUnknownParams{EventID: ev.ID, ClaimedSecsAgo: olderThan})
+	if err != nil {
+		return fmt.Errorf("check for interrupted deliveries of notification event %s: %w", ev.ID, err)
+	}
+	for _, id := range unknown {
+		log.WarnContext(ctx, "an earlier attempt was interrupted while sending a notification email; not sending it again", "delivery_id", id)
 	}
 
-	conn, connErr := d.conns.Credentials(ctx, ev.OrganizationID)
+	retry, err := d.sendPending(ctx, log, ev, final, creds)
+	if err != nil {
+		return err
+	}
+	if !final {
+		// Deliveries claimed too recently to call interrupted wait for a
+		// later attempt.
+		claimed, err := d.q.CountSendingDeliveries(ctx, ev.ID)
+		if err != nil {
+			return fmt.Errorf("count claimed deliveries of notification event %s: %w", ev.ID, err)
+		}
+		retry = retry || claimed > 0
+	}
+	if retry {
+		return ErrRetry
+	}
+	return nil
+}
+
+// sendPending claims and sends each pending delivery of ev. It reports
+// whether any should be retried.
+func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.NotificationEvent, final bool, creds *credentials) (bool, error) {
+	pending, err := d.q.ListPendingDeliveries(ctx, ev.ID)
+	if err != nil {
+		return false, fmt.Errorf("list deliveries of notification event %s: %w", ev.ID, err)
+	}
+	if len(pending) == 0 {
+		return false, nil
+	}
+
+	if creds == nil {
+		conn, err := d.conns.Credentials(ctx, ev.OrganizationID)
+		creds = &credentials{conn: conn, err: err}
+	}
+	connErr := creds.err
 	switch {
+	case connErr == nil:
 	case errors.Is(connErr, mailconn.ErrNotConfigured):
 		connErr = mail.Permanent(errors.New("this Organization has no Mail connection: an Organization admin must set one up before Lookout can send email"))
-	case connErr != nil:
+	case errors.Is(connErr, secretbox.ErrOpen):
 		connErr = mail.Permanent(connErr)
+	default:
+		// Such as the database being unreachable: River retries the job.
+		return false, fmt.Errorf("read the Mail connection of notification event %s: %w", ev.ID, connErr)
 	}
 
 	retry := false
 	for _, dl := range pending {
-		subject, err := d.send(ctx, conn, connErr, ev, dl.Recipient)
+		if _, err := d.q.ClaimDelivery(ctx, dl.ID); errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return false, fmt.Errorf("claim a delivery of notification event %s: %w", ev.ID, err)
+		}
+		subject, err := d.send(ctx, creds.conn, connErr, ev, dl)
 		if err == nil {
 			if err := d.q.MarkDeliverySent(ctx, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject}); err != nil {
-				return fmt.Errorf("record a sent notification email: %w", err)
+				return false, fmt.Errorf("record a sent notification email: %w", err)
 			}
 			log.InfoContext(ctx, "sent a notification email", "delivery_id", dl.ID, "recipient", dl.Recipient)
 			continue
@@ -197,26 +274,24 @@ func (d *Deliverer) Deliver(ctx context.Context, eventID uuid.UUID, final bool) 
 		if err := d.q.MarkDeliveryFailedAttempt(ctx, dbq.MarkDeliveryFailedAttemptParams{
 			ID: dl.ID, Subject: subject, Status: status, LastError: err.Error(),
 		}); err != nil {
-			return fmt.Errorf("record a failed notification email: %w", err)
+			return false, fmt.Errorf("record a failed notification email: %w", err)
 		}
 		log.WarnContext(ctx, "couldn't send a notification email", "delivery_id", dl.ID, "recipient", dl.Recipient,
 			"will_retry", status == StatusPending, "error", err)
 	}
-	if retry {
-		return ErrRetry
-	}
-	return nil
+	return retry, nil
 }
 
-// send renders the event for one recipient and sends it, returning the
-// subject it rendered.
-func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, to string) (string, error) {
-	msg, err := render(Kind(ev.Kind), ev.Data, to)
+// send renders the event for one delivery and sends it, returning the
+// subject it rendered. Its Message-ID comes from the delivery's ID.
+func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, dl dbq.NotificationDelivery) (string, error) {
+	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient)
 	if err != nil {
 		return "", mail.Permanent(err)
 	}
 	if connErr != nil {
 		return msg.Subject, connErr
 	}
+	msg.ID = "lookout-delivery-" + dl.ID.String()
 	return msg.Subject, d.mailer.Send(ctx, conn, msg)
 }

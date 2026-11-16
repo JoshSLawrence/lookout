@@ -117,6 +117,17 @@ func TestMailConnection(t *testing.T) {
 		t.Errorf("delivery log = %+v", log)
 	}
 
+	// Each Organization can send 5 test emails a minute.
+	h.mail.SetFail(nil)
+	for range 3 {
+		wantStatus(t, h.call(avery, http.MethodPost, path+"/test", api.SendTestEmailRequest{To: "avery@contoso.example"}), http.StatusOK)
+	}
+	limited := h.call(avery, http.MethodPost, path+"/test", api.SendTestEmailRequest{To: "avery@contoso.example"})
+	wantError(t, limited, http.StatusTooManyRequests, "test_email_rate_limited")
+	if limited.Header.Get("Retry-After") != "60" {
+		t.Errorf("Retry-After = %q, want 60", limited.Header.Get("Retry-After"))
+	}
+
 	if got, want := h.auditActions(org.Id), []string{"organization.created", "mail_connection.created", "mail_connection.updated"}; !slices.Equal(got, want) {
 		t.Errorf("audit = %v, want %v", got, want)
 	}

@@ -10,9 +10,12 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var messageIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // ParseAddress checks that s is one bare email address, such as
 // someone@contoso.example, with no display name, and returns it trimmed.
@@ -40,9 +43,15 @@ func Compose(sender string, msg Message, now time.Time) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("recipient: %w", err)
 	}
-	id := make([]byte, 16)
-	if _, err := rand.Read(id); err != nil {
-		return nil, fmt.Errorf("generate a Message-ID: %w", err)
+	id := msg.ID
+	if id == "" {
+		b := make([]byte, 16)
+		if _, err := rand.Read(b); err != nil {
+			return nil, fmt.Errorf("generate a Message-ID: %w", err)
+		}
+		id = hex.EncodeToString(b)
+	} else if !messageIDPattern.MatchString(id) {
+		return nil, fmt.Errorf("message ID %q has characters a Message-ID can't hold", id)
 	}
 	domain := from[strings.LastIndexByte(from, '@')+1:]
 
@@ -55,7 +64,7 @@ func Compose(sender string, msg Message, now time.Time) ([]byte, error) {
 		{"To", (&mail.Address{Address: to}).String()},
 		{"Subject", mime.QEncoding.Encode("utf-8", subject)},
 		{"Date", now.UTC().Format(time.RFC1123Z)},
-		{"Message-ID", "<" + hex.EncodeToString(id) + "@" + domain + ">"},
+		{"Message-ID", "<" + id + "@" + domain + ">"},
 		{"MIME-Version", "1.0"},
 		{"Content-Type", `multipart/alternative; boundary="` + body.Boundary() + `"`},
 	} {

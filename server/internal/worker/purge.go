@@ -9,6 +9,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 // PurgeSignInAttemptsInterval is how often expired sign-in attempts are
@@ -38,5 +39,34 @@ func (w *PurgeSignInAttemptsWorker) Work(ctx context.Context, _ *river.Job[Purge
 		return fmt.Errorf("delete expired sign-in attempts: %w", err)
 	}
 	w.Log.DebugContext(ctx, "purged expired sign-in attempts", "deleted", n)
+	return nil
+}
+
+// PurgeNotificationsInterval is how often notification events and their
+// deliveries older than notify.RetentionPeriod are deleted.
+const PurgeNotificationsInterval = 6 * time.Hour
+
+// PurgeNotificationsArgs are the (empty) arguments of the job that deletes
+// old notification events.
+type PurgeNotificationsArgs struct{}
+
+// Kind implements river.JobArgs.
+func (PurgeNotificationsArgs) Kind() string { return "purge_notifications" }
+
+// PurgeNotificationsWorker deletes notification events, and their
+// deliveries, once they're older than notify.RetentionPeriod.
+type PurgeNotificationsWorker struct {
+	river.WorkerDefaults[PurgeNotificationsArgs]
+	Queries *dbq.Queries
+	Log     *slog.Logger
+}
+
+// Work implements river.Worker.
+func (w *PurgeNotificationsWorker) Work(ctx context.Context, _ *river.Job[PurgeNotificationsArgs]) error {
+	n, err := notify.Purge(ctx, w.Queries, time.Now())
+	if err != nil {
+		return err
+	}
+	w.Log.DebugContext(ctx, "purged old notification events", "deleted", n)
 	return nil
 }

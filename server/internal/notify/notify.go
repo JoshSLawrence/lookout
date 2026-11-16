@@ -10,6 +10,10 @@
 //     connection. Each send is recorded in notification_deliveries, which
 //     Organization admins read to troubleshoot. A failure that might pass
 //     is retried with River's exponential backoff, up to MaxAttempts.
+//     Each delivery is claimed before it's sent, so it's sent at most once:
+//     one whose send was interrupted is marked unknown, never sent again.
+//  3. The worker deletes events, and their deliveries, after
+//     RetentionPeriod.
 //
 // Recipient addresses aren't secrets and are stored. Client secrets never
 // reach events, deliveries, jobs or logs.
@@ -21,12 +25,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -53,8 +59,23 @@ const MaxAttempts = 10
 // Delivery statuses.
 const (
 	StatusPending = "pending"
+	// StatusSending means an attempt has claimed the delivery to send it.
+	StatusSending = "sending"
 	StatusSent    = "sent"
 	StatusFailed  = "failed"
+	// StatusUnknown means an attempt was interrupted while sending, so the
+	// email may have been sent. It isn't sent again.
+	StatusUnknown = "unknown"
+)
+
+// RetentionPeriod is how long events and their deliveries are kept.
+const RetentionPeriod = 90 * 24 * time.Hour
+
+// Test emails are limited to TestEmailLimit per TestEmailWindow for each
+// Organization.
+const (
+	TestEmailLimit  = 5
+	TestEmailWindow = time.Minute
 )
 
 // Event is a notification event to record.
@@ -152,6 +173,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[DeliverArgs]) error {
 // Service is the part of the pipeline the HTTP API uses: the delivery log
 // and the Mail connection's test email.
 type Service struct {
+	pool      *pgxpool.Pool
 	q         *dbq.Queries
 	deliverer *Deliverer
 	conns     Connections
@@ -159,7 +181,7 @@ type Service struct {
 
 // NewService returns a Service.
 func NewService(pool *pgxpool.Pool, deliverer *Deliverer, conns Connections) *Service {
-	return &Service{q: dbq.New(pool), deliverer: deliverer, conns: conns}
+	return &Service{pool: pool, q: dbq.New(pool), deliverer: deliverer, conns: conns}
 }
 
 // MaxRecentDeliveries is how many deliveries the delivery log shows.
@@ -178,15 +200,22 @@ func (s *Service) RecentDeliveries(ctx context.Context, m tenancy.Membership) ([
 	return rows, nil
 }
 
-// ErrInvalidAddress means an address isn't one email address.
-var ErrInvalidAddress = errors.New("invalid email address")
+// Errors from SendTestEmail.
+var (
+	// ErrInvalidAddress means an address isn't one email address.
+	ErrInvalidAddress = errors.New("invalid email address")
+	// ErrTestEmailRateLimited means the Organization has sent
+	// TestEmailLimit test emails in the last TestEmailWindow.
+	ErrTestEmailRateLimited = errors.New("too many test emails")
+)
 
 // SendTestEmail sends a test email through the Organization's Mail
 // connection to the address to, now rather than through the worker, so
 // the Organization admin sees at once whether it works. It records the
 // attempt like any other delivery and returns it. Only Organization admins
-// can. It fails with mailconn.ErrNotConfigured if there's no Mail
-// connection.
+// can, and only TestEmailLimit times per TestEmailWindow for each
+// Organization (ErrTestEmailRateLimited). It fails with
+// mailconn.ErrNotConfigured if there's no Mail connection.
 func (s *Service) SendTestEmail(ctx context.Context, m tenancy.Membership, sentBy, to string) (dbq.GetEventDeliveryRow, error) {
 	if !m.IsAdmin() {
 		return dbq.GetEventDeliveryRow{}, tenancy.ErrForbidden
@@ -195,22 +224,40 @@ func (s *Service) SendTestEmail(ctx context.Context, m tenancy.Membership, sentB
 	if err != nil {
 		return dbq.GetEventDeliveryRow{}, ErrInvalidAddress
 	}
-	if _, err := s.conns.Credentials(ctx, m.OrgID); err != nil {
-		if errors.Is(err, mailconn.ErrNotConfigured) {
-			return dbq.GetEventDeliveryRow{}, err
-		}
-		// Record the failure below, so the log shows it too.
-		s.deliverer.log.WarnContext(ctx, "the Mail connection can't be used", "organization_id", m.OrgID, "error", err)
+	conn, err := s.conns.Credentials(ctx, m.OrgID)
+	if err != nil && !errors.Is(err, secretbox.ErrOpen) {
+		// No Mail connection, or it can't be read. A client secret that
+		// can't be decrypted is recorded as a failed delivery instead.
+		return dbq.GetEventDeliveryRow{}, err
 	}
-	ev, err := insertEvent(ctx, s.q, m.OrgID, Event{
-		Kind:      KindMailConnectionTest,
-		Addresses: []string{addr},
-		Data:      TestData{OrganizationName: m.Name, SentBy: sentBy},
+	creds := &credentials{conn: conn, err: err}
+
+	var ev dbq.NotificationEvent
+	err = s.inTx(ctx, func(q *dbq.Queries) error {
+		// Serialize test emails per Organization, so the count holds.
+		if _, err := q.LockOrganization(ctx, m.OrgID); err != nil {
+			return fmt.Errorf("lock Organization: %w", err)
+		}
+		n, err := q.CountRecentEvents(ctx, dbq.CountRecentEventsParams{
+			OrganizationID: m.OrgID, Kind: string(KindMailConnectionTest), WindowSecs: int32(TestEmailWindow / time.Second),
+		})
+		if err != nil {
+			return fmt.Errorf("count recent test emails: %w", err)
+		}
+		if n >= TestEmailLimit {
+			return ErrTestEmailRateLimited
+		}
+		ev, err = insertEvent(ctx, q, m.OrgID, Event{
+			Kind:      KindMailConnectionTest,
+			Addresses: []string{addr},
+			Data:      TestData{OrganizationName: m.Name, SentBy: sentBy},
+		})
+		return err
 	})
 	if err != nil {
 		return dbq.GetEventDeliveryRow{}, err
 	}
-	if err := s.deliverer.Deliver(ctx, ev.ID, true); err != nil {
+	if err := s.deliverer.deliver(ctx, ev.ID, true, creds); err != nil {
 		return dbq.GetEventDeliveryRow{}, err
 	}
 	row, err := s.q.GetEventDelivery(ctx, dbq.GetEventDeliveryParams{OrganizationID: m.OrgID, EventID: ev.ID})
@@ -218,6 +265,31 @@ func (s *Service) SendTestEmail(ctx context.Context, m tenancy.Membership, sentB
 		return dbq.GetEventDeliveryRow{}, fmt.Errorf("read the test email's delivery: %w", err)
 	}
 	return row, nil
+}
+
+func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// Purge deletes the events recorded more than RetentionPeriod ago, and
+// their deliveries, and returns how many events it deleted.
+func Purge(ctx context.Context, q *dbq.Queries, now time.Time) (int64, error) {
+	n, err := q.DeleteOldNotificationEvents(ctx, now.Add(-RetentionPeriod))
+	if err != nil {
+		return 0, fmt.Errorf("delete old notification events: %w", err)
+	}
+	return n, nil
 }
 
 // discardLogger is used when none is given.

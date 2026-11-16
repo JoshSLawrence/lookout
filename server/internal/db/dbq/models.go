@@ -69,6 +69,7 @@ type NotificationDelivery struct {
 	Recipient      string
 	RecipientKey   string
 	Status         string
+	ClaimedAt      *time.Time
 	Subject        string
 	Attempts       int32
 	LastError      *string

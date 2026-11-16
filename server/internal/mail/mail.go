@@ -43,6 +43,11 @@ type Message struct {
 	Subject string
 	Text    string
 	HTML    string
+	// ID, if set, makes the Message-ID header <ID@sender domain>, so every
+	// copy of one delivery has the same Message-ID and mail clients can
+	// spot duplicates. It must be letters, digits, '.', '-' or '_'. Empty
+	// means a random one.
+	ID string
 }
 
 // Mailer sends email through a Mail connection.

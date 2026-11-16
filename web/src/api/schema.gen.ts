@@ -448,7 +448,8 @@ export interface paths {
          * @description Organization admins only. Sends a test email to `to` straight away
          *     and answers with how it went. A failure is a 200 whose delivery has
          *     status `failed` and a `lastError` saying what to fix. The attempt
-         *     also appears in the delivery log.
+         *     also appears in the delivery log. Each Organization can send 5 test
+         *     emails a minute; more answer 429.
          */
         post: operations["sendTestEmail"];
         delete?: never;
@@ -892,10 +893,14 @@ export interface components {
             subject: string;
             /**
              * @description `pending` until it's sent, including while a retry is scheduled;
-             *     `sent` once Graph accepted it; `failed` once Lookout gave up.
+             *     `sending` while an attempt is sending it; `sent` once Graph
+             *     accepted it; `failed` once Lookout gave up; `unknown` if an
+             *     attempt was interrupted while sending it, so it may have been
+             *     sent. Lookout never sends an `unknown` email again, to avoid a
+             *     second copy.
              * @enum {string}
              */
-            status: "pending" | "sent" | "failed";
+            status: "pending" | "sending" | "sent" | "failed" | "unknown";
             attempts: number;
             /** @description Why the last attempt failed, and what to do about it. */
             lastError: string | null;
@@ -953,6 +958,17 @@ export interface components {
         /** @description The request conflicts with the current state, as the message explains. */
         Conflict: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Too many of these requests in a short time. Wait, then try again. */
+        TooManyRequests: {
+            headers: {
+                /** @description How many seconds to wait. */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -1570,6 +1586,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     listNotificationDeliveries: {

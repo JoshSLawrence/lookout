@@ -151,7 +151,11 @@ Every notification goes through one pipeline. The change that causes it
 records the event and its River job in the same transaction. The worker
 then resolves the recipients, sends each person at most one email per
 event, retries failures that might pass with backoff, and records every
-delivery on the Email deliveries tab. In fake mode, email goes to Mailpit
+delivery on the Email deliveries tab. Each delivery is claimed before it's
+sent, so it's sent at most once: one whose send was interrupted shows "May
+have been sent" and isn't sent again. Events and deliveries are deleted
+after 90 days, and each Organization can send 5 test emails a minute. In
+fake mode, email goes to Mailpit
 instead of Graph.
 
 Every Organization's API lives under `/api/v1/orgs/{orgSlug}/`. One

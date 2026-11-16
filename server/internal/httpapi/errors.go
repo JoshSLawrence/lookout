@@ -20,6 +20,9 @@ type apiError struct {
 }
 
 func (e apiError) visit(w http.ResponseWriter) error {
+	if e.status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", "60")
+	}
 	writeError(w, e.status, e.code, e.message)
 	return nil
 }
@@ -65,6 +68,7 @@ func failure(err error, notFound string) (apiError, error) {
 		{mailconn.ErrInvalidSender, http.StatusBadRequest, "invalid_sender_mailbox", "Enter the shared mailbox's address, such as lookout@contoso.example."},
 		{mailconn.ErrConflict, http.StatusConflict, "mail_connection_conflict", "Another Organization admin saved the Mail connection at the same time. Reload the page and try again."},
 		{notify.ErrInvalidAddress, http.StatusBadRequest, "invalid_email", "Enter one email address, such as someone@contoso.example."},
+		{notify.ErrTestEmailRateLimited, http.StatusTooManyRequests, "test_email_rate_limited", "This Organization has sent 5 test emails in the last minute. Wait a minute, then try again."},
 	} {
 		if errors.Is(err, k.err) {
 			return apiError{k.status, k.code, k.message}, nil

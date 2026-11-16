@@ -16,8 +16,10 @@ export const invitationStatusLabel: Record<Invitation["status"], string> = {
 
 export const deliveryStatusLabel: Record<NotificationDelivery["status"], string> = {
   pending: "Pending",
+  sending: "Sending",
   sent: "Sent",
   failed: "Failed",
+  unknown: "May have been sent",
 };
 
 export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> = {

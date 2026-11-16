@@ -18,6 +18,38 @@ SELECT * FROM notification_deliveries
 WHERE event_id = $1 AND status = 'pending'
 ORDER BY created_at, id;
 
+-- name: ClaimDelivery :one
+-- Claims a pending delivery for one send. No row means it isn't pending.
+UPDATE notification_deliveries SET status = 'sending', claimed_at = now(), updated_at = now()
+WHERE id = $1 AND status = 'pending'
+RETURNING *;
+
+-- name: MarkInterruptedDeliveriesUnknown :many
+-- Gives up on the event's deliveries that an attempt claimed but never
+-- finished: they may have been sent. With a NULL claimed_secs_ago, all of
+-- them; otherwise those claimed at least that many seconds ago.
+UPDATE notification_deliveries SET
+    status = 'unknown', updated_at = now(),
+    last_error = 'Lookout was interrupted while sending this email, so it may have been sent. It won''t be sent again, to avoid a second copy: check with the recipient.'
+WHERE event_id = $1 AND status = 'sending'
+  AND (sqlc.narg(claimed_secs_ago)::integer IS NULL
+       OR claimed_at <= now() - make_interval(secs => sqlc.narg(claimed_secs_ago)::integer))
+RETURNING id;
+
+-- name: CountSendingDeliveries :one
+SELECT count(*) FROM notification_deliveries WHERE event_id = $1 AND status = 'sending';
+
+-- name: CountRecentEvents :one
+-- How many events of a kind the Organization recorded in the last
+-- window_secs seconds, such as test emails in the last minute.
+SELECT count(*) FROM notification_events
+WHERE organization_id = $1 AND kind = $2
+  AND created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer);
+
+-- name: DeleteOldNotificationEvents :execrows
+-- Deletes events recorded before a time, and their deliveries.
+DELETE FROM notification_events WHERE created_at < sqlc.arg(before)::timestamptz;
+
 -- name: MarkDeliverySent :exec
 UPDATE notification_deliveries SET
     status = 'sent', subject = $2, attempts = attempts + 1, last_error = NULL,

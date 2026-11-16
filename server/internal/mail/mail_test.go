@@ -99,6 +99,27 @@ func TestCompose(t *testing.T) {
 	}
 }
 
+func TestComposeUsesTheMessageID(t *testing.T) {
+	withID := msg
+	withID.ID = "delivery-0b6d5c1e-8f0e-4a39-9d0c-3f1f6a0c2b7d"
+	var ids []string
+	for range 2 {
+		raw, err := lmail.Compose(conn.Sender, withID, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ := parts(t, raw)
+		ids = append(ids, m.Header.Get("Message-ID"))
+	}
+	if ids[0] != "<"+withID.ID+"@contoso.example>" || ids[1] != ids[0] {
+		t.Errorf("Message-IDs = %q, want the same one from the ID", ids)
+	}
+	withID.ID = "bad>id"
+	if _, err := lmail.Compose(conn.Sender, withID, time.Now()); err == nil {
+		t.Error("Compose accepted an ID that would break the Message-ID header")
+	}
+}
+
 func TestComposeRejectsBadAddresses(t *testing.T) {
 	for _, to := range []string{"", "not an address", "Dana <dana@fabrikam.example>", "a@b.example\r\nBcc: x@y.example", "a@b.example, c@d.example"} {
 		if _, err := lmail.Compose(conn.Sender, lmail.Message{To: to}, time.Now()); err == nil {
