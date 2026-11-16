@@ -9,6 +9,7 @@ import {
   type AuditPage,
   type OrganizationDefaults,
   type Role,
+  type TeamRole,
   type Violation,
 } from "./client";
 
@@ -167,11 +168,175 @@ export async function setMemberRole(orgSlug: string, accountId: string, role: Ro
   );
 }
 
-export async function removeMember(orgSlug: string, accountId: string) {
+/**
+ * Removes a member from the Organization. replacements maps each Team where
+ * they're the last Team owner to the member who takes over.
+ */
+export async function removeMember(
+  orgSlug: string,
+  accountId: string,
+  replacements: Record<string, string> = {},
+) {
+  const replacementOwner = Object.entries(replacements).map(
+    ([teamId, ownerId]) => `${teamId}:${ownerId}`,
+  );
   check(
     "Removing the member",
     await api.DELETE("/api/v1/orgs/{orgSlug}/members/{accountId}", {
+      params: {
+        path: { orgSlug, accountId },
+        query: replacementOwner.length > 0 ? { replacementOwner } : {},
+      },
+    }),
+  );
+}
+
+export const memberQuery = (orgSlug: string, accountId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "members", accountId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the member",
+        await api.GET("/api/v1/orgs/{orgSlug}/members/{accountId}", {
+          params: { path: { orgSlug, accountId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+export async function previewOwnershipTransfer(
+  orgSlug: string,
+  accountId: string,
+  targetAccountId: string,
+  removeSource: boolean,
+) {
+  return unwrap(
+    "Previewing the transfer",
+    await api.GET("/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", {
+      params: { path: { orgSlug, accountId }, query: { targetAccountId, removeSource } },
+    }),
+  );
+}
+
+export async function transferOwnership(
+  orgSlug: string,
+  accountId: string,
+  targetAccountId: string,
+  removeSource: boolean,
+  teamIds: string[],
+) {
+  return unwrap(
+    "Transferring Team ownership",
+    await api.POST("/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", {
       params: { path: { orgSlug, accountId } },
+      body: { targetAccountId, removeSource, teamIds },
+    }),
+  );
+}
+
+// --- Teams --------------------------------------------------------------------
+
+export const teamsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams"],
+    queryFn: async () =>
+      unwrap(
+        "Loading Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", { params: { path: { orgSlug } } }),
+      ).teams,
+    retry: retryTransient,
+  });
+
+export const teamQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Team",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+export const teamMembersQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "members"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Team’s members",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/members", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ).members,
+    retry: retryTransient,
+  });
+
+export async function createTeam(orgSlug: string, name: string) {
+  return unwrap(
+    "Creating the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams", {
+      params: { path: { orgSlug } },
+      body: { name },
+    }),
+  );
+}
+
+export async function deleteTeam(orgSlug: string, teamId: string, confirmName: string) {
+  check(
+    "Deleting the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", {
+      params: { path: { orgSlug, teamId } },
+      body: { confirmName },
+    }),
+  );
+}
+
+export async function addTeamMember(
+  orgSlug: string,
+  teamId: string,
+  accountId: string,
+  role: TeamRole,
+) {
+  return unwrap(
+    "Adding to the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/members", {
+      params: { path: { orgSlug, teamId } },
+      body: { accountId, role },
+    }),
+  );
+}
+
+export async function setTeamMemberRole(
+  orgSlug: string,
+  teamId: string,
+  accountId: string,
+  role: TeamRole,
+  replacementOwnerId?: string,
+) {
+  return unwrap(
+    "Changing the Team role",
+    await api.PUT("/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role", {
+      params: { path: { orgSlug, teamId, accountId } },
+      body: replacementOwnerId ? { role, replacementOwnerId } : { role },
+    }),
+  );
+}
+
+export async function removeTeamMember(
+  orgSlug: string,
+  teamId: string,
+  accountId: string,
+  replacementOwnerId?: string,
+) {
+  check(
+    "Removing from the Team",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", {
+      params: {
+        path: { orgSlug, teamId, accountId },
+        query: replacementOwnerId ? { replacementOwnerId } : {},
+      },
     }),
   );
 }

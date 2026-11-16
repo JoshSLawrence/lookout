@@ -229,5 +229,3 @@ func TestLockedDefaultsCantBeOverridden(t *testing.T) {
 		t.Errorf("the Locked Lifetime itself and an unlocked offset: Resolve = %+v, %v", e, err)
 	}
 }
-
-func ptr[T any](v T) *T { return &v }

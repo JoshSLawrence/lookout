@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
 
@@ -26,7 +27,67 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/members/{accountId}/role", func(*orgFixture) any {
 		return api.SetMemberRoleRequest{Role: api.RoleAdmin}
 	}),
-	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/members/{accountId}", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/members/{accountId}", nil),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/members/{accountId}", nil).with(func(from, to *orgFixture) []attack {
+		// Removing someone from your own Organization can't make an Account
+		// from another one a Team owner.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/members/" + from.memberID.String() +
+				"?replacementOwner=" + from.teamID.String() + ":" + to.memberID.String(),
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", "targetAccountId={adminId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/members/" + from.admin.accountID.String() + "/ownership-transfer?targetAccountId=" + to.memberID.String(),
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", func(to *orgFixture) any {
+		return api.TransferOwnershipRequest{TargetAccountId: to.admin.accountID, TeamIds: []uuid.UUID{to.teamID}}
+	}).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/members/" + from.admin.accountID.String() + "/ownership-transfer",
+			body: api.TransferOwnershipRequest{TargetAccountId: to.memberID, TeamIds: []uuid.UUID{from.teamID}},
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams", func(*orgFixture) any {
+		return api.CreateTeamRequest{Name: "Attacker " + uuid.NewString()[:8]}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", func(to *orgFixture) any {
+		return api.DeleteTeamRequest{ConfirmName: to.teamName}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/members", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/members", func(to *orgFixture) any {
+		return api.AddTeamMemberRequest{AccountId: to.memberID, Role: api.TeamRoleOwner}
+	}).with(func(from, to *orgFixture) []attack {
+		// An Account from another Organization can't join your own Team.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/members",
+			body: api.AddTeamMemberRequest{AccountId: to.memberID, Role: api.TeamRoleOwner},
+			want: []int{http.StatusForbidden, http.StatusNotFound},
+		}}
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role", func(*orgFixture) any {
+		return api.SetTeamMemberRoleRequest{Role: api.TeamRoleOwner}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor take over as its Team owner.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/members/" + from.admin.accountID.String() + "/role",
+			body: api.SetTeamMemberRoleRequest{Role: api.TeamRoleMember, ReplacementOwnerId: &to.memberID},
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/members/" + from.admin.accountID.String() +
+				"?replacementOwnerId=" + to.memberID.String(),
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/invitations", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations", func(*orgFixture) any {
 		return api.CreateInvitationRequest{Email: "attacker-" + uuid.NewString()[:8] + "@contoso.example"}
@@ -99,6 +160,14 @@ type isolationEndpoint struct {
 	attacks func(from, to *orgFixture) []attack
 }
 
+// with adds attacks, such as ones that name the other Organization's
+// Accounts from inside the attacker's own.
+func (ep isolationEndpoint) with(more func(from, to *orgFixture) []attack) isolationEndpoint {
+	base := ep.attacks
+	ep.attacks = func(from, to *orgFixture) []attack { return append(base(from, to), more(from, to)...) }
+	return ep
+}
+
 // attack is one request, which must be valid: the test fails on a 400,
 // which would mean the handler never ran. If want is empty, any other
 // status is fine; the test still checks the response leaks nothing of the
@@ -114,14 +183,27 @@ type attack struct {
 // it didn't exist; and with the attacker's own slug but the target's IDs,
 // which mustn't find them.
 func orgScoped(method, path string, body func(to *orgFixture) any) isolationEndpoint {
+	return orgScopedQuery(method, path, "", body)
+}
+
+// orgScopedQuery is orgScoped for an endpoint that needs a query string,
+// which may hold the path's placeholders, and {adminId} for the target
+// Organization's admin.
+func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) isolationEndpoint {
 	fill := func(slug string, to *orgFixture) string {
+		target := path
+		if query != "" {
+			target += "?" + query
+		}
 		return strings.NewReplacer(
 			"{orgSlug}", slug,
 			"{accountId}", to.memberID.String(),
 			"{invitationId}", to.invitationID.String(),
-		).Replace(path)
+			"{teamId}", to.teamID.String(),
+			"{adminId}", to.admin.accountID.String(),
+		).Replace(target)
 	}
-	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}")
+	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") || strings.Contains(path, "{teamId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -139,17 +221,18 @@ func orgScoped(method, path string, body func(to *orgFixture) any) isolationEndp
 }
 
 // orgFixture is one Organization in the isolation test, with an Organization
-// admin, a member who isn't, and a pending Invitation.
+// admin, a member who isn't, a pending Invitation, and a Team that both
+// own.
 type orgFixture struct {
-	id, memberID, invitationID uuid.UUID
-	slug, name, inviteEmail    string
-	admin, member              *browser
+	id, memberID, invitationID, teamID uuid.UUID
+	slug, name, inviteEmail, teamName  string
+	admin, member                      *browser
 }
 
 // secrets are the things that no response to anyone outside the
 // Organization may contain.
 func (f *orgFixture) secrets() []string {
-	return []string{f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name}
+	return []string{f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName}
 }
 
 // TestOrganizationIsolation proves that an Account in one Organization can't
@@ -185,10 +268,13 @@ func TestOrganizationIsolation(t *testing.T) {
 		wantStatus(t, h.setDefaults(f.admin, f.slug, d), http.StatusOK)
 	}
 
+	alpha.teamName, bravo.teamName = "Alpha Payments", "Bravo Billing"
 	for _, f := range []*orgFixture{alpha, bravo} {
 		if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = $1`, f.slug).Scan(&f.id); err != nil {
 			t.Fatal(err)
 		}
+		f.teamID = h.createTeam(f.admin, f.slug, f.teamName).Id
+		wantStatus(t, h.addTeamMember(f.admin, f.slug, f.teamID, f.memberID, api.TeamRoleOwner), http.StatusCreated)
 	}
 
 	for _, tc := range []struct {
@@ -228,7 +314,7 @@ func TestOrganizationIsolation(t *testing.T) {
 // TestIsolationCoversEveryEndpoint fails when an operation in openapi.yaml
 // is in neither isolationEndpoints nor notOrgScoped, or in both.
 func TestIsolationCoversEveryEndpoint(t *testing.T) {
-	spec, err := api.GetSpec()
+	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,10 +350,12 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 		}
 	}
 	// And every route open to plain members is a real route.
-	for pattern := range httpapi.OrgMemberRoutes {
-		method, path, _ := strings.Cut(pattern, " ")
-		if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {
-			t.Errorf("OrgMemberRoutes lists %q, which isn't in openapi.yaml", pattern)
+	for name, routes := range map[string]map[string]bool{"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes} {
+		for pattern := range routes {
+			method, path, _ := strings.Cut(pattern, " ")
+			if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {
+				t.Errorf("%s lists %q, which isn't in openapi.yaml", name, pattern)
+			}
 		}
 	}
 }
@@ -295,6 +383,8 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'organization', (SELECT to_jsonb(o) FROM organizations o WHERE o.id = $1),
 		'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM organization_members m WHERE m.organization_id = $1),
 		'invitations', (SELECT jsonb_agg(i ORDER BY i.id) FROM invitations i WHERE i.organization_id = $1),
+		'teams', (SELECT jsonb_agg(t ORDER BY t.id) FROM teams t WHERE t.organization_id = $1),
+		'teamMembers', (SELECT jsonb_agg(tm ORDER BY tm.team_id, tm.account_id) FROM team_members tm WHERE tm.organization_id = $1),
 		'audit', (SELECT count(*) FROM audit_entries a WHERE a.organization_id = $1),
 		'rotationDefaults', (SELECT to_jsonb(d) FROM organization_defaults d WHERE d.organization_id = $1),
 		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1)

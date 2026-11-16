@@ -7,20 +7,14 @@ package api
 
 import (
 	"bytes"
-	"compress/flate"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"path"
-	"strings"
 	"time"
 
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
@@ -45,10 +39,13 @@ func (e AuditActorType) Valid() bool {
 
 // Defines values for AuditEntryActingRole.
 const (
-	AuditEntryActingRoleInvitee           AuditEntryActingRole = "invitee"
-	AuditEntryActingRoleOrganizationAdmin AuditEntryActingRole = "organization_admin"
-	AuditEntryActingRolePlatformOperator  AuditEntryActingRole = "platform_operator"
-	AuditEntryActingRoleSystem            AuditEntryActingRole = "system"
+	AuditEntryActingRoleInvitee            AuditEntryActingRole = "invitee"
+	AuditEntryActingRoleOrganizationAdmin  AuditEntryActingRole = "organization_admin"
+	AuditEntryActingRoleOrganizationMember AuditEntryActingRole = "organization_member"
+	AuditEntryActingRolePlatformOperator   AuditEntryActingRole = "platform_operator"
+	AuditEntryActingRoleSystem             AuditEntryActingRole = "system"
+	AuditEntryActingRoleTeamMember         AuditEntryActingRole = "team_member"
+	AuditEntryActingRoleTeamOwner          AuditEntryActingRole = "team_owner"
 )
 
 // Valid indicates whether the value is a known member of the AuditEntryActingRole enum.
@@ -58,9 +55,15 @@ func (e AuditEntryActingRole) Valid() bool {
 		return true
 	case AuditEntryActingRoleOrganizationAdmin:
 		return true
+	case AuditEntryActingRoleOrganizationMember:
+		return true
 	case AuditEntryActingRolePlatformOperator:
 		return true
 	case AuditEntryActingRoleSystem:
+		return true
+	case AuditEntryActingRoleTeamMember:
+		return true
+	case AuditEntryActingRoleTeamOwner:
 		return true
 	default:
 		return false
@@ -121,6 +124,45 @@ func (e LifetimeDays) Valid() bool {
 	}
 }
 
+// Defines values for OwnershipTransferTeamSource.
+const (
+	Demoted OwnershipTransferTeamSource = "demoted"
+	Removed OwnershipTransferTeamSource = "removed"
+)
+
+// Valid indicates whether the value is a known member of the OwnershipTransferTeamSource enum.
+func (e OwnershipTransferTeamSource) Valid() bool {
+	switch e {
+	case Demoted:
+		return true
+	case Removed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OwnershipTransferTeamTarget.
+const (
+	Added     OwnershipTransferTeamTarget = "added"
+	Promoted  OwnershipTransferTeamTarget = "promoted"
+	Unchanged OwnershipTransferTeamTarget = "unchanged"
+)
+
+// Valid indicates whether the value is a known member of the OwnershipTransferTeamTarget enum.
+func (e OwnershipTransferTeamTarget) Valid() bool {
+	switch e {
+	case Added:
+		return true
+	case Promoted:
+		return true
+	case Unchanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Role.
 const (
 	RoleAdmin  Role = "admin"
@@ -133,6 +175,42 @@ func (e Role) Valid() bool {
 	case RoleAdmin:
 		return true
 	case RoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TeamMyRole.
+const (
+	TeamMyRoleMember TeamMyRole = "member"
+	TeamMyRoleOwner  TeamMyRole = "owner"
+)
+
+// Valid indicates whether the value is a known member of the TeamMyRole enum.
+func (e TeamMyRole) Valid() bool {
+	switch e {
+	case TeamMyRoleMember:
+		return true
+	case TeamMyRoleOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TeamRole.
+const (
+	TeamRoleMember TeamRole = "member"
+	TeamRoleOwner  TeamRole = "owner"
+)
+
+// Valid indicates whether the value is a known member of the TeamRole enum.
+func (e TeamRole) Valid() bool {
+	switch e {
+	case TeamRoleMember:
+		return true
+	case TeamRoleOwner:
 		return true
 	default:
 		return false
@@ -247,6 +325,15 @@ type AccountSummary struct {
 	Username    *string            `json:"username"`
 }
 
+// AddTeamMemberRequest defines model for AddTeamMemberRequest.
+type AddTeamMemberRequest struct {
+	// AccountId An Organization member.
+	AccountId openapi_types.UUID `json:"accountId"`
+
+	// Role A Team member's role in the Team. Team owners manage the Team.
+	Role TeamRole `json:"role"`
+}
+
 // AuditActor defines model for AuditActor.
 type AuditActor struct {
 	// Account The Account that acted. Null when the system did.
@@ -322,6 +409,12 @@ type CreateOrganizationRequest struct {
 	Slug OrganizationSlug `json:"slug"`
 }
 
+// CreateTeamRequest defines model for CreateTeamRequest.
+type CreateTeamRequest struct {
+	// Name Example: Payments
+	Name string `json:"name"`
+}
+
 // DaysDefault A number of days before a managed client secret expires, and whether it's Locked.
 type DaysDefault struct {
 	// Days A number of days.
@@ -331,6 +424,12 @@ type DaysDefault struct {
 
 // DefaultDays A number of days.
 type DefaultDays = int
+
+// DeleteTeamRequest defines model for DeleteTeamRequest.
+type DeleteTeamRequest struct {
+	// ConfirmName The Team's name, typed to confirm.
+	ConfirmName string `json:"confirmName"`
+}
 
 // Error defines model for Error.
 type Error struct {
@@ -428,9 +527,27 @@ type Member struct {
 	Role Role `json:"role"`
 }
 
+// MemberDetail defines model for MemberDetail.
+type MemberDetail struct {
+	Member Member `json:"member"`
+
+	// Teams The Teams the member is on, by name.
+	Teams []MemberTeam `json:"teams"`
+}
+
 // MemberList defines model for MemberList.
 type MemberList struct {
 	Members []Member `json:"members"`
+}
+
+// MemberTeam A Team an Organization member is on, and their role there.
+type MemberTeam struct {
+	// LastTeamOwner Whether they're the Team's only Team owner, so removing them from the Organization needs a replacement.
+	LastTeamOwner bool `json:"lastTeamOwner"`
+
+	// Role A Team member's role in the Team. Team owners manage the Team.
+	Role TeamRole `json:"role"`
+	Team TeamName `json:"team"`
 }
 
 // Meta defines model for Meta.
@@ -541,6 +658,36 @@ type OrganizationName struct {
 // Example: contoso
 type OrganizationSlug = string
 
+// OwnershipTransfer defines model for OwnershipTransfer.
+type OwnershipTransfer struct {
+	RemoveSource bool        `json:"removeSource"`
+	Source       AccountName `json:"source"`
+	Target       AccountName `json:"target"`
+
+	// Teams One per Team the source is a Team owner of, by name. Empty when there's nothing to transfer.
+	Teams []OwnershipTransferTeam `json:"teams"`
+}
+
+// OwnershipTransferTeam defines model for OwnershipTransferTeam.
+type OwnershipTransferTeam struct {
+	// Source What happens to the source.
+	Source OwnershipTransferTeamSource `json:"source"`
+
+	// Target What happens to the target: `added` to the Team as a Team owner,
+	// `promoted` from Team member, or `unchanged` because they're
+	// already a Team owner.
+	Target OwnershipTransferTeamTarget `json:"target"`
+	Team   TeamName                    `json:"team"`
+}
+
+// OwnershipTransferTeamSource What happens to the source.
+type OwnershipTransferTeamSource string
+
+// OwnershipTransferTeamTarget What happens to the target: `added` to the Team as a Team owner,
+// `promoted` from Team member, or `unchanged` because they're
+// already a Team owner.
+type OwnershipTransferTeamTarget string
+
 // PlatformOperator defines model for PlatformOperator.
 type PlatformOperator struct {
 	Account AccountSummary `json:"account"`
@@ -579,6 +726,79 @@ type SetDefaultOrganizationRequest struct {
 type SetMemberRoleRequest struct {
 	// Role An Organization member's role.
 	Role Role `json:"role"`
+}
+
+// SetTeamMemberRoleRequest defines model for SetTeamMemberRoleRequest.
+type SetTeamMemberRoleRequest struct {
+	// ReplacementOwnerId When demoting a Team owner: who becomes a Team owner in their
+	// place, added to the Team if they aren't on it. Required when the
+	// Team would otherwise lose its last Team owner.
+	ReplacementOwnerId *openapi_types.UUID `json:"replacementOwnerId,omitempty"`
+
+	// Role A Team member's role in the Team. Team owners manage the Team.
+	Role TeamRole `json:"role"`
+}
+
+// Team defines model for Team.
+type Team struct {
+	// CanManage Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin.
+	CanManage bool               `json:"canManage"`
+	CreatedAt time.Time          `json:"createdAt"`
+	Id        openapi_types.UUID `json:"id"`
+
+	// MemberCount How many Team members and Team owners it has.
+	MemberCount int `json:"memberCount"`
+
+	// MyRole The signed-in Account's role in the Team, or null if it isn't on it.
+	MyRole *TeamMyRole `json:"myRole"`
+	Name   string      `json:"name"`
+
+	// Owners The Team owners, by name. There's always at least one.
+	Owners []AccountName `json:"owners"`
+}
+
+// TeamMyRole The signed-in Account's role in the Team, or null if it isn't on it.
+type TeamMyRole string
+
+// TeamList defines model for TeamList.
+type TeamList struct {
+	Teams []Team `json:"teams"`
+}
+
+// TeamMember defines model for TeamMember.
+type TeamMember struct {
+	Account      AccountSummary `json:"account"`
+	AddedAt      time.Time      `json:"addedAt"`
+	LastSignInAt time.Time      `json:"lastSignInAt"`
+
+	// Role A Team member's role in the Team. Team owners manage the Team.
+	Role TeamRole `json:"role"`
+}
+
+// TeamMemberList defines model for TeamMemberList.
+type TeamMemberList struct {
+	Members []TeamMember `json:"members"`
+}
+
+// TeamName defines model for TeamName.
+type TeamName struct {
+	Id   openapi_types.UUID `json:"id"`
+	Name string             `json:"name"`
+}
+
+// TeamRole A Team member's role in the Team. Team owners manage the Team.
+type TeamRole string
+
+// TransferOwnershipRequest defines model for TransferOwnershipRequest.
+type TransferOwnershipRequest struct {
+	// RemoveSource Remove the member from the Teams they owned, instead of making them a Team member.
+	RemoveSource *bool `json:"removeSource,omitempty"`
+
+	// TargetAccountId The Organization member who takes over.
+	TargetAccountId openapi_types.UUID `json:"targetAccountId"`
+
+	// TeamIds The IDs of the Teams in the preview, in any order. The transfer goes ahead only if it would change exactly these Teams.
+	TeamIds []openapi_types.UUID `json:"teamIds"`
 }
 
 // ValidationError defines model for ValidationError.
@@ -630,6 +850,12 @@ type InvitationId = openapi_types.UUID
 //
 // Example: contoso
 type OrgSlug = OrganizationSlug
+
+// ReplacementOwnerId defines model for ReplacementOwnerId.
+type ReplacementOwnerId = openapi_types.UUID
+
+// TeamId defines model for TeamId.
+type TeamId = openapi_types.UUID
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -689,6 +915,33 @@ type ListOrganizationAuditParams struct {
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// RemoveMemberParams defines parameters for RemoveMember.
+type RemoveMemberParams struct {
+	// ReplacementOwner A replacement Team owner, as `<teamId>:<accountId>`: the
+	// Organization member who becomes a Team owner of that Team, added
+	// to it if they aren't on it. Repeat it once per Team. Each Team
+	// must be one the removed member is a Team owner of.
+	ReplacementOwner *[]string `form:"replacementOwner,omitempty" json:"replacementOwner,omitempty"`
+}
+
+// PreviewOwnershipTransferParams defines parameters for PreviewOwnershipTransfer.
+type PreviewOwnershipTransferParams struct {
+	// TargetAccountId The Organization member who takes over.
+	TargetAccountId openapi_types.UUID `form:"targetAccountId" json:"targetAccountId"`
+
+	// RemoveSource Remove the member from those Teams, instead of making them a Team member.
+	RemoveSource *bool `form:"removeSource,omitempty" json:"removeSource,omitempty"`
+}
+
+// RemoveTeamMemberParams defines parameters for RemoveTeamMember.
+type RemoveTeamMemberParams struct {
+	// ReplacementOwnerId Who becomes a Team owner in this same action, when you demote or
+	// remove a Team owner: an Organization member other than that Team
+	// owner, added to the Team if they aren't on it. Required when the
+	// Team would otherwise lose its last Team owner.
+	ReplacementOwnerId *ReplacementOwnerId `form:"replacementOwnerId,omitempty" json:"replacementOwnerId,omitempty"`
+}
+
 // ListPlatformAuditParams defines parameters for ListPlatformAudit.
 type ListPlatformAuditParams struct {
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
@@ -707,8 +960,23 @@ type SetOrganizationDefaultsJSONRequestBody = OrganizationDefaults
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
 
+// TransferOwnershipJSONRequestBody defines body for TransferOwnership for application/json ContentType.
+type TransferOwnershipJSONRequestBody = TransferOwnershipRequest
+
 // SetMemberRoleJSONRequestBody defines body for SetMemberRole for application/json ContentType.
 type SetMemberRoleJSONRequestBody = SetMemberRoleRequest
+
+// CreateTeamJSONRequestBody defines body for CreateTeam for application/json ContentType.
+type CreateTeamJSONRequestBody = CreateTeamRequest
+
+// DeleteTeamJSONRequestBody defines body for DeleteTeam for application/json ContentType.
+type DeleteTeamJSONRequestBody = DeleteTeamRequest
+
+// AddTeamMemberJSONRequestBody defines body for AddTeamMember for application/json ContentType.
+type AddTeamMemberJSONRequestBody = AddTeamMemberRequest
+
+// SetTeamMemberRoleJSONRequestBody defines body for SetTeamMemberRole for application/json ContentType.
+type SetTeamMemberRoleJSONRequestBody = SetTeamMemberRoleRequest
 
 // GrantPlatformOperatorJSONRequestBody defines body for GrantPlatformOperator for application/json ContentType.
 type GrantPlatformOperatorJSONRequestBody = GrantPlatformOperatorRequest
@@ -777,10 +1045,43 @@ type ServerInterface interface {
 	ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// RemoveMember Remove an Organization member
 	// (DELETE /api/v1/orgs/{orgSlug}/members/{accountId})
-	RemoveMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId)
+	RemoveMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId, params RemoveMemberParams)
+	// GetMember Get an Organization member and their Teams
+	// (GET /api/v1/orgs/{orgSlug}/members/{accountId})
+	GetMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId)
+	// PreviewOwnershipTransfer Preview a Team ownership transfer
+	// (GET /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer)
+	PreviewOwnershipTransfer(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId, params PreviewOwnershipTransferParams)
+	// TransferOwnership Transfer Team ownership
+	// (POST /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer)
+	TransferOwnership(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId)
 	// SetMemberRole Promote or demote an Organization member
 	// (PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role)
 	SetMemberRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId)
+	// ListTeams List the Organization's Teams
+	// (GET /api/v1/orgs/{orgSlug}/teams)
+	ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// CreateTeam Create a Team
+	// (POST /api/v1/orgs/{orgSlug}/teams)
+	CreateTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// GetTeam Get a Team
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId})
+	GetTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// DeleteTeam Delete a Team
+	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/delete)
+	DeleteTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// ListTeamMembers List a Team's members
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
+	ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// AddTeamMember Add an Organization member to a Team
+	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
+	AddTeamMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// RemoveTeamMember Remove someone from a Team, or leave it
+	// (DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId})
+	RemoveTeamMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, accountId AccountId, params RemoveTeamMemberParams)
+	// SetTeamMemberRole Make someone a Team owner or Team member
+	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role)
+	SetTeamMemberRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, accountId AccountId)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(w http.ResponseWriter, r *http.Request, params ListPlatformAuditParams)
@@ -1410,8 +1711,158 @@ func (siw *ServerInterfaceWrapper) RemoveMember(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveMemberParams
+
+	// ------------- Optional query parameter "replacementOwner" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "replacementOwner", r.URL.Query(), &params.ReplacementOwner, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "replacementOwner"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "replacementOwner", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RemoveMember(w, r, orgSlug, accountId)
+		siw.Handler.RemoveMember(w, r, orgSlug, accountId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMember operation middleware
+func (siw *ServerInterfaceWrapper) GetMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "accountId" -------------
+	var accountId AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "accountId", r.PathValue("accountId"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accountId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMember(w, r, orgSlug, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewOwnershipTransfer operation middleware
+func (siw *ServerInterfaceWrapper) PreviewOwnershipTransfer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "accountId" -------------
+	var accountId AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "accountId", r.PathValue("accountId"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accountId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewOwnershipTransferParams
+
+	// ------------- Required query parameter "targetAccountId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "targetAccountId", r.URL.Query(), &params.TargetAccountId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "targetAccountId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "targetAccountId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "removeSource" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "removeSource", r.URL.Query(), &params.RemoveSource, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "removeSource"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "removeSource", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewOwnershipTransfer(w, r, orgSlug, accountId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TransferOwnership operation middleware
+func (siw *ServerInterfaceWrapper) TransferOwnership(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "accountId" -------------
+	var accountId AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "accountId", r.PathValue("accountId"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accountId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TransferOwnership(w, r, orgSlug, accountId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1447,6 +1898,302 @@ func (siw *ServerInterfaceWrapper) SetMemberRole(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetMemberRole(w, r, orgSlug, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListTeams operation middleware
+func (siw *ServerInterfaceWrapper) ListTeams(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTeams(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateTeam operation middleware
+func (siw *ServerInterfaceWrapper) CreateTeam(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateTeam(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTeam operation middleware
+func (siw *ServerInterfaceWrapper) GetTeam(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTeam(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteTeam operation middleware
+func (siw *ServerInterfaceWrapper) DeleteTeam(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteTeam(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListTeamMembers operation middleware
+func (siw *ServerInterfaceWrapper) ListTeamMembers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTeamMembers(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddTeamMember operation middleware
+func (siw *ServerInterfaceWrapper) AddTeamMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddTeamMember(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveTeamMember operation middleware
+func (siw *ServerInterfaceWrapper) RemoveTeamMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "accountId" -------------
+	var accountId AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "accountId", r.PathValue("accountId"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accountId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveTeamMemberParams
+
+	// ------------- Optional query parameter "replacementOwnerId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "replacementOwnerId", r.URL.Query(), &params.ReplacementOwnerId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "replacementOwnerId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "replacementOwnerId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveTeamMember(w, r, orgSlug, teamId, accountId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetTeamMemberRole operation middleware
+func (siw *ServerInterfaceWrapper) SetTeamMemberRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "accountId" -------------
+	var accountId AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "accountId", r.PathValue("accountId"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accountId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetTeamMemberRole(w, r, orgSlug, teamId, accountId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1717,7 +2464,18 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}", wrapper.GetOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members", wrapper.ListMembers)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}", wrapper.RemoveMember)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}", wrapper.GetMember)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}/role", wrapper.SetMemberRole)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", wrapper.PreviewOwnershipTransfer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", wrapper.TransferOwnership)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams", wrapper.ListTeams)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams", wrapper.CreateTeam)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}", wrapper.GetTeam)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", wrapper.DeleteTeam)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", wrapper.ListTeamMembers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", wrapper.AddTeamMember)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", wrapper.RemoveTeamMember)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role", wrapper.SetTeamMemberRole)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
@@ -2962,6 +3720,7 @@ func (response ListMembers404JSONResponse) VisitListMembersResponse(w http.Respo
 type RemoveMemberRequestObject struct {
 	OrgSlug   OrgSlug   `json:"orgSlug"`
 	AccountId AccountId `json:"accountId"`
+	Params    RemoveMemberParams
 }
 
 type RemoveMemberResponseObject interface {
@@ -3035,6 +3794,259 @@ func (response RemoveMember404JSONResponse) VisitRemoveMemberResponse(w http.Res
 type RemoveMember409JSONResponse struct{ ConflictJSONResponse }
 
 func (response RemoveMember409JSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMemberRequestObject struct {
+	OrgSlug   OrgSlug   `json:"orgSlug"`
+	AccountId AccountId `json:"accountId"`
+}
+
+type GetMemberResponseObject interface {
+	VisitGetMemberResponse(w http.ResponseWriter) error
+}
+
+type GetMember200JSONResponse MemberDetail
+
+func (response GetMember200JSONResponse) VisitGetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMember400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetMember400JSONResponse) VisitGetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMember401JSONResponse) VisitGetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetMember404JSONResponse) VisitGetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewOwnershipTransferRequestObject struct {
+	OrgSlug   OrgSlug   `json:"orgSlug"`
+	AccountId AccountId `json:"accountId"`
+	Params    PreviewOwnershipTransferParams
+}
+
+type PreviewOwnershipTransferResponseObject interface {
+	VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error
+}
+
+type PreviewOwnershipTransfer200JSONResponse OwnershipTransfer
+
+func (response PreviewOwnershipTransfer200JSONResponse) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewOwnershipTransfer400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewOwnershipTransfer400JSONResponse) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewOwnershipTransfer401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewOwnershipTransfer401JSONResponse) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewOwnershipTransfer403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewOwnershipTransfer403JSONResponse) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewOwnershipTransfer404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewOwnershipTransfer404JSONResponse) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewOwnershipTransfer409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewOwnershipTransfer409JSONResponse) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferOwnershipRequestObject struct {
+	OrgSlug   OrgSlug   `json:"orgSlug"`
+	AccountId AccountId `json:"accountId"`
+	Body      *TransferOwnershipJSONRequestBody
+}
+
+type TransferOwnershipResponseObject interface {
+	VisitTransferOwnershipResponse(w http.ResponseWriter) error
+}
+
+type TransferOwnership200JSONResponse OwnershipTransfer
+
+func (response TransferOwnership200JSONResponse) VisitTransferOwnershipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferOwnership400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TransferOwnership400JSONResponse) VisitTransferOwnershipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferOwnership401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TransferOwnership401JSONResponse) VisitTransferOwnershipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferOwnership403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TransferOwnership403JSONResponse) VisitTransferOwnershipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferOwnership404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response TransferOwnership404JSONResponse) VisitTransferOwnershipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TransferOwnership409JSONResponse struct{ ConflictJSONResponse }
+
+func (response TransferOwnership409JSONResponse) VisitTransferOwnershipResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -3129,6 +4141,645 @@ func (response SetMemberRole404JSONResponse) VisitSetMemberRoleResponse(w http.R
 type SetMemberRole409JSONResponse struct{ ConflictJSONResponse }
 
 func (response SetMemberRole409JSONResponse) VisitSetMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListTeamsResponseObject interface {
+	VisitListTeamsResponse(w http.ResponseWriter) error
+}
+
+type ListTeams200JSONResponse TeamList
+
+func (response ListTeams200JSONResponse) VisitListTeamsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeams400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListTeams400JSONResponse) VisitListTeamsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeams401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListTeams401JSONResponse) VisitListTeamsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeams404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListTeams404JSONResponse) VisitListTeamsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTeamRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *CreateTeamJSONRequestBody
+}
+
+type CreateTeamResponseObject interface {
+	VisitCreateTeamResponse(w http.ResponseWriter) error
+}
+
+type CreateTeam201JSONResponse Team
+
+func (response CreateTeam201JSONResponse) VisitCreateTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTeam400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateTeam400JSONResponse) VisitCreateTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTeam401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateTeam401JSONResponse) VisitCreateTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTeam403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CreateTeam403JSONResponse) VisitCreateTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTeam404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CreateTeam404JSONResponse) VisitCreateTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTeam409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateTeam409JSONResponse) VisitCreateTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+}
+
+type GetTeamResponseObject interface {
+	VisitGetTeamResponse(w http.ResponseWriter) error
+}
+
+type GetTeam200JSONResponse Team
+
+func (response GetTeam200JSONResponse) VisitGetTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeam400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetTeam400JSONResponse) VisitGetTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeam401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetTeam401JSONResponse) VisitGetTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeam404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetTeam404JSONResponse) VisitGetTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTeamRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+	Body    *DeleteTeamJSONRequestBody
+}
+
+type DeleteTeamResponseObject interface {
+	VisitDeleteTeamResponse(w http.ResponseWriter) error
+}
+
+type DeleteTeam204Response struct {
+}
+
+func (response DeleteTeam204Response) VisitDeleteTeamResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteTeam400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeleteTeam400JSONResponse) VisitDeleteTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTeam401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeleteTeam401JSONResponse) VisitDeleteTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTeam403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DeleteTeam403JSONResponse) VisitDeleteTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTeam404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteTeam404JSONResponse) VisitDeleteTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamMembersRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+}
+
+type ListTeamMembersResponseObject interface {
+	VisitListTeamMembersResponse(w http.ResponseWriter) error
+}
+
+type ListTeamMembers200JSONResponse TeamMemberList
+
+func (response ListTeamMembers200JSONResponse) VisitListTeamMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamMembers400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListTeamMembers400JSONResponse) VisitListTeamMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamMembers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListTeamMembers401JSONResponse) VisitListTeamMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamMembers404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListTeamMembers404JSONResponse) VisitListTeamMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamMemberRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+	Body    *AddTeamMemberJSONRequestBody
+}
+
+type AddTeamMemberResponseObject interface {
+	VisitAddTeamMemberResponse(w http.ResponseWriter) error
+}
+
+type AddTeamMember201JSONResponse TeamMember
+
+func (response AddTeamMember201JSONResponse) VisitAddTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamMember400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddTeamMember400JSONResponse) VisitAddTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddTeamMember401JSONResponse) VisitAddTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamMember403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AddTeamMember403JSONResponse) VisitAddTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AddTeamMember404JSONResponse) VisitAddTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamMember409JSONResponse struct{ ConflictJSONResponse }
+
+func (response AddTeamMember409JSONResponse) VisitAddTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamMemberRequestObject struct {
+	OrgSlug   OrgSlug   `json:"orgSlug"`
+	TeamId    TeamId    `json:"teamId"`
+	AccountId AccountId `json:"accountId"`
+	Params    RemoveTeamMemberParams
+}
+
+type RemoveTeamMemberResponseObject interface {
+	VisitRemoveTeamMemberResponse(w http.ResponseWriter) error
+}
+
+type RemoveTeamMember204Response struct {
+}
+
+func (response RemoveTeamMember204Response) VisitRemoveTeamMemberResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveTeamMember400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveTeamMember400JSONResponse) VisitRemoveTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveTeamMember401JSONResponse) VisitRemoveTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamMember403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveTeamMember403JSONResponse) VisitRemoveTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveTeamMember404JSONResponse) VisitRemoveTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamMember409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveTeamMember409JSONResponse) VisitRemoveTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamMemberRoleRequestObject struct {
+	OrgSlug   OrgSlug   `json:"orgSlug"`
+	TeamId    TeamId    `json:"teamId"`
+	AccountId AccountId `json:"accountId"`
+	Body      *SetTeamMemberRoleJSONRequestBody
+}
+
+type SetTeamMemberRoleResponseObject interface {
+	VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error
+}
+
+type SetTeamMemberRole200JSONResponse TeamMember
+
+func (response SetTeamMemberRole200JSONResponse) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamMemberRole400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetTeamMemberRole400JSONResponse) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamMemberRole401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetTeamMemberRole401JSONResponse) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamMemberRole403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetTeamMemberRole403JSONResponse) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamMemberRole404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetTeamMemberRole404JSONResponse) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamMemberRole409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetTeamMemberRole409JSONResponse) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -3620,9 +5271,42 @@ type StrictServerInterface interface {
 	// RemoveMember Remove an Organization member
 	// (DELETE /api/v1/orgs/{orgSlug}/members/{accountId})
 	RemoveMember(ctx context.Context, request RemoveMemberRequestObject) (RemoveMemberResponseObject, error)
+	// GetMember Get an Organization member and their Teams
+	// (GET /api/v1/orgs/{orgSlug}/members/{accountId})
+	GetMember(ctx context.Context, request GetMemberRequestObject) (GetMemberResponseObject, error)
+	// PreviewOwnershipTransfer Preview a Team ownership transfer
+	// (GET /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer)
+	PreviewOwnershipTransfer(ctx context.Context, request PreviewOwnershipTransferRequestObject) (PreviewOwnershipTransferResponseObject, error)
+	// TransferOwnership Transfer Team ownership
+	// (POST /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer)
+	TransferOwnership(ctx context.Context, request TransferOwnershipRequestObject) (TransferOwnershipResponseObject, error)
 	// SetMemberRole Promote or demote an Organization member
 	// (PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role)
 	SetMemberRole(ctx context.Context, request SetMemberRoleRequestObject) (SetMemberRoleResponseObject, error)
+	// ListTeams List the Organization's Teams
+	// (GET /api/v1/orgs/{orgSlug}/teams)
+	ListTeams(ctx context.Context, request ListTeamsRequestObject) (ListTeamsResponseObject, error)
+	// CreateTeam Create a Team
+	// (POST /api/v1/orgs/{orgSlug}/teams)
+	CreateTeam(ctx context.Context, request CreateTeamRequestObject) (CreateTeamResponseObject, error)
+	// GetTeam Get a Team
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId})
+	GetTeam(ctx context.Context, request GetTeamRequestObject) (GetTeamResponseObject, error)
+	// DeleteTeam Delete a Team
+	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/delete)
+	DeleteTeam(ctx context.Context, request DeleteTeamRequestObject) (DeleteTeamResponseObject, error)
+	// ListTeamMembers List a Team's members
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
+	ListTeamMembers(ctx context.Context, request ListTeamMembersRequestObject) (ListTeamMembersResponseObject, error)
+	// AddTeamMember Add an Organization member to a Team
+	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
+	AddTeamMember(ctx context.Context, request AddTeamMemberRequestObject) (AddTeamMemberResponseObject, error)
+	// RemoveTeamMember Remove someone from a Team, or leave it
+	// (DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId})
+	RemoveTeamMember(ctx context.Context, request RemoveTeamMemberRequestObject) (RemoveTeamMemberResponseObject, error)
+	// SetTeamMemberRole Make someone a Team owner or Team member
+	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role)
+	SetTeamMemberRole(ctx context.Context, request SetTeamMemberRoleRequestObject) (SetTeamMemberRoleResponseObject, error)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(ctx context.Context, request ListPlatformAuditRequestObject) (ListPlatformAuditResponseObject, error)
@@ -4189,11 +5873,12 @@ func (sh *strictHandler) ListMembers(w http.ResponseWriter, r *http.Request, org
 }
 
 // RemoveMember operation middleware
-func (sh *strictHandler) RemoveMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId) {
+func (sh *strictHandler) RemoveMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId, params RemoveMemberParams) {
 	var request RemoveMemberRequestObject
 
 	request.OrgSlug = orgSlug
 	request.AccountId = accountId
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.RemoveMember(ctx, request.(RemoveMemberRequestObject))
@@ -4208,6 +5893,95 @@ func (sh *strictHandler) RemoveMember(w http.ResponseWriter, r *http.Request, or
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RemoveMemberResponseObject); ok {
 		if err := validResponse.VisitRemoveMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMember operation middleware
+func (sh *strictHandler) GetMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId) {
+	var request GetMemberRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMember(ctx, request.(GetMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMemberResponseObject); ok {
+		if err := validResponse.VisitGetMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewOwnershipTransfer operation middleware
+func (sh *strictHandler) PreviewOwnershipTransfer(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId, params PreviewOwnershipTransferParams) {
+	var request PreviewOwnershipTransferRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AccountId = accountId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PreviewOwnershipTransfer(ctx, request.(PreviewOwnershipTransferRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewOwnershipTransfer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewOwnershipTransferResponseObject); ok {
+		if err := validResponse.VisitPreviewOwnershipTransferResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TransferOwnership operation middleware
+func (sh *strictHandler) TransferOwnership(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId) {
+	var request TransferOwnershipRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AccountId = accountId
+
+	var body TransferOwnershipJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TransferOwnership(ctx, request.(TransferOwnershipRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TransferOwnership")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TransferOwnershipResponseObject); ok {
+		if err := validResponse.VisitTransferOwnershipResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4242,6 +6016,251 @@ func (sh *strictHandler) SetMemberRole(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetMemberRoleResponseObject); ok {
 		if err := validResponse.VisitSetMemberRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTeams operation middleware
+func (sh *strictHandler) ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListTeamsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTeams(ctx, request.(ListTeamsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTeams")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTeamsResponseObject); ok {
+		if err := validResponse.VisitListTeamsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateTeam operation middleware
+func (sh *strictHandler) CreateTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request CreateTeamRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body CreateTeamJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateTeam(ctx, request.(CreateTeamRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateTeam")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateTeamResponseObject); ok {
+		if err := validResponse.VisitCreateTeamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTeam operation middleware
+func (sh *strictHandler) GetTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request GetTeamRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTeam(ctx, request.(GetTeamRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTeam")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTeamResponseObject); ok {
+		if err := validResponse.VisitGetTeamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteTeam operation middleware
+func (sh *strictHandler) DeleteTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request DeleteTeamRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	var body DeleteTeamJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteTeam(ctx, request.(DeleteTeamRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteTeam")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteTeamResponseObject); ok {
+		if err := validResponse.VisitDeleteTeamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTeamMembers operation middleware
+func (sh *strictHandler) ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request ListTeamMembersRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTeamMembers(ctx, request.(ListTeamMembersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTeamMembers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTeamMembersResponseObject); ok {
+		if err := validResponse.VisitListTeamMembersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddTeamMember operation middleware
+func (sh *strictHandler) AddTeamMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request AddTeamMemberRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	var body AddTeamMemberJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddTeamMember(ctx, request.(AddTeamMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddTeamMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddTeamMemberResponseObject); ok {
+		if err := validResponse.VisitAddTeamMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveTeamMember operation middleware
+func (sh *strictHandler) RemoveTeamMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, accountId AccountId, params RemoveTeamMemberParams) {
+	var request RemoveTeamMemberRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+	request.AccountId = accountId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveTeamMember(ctx, request.(RemoveTeamMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveTeamMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveTeamMemberResponseObject); ok {
+		if err := validResponse.VisitRemoveTeamMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetTeamMemberRole operation middleware
+func (sh *strictHandler) SetTeamMemberRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, accountId AccountId) {
+	var request SetTeamMemberRoleRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+	request.AccountId = accountId
+
+	var body SetTeamMemberRoleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetTeamMemberRole(ctx, request.(SetTeamMemberRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetTeamMemberRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetTeamMemberRoleResponseObject); ok {
+		if err := validResponse.VisitSetTeamMemberRoleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4409,237 +6428,4 @@ func (sh *strictHandler) CreateOrganization(w http.ResponseWriter, r *http.Reque
 	} else if response != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
 	}
-}
-
-// Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
-// Stored as a slice of fixed-width chunks rather than one concatenated
-// const string: with thousands of chunks the chained `+` fold is several
-// times slower for the Go compiler than parsing a slice literal.
-var swaggerSpec = []string{
-	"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",
-	"AA==",
-}
-
-// decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,
-// after base64-decoding and flate-decompressing the embedded blob.
-func decodeSpec() ([]byte, error) {
-	encoded := strings.Join(swaggerSpec, "")
-	compressed, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, fmt.Errorf("error base64 decoding spec: %w", err)
-	}
-	zr := flate.NewReader(bytes.NewReader(compressed))
-	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(zr); err != nil {
-		return nil, fmt.Errorf("read flate: %w", err)
-	}
-	if err := zr.Close(); err != nil {
-		return nil, fmt.Errorf("close flate reader: %w", err)
-	}
-
-	return buf.Bytes(), nil
-}
-
-var rawSpec = decodeSpecCached()
-
-// a naive cache of the decoded OpenAPI spec
-func decodeSpecCached() func() ([]byte, error) {
-	data, err := decodeSpec()
-	return func() ([]byte, error) {
-		return data, err
-	}
-}
-
-// Constructs a synthetic filesystem for resolving external references when loading openapi specifications.
-func PathToRawSpec(pathToFile string) map[string]func() ([]byte, error) {
-	res := make(map[string]func() ([]byte, error))
-	if len(pathToFile) > 0 {
-		res[pathToFile] = rawSpec
-	}
-
-	return res
-}
-
-// GetSpec returns the OpenAPI specification corresponding to the generated
-// code in this file. External references in the spec are resolved through
-// PathToRawSpec; externally-referenced files must be embedded in their
-// corresponding Go packages (via the import-mapping feature). URL-based
-// external refs are not supported.
-func GetSpec() (swagger *openapi3.T, err error) {
-	resolvePath := PathToRawSpec("")
-
-	loader := openapi3.NewLoader()
-	loader.IsExternalRefsAllowed = true
-	loader.ReadFromURIFunc = func(loader *openapi3.Loader, url *url.URL) ([]byte, error) {
-		pathToFile := url.String()
-		pathToFile = path.Clean(pathToFile)
-		getSpec, ok := resolvePath[pathToFile]
-		if !ok {
-			err1 := fmt.Errorf("path not found: %s", pathToFile)
-			return nil, err1
-		}
-		return getSpec()
-	}
-	var specData []byte
-	specData, err = rawSpec()
-	if err != nil {
-		return
-	}
-	swagger, err = loader.LoadFromData(specData)
-	if err != nil {
-		return
-	}
-	return
-}
-
-// GetSpecJSON returns the raw JSON bytes of the embedded OpenAPI
-// specification: decompressed but not unmarshaled. External references
-// are not resolved here; the bytes are the spec exactly as embedded by
-// codegen. The result is cached at package init time, so repeated calls
-// are cheap.
-func GetSpecJSON() ([]byte, error) {
-	return rawSpec()
-}
-
-// GetSwagger returns the OpenAPI specification corresponding to the
-// generated code in this file.
-//
-// Deprecated: GetSwagger predates kin-openapi renaming openapi3.Swagger
-// to openapi3.T. Use [GetSpec] instead. This wrapper is retained for
-// backwards compatibility.
-func GetSwagger() (*openapi3.T, error) {
-	return GetSpec()
 }

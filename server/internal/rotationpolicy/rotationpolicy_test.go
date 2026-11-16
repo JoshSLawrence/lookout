@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 )
 
@@ -167,7 +167,7 @@ func TestResolveVectors(t *testing.T) {
 // the API can return.
 func specRules(t *testing.T) []string {
 	t.Helper()
-	spec, err := api.GetSpec()
+	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,11 @@ export type MyInvitation = Schemas["MyInvitation"];
 export type PlatformOperator = Schemas["PlatformOperator"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type AuditPage = Schemas["AuditPage"];
+export type MemberDetail = Schemas["MemberDetail"];
+export type Team = Schemas["Team"];
+export type TeamRole = Schemas["TeamRole"];
+export type TeamMember = Schemas["TeamMember"];
+export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
 export type Violation = Schemas["Violation"];
 

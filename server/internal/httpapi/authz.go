@@ -21,7 +21,9 @@ import (
 //     that doesn't exist, so an Organization's existence never leaks; being
 //     a Platform operator changes nothing. A member gets 403 from routes
 //     that need an Organization admin. Handlers read the membership with
-//     membershipFrom, and pass its Organization ID to every query.
+//     membershipFrom, and pass its Organization ID to every query. Routes
+//     that change Teams are open to every member here, and package tenancy
+//     checks the Team role (TeamRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -33,11 +35,29 @@ const (
 // needs an Organization admin, so a new route is admin-only until it's
 // listed here.
 var OrgMemberRoutes = map[string]bool{
-	"GET " + OrgPrefix + "{orgSlug}":         true,
-	"GET " + OrgPrefix + "{orgSlug}/members": true,
+	"GET " + OrgPrefix + "{orgSlug}":                        true,
+	"GET " + OrgPrefix + "{orgSlug}/members":                true,
+	"GET " + OrgPrefix + "{orgSlug}/members/{accountId}":    true,
+	"GET " + OrgPrefix + "{orgSlug}/teams":                  true,
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}":         true,
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/members": true,
 	// Team owners need the Organization defaults to create Rotation
 	// bindings. Only Organization admins change them.
 	"GET " + OrgPrefix + "{orgSlug}/defaults": true,
+}
+
+// TeamRoutes are the Organization-scoped routes, as ServeMux patterns, that
+// change Teams. Any Organization member may reach them, because Team owners
+// needn't be Organization admins: package tenancy authorizes each one,
+// reading the Account's Team role, or that it's an Organization admin,
+// inside the transaction that makes the change, under the Organization's
+// lock.
+var TeamRoutes = map[string]bool{
+	"POST " + OrgPrefix + "{orgSlug}/teams":                                  true,
+	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/delete":                  true,
+	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/members":                 true,
+	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/members/{accountId}/role": true,
+	"DELETE " + OrgPrefix + "{orgSlug}/teams/{teamId}/members/{accountId}":   true,
 }
 
 func (s *Server) authorize(next http.Handler) http.Handler {
@@ -79,7 +99,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			s.internalError(w, r, err)
 			return
 		}
-		if !OrgMemberRoutes[r.Pattern] && !m.IsAdmin() {
+		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

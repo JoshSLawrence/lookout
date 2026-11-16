@@ -1,39 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-// These run against the Compose stack in fake mode, whose database outlives
-// each run, so every test creates Organizations with names of its own.
-
-function unique(prefix: string) {
-  const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  return {
-    name: `${prefix} ${suffix}`,
-    slug: `${prefix.toLowerCase().replace(/ /g, "-")}-${suffix}`,
-  };
-}
-
-async function signIn(page: Page, who: RegExp) {
-  await page.goto("/sign-in");
-  await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
-  await page.getByRole("link", { name: who }).click();
-  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
-}
-
-/** Creates an Organization in the operator console, and opens it. */
-async function createOrganization(page: Page, org: { name: string; slug: string }) {
-  await page.goto("/platform");
-  await page.getByRole("textbox", { name: "Name" }).fill(org.name);
-  await expect(page.getByRole("textbox", { name: "Slug" })).toHaveValue(org.slug);
-  await page.getByRole("button", { name: "Create Organization" }).click();
-  const row = page.getByRole("row", { name: new RegExp(org.name) });
-  await expect(row).toContainText(org.slug);
-  await row.getByRole("link", { name: `Open ${org.name}` }).click();
-  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
-  await expect(page.getByRole("heading", { name: org.name })).toBeVisible();
-}
-
-function orgTab(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "Organization" }).getByRole("link", { name });
-}
+import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
 test("a Platform operator creates an Organization and becomes its admin", async ({ page }) => {
   const org = unique("E2E Create");
