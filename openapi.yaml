@@ -1,0 +1,45 @@
+openapi: 3.0.3
+info:
+  title: Lookout API
+  version: 0.1.0
+  description: |
+    The HTTP API behind the Lookout web app. This file is the source of truth:
+    the Go server interfaces and the TypeScript client are generated from it,
+    and tests validate every request and response against it.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: /
+tags:
+  - name: meta
+    description: Information about this Lookout deployment.
+paths:
+  /api/v1/meta:
+    get:
+      operationId: getMeta
+      summary: Get deployment metadata
+      description: Returns information about the running Lookout deployment, such as its version.
+      tags:
+        - meta
+      security: []
+      responses:
+        "200":
+          description: Metadata about this deployment.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Meta"
+components:
+  schemas:
+    Meta:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+      properties:
+        version:
+          type: string
+          minLength: 1
+          description: The version of the Lookout server, or `dev` for a local build.
+          example: 0.1.0

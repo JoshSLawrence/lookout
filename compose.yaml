@@ -1,0 +1,85 @@
+# The whole Lookout stack for local development and CI, in fake mode by
+# default: `docker compose up --build`, then open http://localhost:8080.
+#
+# Values come from .env when it exists (copy .env.example); every one has a
+# default here, so the stack also starts without it.
+x-server: &server
+  image: ghcr.io/joshslawrence/lookout-server:${LOOKOUT_IMAGE_TAG:-dev}
+  build:
+    context: ./server
+    args:
+      VERSION: ${LOOKOUT_VERSION:-dev}
+  environment:
+    LOOKOUT_DATABASE_URL: postgres://lookout:${POSTGRES_PASSWORD:-lookout}@postgres:5432/lookout?sslmode=disable
+    LOOKOUT_AZURE: ${LOOKOUT_AZURE:-fake}
+    LOOKOUT_LOG_LEVEL: ${LOOKOUT_LOG_LEVEL:-info}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    image: postgres:17.12-trixie@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+    environment:
+      POSTGRES_USER: lookout
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lookout}
+      POSTGRES_DB: lookout
+    ports:
+      - "127.0.0.1:${LOOKOUT_POSTGRES_PORT:-54329}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lookout -d lookout"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Applies migrations once, then exits. Nothing else runs migrations.
+  migrate:
+    <<: *server
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *server
+    command: ["api"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *server
+    command: ["worker"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    image: ghcr.io/joshslawrence/lookout-web:${LOOKOUT_IMAGE_TAG:-dev}
+    build:
+      context: ./web
+    environment:
+      LOOKOUT_API_UPSTREAM: http://api:8081
+    ports:
+      - "127.0.0.1:${LOOKOUT_WEB_PORT:-8080}:8080"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  # Catches email in development: UI on http://localhost:8025, SMTP on 1025.
+  mailpit:
+    image: axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    ports:
+      - "127.0.0.1:${LOOKOUT_MAILPIT_UI_PORT:-8025}:8025"
+      - "127.0.0.1:${LOOKOUT_MAILPIT_SMTP_PORT:-1025}:1025"
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

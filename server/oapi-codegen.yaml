@@ -1,0 +1,8 @@
+# Generates the Go server interface from ../openapi.yaml. Run `mise run gen`.
+package: api
+output: internal/api/api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  embedded-spec: true

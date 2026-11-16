@@ -1,0 +1,30 @@
+# Pre-commit checks. `mise run setup` installs them with `lefthook install`.
+# Each job runs only when matching files are staged. Tools run through
+# `mise x` so the hook uses the versions mise.toml pins.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: go-format
+      root: server/
+      glob: "**/*.go"
+      run: mise x -- golangci-lint fmt {staged_files}
+      stage_fixed: true
+
+    - name: go-lint
+      root: server/
+      glob: "**/*.go"
+      run: mise x -- golangci-lint run ./...
+
+    - name: web-eslint
+      root: web/
+      glob: "**/*.{js,ts,tsx}"
+      run: mise x -- pnpm exec eslint --max-warnings 0 --no-warn-ignored {staged_files}
+
+    - name: web-prettier
+      root: web/
+      glob: "**/*.{js,ts,tsx,json,css,html,md,yaml,yml}"
+      run: mise x -- pnpm exec prettier --write --ignore-unknown {staged_files}
+      stage_fixed: true
+
+    - name: secrets
+      run: mise x -- gitleaks git --pre-commit --staged --redact --no-banner

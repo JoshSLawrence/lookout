@@ -1,0 +1,12 @@
+# Generates type-safe Go from the SQL in internal/db/queries, against the
+# schema the goose migrations build. Run `mise run gen`.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/db/queries
+    gen:
+      go:
+        package: dbq
+        out: internal/db/dbq
+        sql_package: pgx/v5
