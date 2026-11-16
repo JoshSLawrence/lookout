@@ -1,14 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 
-import { ValidationFailedError, type OrganizationDefaults } from "../../api/client";
-import { orgDefaultsQuery, setOrgDefaults } from "../../api/queries";
+import {
+  ValidationFailedError,
+  type EntraTenant,
+  type OrganizationDefaults,
+} from "../../api/client";
+import { entraTenantsQuery, orgDefaultsQuery, setOrgDefaults } from "../../api/queries";
 import { Button, ErrorAlert, Loading, inputStyles } from "../../components/ui";
 import {
   ALLOWED_LIFETIMES_FIELD,
   LIFETIMES,
   validateDefaults,
   type LifetimeDays,
+  type TenantPolicy,
 } from "../../rotationPolicy";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -16,19 +21,39 @@ import { useOrgSlug } from "./useOrgSlug";
 export function DefaultsPage() {
   const orgSlug = useOrgSlug();
   const defaults = useQuery(orgDefaultsQuery(orgSlug));
+  // For checking the Lifetimes as people type. If they don't load, the API
+  // still checks them on save.
+  const tenants = useQuery(entraTenantsQuery(orgSlug));
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-8">
       <h2 className="text-lg font-semibold text-stone-900">Organization defaults</h2>
       <p className="mt-1 text-sm text-stone-600">
         These apply to every Rotation binding that doesn’t set its own. Lock one and every Rotation
-        binding uses it. Lookout also checks each Lifetime against the Entra tenant’s
-        passwordLifetime policy when a Rotation binding uses it.
+        binding uses it. The Lifetime, and the Lifetimes a Rotation binding may choose, must meet
+        the passwordLifetime policy of each of the Organization’s Entra tenants, where Lookout knows
+        it.
       </p>
       {defaults.isPending && <Loading />}
       <ErrorAlert error={defaults.error} />
-      {defaults.data && <DefaultsForm key={orgSlug} orgSlug={orgSlug} saved={defaults.data} />}
+      {defaults.data && (
+        <DefaultsForm
+          key={orgSlug}
+          orgSlug={orgSlug}
+          saved={defaults.data}
+          policies={policiesOf(tenants.data ?? [])}
+        />
+      )}
     </main>
+  );
+}
+
+/** The passwordLifetime policies Lookout knows of the Entra tenants. */
+function policiesOf(tenants: EntraTenant[]): TenantPolicy[] {
+  return tenants.flatMap(({ displayName, passwordLifetime: p }) =>
+    p.status === "set" && p.days !== null
+      ? [{ entraTenant: displayName, maxPasswordLifetimeDays: p.days }]
+      : [],
   );
 }
 
@@ -44,6 +69,7 @@ interface Draft {
   deletionWarning: string;
   deletionWarningLocked: boolean;
   offsets: string;
+  syncInterval: string;
 }
 
 function draftOf(d: OrganizationDefaults): Draft {
@@ -58,8 +84,15 @@ function draftOf(d: OrganizationDefaults): Draft {
     deletionWarning: String(d.deletionWarningOffset.days),
     deletionWarningLocked: d.deletionWarningOffset.locked,
     offsets: d.unmanagedExpiryWarningOffsets.days.join(", "),
+    syncInterval: String(d.syncIntervalSeconds),
   };
 }
+
+/** The sync interval's bounds, in seconds, as the API enforces them. */
+const MIN_SYNC_INTERVAL_SECONDS = 30;
+const MAX_SYNC_INTERVAL_SECONDS = 3600;
+const SYNC_INTERVAL_FIELD = "syncIntervalSeconds";
+const syncIntervalRange = `Enter a whole number of seconds from ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)}.`;
 
 const wholeNumber = /^\d{1,6}$/;
 const notANumber = "Enter a whole number of days.";
@@ -82,6 +115,8 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
     .split(/[\s,]+/)
     .map((s) => s.trim())
     .filter((s) => s !== "");
+  const syncInterval = d.syncInterval.trim();
+  if (!wholeNumber.test(syncInterval)) errors[SYNC_INTERVAL_FIELD] = [syncIntervalRange];
   if (!parts.every((p) => wholeNumber.test(p))) {
     errors["unmanagedExpiryWarningOffsets.days"] = [
       "Enter whole numbers of days, separated by commas, such as 30, 14, 7. Leave it empty for no Expiry warnings.",
@@ -96,11 +131,20 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
       headsUpOffset: { days: headsUp, locked: d.headsUpLocked },
       deletionWarningOffset: { days: deletionWarning, locked: d.deletionWarningLocked },
       unmanagedExpiryWarningOffsets: { days: parts.map(Number) },
+      syncIntervalSeconds: Number(syncInterval),
     },
   };
 }
 
-function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: OrganizationDefaults }) {
+function DefaultsForm({
+  orgSlug,
+  saved,
+  policies,
+}: {
+  orgSlug: string;
+  saved: OrganizationDefaults;
+  policies: TenantPolicy[];
+}) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(() => draftOf(saved));
   const [justSaved, setJustSaved] = useState(false);
@@ -122,7 +166,11 @@ function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: Organization
   // Inline validation: the same rules the API applies, as people type.
   const { defaults, errors } = parse(draft);
   if (defaults) {
-    for (const v of validateDefaults(defaults)) (errors[v.field] ??= []).push(v.message);
+    for (const v of validateDefaults(defaults, policies)) (errors[v.field] ??= []).push(v.message);
+    const seconds = defaults.syncIntervalSeconds;
+    if (seconds < MIN_SYNC_INTERVAL_SECONDS || seconds > MAX_SYNC_INTERVAL_SECONDS) {
+      errors[SYNC_INTERVAL_FIELD] = [syncIntervalRange];
+    }
   }
   // The API has the last word, in case it knows a rule this page doesn't.
   if (save.error instanceof ValidationFailedError) {
@@ -257,6 +305,15 @@ function DefaultsForm({ orgSlug, saved }: { orgSlug: string; saved: Organization
         errors={errors["unmanagedExpiryWarningOffsets.days"]}
         onChange={(offsets) => {
           update({ offsets });
+        }}
+      />
+      <DaysSetting
+        label="Sync interval (seconds)"
+        help={`How often Lookout checks each Entra tenant for changes: ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)} seconds. A full sync still runs nightly. It applies to the whole Organization, so it has no lock.`}
+        value={draft.syncInterval}
+        errors={errors[SYNC_INTERVAL_FIELD]}
+        onChange={(syncInterval) => {
+          update({ syncInterval });
         }}
       />
 

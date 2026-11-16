@@ -2,18 +2,49 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { CSRF_HEADER } from "../../api/client";
+import { CSRF_HEADER, type EntraTenant } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
-function useDefaults() {
+function useDefaults(entraTenants: EntraTenant[] = []) {
   server.use(
     handlers.getMe(testMeWithOrgs),
     handlers.getOrganization(contoso),
     handlers.orgDefaults(builtinDefaults()),
+    handlers.entraTenants({ entraTenants }),
   );
+}
+
+/** An Entra tenant whose passwordLifetime policy is days, or unknown. */
+function entraTenant(displayName: string, days: number | null): EntraTenant {
+  return {
+    tenantId: crypto.randomUUID(),
+    displayName,
+    usersMaySignIn: false,
+    connection: {
+      clientId: "bbbbbbbb-2222-4222-8222-222222222222",
+      clientSecretSetAt: "2026-11-10T09:00:00Z",
+    },
+    writeMode: { mode: "tenant_wide", grantedPermissions: [], checkedAt: null },
+    passwordLifetime:
+      days === null
+        ? { status: "unknown", maxLifetime: null, days: null }
+        : { status: "set", maxLifetime: `P${String(days)}D`, days },
+    sync: {
+      inProgress: false,
+      lastStartedAt: null,
+      lastFinishedAt: null,
+      lastSucceededAt: null,
+      lastFullSyncAt: null,
+      lastError: null,
+      lastErrorAt: null,
+      lagSeconds: null,
+    },
+    appRegistrationCount: 0,
+    createdAt: "2026-11-10T09:00:00Z",
+  };
 }
 
 async function field(name: string) {
@@ -142,5 +173,62 @@ describe("Organization defaults", () => {
       );
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("checks the Lifetimes against each Entra tenant's passwordLifetime policy it knows", async () => {
+    useDefaults([entraTenant("Contoso production", 365), entraTenant("Fabrikam", null)]);
+    renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    const save = screen.getByRole("button", { name: "Save defaults" });
+
+    // The built-in defaults allow 545 and 730 days, over Contoso's policy.
+    await waitFor(() => {
+      expect(lifetime).toHaveAccessibleDescription(
+        /Entra tenant "Contoso production" limits client secrets to 365 days .*the allowed Lifetimes of 545 and 730 days/,
+      );
+    });
+    expect(lifetime).not.toHaveAccessibleDescription(/Fabrikam/);
+    await userEvent.selectOptions(lifetime, "545");
+    expect(lifetime).toHaveAccessibleDescription(/a Lifetime of 545 days would be refused/);
+    expect(save).toBeDisabled();
+
+    const allowed = screen.getByRole("group", { name: "Lifetimes a Rotation binding may choose" });
+    await userEvent.selectOptions(lifetime, "180");
+    await userEvent.click(within(allowed).getByRole("checkbox", { name: "545 days" }));
+    await userEvent.click(within(allowed).getByRole("checkbox", { name: "730 days" }));
+    expect(lifetime).toHaveAttribute("aria-invalid", "false");
+    expect(save).toBeEnabled();
+  });
+
+  it("sets the sync interval, from 30 seconds to an hour", async () => {
+    const sent: unknown[] = [];
+    useDefaults();
+    server.use(
+      handlers.setOrgDefaults((body) => {
+        sent.push(body);
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const interval = await field("Sync interval (seconds)");
+    expect(interval).toHaveValue("60");
+    const save = screen.getByRole("button", { name: "Save defaults" });
+
+    for (const bad of ["29", "3601", "abc"]) {
+      await userEvent.clear(interval);
+      await userEvent.type(interval, bad);
+      expect(interval).toHaveAttribute("aria-invalid", "true");
+      expect(interval).toHaveAccessibleDescription(/from 30 to 3600/);
+      expect(save).toBeDisabled();
+    }
+    await userEvent.clear(interval);
+    await userEvent.type(interval, "120");
+    expect(interval).toHaveAttribute("aria-invalid", "false");
+    await userEvent.click(save);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    await waitFor(() => {
+      expect(sent).toEqual([{ ...builtinDefaults(), syncIntervalSeconds: 120 }]);
+    });
   });
 });

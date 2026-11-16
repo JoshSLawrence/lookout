@@ -51,4 +51,10 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 			t.Errorf("%s %s: status %d for a member, want 403 organization_admin_required\n%s", ep.method, a.path, res.StatusCode, res.Body)
 		}
 	}
+
+	// The member reads the Organization defaults, sync interval included,
+	// but their attempts above changed none of them.
+	if got := h.defaults(blake, "contoso"); !sameDefaults(got, builtinDefaults()) {
+		t.Errorf("a member changed the Organization defaults or sync interval: %+v", got)
+	}
 }

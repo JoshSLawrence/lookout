@@ -159,6 +159,7 @@ const defaultNames: Record<string, string> = {
   headsUpOffset: "heads-up offset",
   deletionWarningOffset: "deletion-warning offset",
   unmanagedExpiryWarningOffsets: "Expiry warning offsets",
+  syncIntervalSeconds: "sync interval",
 };
 
 /** Names the Organization defaults an audit entry's from and to differ in. */

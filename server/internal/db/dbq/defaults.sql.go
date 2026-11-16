@@ -36,6 +36,70 @@ func (q *Queries) GetOrganizationDefaults(ctx context.Context, organizationID uu
 	return i, err
 }
 
+const getOrganizationSyncInterval = `-- name: GetOrganizationSyncInterval :one
+SELECT sync_interval_seconds FROM organizations WHERE id = $1
+`
+
+// How often the worker syncs each of the Organization's Entra tenants.
+func (q *Queries) GetOrganizationSyncInterval(ctx context.Context, organizationID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, getOrganizationSyncInterval, organizationID)
+	var sync_interval_seconds int32
+	err := row.Scan(&sync_interval_seconds)
+	return sync_interval_seconds, err
+}
+
+const listEntraTenantPasswordLifetimes = `-- name: ListEntraTenantPasswordLifetimes :many
+SELECT display_name, password_lifetime_days::integer AS password_lifetime_days
+FROM entra_tenants
+WHERE organization_id = $1
+  AND password_lifetime_status = 'set'
+  AND password_lifetime_days IS NOT NULL
+ORDER BY display_name, tenant_id
+`
+
+type ListEntraTenantPasswordLifetimesRow struct {
+	DisplayName          string
+	PasswordLifetimeDays int32
+}
+
+// The passwordLifetime limits Lookout knows of the Organization's Entra
+// tenants, which the Organization defaults must meet. An Entra tenant
+// whose policy Lookout doesn't know, or that sets none, isn't listed.
+func (q *Queries) ListEntraTenantPasswordLifetimes(ctx context.Context, organizationID uuid.UUID) ([]ListEntraTenantPasswordLifetimesRow, error) {
+	rows, err := q.db.Query(ctx, listEntraTenantPasswordLifetimes, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEntraTenantPasswordLifetimesRow
+	for rows.Next() {
+		var i ListEntraTenantPasswordLifetimesRow
+		if err := rows.Scan(&i.DisplayName, &i.PasswordLifetimeDays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setOrganizationSyncInterval = `-- name: SetOrganizationSyncInterval :exec
+UPDATE organizations SET sync_interval_seconds = $1
+WHERE id = $2
+`
+
+type SetOrganizationSyncIntervalParams struct {
+	SyncIntervalSeconds int32
+	OrganizationID      uuid.UUID
+}
+
+func (q *Queries) SetOrganizationSyncInterval(ctx context.Context, arg SetOrganizationSyncIntervalParams) error {
+	_, err := q.db.Exec(ctx, setOrganizationSyncInterval, arg.SyncIntervalSeconds, arg.OrganizationID)
+	return err
+}
+
 const upsertOrganizationDefaults = `-- name: UpsertOrganizationDefaults :exec
 INSERT INTO organization_defaults (
     organization_id,

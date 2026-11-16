@@ -76,8 +76,10 @@ every app registration, so it can't sync the tenant and says so.
 **Optional:** grant `Policy.Read.ApplicationConfiguration` as well, so
 Lookout can read the tenant's default app management policy. When the policy
 sets a `passwordLifetime`, Lookout shows it with the Entra tenant, and the
-client secrets Lookout creates must not outlive it. Without the permission,
-Lookout shows the limit as unknown.
+client secrets Lookout creates must not outlive it: Lookout refuses
+Organization defaults whose Lifetime, or any Lifetime they let a Rotation
+binding choose, is longer. Without the permission, Lookout shows the limit as
+unknown and can't check it.
 
 Permissions changes reach Lookout on its own: the worker checks the granted
 permissions again every few minutes and on every full sync.

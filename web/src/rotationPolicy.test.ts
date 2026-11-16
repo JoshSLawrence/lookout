@@ -26,7 +26,7 @@ interface Vectors {
   validateDefaults: (Expectation & {
     name: string;
     defaults: Partial<OrganizationDefaults>;
-    policy?: TenantPolicy;
+    policies?: TenantPolicy[];
   })[];
   resolve: (Expectation & {
     name: string;
@@ -74,7 +74,7 @@ describe("the shared rotation policy vectors", () => {
 
   describe("validateDefaults", () => {
     it.each(vectors.validateDefaults.map((v) => [v.name, v] as const))("%s", (_, v) => {
-      check(validateDefaults(defaultsFrom(v.defaults), v.policy), v);
+      check(validateDefaults(defaultsFrom(v.defaults), v.policies), v);
     });
   });
 

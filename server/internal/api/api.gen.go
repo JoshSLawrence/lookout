@@ -278,6 +278,7 @@ func (e TeamRole) Valid() bool {
 const (
 	AllowedLifetimesExcludeDefault ViolationRule = "allowed_lifetimes_exclude_default"
 	AllowedLifetimesInvalid        ViolationRule = "allowed_lifetimes_invalid"
+	AllowedLifetimesPolicyCap      ViolationRule = "allowed_lifetimes_policy_cap"
 	DaysPositive                   ViolationRule = "days_positive"
 	DeletionWarningBelowThreshold  ViolationRule = "deletion_warning_below_threshold"
 	HeadsUpAboveThreshold          ViolationRule = "heads_up_above_threshold"
@@ -298,6 +299,8 @@ func (e ViolationRule) Valid() bool {
 	case AllowedLifetimesExcludeDefault:
 		return true
 	case AllowedLifetimesInvalid:
+		return true
+	case AllowedLifetimesPolicyCap:
 		return true
 	case DaysPositive:
 		return true
@@ -852,7 +855,8 @@ type Organization struct {
 // overrides them. The rotation threshold is how many days before a managed client
 // secret expires its replacement is created; the Heads-up and the
 // Deletion warning go out the heads-up offset and the
-// deletion-warning offset days before it expires.
+// deletion-warning offset days before it expires. The sync interval
+// is an Organization setting, which nothing overrides either.
 type OrganizationDefaults struct {
 	// DeletionWarningOffset A number of days before a managed client secret expires, and whether it's Locked.
 	DeletionWarningOffset DaysDefault `json:"deletionWarningOffset"`
@@ -870,6 +874,15 @@ type OrganizationDefaults struct {
 
 	// RotationThreshold A number of days before a managed client secret expires, and whether it's Locked.
 	RotationThreshold DaysDefault `json:"rotationThreshold"`
+
+	// SyncIntervalSeconds How often, in seconds, the worker runs a delta sync of each of
+	// the Organization's Entra tenants. 60 to start with; 30 is the
+	// platform minimum and 3600 (an hour) the maximum. A full sync
+	// still runs nightly.
+	//
+	//
+	// Example: 60
+	SyncIntervalSeconds int `json:"syncIntervalSeconds"`
 
 	// UnmanagedExpiryWarningOffsets The days before an unmanaged client secret expires that an Expiry warning goes out. Empty means none.
 	//
@@ -1107,17 +1120,23 @@ type Violation struct {
 	// Message What's wrong and how to fix it.
 	Message string `json:"message"`
 
-	// Rule The rule broken. `lifetime_policy_cap` (the Lifetime is over the
-	// Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
-	// Lifetime the Organization doesn't allow) and `locked` (an override
-	// of a Locked Organization default) apply to Rotation bindings.
+	// Rule The rule broken. `lifetime_policy_cap` (the Lifetime is over an
+	// Entra tenant's passwordLifetime policy) applies to Organization
+	// defaults and Rotation bindings; `allowed_lifetimes_policy_cap` (an
+	// allowed Lifetime is over an Entra tenant's passwordLifetime policy)
+	// to Organization defaults only. `lifetime_not_allowed` (a Lifetime
+	// the Organization doesn't allow) and `locked` (an override of a
+	// Locked Organization default) apply to Rotation bindings.
 	Rule ViolationRule `json:"rule"`
 }
 
-// ViolationRule The rule broken. `lifetime_policy_cap` (the Lifetime is over the
-// Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
-// Lifetime the Organization doesn't allow) and `locked` (an override
-// of a Locked Organization default) apply to Rotation bindings.
+// ViolationRule The rule broken. `lifetime_policy_cap` (the Lifetime is over an
+// Entra tenant's passwordLifetime policy) applies to Organization
+// defaults and Rotation bindings; `allowed_lifetimes_policy_cap` (an
+// allowed Lifetime is over an Entra tenant's passwordLifetime policy)
+// to Organization defaults only. `lifetime_not_allowed` (a Lifetime
+// the Organization doesn't allow) and `locked` (an override of a
+// Locked Organization default) apply to Rotation bindings.
 type ViolationRule string
 
 // WriteMode What the Entra connection may change, detected from the Microsoft

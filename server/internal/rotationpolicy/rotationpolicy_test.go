@@ -18,9 +18,9 @@ import (
 type vectors struct {
 	Comment          []string `json:"$comment"`
 	ValidateDefaults []struct {
-		Name     string                      `json:"name"`
-		Defaults json.RawMessage             `json:"defaults"`
-		Policy   rotationpolicy.TenantPolicy `json:"policy"`
+		Name     string                        `json:"name"`
+		Defaults json.RawMessage               `json:"defaults"`
+		Policies []rotationpolicy.TenantPolicy `json:"policies"`
 		expectation
 	} `json:"validateDefaults"`
 	Resolve []struct {
@@ -140,7 +140,7 @@ func defaultsFrom(t *testing.T, patch json.RawMessage) rotationpolicy.Defaults {
 func TestValidateDefaultsVectors(t *testing.T) {
 	for _, tc := range loadVectors(t).ValidateDefaults {
 		t.Run(tc.Name, func(t *testing.T) {
-			tc.check(t, rotationpolicy.ValidateDefaults(defaultsFrom(t, tc.Defaults), tc.Policy))
+			tc.check(t, rotationpolicy.ValidateDefaults(defaultsFrom(t, tc.Defaults), tc.Policies))
 		})
 	}
 }
@@ -241,7 +241,7 @@ func TestNormalizedAndEqual(t *testing.T) {
 }
 
 func TestBuiltinIsValid(t *testing.T) {
-	if err := rotationpolicy.ValidateDefaults(rotationpolicy.Builtin(), rotationpolicy.TenantPolicy{}); err != nil {
+	if err := rotationpolicy.ValidateDefaults(rotationpolicy.Builtin(), nil); err != nil {
 		t.Fatal(err)
 	}
 	// Builtin returns a fresh copy each time.

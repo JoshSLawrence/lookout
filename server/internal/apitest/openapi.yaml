@@ -994,8 +994,8 @@ paths:
       summary: Get the Organization defaults
       description: |
         Any Organization member. The Organization's defaults for rotation
-        and notification timing, and which are Locked. An Organization that
-        has never saved its defaults has the built-in ones.
+        and notification timing, which are Locked, and its sync interval. An
+        Organization that has never saved its defaults has the built-in ones.
       tags:
         - defaults
       parameters:
@@ -1017,8 +1017,8 @@ paths:
       operationId: setOrganizationDefaults
       summary: Change the Organization defaults
       description: |
-        Organization admins only. Replaces every Organization default. The
-        values must satisfy these rules, or the request answers 422 with a
+        Organization admins only. Replaces every Organization default and
+        the sync interval. The values must satisfy these rules, or the request answers 422 with a
         violation for each rule broken, and nothing changes:
 
         - The Lifetime is one of 90, 180, 365, 545 or 730 days, and never
@@ -1035,6 +1035,16 @@ paths:
         - The allowed Lifetimes are Lifetimes Lookout offers, each once
           (`allowed_lifetimes_invalid`). Unless the Lifetime is Locked, they
           include the default (`allowed_lifetimes_exclude_default`).
+        - Neither the Lifetime (`lifetime_policy_cap`) nor, unless the
+          Lifetime is Locked, any allowed Lifetime
+          (`allowed_lifetimes_policy_cap`) is longer than the
+          `passwordLifetime` policy of any of the Organization's Entra
+          tenants. Each violation names the Entra tenant. Entra tenants whose
+          policy Lookout doesn't know (`passwordLifetime.status` other than
+          `set`) are skipped.
+
+        A sync interval outside 30 to 3600 seconds answers 400
+        `invalid_sync_interval`.
 
         Every change is audited, with the old and new defaults. Saving the
         same defaults again records nothing.
@@ -2451,15 +2461,19 @@ components:
     ViolationRule:
       type: string
       description: |
-        The rule broken. `lifetime_policy_cap` (the Lifetime is over the
-        Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
-        Lifetime the Organization doesn't allow) and `locked` (an override
-        of a Locked Organization default) apply to Rotation bindings.
+        The rule broken. `lifetime_policy_cap` (the Lifetime is over an
+        Entra tenant's passwordLifetime policy) applies to Organization
+        defaults and Rotation bindings; `allowed_lifetimes_policy_cap` (an
+        allowed Lifetime is over an Entra tenant's passwordLifetime policy)
+        to Organization defaults only. `lifetime_not_allowed` (a Lifetime
+        the Organization doesn't allow) and `locked` (an override of a
+        Locked Organization default) apply to Rotation bindings.
       enum:
         - lifetime_max
         - lifetime_not_offered
         - lifetime_not_allowed
         - lifetime_policy_cap
+        - allowed_lifetimes_policy_cap
         - allowed_lifetimes_invalid
         - allowed_lifetimes_exclude_default
         - days_positive
@@ -2495,13 +2509,15 @@ components:
         overrides them. The rotation threshold is how many days before a managed client
         secret expires its replacement is created; the Heads-up and the
         Deletion warning go out the heads-up offset and the
-        deletion-warning offset days before it expires.
+        deletion-warning offset days before it expires. The sync interval
+        is an Organization setting, which nothing overrides either.
       required:
         - lifetime
         - rotationThreshold
         - headsUpOffset
         - deletionWarningOffset
         - unmanagedExpiryWarningOffsets
+        - syncIntervalSeconds
       properties:
         lifetime:
           $ref: "#/components/schemas/LifetimeDefault"
@@ -2513,6 +2529,16 @@ components:
           $ref: "#/components/schemas/DaysDefault"
         unmanagedExpiryWarningOffsets:
           $ref: "#/components/schemas/OffsetsDefault"
+        syncIntervalSeconds:
+          type: integer
+          minimum: 30
+          maximum: 3600
+          description: |
+            How often, in seconds, the worker runs a delta sync of each of
+            the Organization's Entra tenants. 60 to start with; 30 is the
+            platform minimum and 3600 (an hour) the maximum. A full sync
+            still runs nightly.
+          example: 60
     LifetimeDefault:
       type: object
       additionalProperties: false
