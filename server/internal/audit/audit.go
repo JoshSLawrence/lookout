@@ -23,6 +23,13 @@ type Role string
 const (
 	RolePlatformOperator  Role = "platform_operator"
 	RoleOrganizationAdmin Role = "organization_admin"
+	// RoleOrganizationMember is any Organization member, such as one
+	// creating a Team.
+	RoleOrganizationMember Role = "organization_member"
+	RoleTeamOwner          Role = "team_owner"
+	// RoleTeamMember is a Team member acting on their own membership, such
+	// as leaving the Team.
+	RoleTeamMember Role = "team_member"
 	// RoleInvitee is an Account answering an Invitation addressed to it.
 	RoleInvitee Role = "invitee"
 	// RoleSystem is Lookout itself, with no Account behind it.
@@ -50,6 +57,18 @@ const (
 	InvitationDeclined            Action = "invitation.declined"
 	MailConnectionCreated         Action = "mail_connection.created"
 	MailConnectionUpdated         Action = "mail_connection.updated"
+	TeamCreated                   Action = "team.created"
+	TeamDeleted                   Action = "team.deleted"
+	TeamMemberAdded               Action = "team.member_added"
+	TeamMemberRoleChanged         Action = "team.member_role_changed"
+	TeamMemberRemoved             Action = "team.member_removed"
+	// TeamOwnershipTransferred is one Team's part of a Team ownership
+	// transfer. A transfer writes one per Team it changes, so each Team's
+	// history is complete on its own.
+	TeamOwnershipTransferred Action = "team.ownership_transferred"
+	// OrganizationDefaultsChanged records the old and new Organization
+	// defaults, in details.from and details.to.
+	OrganizationDefaultsChanged Action = "organization_defaults.changed"
 )
 
 // PlatformActions are the actions the platform audit view shows Platform
@@ -69,6 +88,7 @@ const (
 	// TargetMailConnection's ID is the Organization's, since each
 	// Organization has at most one.
 	TargetMailConnection = "mail_connection"
+	TargetTeam           = "team"
 )
 
 // Actor is who acted, and in what role.

@@ -123,10 +123,15 @@ func (s *Service) SetMemberRole(ctx context.Context, m Membership, accountID uui
 	return member, nil
 }
 
-// RemoveMember removes a member from the Organization. Only Organization
-// admins can, and the Organization must keep at least one Organization
-// admin.
-func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid.UUID) error {
+// RemoveMember removes a member from the Organization, and so from every
+// Team they're on. Only Organization admins can, and the Organization must
+// keep at least one Organization admin.
+//
+// Every Team keeps at least one Team owner, so replacements must name, by
+// Team ID, who becomes a Team owner of each Team where the member is the
+// last one; otherwise it fails with a *TeamsNeedOwnerError. The
+// replacements and the removal happen in one transaction.
+func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid.UUID, replacements map[uuid.UUID]uuid.UUID) error {
 	if !m.IsAdmin() {
 		return ErrForbidden
 	}
@@ -140,6 +145,10 @@ func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid
 				return err
 			}
 		}
+		teams, err := leaveTeams(ctx, q, m, target, replacements)
+		if err != nil {
+			return err
+		}
 		if _, err := q.RemoveMember(ctx, dbq.RemoveMemberParams{OrganizationID: m.OrgID, AccountID: accountID}); err != nil {
 			return fmt.Errorf("remove member: %w", err)
 		}
@@ -152,7 +161,7 @@ func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid
 			Action:       audit.MemberRemoved,
 			TargetType:   audit.TargetAccount,
 			TargetID:     accountID.String(),
-			Details:      map[string]any{"displayName": target.DisplayName, "role": target.Role},
+			Details:      map[string]any{"displayName": target.DisplayName, "role": target.Role, "teams": teams},
 		})
 	})
 }
@@ -164,27 +173,37 @@ func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid
 // then mustn't still get their in-flight request through. Every change an
 // Organization admin makes calls this first.
 func lockAsAdmin(ctx context.Context, q *dbq.Queries, m Membership) error {
-	return LockAsAdmin(ctx, q, m)
-}
-
-// LockAsAdmin is lockAsAdmin, for packages outside tenancy that change an
-// Organization's data as an Organization admin, such as its Mail
-// connection. Call it first in the transaction.
-func LockAsAdmin(ctx context.Context, q *dbq.Queries, m Membership) error {
-	if _, err := q.LockOrganization(ctx, m.OrgID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("lock Organization: %w", err)
+	role, err := lockAsMember(ctx, q, m)
+	if err != nil {
+		return err
 	}
-	role, err := q.GetActorRoleForShare(ctx, dbq.GetActorRoleForShareParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && Role(role) != RoleAdmin) {
+	if role != RoleAdmin {
 		return ErrForbidden
 	}
-	if err != nil {
-		return fmt.Errorf("read your role: %w", err)
-	}
 	return nil
+}
+
+// lockAsMember locks the Organization against other membership changes,
+// including every change to its Teams, then reads the acting Account's own
+// role again. It fails with ErrForbidden if the Account is no longer a
+// member. Locking the Organization, not just a Team, serializes changes
+// that span Teams, such as removing a member from the Organization or
+// transferring Team ownership, with every change to one Team.
+func lockAsMember(ctx context.Context, q *dbq.Queries, m Membership) (Role, error) {
+	if _, err := q.LockOrganization(ctx, m.OrgID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("lock Organization: %w", err)
+	}
+	role, err := q.GetActorRoleForShare(ctx, dbq.GetActorRoleForShareParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrForbidden
+	}
+	if err != nil {
+		return "", fmt.Errorf("read your role: %w", err)
+	}
+	return Role(role), nil
 }
 
 // lockedMember runs lockAsAdmin, then returns one of the Organization's

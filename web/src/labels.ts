@@ -1,10 +1,39 @@
-import type { AuditEntry, Invitation, NotificationDelivery, Role } from "./api/client";
+import type {
+  AuditEntry,
+  Invitation,
+  NotificationDelivery,
+  OwnershipTransfer,
+  Role,
+  TeamRole,
+  WriteMode,
+} from "./api/client";
 
 /** How the UI names each role, in the glossary's words. */
 export const roleLabel: Record<Role, string> = {
   admin: "Organization admin",
   member: "Member",
 };
+
+export const teamRoleLabel: Record<TeamRole, string> = {
+  owner: "Team owner",
+  member: "Team member",
+};
+
+type TransferTeam = OwnershipTransfer["teams"][number];
+
+/** Describes what a Team ownership transfer does to one Team. */
+export function describeTransferTeam(t: TransferTeam, transfer: OwnershipTransfer): string {
+  const target = {
+    added: `${transfer.target.displayName} joins as Team owner`,
+    promoted: `${transfer.target.displayName} becomes Team owner`,
+    unchanged: `${transfer.target.displayName} is already Team owner`,
+  }[t.target];
+  const source = {
+    demoted: `${transfer.source.displayName} becomes Team member`,
+    removed: `${transfer.source.displayName} leaves the Team`,
+  }[t.source];
+  return `${target}; ${source}`;
+}
 
 export const invitationStatusLabel: Record<Invitation["status"], string> = {
   pending: "Pending",
@@ -30,6 +59,9 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
 export const actingRoleLabel: Record<AuditEntry["actingRole"], string> = {
   platform_operator: "Platform operator",
   organization_admin: "Organization admin",
+  organization_member: "Organization member",
+  team_owner: "Team owner",
+  team_member: "Team member",
   invitee: "Invitee",
   system: "System",
 };
@@ -71,13 +103,115 @@ export function describeAuditEntry(e: AuditEntry): string {
       return d.clientSecretChanged === true
         ? `Changed the Mail connection and its client secret, sending as ${text(d, "senderMailbox")}`
         : `Changed the Mail connection, sending as ${text(d, "senderMailbox")}`;
+    case "entra_tenant.registered":
+      return `Registered the Entra tenant ${text(d, "displayName")}`;
+    case "entra_tenant.updated":
+      return `Changed the Entra tenant ${text(d, "displayName")}${describeEntraChanges(d.changes)}`;
+    case "entra_tenant.removed":
+      return `Removed the Entra tenant ${text(d, "displayName")}`;
+    case "team.created":
+      return `Created the Team ${text(d, "team")}`;
+    case "team.deleted":
+      return `Deleted the Team ${text(d, "team")}`;
+    case "team.member_added":
+      return `Added ${text(d, "displayName")} to ${text(d, "team")} as ${teamRoleName(text(d, "role"))}${replacing(d)}`;
+    case "team.member_role_changed":
+      return `Changed ${text(d, "displayName")} in ${text(d, "team")} from ${teamRoleName(text(d, "from"))} to ${teamRoleName(text(d, "to"))}${replacing(d)}`;
+    case "team.member_removed":
+      if (d.left === true) return `Left the Team ${text(d, "team")}`;
+      return d.removedFromOrganization === true
+        ? `Removed ${text(d, "displayName")} from ${text(d, "team")}, with the Organization`
+        : `Removed ${text(d, "displayName")} from ${text(d, "team")}`;
+    case "team.ownership_transferred":
+      return `Transferred Team ownership of ${text(d, "team")} from ${name(d, "from")} to ${name(d, "to")}`;
+    case "organization_defaults.changed":
+      return describeDefaultsChange(d);
     default:
       return e.action;
   }
 }
 
+const entraChangeNames: Record<string, string> = {
+  displayName: "display name",
+  usersMaySignIn: "sign-in setting",
+  clientId: "client ID",
+  clientSecret: "client secret",
+};
+
+/** Lists what an entra_tenant.updated entry changed, such as ": client secret". */
+function describeEntraChanges(changes: unknown): string {
+  if (typeof changes !== "object" || changes === null) return "";
+  const names = Object.keys(changes).map((k) => entraChangeNames[k] ?? k);
+  return names.length > 0 ? `: ${names.join(", ")}` : "";
+}
+
+/** How the UI names each write mode, in the spec's words. */
+export const writeModeLabel: Record<WriteMode, string> = {
+  tenant_wide: "Tenant-wide",
+  owned_only: "Owned-only",
+  read_only: "Read-only",
+  insufficient: "Insufficient",
+};
+
+/** What each write mode lets Lookout do. */
+export const writeModeHelp: Record<WriteMode, string> = {
+  tenant_wide:
+    "Application.ReadWrite.All: Lookout can rotate client secrets on every app registration.",
+  owned_only:
+    "Application.Read.All and Application.ReadWrite.OwnedBy: Lookout can rotate client secrets only on app registrations it’s an Entra owner of.",
+  read_only:
+    "Application.Read.All only: Lookout shows the app registrations but can’t rotate client secrets.",
+  insufficient:
+    "The connection can’t read every app registration. Grant it Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy.",
+};
+
+/** A sync lag, such as "45 s" or "3 min". */
+export function formatLag(seconds: number): string {
+  if (seconds < 120) return `${String(seconds)} s`;
+  if (seconds < 7200) return `${String(Math.floor(seconds / 60))} min`;
+  if (seconds < 172800) return `${String(Math.floor(seconds / 3600))} h`;
+  return `${String(Math.floor(seconds / 86400))} days`;
+}
+
+const defaultNames: Record<string, string> = {
+  lifetime: "Lifetime",
+  rotationThreshold: "rotation threshold",
+  headsUpOffset: "heads-up offset",
+  deletionWarningOffset: "deletion-warning offset",
+  unmanagedExpiryWarningOffsets: "Expiry warning offsets",
+};
+
+/** Names the Organization defaults an audit entry's from and to differ in. */
+function describeDefaultsChange(d: Record<string, unknown>): string {
+  const from = d.from && typeof d.from === "object" ? (d.from as Record<string, unknown>) : {};
+  const to = d.to && typeof d.to === "object" ? (d.to as Record<string, unknown>) : {};
+  const changed = Object.keys(defaultNames)
+    .filter((k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]))
+    .map((k) => defaultNames[k]);
+  return changed.length > 0
+    ? `Changed the Organization defaults: ${changed.join(", ")}`
+    : "Changed the Organization defaults";
+}
+
 function roleName(role: string): string {
   return role === "admin" || role === "member" ? roleLabel[role] : role;
+}
+
+function teamRoleName(role: string): string {
+  return role === "owner" || role === "member" ? teamRoleLabel[role] : role;
+}
+
+/** The displayName of the Account in details[key]. */
+function name(details: Record<string, unknown>, key: string): string {
+  const v = details[key];
+  return typeof v === "object" && v !== null
+    ? text(v as Record<string, unknown>, "displayName")
+    : "";
+}
+
+function replacing(details: Record<string, unknown>): string {
+  const who = name(details, "replacing");
+  return who ? `, in place of ${who}` : "";
 }
 
 /** A URL-safe slug for an Organization name, as the API accepts it. */

@@ -9,7 +9,10 @@
 //     queues in the transaction that records them;
 //   - notification maintenance, every hour: deliveries left claimed by an
 //     interrupted attempt become unknown, and events and deliveries older
-//     than 90 days are deleted.
+//     than 90 days are deleted;
+//   - every ScheduleEntraSyncsInterval, a job that queues a sync of each
+//     Entra tenant whose Organization's sync interval has passed, and the
+//     sync jobs themselves (entrasync.go).
 package worker
 
 import (
@@ -25,6 +28,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
@@ -53,7 +57,8 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 
 // New returns a River client that runs every Lookout job, delivering
 // notifications with deliverer. Start it with Start and stop it with Stop.
-func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer) (*river.Client[pgx.Tx], error) {
+// syncer syncs Entra tenants; with nil, they aren't synced.
+func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
 		Help: "Heartbeat jobs the worker has run. It rises once a minute while the worker is healthy.",
@@ -75,28 +80,42 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 	if err := river.AddWorkerSafely(workers, &PurgeNotificationsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
 		return nil, fmt.Errorf("register notification purge worker: %w", err)
 	}
+	periodic := []*river.PeriodicJob{
+		river.NewPeriodicJob(
+			river.PeriodicInterval(HeartbeatInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(PurgeSignInAttemptsInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return PurgeSignInAttemptsArgs{}, nil },
+			nil,
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(PurgeNotificationsInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return PurgeNotificationsArgs{}, nil },
+			nil,
+		),
+	}
+	if syncer != nil {
+		if err := river.AddWorkerSafely(workers, &ScheduleEntraSyncsWorker{Syncer: syncer, Log: log}); err != nil {
+			return nil, fmt.Errorf("register Entra sync scheduler: %w", err)
+		}
+		if err := river.AddWorkerSafely(workers, &SyncEntraTenantWorker{Syncer: syncer, Log: log}); err != nil {
+			return nil, fmt.Errorf("register Entra tenant sync worker: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(ScheduleEntraSyncsInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return ScheduleEntraSyncsArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Logger:  log,
-		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
-		Workers: workers,
-		PeriodicJobs: []*river.PeriodicJob{
-			river.NewPeriodicJob(
-				river.PeriodicInterval(HeartbeatInterval),
-				func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
-				&river.PeriodicJobOpts{RunOnStart: true},
-			),
-			river.NewPeriodicJob(
-				river.PeriodicInterval(PurgeSignInAttemptsInterval),
-				func() (river.JobArgs, *river.InsertOpts) { return PurgeSignInAttemptsArgs{}, nil },
-				nil,
-			),
-			river.NewPeriodicJob(
-				river.PeriodicInterval(PurgeNotificationsInterval),
-				func() (river.JobArgs, *river.InsertOpts) { return PurgeNotificationsArgs{}, nil },
-				nil,
-			),
-		},
+		Logger:       log,
+		Queues:       map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
+		Workers:      workers,
+		PeriodicJobs: periodic,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create River client: %w", err)

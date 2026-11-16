@@ -1,0 +1,84 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
+)
+
+// GetOrganizationDefaults implements GET /api/v1/orgs/{orgSlug}/defaults.
+func (s *Server) GetOrganizationDefaults(ctx context.Context, _ api.GetOrganizationDefaultsRequestObject) (api.GetOrganizationDefaultsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.Tenancy.Defaults(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.GetOrganizationDefaults200JSONResponse(defaultsJSON(d)), nil
+}
+
+// SetOrganizationDefaults implements PUT /api/v1/orgs/{orgSlug}/defaults.
+func (s *Server) SetOrganizationDefaults(ctx context.Context, req api.SetOrganizationDefaultsRequestObject) (api.SetOrganizationDefaultsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.Tenancy.SetDefaults(ctx, m, defaultsFromJSON(*req.Body))
+	var v rotationpolicy.Violations
+	if errors.As(err, &v) {
+		return api.SetOrganizationDefaults422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_organization_defaults", v)}, nil
+	}
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.SetOrganizationDefaults200JSONResponse(defaultsJSON(d)), nil
+}
+
+// validationFailed is the 422 body for broken rules.
+func validationFailed(code string, v rotationpolicy.Violations) api.ValidationFailedJSONResponse {
+	out := api.ValidationFailedJSONResponse{Code: code, Message: v.Error(), Violations: make([]api.Violation, len(v))}
+	for i, x := range v {
+		out.Violations[i] = api.Violation{Field: x.Field, Rule: api.ViolationRule(x.Rule), Message: x.Message}
+	}
+	return out
+}
+
+func defaultsJSON(d rotationpolicy.Defaults) api.OrganizationDefaults {
+	allowed := make([]api.LifetimeDays, len(d.Lifetime.AllowedDays))
+	for i, x := range d.Lifetime.AllowedDays {
+		allowed[i] = api.LifetimeDays(x)
+	}
+	offsets := d.UnmanagedExpiryWarningOffsets.Days
+	if offsets == nil {
+		offsets = []int{}
+	}
+	return api.OrganizationDefaults{
+		Lifetime:                      api.LifetimeDefault{Days: api.LifetimeDays(d.Lifetime.Days), Locked: d.Lifetime.Locked, AllowedDays: allowed},
+		RotationThreshold:             api.DaysDefault(d.RotationThreshold),
+		HeadsUpOffset:                 api.DaysDefault(d.HeadsUpOffset),
+		DeletionWarningOffset:         api.DaysDefault(d.DeletionWarningOffset),
+		UnmanagedExpiryWarningOffsets: api.OffsetsDefault{Days: offsets},
+	}
+}
+
+func defaultsFromJSON(b api.OrganizationDefaults) rotationpolicy.Defaults {
+	allowed := make([]int, len(b.Lifetime.AllowedDays))
+	for i, x := range b.Lifetime.AllowedDays {
+		allowed[i] = int(x)
+	}
+	offsets := b.UnmanagedExpiryWarningOffsets.Days
+	if offsets == nil {
+		offsets = []int{}
+	}
+	return rotationpolicy.Defaults{
+		Lifetime:                      rotationpolicy.LifetimeDefault{Days: int(b.Lifetime.Days), Locked: b.Lifetime.Locked, AllowedDays: allowed},
+		RotationThreshold:             rotationpolicy.DaysDefault(b.RotationThreshold),
+		HeadsUpOffset:                 rotationpolicy.DaysDefault(b.HeadsUpOffset),
+		DeletionWarningOffset:         rotationpolicy.DaysDefault(b.DeletionWarningOffset),
+		UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: offsets},
+	}
+}

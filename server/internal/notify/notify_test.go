@@ -38,7 +38,7 @@ type env struct {
 	t       *testing.T
 	pool    *pgxpool.Pool
 	admin   tenancy.Membership
-	box     *secretbox.Box
+	box     *secretbox.Keyring
 	conns   *mailconn.Service
 	mailer  *mail.Fake
 	logs    *bytes.Buffer
@@ -66,7 +66,7 @@ func newEnv(t *testing.T) *env {
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	box, err := secretbox.New(secretbox.Key{Version: 1, Bytes: key})
+	box, err := secretbox.Parse(base64.StdEncoding.EncodeToString(key))
 	if err != nil {
 		t.Fatal(err)
 	}

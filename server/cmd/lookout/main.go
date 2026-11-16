@@ -24,7 +24,9 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -120,10 +122,12 @@ func runMigrate(ctx context.Context, cfg config.Config, log *slog.Logger) error 
 }
 
 func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	set, err := providers.New(cfg)
+	reg := ops.NewRegistry("api")
+	set, err := providers.New(cfg, reg)
 	if err != nil {
 		return err
 	}
+	secretbox.SetDefault(cfg.MasterKey)
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -132,11 +136,12 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	log.InfoContext(ctx, "sign-in", "public_base_url", cfg.PublicBaseURL, "redirect_uri", cfg.SignInRedirectURI(),
 		"platform_operators", len(cfg.PlatformOperators))
+	entraTenants := entra.New(pool, cfg.MasterKey, set.Azure.Graph, log)
 	sessions := session.NewStore(pool)
 	signIn := signin.New(signin.Options{
 		Pool:              pool,
 		Identity:          set.Identity,
-		Tenants:           signin.NoRegisteredTenants{},
+		Tenants:           entraTenants,
 		Sessions:          sessions,
 		PlatformOperators: cfg.PlatformOperators,
 		Log:               log,
@@ -161,27 +166,38 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Sessions:        sessions,
 		SignIn:          signIn,
 		Tenancy:         tenancy.New(pool, invitationMail, log),
+		Entra:           entraTenants,
 		MailConnections: conns,
 		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log), conns),
 	})
-	ops.Register(mux, ops.NewRegistry("api"), readiness(pool), log)
+	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
 }
 
 func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	set, err := providers.New(cfg)
+	reg := ops.NewRegistry("worker")
+	set, err := providers.New(cfg, reg)
 	if err != nil {
 		return err
 	}
+	secretbox.SetDefault(cfg.MasterKey)
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 
-	reg := ops.NewRegistry("worker")
+	// Retire old master keys: reseal what they sealed under the current one.
+	if err := resealSecrets(ctx, pool, cfg.MasterKey, log); err != nil {
+		return fmt.Errorf("%w: check that %s still lists every master key version in use", err, config.EnvMasterKey)
+	}
+	syncMetrics, err := entra.NewSyncMetrics(reg)
+	if err != nil {
+		return err
+	}
+	syncer := entra.NewSyncer(pool, cfg.MasterKey, set.Azure.Graph, syncMetrics, log)
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log)
-	client, err := worker.New(pool, log, reg, deliverer)
+	client, err := worker.New(pool, log, reg, deliverer, syncer)
 	if err != nil {
 		return err
 	}
@@ -199,6 +215,19 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.WorkerListenAddr, mux, log)
+}
+
+// resealSecrets seals every connection client secret, those of Entra
+// connections and of Mail connections, again under the current master key
+// if an older one sealed it.
+func resealSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) error {
+	if _, err := entra.ResealSecrets(ctx, pool, keys, log); err != nil {
+		return err
+	}
+	if _, err := mailconn.ResealSecrets(ctx, pool, keys, log); err != nil {
+		return err
+	}
+	return nil
 }
 
 func readiness(pool *pgxpool.Pool) ops.ReadyFunc {

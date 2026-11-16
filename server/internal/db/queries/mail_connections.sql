@@ -26,3 +26,22 @@ UPDATE mail_connections SET
     updated_at = now(),
     updated_by = sqlc.arg(updated_by)::uuid
 WHERE organization_id = $1;
+
+-- name: ListMailConnectionsToReseal :many
+-- Mail connection client secrets sealed with a master key version other
+-- than the current one.
+SELECT organization_id, client_secret_key_version, client_secret_ciphertext
+FROM mail_connections
+WHERE client_secret_key_version <> sqlc.arg(current_version)::integer;
+
+-- name: ResealMailConnectionSecret :execrows
+-- Replaces a sealed client secret with the same value sealed under the
+-- current master key, unless it has changed since it was read. It leaves
+-- client_secret_set_at and updated_at alone: the connection itself is
+-- unchanged.
+UPDATE mail_connections
+SET client_secret_key_version = sqlc.arg(new_version)::integer,
+    client_secret_ciphertext = sqlc.arg(new_ciphertext)::bytea
+WHERE organization_id = sqlc.arg(organization_id)::uuid
+  AND client_secret_key_version = sqlc.arg(old_version)::integer
+  AND client_secret_ciphertext = sqlc.arg(old_ciphertext)::bytea;

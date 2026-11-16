@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
 
@@ -26,7 +29,67 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/members/{accountId}/role", func(*orgFixture) any {
 		return api.SetMemberRoleRequest{Role: api.RoleAdmin}
 	}),
-	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/members/{accountId}", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/members/{accountId}", nil),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/members/{accountId}", nil).with(func(from, to *orgFixture) []attack {
+		// Removing someone from your own Organization can't make an Account
+		// from another one a Team owner.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/members/" + from.memberID.String() +
+				"?replacementOwner=" + from.teamID.String() + ":" + to.memberID.String(),
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", "targetAccountId={adminId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/members/" + from.admin.accountID.String() + "/ownership-transfer?targetAccountId=" + to.memberID.String(),
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", func(to *orgFixture) any {
+		return api.TransferOwnershipRequest{TargetAccountId: to.admin.accountID, TeamIds: []uuid.UUID{to.teamID}}
+	}).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/members/" + from.admin.accountID.String() + "/ownership-transfer",
+			body: api.TransferOwnershipRequest{TargetAccountId: to.memberID, TeamIds: []uuid.UUID{from.teamID}},
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams", func(*orgFixture) any {
+		return api.CreateTeamRequest{Name: "Attacker " + uuid.NewString()[:8]}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", func(to *orgFixture) any {
+		return api.DeleteTeamRequest{ConfirmName: to.teamName}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/members", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/members", func(to *orgFixture) any {
+		return api.AddTeamMemberRequest{AccountId: to.memberID, Role: api.TeamRoleOwner}
+	}).with(func(from, to *orgFixture) []attack {
+		// An Account from another Organization can't join your own Team.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/members",
+			body: api.AddTeamMemberRequest{AccountId: to.memberID, Role: api.TeamRoleOwner},
+			want: []int{http.StatusForbidden, http.StatusNotFound},
+		}}
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role", func(*orgFixture) any {
+		return api.SetTeamMemberRoleRequest{Role: api.TeamRoleOwner}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor take over as its Team owner.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/members/" + from.admin.accountID.String() + "/role",
+			body: api.SetTeamMemberRoleRequest{Role: api.TeamRoleMember, ReplacementOwnerId: &to.memberID},
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/members/" + from.admin.accountID.String() +
+				"?replacementOwnerId=" + to.memberID.String(),
+			want: []int{http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/invitations", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations", func(*orgFixture) any {
 		return api.CreateInvitationRequest{Email: "attacker-" + uuid.NewString()[:8] + "@contoso.example"}
@@ -34,6 +97,56 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants", nil),
+	{
+		// Registering another Organization's Entra tenant is refused, even
+		// with a working connection there, and the refusal names nothing of
+		// that Organization, not even that it has the tenant.
+		method: http.MethodPost, path: "/api/v1/orgs/{orgSlug}/entra-tenants",
+		attacks: func(from, to *orgFixture) []attack {
+			body := api.RegisterEntraTenantRequest{
+				TenantId: to.tenantID, DisplayName: "Attacker", ClientId: to.connectionClientID, ClientSecret: new(to.connectionSecret),
+			}
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/entra-tenants", body: body, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/entra-tenants", body: body, want: []int{http.StatusConflict, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", nil),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", func(*orgFixture) any {
+		return api.UpdateEntraTenantRequest{DisplayName: new("Hijacked"), UsersMaySignIn: new(true), ClientSecret: new("attacker-secret")}
+	}),
+	{
+		method: http.MethodDelete, path: "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}",
+		attacks: func(from, to *orgFixture) []attack {
+			rest := "/entra-tenants/" + to.tenantID.String() + "?confirm=" + url.QueryEscape(to.tenantName)
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + rest, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + rest, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", nil),
+	{
+		// Filtering the mirror by another Organization's Entra tenant finds
+		// nothing.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/app-registrations",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/app-registrations", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/app-registrations?entraTenantId=" + to.tenantID.String(), want: []int{http.StatusOK}},
+				{path: "/api/v1/orgs/" + from.slug + "/app-registrations"},
+			}
+		},
+	},
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
+		// Valid and different from the target's, so a write would show.
+		d := builtinDefaults()
+		d.RotationThreshold = api.DaysDefault{Days: 21, Locked: true}
+		return d
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/mail-connection", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/mail-connection", func(*orgFixture) any {
 		secret := "attacker-client-secret"
@@ -101,6 +214,14 @@ type isolationEndpoint struct {
 	attacks func(from, to *orgFixture) []attack
 }
 
+// with adds attacks, such as ones that name the other Organization's
+// Accounts from inside the attacker's own.
+func (ep isolationEndpoint) with(more func(from, to *orgFixture) []attack) isolationEndpoint {
+	base := ep.attacks
+	ep.attacks = func(from, to *orgFixture) []attack { return append(base(from, to), more(from, to)...) }
+	return ep
+}
+
 // attack is one request, which must be valid: the test fails on a 400,
 // which would mean the handler never ran. If want is empty, any other
 // status is fine; the test still checks the response leaks nothing of the
@@ -116,14 +237,29 @@ type attack struct {
 // it didn't exist; and with the attacker's own slug but the target's IDs,
 // which mustn't find them.
 func orgScoped(method, path string, body func(to *orgFixture) any) isolationEndpoint {
+	return orgScopedQuery(method, path, "", body)
+}
+
+// orgScopedQuery is orgScoped for an endpoint that needs a query string,
+// which may hold the path's placeholders, and {adminId} for the target
+// Organization's admin.
+func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) isolationEndpoint {
 	fill := func(slug string, to *orgFixture) string {
+		target := path
+		if query != "" {
+			target += "?" + query
+		}
 		return strings.NewReplacer(
 			"{orgSlug}", slug,
 			"{accountId}", to.memberID.String(),
 			"{invitationId}", to.invitationID.String(),
-		).Replace(path)
+			"{teamId}", to.teamID.String(),
+			"{tenantId}", to.tenantID.String(),
+			"{adminId}", to.admin.accountID.String(),
+		).Replace(target)
 	}
-	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}")
+	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
+		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -141,21 +277,29 @@ func orgScoped(method, path string, body func(to *orgFixture) any) isolationEndp
 }
 
 // orgFixture is one Organization in the isolation test, with an Organization
-// admin, a member who isn't, a pending Invitation, and a Mail connection
-// that has sent a test email.
+// admin, a member who isn't, a pending Invitation, a Team that both own, an
+// Entra tenant and a Mail connection that has sent a test email.
 type orgFixture struct {
-	id, memberID, invitationID uuid.UUID
-	slug, name, inviteEmail    string
-	admin, member              *browser
-	mail                       api.SetMailConnectionRequest
-	testRecipient              string
+	id, memberID, invitationID, teamID uuid.UUID
+	slug, name, inviteEmail, teamName  string
+	admin, member                      *browser
+	// An Entra tenant, synced from the fake Graph, and one of its app
+	// registrations.
+	tenantID            uuid.UUID
+	tenantName, appName string
+	connectionClientID  uuid.UUID
+	connectionSecret    string
+	// The Mail connection, and the address its test email went to.
+	mail          api.SetMailConnectionRequest
+	testRecipient string
 }
 
 // secrets are the things that no response to anyone outside the
 // Organization may contain.
 func (f *orgFixture) secrets() []string {
 	return []string{
-		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name,
+		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
+		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 	}
 }
@@ -196,11 +340,42 @@ func TestOrganizationIsolation(t *testing.T) {
 	bravo.invitationID = h.invite(dana, "bravo", bravo.inviteEmail).Id
 	bravo.memberID = h.seedMember(t, "bravo", "Erin Member")
 
+	// Both have saved, Locked defaults, so there's something to read and
+	// change.
+	for _, f := range []*orgFixture{alpha, bravo} {
+		d := builtinDefaults()
+		d.HeadsUpOffset = api.DaysDefault{Days: 77, Locked: true}
+		wantStatus(t, h.setDefaults(f.admin, f.slug, d), http.StatusOK)
+	}
+
+	alpha.teamName, bravo.teamName = "Alpha Payments", "Bravo Billing"
 	for _, f := range []*orgFixture{alpha, bravo} {
 		if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = $1`, f.slug).Scan(&f.id); err != nil {
 			t.Fatal(err)
 		}
+		f.teamID = h.createTeam(f.admin, f.slug, f.teamName).Id
+		wantStatus(t, h.addTeamMember(f.admin, f.slug, f.teamID, f.memberID, api.TeamRoleOwner), http.StatusCreated)
 		h.setUpMail(f)
+	}
+
+	// Each registers one of the fake Graph's Entra tenants, which syncs.
+	for _, reg := range []struct {
+		f    *orgFixture
+		seed azure.FakeTenantSeed
+		app  string
+	}{
+		{alpha, azure.FakeTenants[0], "Contoso Payroll API"},
+		{bravo, azure.FakeTenants[1], "Fabrikam Orders"},
+	} {
+		f := reg.f
+		f.tenantID, f.connectionClientID, f.appName = reg.seed.TenantID, reg.seed.ClientID, reg.app
+		f.connectionSecret = reg.seed.ClientSecret
+		f.tenantName = reg.seed.DisplayName + " tenant of " + f.slug
+		h.registerFakeTenant(f.admin, f.slug, reg.seed, f.tenantName)
+		h.sync(f.tenantID)
+		if !slices.ContainsFunc(h.appRegistrations(f.admin, f.slug, ""), func(a api.AppRegistration) bool { return a.DisplayName == f.appName }) {
+			t.Fatalf("%s's Entra tenant didn't sync %q", f.slug, f.appName)
+		}
 	}
 	h.deliverAll()
 
@@ -241,7 +416,7 @@ func TestOrganizationIsolation(t *testing.T) {
 // TestIsolationCoversEveryEndpoint fails when an operation in openapi.yaml
 // is in neither isolationEndpoints nor notOrgScoped, or in both.
 func TestIsolationCoversEveryEndpoint(t *testing.T) {
-	spec, err := api.GetSpec()
+	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,10 +452,12 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 		}
 	}
 	// And every route open to plain members is a real route.
-	for pattern := range httpapi.OrgMemberRoutes {
-		method, path, _ := strings.Cut(pattern, " ")
-		if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {
-			t.Errorf("OrgMemberRoutes lists %q, which isn't in openapi.yaml", pattern)
+	for name, routes := range map[string]map[string]bool{"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes} {
+		for pattern := range routes {
+			method, path, _ := strings.Cut(pattern, " ")
+			if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {
+				t.Errorf("%s lists %q, which isn't in openapi.yaml", name, pattern)
+			}
 		}
 	}
 }
@@ -308,8 +485,15 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'organization', (SELECT to_jsonb(o) FROM organizations o WHERE o.id = $1),
 		'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM organization_members m WHERE m.organization_id = $1),
 		'invitations', (SELECT jsonb_agg(i ORDER BY i.id) FROM invitations i WHERE i.organization_id = $1),
+		'teams', (SELECT jsonb_agg(t ORDER BY t.id) FROM teams t WHERE t.organization_id = $1),
+		'teamMembers', (SELECT jsonb_agg(tm ORDER BY tm.team_id, tm.account_id) FROM team_members tm WHERE tm.organization_id = $1),
 		'audit', (SELECT count(*) FROM audit_entries a WHERE a.organization_id = $1),
+		'rotationDefaults', (SELECT to_jsonb(d) FROM organization_defaults d WHERE d.organization_id = $1),
 		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1),
+		'entraTenants', (SELECT jsonb_agg(e ORDER BY e.tenant_id) FROM entra_tenants e WHERE e.organization_id = $1),
+		'appRegistrations', (SELECT jsonb_agg(r ORDER BY r.id) FROM app_registrations r WHERE r.organization_id = $1),
+		'clientSecrets', (SELECT count(*) FROM client_secrets s
+			JOIN app_registrations r ON r.id = s.app_registration_id WHERE r.organization_id = $1),
 		'mailConnection', (SELECT to_jsonb(c) FROM mail_connections c WHERE c.organization_id = $1),
 		'notificationEvents', (SELECT jsonb_agg(e ORDER BY e.id) FROM notification_events e WHERE e.organization_id = $1),
 		'notificationDeliveries', (SELECT jsonb_agg(d ORDER BY d.id) FROM notification_deliveries d WHERE d.organization_id = $1)

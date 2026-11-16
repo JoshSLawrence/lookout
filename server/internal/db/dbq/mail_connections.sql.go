@@ -82,6 +82,40 @@ func (q *Queries) GetMailConnection(ctx context.Context, organizationID uuid.UUI
 	return i, err
 }
 
+const listMailConnectionsToReseal = `-- name: ListMailConnectionsToReseal :many
+SELECT organization_id, client_secret_key_version, client_secret_ciphertext
+FROM mail_connections
+WHERE client_secret_key_version <> $1::integer
+`
+
+type ListMailConnectionsToResealRow struct {
+	OrganizationID         uuid.UUID
+	ClientSecretKeyVersion int32
+	ClientSecretCiphertext []byte
+}
+
+// Mail connection client secrets sealed with a master key version other
+// than the current one.
+func (q *Queries) ListMailConnectionsToReseal(ctx context.Context, currentVersion int32) ([]ListMailConnectionsToResealRow, error) {
+	rows, err := q.db.Query(ctx, listMailConnectionsToReseal, currentVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailConnectionsToResealRow
+	for rows.Next() {
+		var i ListMailConnectionsToResealRow
+		if err := rows.Scan(&i.OrganizationID, &i.ClientSecretKeyVersion, &i.ClientSecretCiphertext); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockMailConnection = `-- name: LockMailConnection :one
 SELECT organization_id, tenant_id, client_id, sender_mailbox, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, created_at, updated_at, updated_by FROM mail_connections WHERE organization_id = $1 FOR UPDATE
 `
@@ -103,6 +137,41 @@ func (q *Queries) LockMailConnection(ctx context.Context, organizationID uuid.UU
 		&i.UpdatedBy,
 	)
 	return i, err
+}
+
+const resealMailConnectionSecret = `-- name: ResealMailConnectionSecret :execrows
+UPDATE mail_connections
+SET client_secret_key_version = $1::integer,
+    client_secret_ciphertext = $2::bytea
+WHERE organization_id = $3::uuid
+  AND client_secret_key_version = $4::integer
+  AND client_secret_ciphertext = $5::bytea
+`
+
+type ResealMailConnectionSecretParams struct {
+	NewVersion     int32
+	NewCiphertext  []byte
+	OrganizationID uuid.UUID
+	OldVersion     int32
+	OldCiphertext  []byte
+}
+
+// Replaces a sealed client secret with the same value sealed under the
+// current master key, unless it has changed since it was read. It leaves
+// client_secret_set_at and updated_at alone: the connection itself is
+// unchanged.
+func (q *Queries) ResealMailConnectionSecret(ctx context.Context, arg ResealMailConnectionSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resealMailConnectionSecret,
+		arg.NewVersion,
+		arg.NewCiphertext,
+		arg.OrganizationID,
+		arg.OldVersion,
+		arg.OldCiphertext,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateMailConnection = `-- name: UpdateMailConnection :exec

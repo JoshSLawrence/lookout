@@ -28,8 +28,8 @@ x-server: &server
     LOOKOUT_SIGNIN_CLIENT_SECRET: ${LOOKOUT_SIGNIN_CLIENT_SECRET:-}
     LOOKOUT_SIGNIN_CLIENT_SECRET_FILE: ${LOOKOUT_SIGNIN_CLIENT_SECRET_FILE:-}
     # The master key that encrypts connection client secrets, which the api
-    # and worker need in real mode. Prefer the _FILE variant, as above. Fake
-    # mode falls back to a fixed, publicly known key.
+    # and worker share. Empty in fake mode means a well-known fake key. As
+    # above, prefer the _FILE variant.
     LOOKOUT_MASTER_KEY: ${LOOKOUT_MASTER_KEY:-}
     LOOKOUT_MASTER_KEY_FILE: ${LOOKOUT_MASTER_KEY_FILE:-}
     # Fake mode delivers notification email to Mailpit instead of Graph.

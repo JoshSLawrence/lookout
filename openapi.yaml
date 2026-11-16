@@ -36,12 +36,23 @@ tags:
     description: The signed-in Account, its Organizations and its Invitations.
   - name: organizations
     description: An Organization and its members. Only its members can see it.
+  - name: teams
+    description: |
+      Teams in an Organization, their Team members and Team owners. Any
+      member can see them and create one. Team owners manage their Team, and
+      Organization admins can act as a Team owner of any Team.
   - name: invitations
     description: Invitations to join an Organization, which Organization admins send.
-  - name: mail
-    description: The Organization's Mail connection, and the notification email sent through it.
+  - name: defaults
+    description: Organization defaults for rotation and notification timing, and their locks.
   - name: audit
     description: The append-only audit log.
+  - name: entra-tenants
+    description: Entra tenants registered to an Organization, and their Entra connections.
+  - name: app-registrations
+    description: Lookout's mirror of the app registrations in an Organization's Entra tenants.
+  - name: mail
+    description: The Organization's Mail connection, and the notification email sent through it.
   - name: platform
     description: The Platform operator console. Only Platform operators can use it.
 security:
@@ -385,10 +396,44 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/members/{accountId}:
+    get:
+      operationId: getMember
+      summary: Get an Organization member and their Teams
+      description: |
+        Any member. The member, and each Team they're on with their role
+        there. `lastTeamOwner` marks the Teams where removing them from the
+        Organization needs a replacement Team owner.
+      tags:
+        - organizations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: The member and their Teams.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
     delete:
       operationId: removeMember
       summary: Remove an Organization member
-      description: Organization admins only. An Organization always keeps at least one Organization admin, so removing the last one answers 409.
+      description: |
+        Organization admins only. An Organization always keeps at least one
+        Organization admin, so removing the last one answers 409.
+
+        Removing someone also removes them from every Team they're on. Every
+        Team keeps at least one Team owner, so for each Team where they're
+        the last Team owner, name a replacement with `replacementOwner`;
+        otherwise it answers 409 and names those Teams. GET
+        /api/v1/orgs/{orgSlug}/members/{accountId} lists them. The
+        replacements and the removal happen together, or not at all.
       tags:
         - organizations
       security:
@@ -397,6 +442,21 @@ paths:
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
         - $ref: "#/components/parameters/AccountId"
+        - name: replacementOwner
+          in: query
+          description: |
+            A replacement Team owner, as `<teamId>:<accountId>`: the
+            Organization member who becomes a Team owner of that Team, added
+            to it if they aren't on it. Repeat it once per Team. Each Team
+            must be one the removed member is a Team owner of.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 100
+            items:
+              type: string
+              pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
       responses:
         "204":
           description: Removed.
@@ -436,6 +496,342 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Member"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer:
+    get:
+      operationId: previewOwnershipTransfer
+      summary: Preview a Team ownership transfer
+      description: |
+        Organization admins only. Shows what POST would do now, changing
+        nothing: for each Team the member is a Team owner of, whether the
+        target is added, promoted or already a Team owner, and whether the
+        member is demoted or removed.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+        - name: targetAccountId
+          in: query
+          required: true
+          description: The Organization member who takes over.
+          schema:
+            type: string
+            format: uuid
+        - name: removeSource
+          in: query
+          description: Remove the member from those Teams, instead of making them a Team member.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: What the transfer would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: transferOwnership
+      summary: Transfer Team ownership
+      description: |
+        Organization admins only. Makes the target a Team owner of every
+        Team the member is a Team owner of, adding them to a Team if they
+        aren't on it, then demotes the member to Team member there, or
+        removes them if `removeSource` is set. Teams where the member is
+        only a Team member are left alone.
+
+        Send `teamIds` from the preview. If the Teams the transfer would
+        change are no longer exactly those, because someone changed a Team
+        since the preview, it changes nothing and answers 409: preview
+        again. So sending the same request twice transfers once, and once
+        the member owns no Teams a transfer with no `teamIds` changes
+        nothing. Each Team it changes gets its own audit entry, all written
+        in the same transaction as the change.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferOwnershipRequest"
+      responses:
+        "200":
+          description: What the transfer did. It matches the preview made just before.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams:
+    get:
+      operationId: listTeams
+      summary: List the Organization's Teams
+      description: Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Teams, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createTeam
+      summary: Create a Team
+      description: Any member. The member who creates it becomes its first Team owner. Team names are unique in an Organization, ignoring case.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTeamRequest"
+      responses:
+        "201":
+          description: The new Team.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}:
+    get:
+      operationId: getTeam
+      summary: Get a Team
+      description: Any member.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: The Team.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/delete:
+    post:
+      operationId: deleteTeam
+      summary: Delete a Team
+      description: |
+        Team owners, and Organization admins for any Team. `confirmName` must
+        be the Team's name, exactly, or it answers 400. Deleting a Team ends
+        every membership of it.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteTeamRequest"
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members:
+    get:
+      operationId: listTeamMembers
+      summary: List a Team's members
+      description: Any member. Every Team member and Team owner, with their last sign-in.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: The Team's members, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMemberList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: addTeamMember
+      summary: Add an Organization member to a Team
+      description: Team owners, and Organization admins for any Team. Only members of the Organization can join its Teams.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddTeamMemberRequest"
+      responses:
+        "201":
+          description: The new Team member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMember"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}:
+    delete:
+      operationId: removeTeamMember
+      summary: Remove someone from a Team, or leave it
+      description: |
+        Team owners, and Organization admins for any Team, can remove anyone.
+        Any Team member can remove themselves, which is leaving the Team.
+
+        Every Team keeps at least one Team owner. Removing the last one
+        answers 409 unless `replacementOwnerId` names who becomes a Team
+        owner in their place, in the same action.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/AccountId"
+        - $ref: "#/components/parameters/ReplacementOwnerId"
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role:
+    put:
+      operationId: setTeamMemberRole
+      summary: Make someone a Team owner or Team member
+      description: |
+        Team owners, and Organization admins for any Team. Demoting the last
+        Team owner answers 409 unless `replacementOwnerId` names who becomes
+        a Team owner in their place, in the same action.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTeamMemberRoleRequest"
+      responses:
+        "200":
+          description: The Team member, with their new role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMember"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -594,6 +990,347 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/defaults:
+    get:
+      operationId: getOrganizationDefaults
+      summary: Get the Organization defaults
+      description: |
+        Any Organization member. The Organization's defaults for rotation
+        and notification timing, and which are Locked. An Organization that
+        has never saved its defaults has the built-in ones.
+      tags:
+        - defaults
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Organization defaults.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationDefaults"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setOrganizationDefaults
+      summary: Change the Organization defaults
+      description: |
+        Organization admins only. Replaces every Organization default. The
+        values must satisfy these rules, or the request answers 422 with a
+        violation for each rule broken, and nothing changes:
+
+        - The Lifetime is one of 90, 180, 365, 545 or 730 days, and never
+          more than 730 (`lifetime_max`, `lifetime_not_offered`).
+        - rotation threshold < Lifetime (`threshold_below_lifetime`).
+        - rotation threshold < heads-up offset < Lifetime
+          (`heads_up_above_threshold`, `heads_up_below_lifetime`).
+        - deletion-warning offset < rotation threshold
+          (`deletion_warning_below_threshold`).
+        - The rotation threshold and offsets are at least 1 day
+          (`days_positive`).
+        - Expiry warning offsets are 1 to 730 days, each once
+          (`unmanaged_offset_range`, `unmanaged_offset_duplicate`).
+        - The allowed Lifetimes are Lifetimes Lookout offers, each once
+          (`allowed_lifetimes_invalid`). Unless the Lifetime is Locked, they
+          include the default (`allowed_lifetimes_exclude_default`).
+
+        Every change is audited, with the old and new defaults. Saving the
+        same defaults again records nothing.
+      tags:
+        - defaults
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrganizationDefaults"
+      responses:
+        "200":
+          description: The Organization defaults as saved, with their lists in order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationDefaults"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+  /api/v1/orgs/{orgSlug}/entra-tenants:
+    get:
+      operationId: listEntraTenants
+      summary: List the Organization's Entra tenants
+      description: |
+        Every Entra tenant registered to the Organization, by display name,
+        with its Entra connection's client ID (never its client secret), its
+        write mode and the state of its sync. Any member can list them.
+      tags:
+        - entra-tenants
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Entra tenants.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntraTenantList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: registerEntraTenant
+      summary: Register an Entra tenant
+      description: |
+        Organization admins only. Registers an Entra tenant with its Entra
+        connection: the client ID and client secret of a single-tenant app
+        registration there. Lookout stores the client secret encrypted and
+        never returns it. The worker syncs the Entra tenant within seconds.
+
+        Lookout first proves the admin controls the tenant, and answers 400
+        saying what to fix otherwise: Entra must issue a token for the
+        connection in that tenant (`connection_failed`); a tenant admin must
+        have granted it a Microsoft Graph application permission that reads
+        app registrations (`connection_not_consented`); and its app
+        registration must be homed in the tenant
+        (`connection_not_in_tenant`).
+
+        An Entra tenant can belong to only one Organization. Registering one
+        this Organization already has answers 409 `entra_tenant_registered`;
+        one that can't be registered for any other reason answers 409
+        `entra_tenant_unavailable`, which never says whether another
+        Organization has it.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterEntraTenantRequest"
+      responses:
+        "201":
+          description: The registered Entra tenant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntraTenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}:
+    get:
+      operationId: getEntraTenant
+      summary: Get an Entra tenant
+      description: Any member can read it.
+      tags:
+        - entra-tenants
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+      responses:
+        "200":
+          description: The Entra tenant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntraTenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateEntraTenant
+      summary: Change an Entra tenant or its Entra connection
+      description: |
+        Organization admins only. Leave out what stays the same. A new client
+        secret replaces the stored one; a new client ID needs its client
+        secret too. A new client secret must pass the same checks as
+        registering, or it answers 400 with the same codes. Changing the Entra
+        connection makes the next sync, due at once, a full sync, and checks
+        the write mode again.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateEntraTenantRequest"
+      responses:
+        "200":
+          description: The Entra tenant, changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntraTenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: removeEntraTenant
+      summary: Remove an Entra tenant
+      description: |
+        Organization admins only. Deletes the Entra tenant, its Entra
+        connection and Lookout's mirror of its app registrations. It changes
+        nothing in Entra. To confirm, `confirm` must be the Entra tenant's
+        display name, exactly; otherwise it answers 400.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+        - name: confirm
+          in: query
+          required: true
+          description: The Entra tenant's display name, as the Organization admin typed it to confirm.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test:
+    post:
+      operationId: testEntraConnection
+      summary: Test an Entra connection
+      description: |
+        Organization admins only. Acquires a new token through the Entra
+        connection and reads the Microsoft Graph permissions granted to it,
+        then stores the write mode they give. It answers 200 whether or not
+        the connection works: `ok` says which, and `message` says what to do
+        about a problem. It runs at most once every 10 seconds per Entra
+        tenant; sooner answers 429.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+      responses:
+        "200":
+          description: What the test found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionTest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/app-registrations:
+    get:
+      operationId: listAppRegistrations
+      summary: List mirrored app registrations
+      description: |
+        The app registrations in the Organization's Entra tenants, as the
+        last sync saw them, by display name, one page at a time, with their
+        client secrets (never their values) and certificates. It includes
+        app registrations deleted in Entra, with `deletedInEntraAt` set. Any
+        member can list them. Lookout reads them from its own database, never
+        from Entra.
+      tags:
+        - app-registrations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: entraTenantId
+          in: query
+          description: Only app registrations in this Entra tenant.
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the previous page. Leave it out for the first page.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 1024
+        - name: limit
+          in: query
+          description: How many app registrations to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: One page of app registrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppRegistrationPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/mail-connection:
@@ -920,6 +1657,32 @@ components:
       schema:
         type: string
         format: uuid
+    EntraTenantId:
+      name: tenantId
+      in: path
+      required: true
+      description: The Entra tenant's ID (its directory ID).
+      schema:
+        type: string
+        format: uuid
+    TeamId:
+      name: teamId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ReplacementOwnerId:
+      name: replacementOwnerId
+      in: query
+      description: |
+        Who becomes a Team owner in this same action, when you demote or
+        remove a Team owner: an Organization member other than that Team
+        owner, added to the Team if they aren't on it. Required when the
+        Team would otherwise lose its last Team owner.
+      schema:
+        type: string
+        format: uuid
     AuditCursor:
       name: cursor
       in: query
@@ -975,8 +1738,14 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    ValidationFailed:
+      description: The values break one or more rules. Each violation names its field and rule, and says how to fix it.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ValidationError"
     TooManyRequests:
-      description: Too many of these requests in a short time. Wait, then try again.
+      description: Too many requests of this kind in a short time. The message says when to try again.
       headers:
         Retry-After:
           description: How many seconds to wait.
@@ -1266,6 +2035,255 @@ components:
       properties:
         role:
           $ref: "#/components/schemas/Role"
+    MemberDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - member
+        - teams
+      properties:
+        member:
+          $ref: "#/components/schemas/Member"
+        teams:
+          type: array
+          description: The Teams the member is on, by name.
+          items:
+            $ref: "#/components/schemas/MemberTeam"
+    MemberTeam:
+      type: object
+      additionalProperties: false
+      description: A Team an Organization member is on, and their role there.
+      required:
+        - team
+        - role
+        - lastTeamOwner
+      properties:
+        team:
+          $ref: "#/components/schemas/TeamName"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        lastTeamOwner:
+          type: boolean
+          description: Whether they're the Team's only Team owner, so removing them from the Organization needs a replacement.
+    TeamRole:
+      type: string
+      description: A Team member's role in the Team. Team owners manage the Team.
+      enum:
+        - member
+        - owner
+    TeamName:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+    Team:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - createdAt
+        - memberCount
+        - owners
+        - myRole
+        - canManage
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        createdAt:
+          type: string
+          format: date-time
+        memberCount:
+          type: integer
+          minimum: 1
+          description: How many Team members and Team owners it has.
+        owners:
+          type: array
+          description: The Team owners, by name. There's always at least one.
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/AccountName"
+        myRole:
+          type: string
+          nullable: true
+          enum:
+            - member
+            - owner
+          description: The signed-in Account's role in the Team, or null if it isn't on it.
+        canManage:
+          type: boolean
+          description: Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin.
+    TeamList:
+      type: object
+      additionalProperties: false
+      required:
+        - teams
+      properties:
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/Team"
+    CreateTeamRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Payments
+    DeleteTeamRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - confirmName
+      properties:
+        confirmName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The Team's name, typed to confirm.
+    TeamMember:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+        - role
+        - addedAt
+        - lastSignInAt
+      properties:
+        account:
+          $ref: "#/components/schemas/AccountSummary"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        addedAt:
+          type: string
+          format: date-time
+        lastSignInAt:
+          type: string
+          format: date-time
+    TeamMemberList:
+      type: object
+      additionalProperties: false
+      required:
+        - members
+      properties:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/TeamMember"
+    AddTeamMemberRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - accountId
+        - role
+      properties:
+        accountId:
+          type: string
+          format: uuid
+          description: An Organization member.
+        role:
+          $ref: "#/components/schemas/TeamRole"
+    SetTeamMemberRoleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+      properties:
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        replacementOwnerId:
+          type: string
+          format: uuid
+          description: |
+            When demoting a Team owner: who becomes a Team owner in their
+            place, added to the Team if they aren't on it. Required when the
+            Team would otherwise lose its last Team owner.
+    TransferOwnershipRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - targetAccountId
+        - teamIds
+      properties:
+        targetAccountId:
+          type: string
+          format: uuid
+          description: The Organization member who takes over.
+        removeSource:
+          type: boolean
+          default: false
+          description: Remove the member from the Teams they owned, instead of making them a Team member.
+        teamIds:
+          type: array
+          description: The IDs of the Teams in the preview, in any order. The transfer goes ahead only if it would change exactly these Teams.
+          uniqueItems: true
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+    OwnershipTransfer:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - target
+        - removeSource
+        - teams
+      properties:
+        source:
+          $ref: "#/components/schemas/AccountName"
+        target:
+          $ref: "#/components/schemas/AccountName"
+        removeSource:
+          type: boolean
+        teams:
+          type: array
+          description: One per Team the source is a Team owner of, by name. Empty when there's nothing to transfer.
+          items:
+            $ref: "#/components/schemas/OwnershipTransferTeam"
+    OwnershipTransferTeam:
+      type: object
+      additionalProperties: false
+      required:
+        - team
+        - target
+        - source
+      properties:
+        team:
+          $ref: "#/components/schemas/TeamName"
+        target:
+          type: string
+          description: |
+            What happens to the target: `added` to the Team as a Team owner,
+            `promoted` from Team member, or `unchanged` because they're
+            already a Team owner.
+          enum:
+            - added
+            - promoted
+            - unchanged
+        source:
+          type: string
+          description: What happens to the source.
+          enum:
+            - demoted
+            - removed
     InvitationStatus:
       type: string
       description: A pending Invitation whose 14 days have passed is `expired`.
@@ -1498,6 +2516,9 @@ components:
           enum:
             - platform_operator
             - organization_admin
+            - organization_member
+            - team_owner
+            - team_member
             - invitee
             - system
         action:
@@ -1531,6 +2552,565 @@ components:
           type: string
           nullable: true
           description: Pass it as `cursor` to get the next, older page. Null on the last page.
+    ValidationError:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+        - violations
+      properties:
+        code:
+          type: string
+          minLength: 1
+          example: invalid_organization_defaults
+        message:
+          type: string
+          minLength: 1
+          description: Every violation's message, together.
+        violations:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Violation"
+    Violation:
+      type: object
+      additionalProperties: false
+      required:
+        - field
+        - rule
+        - message
+      properties:
+        field:
+          type: string
+          minLength: 1
+          description: The field the rule is about, as a dotted path into the request body.
+          example: rotationThreshold.days
+        rule:
+          $ref: "#/components/schemas/ViolationRule"
+        message:
+          type: string
+          minLength: 1
+          description: What's wrong and how to fix it.
+    ViolationRule:
+      type: string
+      description: |
+        The rule broken. `lifetime_policy_cap` (the Lifetime is over the
+        Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
+        Lifetime the Organization doesn't allow) and `locked` (an override
+        of a Locked Organization default) apply to Rotation bindings.
+      enum:
+        - lifetime_max
+        - lifetime_not_offered
+        - lifetime_not_allowed
+        - lifetime_policy_cap
+        - allowed_lifetimes_invalid
+        - allowed_lifetimes_exclude_default
+        - days_positive
+        - threshold_below_lifetime
+        - heads_up_above_threshold
+        - heads_up_below_lifetime
+        - deletion_warning_below_threshold
+        - unmanaged_offset_range
+        - unmanaged_offset_duplicate
+        - locked
+    LifetimeDays:
+      type: integer
+      description: A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
+      enum:
+        - 90
+        - 180
+        - 365
+        - 545
+        - 730
+    DefaultDays:
+      type: integer
+      minimum: 1
+      maximum: 730
+      description: A number of days.
+    OrganizationDefaults:
+      type: object
+      additionalProperties: false
+      description: |
+        An Organization's defaults for rotation and notification timing.
+        Each applies when a Rotation binding doesn't set its own. A Locked
+        one can't be overridden: every Rotation binding uses it. The
+        Expiry warning offsets apply to the whole Organization, so nothing
+        overrides them. The rotation threshold is how many days before a managed client
+        secret expires its replacement is created; the Heads-up and the
+        Deletion warning go out the heads-up offset and the
+        deletion-warning offset days before it expires.
+      required:
+        - lifetime
+        - rotationThreshold
+        - headsUpOffset
+        - deletionWarningOffset
+        - unmanagedExpiryWarningOffsets
+      properties:
+        lifetime:
+          $ref: "#/components/schemas/LifetimeDefault"
+        rotationThreshold:
+          $ref: "#/components/schemas/DaysDefault"
+        headsUpOffset:
+          $ref: "#/components/schemas/DaysDefault"
+        deletionWarningOffset:
+          $ref: "#/components/schemas/DaysDefault"
+        unmanagedExpiryWarningOffsets:
+          $ref: "#/components/schemas/OffsetsDefault"
+    LifetimeDefault:
+      type: object
+      additionalProperties: false
+      description: |
+        How long a new client secret stays valid. Locked, every Rotation
+        binding uses `days`. Unlocked, a Rotation binding may choose any of
+        `allowedDays`.
+      required:
+        - days
+        - locked
+        - allowedDays
+      properties:
+        days:
+          $ref: "#/components/schemas/LifetimeDays"
+        locked:
+          type: boolean
+        allowedDays:
+          type: array
+          description: The Lifetimes a Rotation binding may choose while the Lifetime isn't Locked. They include `days`. Ignored while it's Locked.
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/LifetimeDays"
+      example:
+        days: 180
+        locked: false
+        allowedDays: [90, 180, 365, 545, 730]
+    DaysDefault:
+      type: object
+      additionalProperties: false
+      description: A number of days before a managed client secret expires, and whether it's Locked.
+      required:
+        - days
+        - locked
+      properties:
+        days:
+          $ref: "#/components/schemas/DefaultDays"
+        locked:
+          type: boolean
+    OffsetsDefault:
+      type: object
+      additionalProperties: false
+      description: The days before an unmanaged client secret expires that an Expiry warning goes out. Empty means none.
+      required:
+        - days
+      properties:
+        days:
+          type: array
+          uniqueItems: true
+          maxItems: 730
+          items:
+            $ref: "#/components/schemas/DefaultDays"
+      example:
+        days: [30, 14, 7]
+    EntraTenantDisplayName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: What Lookout calls the Entra tenant.
+      example: Contoso production
+    ClientSecretValue:
+      type: string
+      minLength: 1
+      maxLength: 1024
+      writeOnly: true
+      description: |
+        The value of a client secret of the connection's app registration.
+        Lookout stores it encrypted and never returns it.
+    WriteMode:
+      type: string
+      nullable: true
+      description: |
+        What the Entra connection may change, detected from the Microsoft
+        Graph application permissions granted to it, or null if that isn't
+        known yet:
+
+        - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+          client secrets on every app registration.
+        - `owned_only`: `Application.Read.All` and
+          `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+          only on app registrations it's an Entra owner of.
+        - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+          Entra tenant but can't rotate.
+        - `insufficient`: Lookout can't read every app registration, so it
+          can't sync the Entra tenant.
+      enum:
+        - tenant_wide
+        - owned_only
+        - read_only
+        - insufficient
+    ConnectionProblem:
+      type: string
+      nullable: true
+      description: Why an Entra connection doesn't work, or null if it does.
+      enum:
+        - invalid_secret
+        - secret_expired
+        - tenant_not_found
+        - app_not_found
+        - consent_missing
+        - unreachable
+        - failed
+    EntraConnection:
+      type: object
+      additionalProperties: false
+      description: The app registration Lookout reaches the Entra tenant through. Its client secret is write-only.
+      required:
+        - clientId
+        - clientSecretSetAt
+      properties:
+        clientId:
+          type: string
+          format: uuid
+          description: The client (application) ID of the connection's app registration.
+        clientSecretSetAt:
+          type: string
+          format: date-time
+          description: When its client secret was last saved.
+    WriteModeStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - mode
+        - grantedPermissions
+        - checkedAt
+      properties:
+        mode:
+          $ref: "#/components/schemas/WriteMode"
+        grantedPermissions:
+          type: array
+          description: The Microsoft Graph application permissions granted to the connection, by name.
+          items:
+            type: string
+        checkedAt:
+          type: string
+          format: date-time
+          nullable: true
+    PasswordLifetime:
+      type: object
+      additionalProperties: false
+      description: |
+        The `passwordLifetime` restriction of the Entra tenant's default app
+        management policy, which caps how long client secrets can live.
+        `unreadable` means the connection may not read the policy: grant it
+        `Policy.Read.ApplicationConfiguration` to let it.
+      required:
+        - status
+        - maxLifetime
+        - days
+      properties:
+        status:
+          type: string
+          enum:
+            - unknown
+            - not_set
+            - set
+            - unreadable
+        maxLifetime:
+          type: string
+          nullable: true
+          description: The ISO 8601 duration Entra reports, such as `P90D`.
+        days:
+          type: integer
+          nullable: true
+          description: maxLifetime in whole days.
+    EntraTenantSync:
+      type: object
+      additionalProperties: false
+      required:
+        - inProgress
+        - lastStartedAt
+        - lastFinishedAt
+        - lastSucceededAt
+        - lastFullSyncAt
+        - lastError
+        - lastErrorAt
+        - lagSeconds
+      properties:
+        inProgress:
+          type: boolean
+        lastStartedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastFinishedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the last sync finished, whether it succeeded or not.
+        lastSucceededAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastFullSyncAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastError:
+          type: string
+          nullable: true
+          description: Why the last sync failed, and what to do about it. Null if it succeeded.
+        lastErrorAt:
+          type: string
+          format: date-time
+          nullable: true
+        lagSeconds:
+          type: integer
+          nullable: true
+          description: Seconds since the last successful sync. Null if it has never synced.
+    EntraTenant:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - displayName
+        - usersMaySignIn
+        - connection
+        - writeMode
+        - passwordLifetime
+        - sync
+        - appRegistrationCount
+        - createdAt
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        displayName:
+          $ref: "#/components/schemas/EntraTenantDisplayName"
+        usersMaySignIn:
+          type: boolean
+          description: Whether people whose home Entra tenant this is may sign in to Lookout.
+        connection:
+          $ref: "#/components/schemas/EntraConnection"
+        writeMode:
+          $ref: "#/components/schemas/WriteModeStatus"
+        passwordLifetime:
+          $ref: "#/components/schemas/PasswordLifetime"
+        sync:
+          $ref: "#/components/schemas/EntraTenantSync"
+        appRegistrationCount:
+          type: integer
+          minimum: 0
+          description: How many app registrations Lookout mirrors for it, not counting those deleted in Entra.
+        createdAt:
+          type: string
+          format: date-time
+    EntraTenantList:
+      type: object
+      additionalProperties: false
+      required:
+        - entraTenants
+      properties:
+        entraTenants:
+          type: array
+          items:
+            $ref: "#/components/schemas/EntraTenant"
+    RegisterEntraTenantRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - displayName
+        - clientId
+        - clientSecret
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        displayName:
+          $ref: "#/components/schemas/EntraTenantDisplayName"
+        usersMaySignIn:
+          type: boolean
+          default: false
+        clientId:
+          type: string
+          format: uuid
+        clientSecret:
+          $ref: "#/components/schemas/ClientSecretValue"
+    UpdateEntraTenantRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        displayName:
+          $ref: "#/components/schemas/EntraTenantDisplayName"
+        usersMaySignIn:
+          type: boolean
+        clientId:
+          type: string
+          format: uuid
+        clientSecret:
+          $ref: "#/components/schemas/ClientSecretValue"
+    ConnectionTest:
+      type: object
+      additionalProperties: false
+      required:
+        - ok
+        - problem
+        - message
+        - writeMode
+        - grantedPermissions
+      properties:
+        ok:
+          type: boolean
+          description: Whether Lookout can sync the Entra tenant through the connection.
+        problem:
+          $ref: "#/components/schemas/ConnectionProblem"
+        message:
+          type: string
+          minLength: 1
+          description: What the test found and, if something's wrong, what to do.
+        writeMode:
+          $ref: "#/components/schemas/WriteMode"
+        grantedPermissions:
+          type: array
+          items:
+            type: string
+    ClientSecret:
+      type: object
+      additionalProperties: false
+      description: A client secret on an app registration, as Entra describes it. Lookout never sees its value.
+      required:
+        - id
+        - keyId
+        - displayName
+        - hint
+        - startAt
+        - endAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        keyId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          nullable: true
+        hint:
+          type: string
+          nullable: true
+          description: The first characters of the value, as Entra shows them.
+        startAt:
+          type: string
+          format: date-time
+          nullable: true
+        endAt:
+          type: string
+          format: date-time
+          nullable: true
+    Certificate:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - keyId
+        - displayName
+        - endAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        keyId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          nullable: true
+        endAt:
+          type: string
+          format: date-time
+          nullable: true
+    AppRegistration:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - entraTenantId
+        - objectId
+        - appId
+        - displayName
+        - createdInEntraAt
+        - ownerObjectIds
+        - isEntraConnection
+        - lookoutIsOwner
+        - deletedInEntraAt
+        - lastSyncedAt
+        - clientSecrets
+        - certificates
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Lookout's ID for the app registration.
+        entraTenantId:
+          type: string
+          format: uuid
+        objectId:
+          type: string
+          format: uuid
+          description: The application object's ID in Entra.
+        appId:
+          type: string
+          format: uuid
+          description: The application (client) ID.
+        displayName:
+          type: string
+        createdInEntraAt:
+          type: string
+          format: date-time
+          nullable: true
+        ownerObjectIds:
+          type: array
+          description: The object IDs of its Entra owners.
+          items:
+            type: string
+            format: uuid
+        isEntraConnection:
+          type: boolean
+          description: Whether this is the app registration of the Entra tenant's Entra connection.
+        lookoutIsOwner:
+          type: boolean
+          description: Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
+        deletedInEntraAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a sync found it deleted in Entra. Null while it exists.
+        lastSyncedAt:
+          type: string
+          format: date-time
+        clientSecrets:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClientSecret"
+        certificates:
+          type: array
+          items:
+            $ref: "#/components/schemas/Certificate"
+    AppRegistrationPage:
+      type: object
+      additionalProperties: false
+      required:
+        - appRegistrations
+        - nextCursor
+      properties:
+        appRegistrations:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppRegistration"
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.
     MailConnection:
       type: object
       additionalProperties: false

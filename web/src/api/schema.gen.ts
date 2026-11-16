@@ -281,12 +281,26 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get an Organization member and their Teams
+         * @description Any member. The member, and each Team they're on with their role
+         *     there. `lastTeamOwner` marks the Teams where removing them from the
+         *     Organization needs a replacement Team owner.
+         */
+        get: operations["getMember"];
         put?: never;
         post?: never;
         /**
          * Remove an Organization member
-         * @description Organization admins only. An Organization always keeps at least one Organization admin, so removing the last one answers 409.
+         * @description Organization admins only. An Organization always keeps at least one
+         *     Organization admin, so removing the last one answers 409.
+         *
+         *     Removing someone also removes them from every Team they're on. Every
+         *     Team keeps at least one Team owner, so for each Team where they're
+         *     the last Team owner, name a replacement with `replacementOwner`;
+         *     otherwise it answers 409 and names those Teams. GET
+         *     /api/v1/orgs/{orgSlug}/members/{accountId} lists them. The
+         *     replacements and the removal happen together, or not at all.
          */
         delete: operations["removeMember"];
         options?: never;
@@ -307,6 +321,182 @@ export interface paths {
          * @description Organization admins only. Demoting the last Organization admin answers 409.
          */
         put: operations["setMemberRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a Team ownership transfer
+         * @description Organization admins only. Shows what POST would do now, changing
+         *     nothing: for each Team the member is a Team owner of, whether the
+         *     target is added, promoted or already a Team owner, and whether the
+         *     member is demoted or removed.
+         */
+        get: operations["previewOwnershipTransfer"];
+        put?: never;
+        /**
+         * Transfer Team ownership
+         * @description Organization admins only. Makes the target a Team owner of every
+         *     Team the member is a Team owner of, adding them to a Team if they
+         *     aren't on it, then demotes the member to Team member there, or
+         *     removes them if `removeSource` is set. Teams where the member is
+         *     only a Team member are left alone.
+         *
+         *     Send `teamIds` from the preview. If the Teams the transfer would
+         *     change are no longer exactly those, because someone changed a Team
+         *     since the preview, it changes nothing and answers 409: preview
+         *     again. So sending the same request twice transfers once, and once
+         *     the member owns no Teams a transfer with no `teamIds` changes
+         *     nothing. Each Team it changes gets its own audit entry, all written
+         *     in the same transaction as the change.
+         */
+        post: operations["transferOwnership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Organization's Teams
+         * @description Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+         */
+        get: operations["listTeams"];
+        put?: never;
+        /**
+         * Create a Team
+         * @description Any member. The member who creates it becomes its first Team owner. Team names are unique in an Organization, ignoring case.
+         */
+        post: operations["createTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a Team
+         * @description Any member.
+         */
+        get: operations["getTeam"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a Team
+         * @description Team owners, and Organization admins for any Team. `confirmName` must
+         *     be the Team's name, exactly, or it answers 400. Deleting a Team ends
+         *     every membership of it.
+         */
+        post: operations["deleteTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a Team's members
+         * @description Any member. Every Team member and Team owner, with their last sign-in.
+         */
+        get: operations["listTeamMembers"];
+        put?: never;
+        /**
+         * Add an Organization member to a Team
+         * @description Team owners, and Organization admins for any Team. Only members of the Organization can join its Teams.
+         */
+        post: operations["addTeamMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove someone from a Team, or leave it
+         * @description Team owners, and Organization admins for any Team, can remove anyone.
+         *     Any Team member can remove themselves, which is leaving the Team.
+         *
+         *     Every Team keeps at least one Team owner. Removing the last one
+         *     answers 409 unless `replacementOwnerId` names who becomes a Team
+         *     owner in their place, in the same action.
+         */
+        delete: operations["removeTeamMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Make someone a Team owner or Team member
+         * @description Team owners, and Organization admins for any Team. Demoting the last
+         *     Team owner answers 409 unless `replacementOwnerId` names who becomes
+         *     a Team owner in their place, in the same action.
+         */
+        put: operations["setTeamMemberRole"];
         post?: never;
         delete?: never;
         options?: never;
@@ -395,6 +585,181 @@ export interface paths {
          * @description Organization admins only. Newest first, one page at a time.
          */
         get: operations["listOrganizationAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the Organization defaults
+         * @description Any Organization member. The Organization's defaults for rotation
+         *     and notification timing, and which are Locked. An Organization that
+         *     has never saved its defaults has the built-in ones.
+         */
+        get: operations["getOrganizationDefaults"];
+        /**
+         * Change the Organization defaults
+         * @description Organization admins only. Replaces every Organization default. The
+         *     values must satisfy these rules, or the request answers 422 with a
+         *     violation for each rule broken, and nothing changes:
+         *
+         *     - The Lifetime is one of 90, 180, 365, 545 or 730 days, and never
+         *       more than 730 (`lifetime_max`, `lifetime_not_offered`).
+         *     - rotation threshold < Lifetime (`threshold_below_lifetime`).
+         *     - rotation threshold < heads-up offset < Lifetime
+         *       (`heads_up_above_threshold`, `heads_up_below_lifetime`).
+         *     - deletion-warning offset < rotation threshold
+         *       (`deletion_warning_below_threshold`).
+         *     - The rotation threshold and offsets are at least 1 day
+         *       (`days_positive`).
+         *     - Expiry warning offsets are 1 to 730 days, each once
+         *       (`unmanaged_offset_range`, `unmanaged_offset_duplicate`).
+         *     - The allowed Lifetimes are Lifetimes Lookout offers, each once
+         *       (`allowed_lifetimes_invalid`). Unless the Lifetime is Locked, they
+         *       include the default (`allowed_lifetimes_exclude_default`).
+         *
+         *     Every change is audited, with the old and new defaults. Saving the
+         *     same defaults again records nothing.
+         */
+        put: operations["setOrganizationDefaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/entra-tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Organization's Entra tenants
+         * @description Every Entra tenant registered to the Organization, by display name,
+         *     with its Entra connection's client ID (never its client secret), its
+         *     write mode and the state of its sync. Any member can list them.
+         */
+        get: operations["listEntraTenants"];
+        put?: never;
+        /**
+         * Register an Entra tenant
+         * @description Organization admins only. Registers an Entra tenant with its Entra
+         *     connection: the client ID and client secret of a single-tenant app
+         *     registration there. Lookout stores the client secret encrypted and
+         *     never returns it. The worker syncs the Entra tenant within seconds.
+         *
+         *     Lookout first proves the admin controls the tenant, and answers 400
+         *     saying what to fix otherwise: Entra must issue a token for the
+         *     connection in that tenant (`connection_failed`); a tenant admin must
+         *     have granted it a Microsoft Graph application permission that reads
+         *     app registrations (`connection_not_consented`); and its app
+         *     registration must be homed in the tenant
+         *     (`connection_not_in_tenant`).
+         *
+         *     An Entra tenant can belong to only one Organization. Registering one
+         *     this Organization already has answers 409 `entra_tenant_registered`;
+         *     one that can't be registered for any other reason answers 409
+         *     `entra_tenant_unavailable`, which never says whether another
+         *     Organization has it.
+         */
+        post: operations["registerEntraTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an Entra tenant
+         * @description Any member can read it.
+         */
+        get: operations["getEntraTenant"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove an Entra tenant
+         * @description Organization admins only. Deletes the Entra tenant, its Entra
+         *     connection and Lookout's mirror of its app registrations. It changes
+         *     nothing in Entra. To confirm, `confirm` must be the Entra tenant's
+         *     display name, exactly; otherwise it answers 400.
+         */
+        delete: operations["removeEntraTenant"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an Entra tenant or its Entra connection
+         * @description Organization admins only. Leave out what stays the same. A new client
+         *     secret replaces the stored one; a new client ID needs its client
+         *     secret too. A new client secret must pass the same checks as
+         *     registering, or it answers 400 with the same codes. Changing the Entra
+         *     connection makes the next sync, due at once, a full sync, and checks
+         *     the write mode again.
+         */
+        patch: operations["updateEntraTenant"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test an Entra connection
+         * @description Organization admins only. Acquires a new token through the Entra
+         *     connection and reads the Microsoft Graph permissions granted to it,
+         *     then stores the write mode they give. It answers 200 whether or not
+         *     the connection works: `ok` says which, and `message` says what to do
+         *     about a problem. It runs at most once every 10 seconds per Entra
+         *     tenant; sooner answers 429.
+         */
+        post: operations["testEntraConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List mirrored app registrations
+         * @description The app registrations in the Organization's Entra tenants, as the
+         *     last sync saw them, by display name, one page at a time, with their
+         *     client secrets (never their values) and certificates. It includes
+         *     app registrations deleted in Entra, with `deletedInEntraAt` set. Any
+         *     member can list them. Lookout reads them from its own database, never
+         *     from Entra.
+         */
+        get: operations["listAppRegistrations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -712,6 +1077,122 @@ export interface components {
         SetMemberRoleRequest: {
             role: components["schemas"]["Role"];
         };
+        MemberDetail: {
+            member: components["schemas"]["Member"];
+            /** @description The Teams the member is on, by name. */
+            teams: components["schemas"]["MemberTeam"][];
+        };
+        /** @description A Team an Organization member is on, and their role there. */
+        MemberTeam: {
+            team: components["schemas"]["TeamName"];
+            role: components["schemas"]["TeamRole"];
+            /** @description Whether they're the Team's only Team owner, so removing them from the Organization needs a replacement. */
+            lastTeamOwner: boolean;
+        };
+        /**
+         * @description A Team member's role in the Team. Team owners manage the Team.
+         * @enum {string}
+         */
+        TeamRole: "member" | "owner";
+        TeamName: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        Team: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description How many Team members and Team owners it has. */
+            memberCount: number;
+            /** @description The Team owners, by name. There's always at least one. */
+            owners: components["schemas"]["AccountName"][];
+            /**
+             * @description The signed-in Account's role in the Team, or null if it isn't on it.
+             * @enum {string|null}
+             */
+            myRole: "member" | "owner" | null;
+            /** @description Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin. */
+            canManage: boolean;
+        };
+        TeamList: {
+            teams: components["schemas"]["Team"][];
+        };
+        CreateTeamRequest: {
+            /** @example Payments */
+            name: string;
+        };
+        DeleteTeamRequest: {
+            /** @description The Team's name, typed to confirm. */
+            confirmName: string;
+        };
+        TeamMember: {
+            account: components["schemas"]["AccountSummary"];
+            role: components["schemas"]["TeamRole"];
+            /** Format: date-time */
+            addedAt: string;
+            /** Format: date-time */
+            lastSignInAt: string;
+        };
+        TeamMemberList: {
+            members: components["schemas"]["TeamMember"][];
+        };
+        AddTeamMemberRequest: {
+            /**
+             * Format: uuid
+             * @description An Organization member.
+             */
+            accountId: string;
+            role: components["schemas"]["TeamRole"];
+        };
+        SetTeamMemberRoleRequest: {
+            role: components["schemas"]["TeamRole"];
+            /**
+             * Format: uuid
+             * @description When demoting a Team owner: who becomes a Team owner in their
+             *     place, added to the Team if they aren't on it. Required when the
+             *     Team would otherwise lose its last Team owner.
+             */
+            replacementOwnerId?: string;
+        };
+        TransferOwnershipRequest: {
+            /**
+             * Format: uuid
+             * @description The Organization member who takes over.
+             */
+            targetAccountId: string;
+            /**
+             * @description Remove the member from the Teams they owned, instead of making them a Team member.
+             * @default false
+             */
+            removeSource: boolean;
+            /** @description The IDs of the Teams in the preview, in any order. The transfer goes ahead only if it would change exactly these Teams. */
+            teamIds: string[];
+        };
+        OwnershipTransfer: {
+            source: components["schemas"]["AccountName"];
+            target: components["schemas"]["AccountName"];
+            removeSource: boolean;
+            /** @description One per Team the source is a Team owner of, by name. Empty when there's nothing to transfer. */
+            teams: components["schemas"]["OwnershipTransferTeam"][];
+        };
+        OwnershipTransferTeam: {
+            team: components["schemas"]["TeamName"];
+            /**
+             * @description What happens to the target: `added` to the Team as a Team owner,
+             *     `promoted` from Team member, or `unchanged` because they're
+             *     already a Team owner.
+             * @enum {string}
+             */
+            target: "added" | "promoted" | "unchanged";
+            /**
+             * @description What happens to the source.
+             * @enum {string}
+             */
+            source: "demoted" | "removed";
+        };
         /**
          * @description A pending Invitation whose 14 days have passed is `expired`.
          * @enum {string}
@@ -812,7 +1293,7 @@ export interface components {
              * @description The role the actor acted in.
              * @enum {string}
              */
-            actingRole: "platform_operator" | "organization_admin" | "invitee" | "system";
+            actingRole: "platform_operator" | "organization_admin" | "organization_member" | "team_owner" | "team_member" | "invitee" | "system";
             /**
              * @description What happened, such as `organization.created` or `invitation.sent`.
              * @example invitation.sent
@@ -832,6 +1313,290 @@ export interface components {
         AuditPage: {
             entries: components["schemas"]["AuditEntry"][];
             /** @description Pass it as `cursor` to get the next, older page. Null on the last page. */
+            nextCursor: string | null;
+        };
+        ValidationError: {
+            /** @example invalid_organization_defaults */
+            code: string;
+            /** @description Every violation's message, together. */
+            message: string;
+            violations: components["schemas"]["Violation"][];
+        };
+        Violation: {
+            /**
+             * @description The field the rule is about, as a dotted path into the request body.
+             * @example rotationThreshold.days
+             */
+            field: string;
+            rule: components["schemas"]["ViolationRule"];
+            /** @description What's wrong and how to fix it. */
+            message: string;
+        };
+        /**
+         * @description The rule broken. `lifetime_policy_cap` (the Lifetime is over the
+         *     Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
+         *     Lifetime the Organization doesn't allow) and `locked` (an override
+         *     of a Locked Organization default) apply to Rotation bindings.
+         * @enum {string}
+         */
+        ViolationRule: "lifetime_max" | "lifetime_not_offered" | "lifetime_not_allowed" | "lifetime_policy_cap" | "allowed_lifetimes_invalid" | "allowed_lifetimes_exclude_default" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked";
+        /**
+         * @description A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
+         * @enum {integer}
+         */
+        LifetimeDays: 90 | 180 | 365 | 545 | 730;
+        /** @description A number of days. */
+        DefaultDays: number;
+        /**
+         * @description An Organization's defaults for rotation and notification timing.
+         *     Each applies when a Rotation binding doesn't set its own. A Locked
+         *     one can't be overridden: every Rotation binding uses it. The
+         *     Expiry warning offsets apply to the whole Organization, so nothing
+         *     overrides them. The rotation threshold is how many days before a managed client
+         *     secret expires its replacement is created; the Heads-up and the
+         *     Deletion warning go out the heads-up offset and the
+         *     deletion-warning offset days before it expires.
+         */
+        OrganizationDefaults: {
+            lifetime: components["schemas"]["LifetimeDefault"];
+            rotationThreshold: components["schemas"]["DaysDefault"];
+            headsUpOffset: components["schemas"]["DaysDefault"];
+            deletionWarningOffset: components["schemas"]["DaysDefault"];
+            unmanagedExpiryWarningOffsets: components["schemas"]["OffsetsDefault"];
+        };
+        /**
+         * @description How long a new client secret stays valid. Locked, every Rotation
+         *     binding uses `days`. Unlocked, a Rotation binding may choose any of
+         *     `allowedDays`.
+         * @example {
+         *       "days": 180,
+         *       "locked": false,
+         *       "allowedDays": [
+         *         90,
+         *         180,
+         *         365,
+         *         545,
+         *         730
+         *       ]
+         *     }
+         */
+        LifetimeDefault: {
+            days: components["schemas"]["LifetimeDays"];
+            locked: boolean;
+            /** @description The Lifetimes a Rotation binding may choose while the Lifetime isn't Locked. They include `days`. Ignored while it's Locked. */
+            allowedDays: components["schemas"]["LifetimeDays"][];
+        };
+        /** @description A number of days before a managed client secret expires, and whether it's Locked. */
+        DaysDefault: {
+            days: components["schemas"]["DefaultDays"];
+            locked: boolean;
+        };
+        /**
+         * @description The days before an unmanaged client secret expires that an Expiry warning goes out. Empty means none.
+         * @example {
+         *       "days": [
+         *         30,
+         *         14,
+         *         7
+         *       ]
+         *     }
+         */
+        OffsetsDefault: {
+            days: components["schemas"]["DefaultDays"][];
+        };
+        /**
+         * @description What Lookout calls the Entra tenant.
+         * @example Contoso production
+         */
+        EntraTenantDisplayName: string;
+        /**
+         * @description The value of a client secret of the connection's app registration.
+         *     Lookout stores it encrypted and never returns it.
+         */
+        ClientSecretValue: string;
+        /**
+         * @description What the Entra connection may change, detected from the Microsoft
+         *     Graph application permissions granted to it, or null if that isn't
+         *     known yet:
+         *
+         *     - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+         *       client secrets on every app registration.
+         *     - `owned_only`: `Application.Read.All` and
+         *       `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+         *       only on app registrations it's an Entra owner of.
+         *     - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+         *       Entra tenant but can't rotate.
+         *     - `insufficient`: Lookout can't read every app registration, so it
+         *       can't sync the Entra tenant.
+         * @enum {string|null}
+         */
+        WriteMode: "tenant_wide" | "owned_only" | "read_only" | "insufficient" | null;
+        /**
+         * @description Why an Entra connection doesn't work, or null if it does.
+         * @enum {string|null}
+         */
+        ConnectionProblem: "invalid_secret" | "secret_expired" | "tenant_not_found" | "app_not_found" | "consent_missing" | "unreachable" | "failed" | null;
+        /** @description The app registration Lookout reaches the Entra tenant through. Its client secret is write-only. */
+        EntraConnection: {
+            /**
+             * Format: uuid
+             * @description The client (application) ID of the connection's app registration.
+             */
+            clientId: string;
+            /**
+             * Format: date-time
+             * @description When its client secret was last saved.
+             */
+            clientSecretSetAt: string;
+        };
+        WriteModeStatus: {
+            mode: components["schemas"]["WriteMode"];
+            /** @description The Microsoft Graph application permissions granted to the connection, by name. */
+            grantedPermissions: string[];
+            /** Format: date-time */
+            checkedAt: string | null;
+        };
+        /**
+         * @description The `passwordLifetime` restriction of the Entra tenant's default app
+         *     management policy, which caps how long client secrets can live.
+         *     `unreadable` means the connection may not read the policy: grant it
+         *     `Policy.Read.ApplicationConfiguration` to let it.
+         */
+        PasswordLifetime: {
+            /** @enum {string} */
+            status: "unknown" | "not_set" | "set" | "unreadable";
+            /** @description The ISO 8601 duration Entra reports, such as `P90D`. */
+            maxLifetime: string | null;
+            /** @description maxLifetime in whole days. */
+            days: number | null;
+        };
+        EntraTenantSync: {
+            inProgress: boolean;
+            /** Format: date-time */
+            lastStartedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the last sync finished, whether it succeeded or not.
+             */
+            lastFinishedAt: string | null;
+            /** Format: date-time */
+            lastSucceededAt: string | null;
+            /** Format: date-time */
+            lastFullSyncAt: string | null;
+            /** @description Why the last sync failed, and what to do about it. Null if it succeeded. */
+            lastError: string | null;
+            /** Format: date-time */
+            lastErrorAt: string | null;
+            /** @description Seconds since the last successful sync. Null if it has never synced. */
+            lagSeconds: number | null;
+        };
+        EntraTenant: {
+            /** Format: uuid */
+            tenantId: string;
+            displayName: components["schemas"]["EntraTenantDisplayName"];
+            /** @description Whether people whose home Entra tenant this is may sign in to Lookout. */
+            usersMaySignIn: boolean;
+            connection: components["schemas"]["EntraConnection"];
+            writeMode: components["schemas"]["WriteModeStatus"];
+            passwordLifetime: components["schemas"]["PasswordLifetime"];
+            sync: components["schemas"]["EntraTenantSync"];
+            /** @description How many app registrations Lookout mirrors for it, not counting those deleted in Entra. */
+            appRegistrationCount: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        EntraTenantList: {
+            entraTenants: components["schemas"]["EntraTenant"][];
+        };
+        RegisterEntraTenantRequest: {
+            /** Format: uuid */
+            tenantId: string;
+            displayName: components["schemas"]["EntraTenantDisplayName"];
+            /** @default false */
+            usersMaySignIn: boolean;
+            /** Format: uuid */
+            clientId: string;
+            clientSecret: components["schemas"]["ClientSecretValue"];
+        };
+        UpdateEntraTenantRequest: {
+            displayName?: components["schemas"]["EntraTenantDisplayName"];
+            usersMaySignIn?: boolean;
+            /** Format: uuid */
+            clientId?: string;
+            clientSecret?: components["schemas"]["ClientSecretValue"];
+        };
+        ConnectionTest: {
+            /** @description Whether Lookout can sync the Entra tenant through the connection. */
+            ok: boolean;
+            problem: components["schemas"]["ConnectionProblem"];
+            /** @description What the test found and, if something's wrong, what to do. */
+            message: string;
+            writeMode: components["schemas"]["WriteMode"];
+            grantedPermissions: string[];
+        };
+        /** @description A client secret on an app registration, as Entra describes it. Lookout never sees its value. */
+        ClientSecret: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            keyId: string;
+            displayName: string | null;
+            /** @description The first characters of the value, as Entra shows them. */
+            hint: string | null;
+            /** Format: date-time */
+            startAt: string | null;
+            /** Format: date-time */
+            endAt: string | null;
+        };
+        Certificate: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            keyId: string;
+            displayName: string | null;
+            /** Format: date-time */
+            endAt: string | null;
+        };
+        AppRegistration: {
+            /**
+             * Format: uuid
+             * @description Lookout's ID for the app registration.
+             */
+            id: string;
+            /** Format: uuid */
+            entraTenantId: string;
+            /**
+             * Format: uuid
+             * @description The application object's ID in Entra.
+             */
+            objectId: string;
+            /**
+             * Format: uuid
+             * @description The application (client) ID.
+             */
+            appId: string;
+            displayName: string;
+            /** Format: date-time */
+            createdInEntraAt: string | null;
+            /** @description The object IDs of its Entra owners. */
+            ownerObjectIds: string[];
+            /** @description Whether this is the app registration of the Entra tenant's Entra connection. */
+            isEntraConnection: boolean;
+            /** @description Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets. */
+            lookoutIsOwner: boolean;
+            /**
+             * Format: date-time
+             * @description When a sync found it deleted in Entra. Null while it exists.
+             */
+            deletedInEntraAt: string | null;
+            /** Format: date-time */
+            lastSyncedAt: string;
+            clientSecrets: components["schemas"]["ClientSecret"][];
+            certificates: components["schemas"]["Certificate"][];
+        };
+        AppRegistrationPage: {
+            appRegistrations: components["schemas"]["AppRegistration"][];
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
             nextCursor: string | null;
         };
         MailConnection: {
@@ -964,7 +1729,16 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Too many of these requests in a short time. Wait, then try again. */
+        /** @description The values break one or more rules. Each violation names its field and rule, and says how to fix it. */
+        ValidationFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ValidationError"];
+            };
+        };
+        /** @description Too many requests of this kind in a short time. The message says when to try again. */
         TooManyRequests: {
             headers: {
                 /** @description How many seconds to wait. */
@@ -981,6 +1755,16 @@ export interface components {
         OrgSlug: components["schemas"]["OrganizationSlug"];
         AccountId: string;
         InvitationId: string;
+        /** @description The Entra tenant's ID (its directory ID). */
+        EntraTenantId: string;
+        TeamId: string;
+        /**
+         * @description Who becomes a Team owner in this same action, when you demote or
+         *     remove a Team owner: an Organization member other than that Team
+         *     owner, added to the Team if they aren't on it. Required when the
+         *     Team would otherwise lose its last Team owner.
+         */
+        ReplacementOwnerId: string;
         /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
         AuditCursor: string;
         /** @description How many entries to return. */
@@ -1289,9 +2073,44 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    removeMember: {
+    getMember: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The member and their Teams. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeMember: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A replacement Team owner, as `<teamId>:<accountId>`: the
+                 *     Organization member who becomes a Team owner of that Team, added
+                 *     to it if they aren't on it. Repeat it once per Team. Each Team
+                 *     must be one the removed member is a Team owner of.
+                 */
+                replacementOwner?: string[];
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -1340,6 +2159,318 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Member"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    previewOwnershipTransfer: {
+        parameters: {
+            query: {
+                /** @description The Organization member who takes over. */
+                targetAccountId: string;
+                /** @description Remove the member from those Teams, instead of making them a Team member. */
+                removeSource?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the transfer would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transferOwnership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOwnershipRequest"];
+            };
+        };
+        responses: {
+            /** @description What the transfer did. It matches the preview made just before. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listTeams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Teams, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTeamRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Team. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Team. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteTeamRequest"];
+            };
+        };
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listTeamMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Team's members, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addTeamMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddTeamMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Team member. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMember"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeTeamMember: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Who becomes a Team owner in this same action, when you demote or
+                 *     remove a Team owner: an Organization member other than that Team
+                 *     owner, added to the Team if they aren't on it. Required when the
+                 *     Team would otherwise lose its last Team owner.
+                 */
+                replacementOwnerId?: components["parameters"]["ReplacementOwnerId"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setTeamMemberRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTeamMemberRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description The Team member, with their new role. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMember"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1495,6 +2626,277 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOrganizationDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Organization defaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDefaults"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setOrganizationDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganizationDefaults"];
+            };
+        };
+        responses: {
+            /** @description The Organization defaults as saved, with their lists in order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDefaults"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    listEntraTenants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Entra tenants. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTenantList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    registerEntraTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterEntraTenantRequest"];
+            };
+        };
+        responses: {
+            /** @description The registered Entra tenant. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTenant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getEntraTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The Entra tenant's ID (its directory ID). */
+                tenantId: components["parameters"]["EntraTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Entra tenant. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTenant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeEntraTenant: {
+        parameters: {
+            query: {
+                /** @description The Entra tenant's display name, as the Organization admin typed it to confirm. */
+                confirm: string;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The Entra tenant's ID (its directory ID). */
+                tenantId: components["parameters"]["EntraTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateEntraTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The Entra tenant's ID (its directory ID). */
+                tenantId: components["parameters"]["EntraTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEntraTenantRequest"];
+            };
+        };
+        responses: {
+            /** @description The Entra tenant, changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTenant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    testEntraConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The Entra tenant's ID (its directory ID). */
+                tenantId: components["parameters"]["EntraTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the test found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listAppRegistrations: {
+        parameters: {
+            query?: {
+                /** @description Only app registrations in this Entra tenant. */
+                entraTenantId?: string;
+                /** @description The `nextCursor` of the previous page. Leave it out for the first page. */
+                cursor?: string;
+                /** @description How many app registrations to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of app registrations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppRegistrationPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };
     };

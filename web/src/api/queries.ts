@@ -3,12 +3,18 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import {
   ApiError,
   UnauthorizedError,
+  ValidationFailedError,
   api,
   setCsrfToken,
   type AuditPage,
   type MailConnection,
+  type RegisterEntraTenantRequest,
+  type OrganizationDefaults,
   type Role,
   type SetMailConnectionRequest,
+  type UpdateEntraTenantRequest,
+  type TeamRole,
+  type Violation,
 } from "./client";
 
 /**
@@ -17,12 +23,19 @@ import {
  */
 function unwrap<T>(
   what: string,
-  result: { data?: T; error?: { code: string; message: string }; response: Response },
+  result: {
+    data?: T;
+    error?: { code: string; message: string; violations?: Violation[] };
+    response: Response;
+  },
 ): T {
   const { data, error, response } = result;
   if (response.status === 401) {
     setCsrfToken(undefined);
     throw new UnauthorizedError();
+  }
+  if (response.status === 422 && error?.violations) {
+    throw new ValidationFailedError(error.code, error.message, error.violations);
   }
   if (!response.ok || data === undefined) {
     throw new ApiError(
@@ -159,11 +172,175 @@ export async function setMemberRole(orgSlug: string, accountId: string, role: Ro
   );
 }
 
-export async function removeMember(orgSlug: string, accountId: string) {
+/**
+ * Removes a member from the Organization. replacements maps each Team where
+ * they're the last Team owner to the member who takes over.
+ */
+export async function removeMember(
+  orgSlug: string,
+  accountId: string,
+  replacements: Record<string, string> = {},
+) {
+  const replacementOwner = Object.entries(replacements).map(
+    ([teamId, ownerId]) => `${teamId}:${ownerId}`,
+  );
   check(
     "Removing the member",
     await api.DELETE("/api/v1/orgs/{orgSlug}/members/{accountId}", {
+      params: {
+        path: { orgSlug, accountId },
+        query: replacementOwner.length > 0 ? { replacementOwner } : {},
+      },
+    }),
+  );
+}
+
+export const memberQuery = (orgSlug: string, accountId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "members", accountId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the member",
+        await api.GET("/api/v1/orgs/{orgSlug}/members/{accountId}", {
+          params: { path: { orgSlug, accountId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+export async function previewOwnershipTransfer(
+  orgSlug: string,
+  accountId: string,
+  targetAccountId: string,
+  removeSource: boolean,
+) {
+  return unwrap(
+    "Previewing the transfer",
+    await api.GET("/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", {
+      params: { path: { orgSlug, accountId }, query: { targetAccountId, removeSource } },
+    }),
+  );
+}
+
+export async function transferOwnership(
+  orgSlug: string,
+  accountId: string,
+  targetAccountId: string,
+  removeSource: boolean,
+  teamIds: string[],
+) {
+  return unwrap(
+    "Transferring Team ownership",
+    await api.POST("/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", {
       params: { path: { orgSlug, accountId } },
+      body: { targetAccountId, removeSource, teamIds },
+    }),
+  );
+}
+
+// --- Teams --------------------------------------------------------------------
+
+export const teamsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams"],
+    queryFn: async () =>
+      unwrap(
+        "Loading Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", { params: { path: { orgSlug } } }),
+      ).teams,
+    retry: retryTransient,
+  });
+
+export const teamQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Team",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+export const teamMembersQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "members"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Team’s members",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/members", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ).members,
+    retry: retryTransient,
+  });
+
+export async function createTeam(orgSlug: string, name: string) {
+  return unwrap(
+    "Creating the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams", {
+      params: { path: { orgSlug } },
+      body: { name },
+    }),
+  );
+}
+
+export async function deleteTeam(orgSlug: string, teamId: string, confirmName: string) {
+  check(
+    "Deleting the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", {
+      params: { path: { orgSlug, teamId } },
+      body: { confirmName },
+    }),
+  );
+}
+
+export async function addTeamMember(
+  orgSlug: string,
+  teamId: string,
+  accountId: string,
+  role: TeamRole,
+) {
+  return unwrap(
+    "Adding to the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/members", {
+      params: { path: { orgSlug, teamId } },
+      body: { accountId, role },
+    }),
+  );
+}
+
+export async function setTeamMemberRole(
+  orgSlug: string,
+  teamId: string,
+  accountId: string,
+  role: TeamRole,
+  replacementOwnerId?: string,
+) {
+  return unwrap(
+    "Changing the Team role",
+    await api.PUT("/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role", {
+      params: { path: { orgSlug, teamId, accountId } },
+      body: replacementOwnerId ? { role, replacementOwnerId } : { role },
+    }),
+  );
+}
+
+export async function removeTeamMember(
+  orgSlug: string,
+  teamId: string,
+  accountId: string,
+  replacementOwnerId?: string,
+) {
+  check(
+    "Removing from the Team",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", {
+      params: {
+        path: { orgSlug, teamId, accountId },
+        query: replacementOwnerId ? { replacementOwnerId } : {},
+      },
     }),
   );
 }
@@ -221,6 +398,85 @@ export const orgAuditQuery = (orgSlug: string) =>
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     retry: retryTransient,
   });
+
+// --- Entra tenants -----------------------------------------------------------
+
+export const entraTenantsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "entra-tenants"],
+    queryFn: async () =>
+      unwrap(
+        "Loading Entra tenants",
+        await api.GET("/api/v1/orgs/{orgSlug}/entra-tenants", { params: { path: { orgSlug } } }),
+      ).entraTenants,
+    retry: retryTransient,
+  });
+
+export async function registerEntraTenant(orgSlug: string, body: RegisterEntraTenantRequest) {
+  return unwrap(
+    "Registering the Entra tenant",
+    await api.POST("/api/v1/orgs/{orgSlug}/entra-tenants", { params: { path: { orgSlug } }, body }),
+  );
+}
+
+export async function updateEntraTenant(
+  orgSlug: string,
+  tenantId: string,
+  body: UpdateEntraTenantRequest,
+) {
+  return unwrap(
+    "Saving the Entra tenant",
+    await api.PATCH("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", {
+      params: { path: { orgSlug, tenantId } },
+      body,
+    }),
+  );
+}
+
+/** Removes an Entra tenant. confirm is its display name, as typed. */
+export async function removeEntraTenant(orgSlug: string, tenantId: string, confirm: string) {
+  check(
+    "Removing the Entra tenant",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", {
+      params: { path: { orgSlug, tenantId }, query: { confirm } },
+    }),
+  );
+}
+
+export async function testEntraConnection(orgSlug: string, tenantId: string) {
+  return unwrap(
+    "Testing the connection",
+    await api.POST("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", {
+      params: { path: { orgSlug, tenantId } },
+    }),
+  );
+}
+
+// --- Organization defaults ---------------------------------------------------
+
+export const orgDefaultsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "defaults"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Organization defaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/defaults", { params: { path: { orgSlug } } }),
+      ),
+    retry: retryTransient,
+  });
+
+/** Saves the Organization defaults. Broken rules throw ValidationFailedError. */
+export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefaults) {
+  return unwrap(
+    "Saving the Organization defaults",
+    await api.PUT("/api/v1/orgs/{orgSlug}/defaults", {
+      params: { path: { orgSlug } },
+      body: defaults,
+    }),
+  );
+}
+
+// --- Mail connection and notification email --------------------------------
 
 /**
  * The Organization's Mail connection, or null if it has none yet. Its

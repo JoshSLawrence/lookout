@@ -145,6 +145,70 @@ export const handlers = {
       message,
     }),
 
+  member: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members/{accountId}", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/members/{accountId}", 200, body),
+
+  removeMember: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("delete", "/api/v1/orgs/{orgSlug}/members/{accountId}", onRequest),
+
+  previewOwnershipTransfer: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", "get", 200>,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer",
+      200,
+      body,
+      onRequest,
+    ),
+
+  transferOwnership: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer",
+      200,
+      body,
+      onRequest,
+    ),
+
+  teams: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams", 200, body),
+
+  createTeam: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "post", 201>,
+    onRequest?: (r: Request) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/teams", 201, body, onRequest),
+
+  team: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}", 200, body),
+
+  teamMembers: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/members", 200, body),
+
+  setTeamMemberRole: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role",
+      200,
+      body,
+      onRequest,
+    ),
+
   invitations: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/invitations", 200, body),
 
@@ -153,6 +217,20 @@ export const handlers = {
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) => json("post", "/api/v1/orgs/{orgSlug}/invitations", 201, body, onRequest),
 
+  entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
+
+  registerEntraTenant: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/entra-tenants", 201, body, onRequest),
+
+  testEntraConnection: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", "post", 200>,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", 200, body),
+
+  removeEntraTenant: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("delete", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", onRequest),
   mailConnection: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/mail-connection", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/mail-connection", 200, body),
 
@@ -186,4 +264,18 @@ export const handlers = {
 
   operators: (body: ResponseBody<"/api/v1/platform/operators", "get", 200>) =>
     json("get", "/api/v1/platform/operators", 200, body),
+
+  orgDefaults: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/defaults", 200, body),
+
+  /** Answers each PUT with the defaults it was sent. */
+  setOrgDefaults: (onRequest: (body: unknown, request: Request) => void = () => undefined) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/defaults"), async ({ request }) => {
+      const body: unknown = await request.clone().json();
+      onRequest(body, request);
+      return HttpResponse.json(body as object, { status: 200 });
+    }),
+
+  setOrgDefaultsInvalid: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "put", 422>) =>
+    json("put", "/api/v1/orgs/{orgSlug}/defaults", 422, body),
 };

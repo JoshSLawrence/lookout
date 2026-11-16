@@ -3,7 +3,8 @@
 // notification email through.
 //
 // The client secret is sealed with package secretbox, bound to the
-// Organization's row, as soon as it arrives. Only Credentials opens it,
+// Organization with the AAD mail-connection:<Organization ID>, as soon as
+// it arrives. Only Credentials opens it,
 // for a Mailer to send with; nothing returns it to the API.
 package mailconn
 
@@ -60,18 +61,17 @@ type Settings struct {
 type Service struct {
 	pool *pgxpool.Pool
 	q    *dbq.Queries
-	box  *secretbox.Box
+	keys *secretbox.Keyring
 }
 
-// New returns a Service that seals client secrets with box.
-func New(pool *pgxpool.Pool, box *secretbox.Box) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), box: box}
+// New returns a Service that seals client secrets with keys.
+func New(pool *pgxpool.Pool, keys *secretbox.Keyring) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), keys: keys}
 }
 
-// aad binds a sealed client secret to its Organization's row.
-func aad(orgID uuid.UUID) []byte {
-	return []byte("mail_connection:" + orgID.String() + ":client_secret")
-}
+// aad binds a sealed client secret to its Organization's Mail connection,
+// so a ciphertext copied onto another Organization's row won't open.
+func aad(orgID uuid.UUID) []byte { return []byte("mail-connection:" + orgID.String()) }
 
 // Get returns the Organization's Mail connection, or ErrNotConfigured.
 // Only Organization admins can.
@@ -127,7 +127,7 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, in Settings) (d
 		var sealed *secretbox.Sealed
 		var version int32
 		if secret != "" {
-			v, err := s.box.Seal([]byte(secret), aad(m.OrgID))
+			v, err := s.keys.Seal([]byte(secret), aad(m.OrgID))
 			if err != nil {
 				return fmt.Errorf("encrypt the client secret: %w", err)
 			}
@@ -198,7 +198,7 @@ func (s *Service) Credentials(ctx context.Context, orgID uuid.UUID) (mail.Connec
 	if err != nil {
 		return mail.Connection{}, err
 	}
-	secret, err := s.box.Open(secretbox.Sealed{KeyVersion: int(row.ClientSecretKeyVersion), Ciphertext: row.ClientSecretCiphertext}, aad(orgID))
+	secret, err := s.keys.Open(secretbox.Sealed{KeyVersion: int(row.ClientSecretKeyVersion), Ciphertext: row.ClientSecretCiphertext}, aad(orgID))
 	if err != nil {
 		return mail.Connection{}, fmt.Errorf("decrypt the Mail connection's client secret: check that LOOKOUT_MASTER_KEY is the key it was saved under, or enter the client secret again: %w", err)
 	}

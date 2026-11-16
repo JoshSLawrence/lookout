@@ -1,7 +1,10 @@
 package mailconn_test
 
 import (
+	"bytes"
+	"encoding/base64"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -14,6 +17,17 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
+
+// testKeys returns a keyring with a fixed master key, so every call can
+// open what another sealed.
+func testKeys(t *testing.T) *secretbox.Keyring {
+	t.Helper()
+	keys, err := secretbox.Parse(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("k"), secretbox.KeySize)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}
 
 // newOrg creates an Organization whose admin is a new Account.
 func newOrg(t *testing.T, pool *pgxpool.Pool, slug string) tenancy.Membership {
@@ -44,7 +58,7 @@ func settings(secret string) mailconn.Settings {
 
 func TestSetAndCredentials(t *testing.T) {
 	pool := dbtest.Pool(t)
-	svc := mailconn.New(pool, secretbox.Fake())
+	svc := mailconn.New(pool, testKeys(t))
 	ctx := t.Context()
 	m := newOrg(t, pool, "contoso")
 
@@ -118,7 +132,7 @@ func TestSetAndCredentials(t *testing.T) {
 
 func TestSetChecksRoleAndInput(t *testing.T) {
 	pool := dbtest.Pool(t)
-	svc := mailconn.New(pool, secretbox.Fake())
+	svc := mailconn.New(pool, testKeys(t))
 	ctx := t.Context()
 	m := newOrg(t, pool, "contoso")
 
@@ -158,7 +172,7 @@ func TestSetChecksRoleAndInput(t *testing.T) {
 // A ciphertext copied to another Organization's row doesn't open there.
 func TestClientSecretIsBoundToItsOrganization(t *testing.T) {
 	pool := dbtest.Pool(t)
-	svc := mailconn.New(pool, secretbox.Fake())
+	svc := mailconn.New(pool, testKeys(t))
 	ctx := t.Context()
 	a, b := newOrg(t, pool, "alpha"), newOrg(t, pool, "bravo")
 	if _, err := svc.Set(ctx, a, settings("alpha-value")); err != nil {
@@ -180,12 +194,73 @@ func TestClientSecretIsBoundToItsOrganization(t *testing.T) {
 	}
 
 	// And another master key can't open it either.
-	key := make([]byte, secretbox.KeySize)
-	other, err := secretbox.New(secretbox.Key{Version: 1, Bytes: key})
+	other, err := secretbox.Parse(base64.StdEncoding.EncodeToString(make([]byte, secretbox.KeySize)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mailconn.New(pool, other).Credentials(ctx, a.OrgID); !errors.Is(err, secretbox.ErrOpen) {
 		t.Errorf("Credentials under another master key: %v", err)
+	}
+}
+
+// Mail connection client secrets sealed with an old master key are
+// resealed with the current one, so the old one can be retired.
+func TestResealSecretsRetiresOldMasterKeys(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := t.Context()
+	log := slog.New(slog.DiscardHandler)
+	oldKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("o"), secretbox.KeySize))
+	newKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("n"), secretbox.KeySize))
+	keyring := func(raw string) *secretbox.Keyring {
+		t.Helper()
+		k, err := secretbox.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	old, rotated, onlyNew := keyring(oldKey), keyring("2:"+newKey+",1:"+oldKey), keyring("2:"+newKey)
+
+	a, b := newOrg(t, pool, "alpha"), newOrg(t, pool, "bravo")
+	for _, m := range []tenancy.Membership{a, b} {
+		if _, err := mailconn.New(pool, old).Set(ctx, m, settings(m.Slug+"-value")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := mailconn.New(pool, old).Get(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := mailconn.ResealSecrets(ctx, pool, rotated, log)
+	if err != nil || n != 2 {
+		t.Fatalf("ResealSecrets = %d, %v; want 2", n, err)
+	}
+	if n, err := mailconn.ResealSecrets(ctx, pool, rotated, log); err != nil || n != 0 {
+		t.Errorf("a second run resealed %d, %v", n, err)
+	}
+	// With the old key dropped, the client secrets still open, and the Mail
+	// connection itself is unchanged.
+	for _, m := range []tenancy.Membership{a, b} {
+		conn, err := mailconn.New(pool, onlyNew).Credentials(ctx, m.OrgID)
+		if err != nil || conn.ClientSecret.Reveal() != m.Slug+"-value" {
+			t.Errorf("%s: Credentials with only the new master key: %v", m.Slug, err)
+		}
+	}
+	after, err := mailconn.New(pool, onlyNew).Get(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ClientSecretKeyVersion != 2 || !after.ClientSecretSetAt.Equal(before.ClientSecretSetAt) || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("after resealing: %+v, before: %+v", after, before)
+	}
+
+	// A value sealed with a key that's no longer configured says which
+	// version it needs.
+	if _, err := pool.Exec(ctx, `UPDATE mail_connections SET client_secret_key_version = 7 WHERE organization_id = $1`, a.OrgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mailconn.ResealSecrets(ctx, pool, onlyNew, log); err == nil || !strings.Contains(err.Error(), "version 7") {
+		t.Errorf("reseal without the key: %v", err)
 	}
 }

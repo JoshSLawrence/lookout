@@ -26,8 +26,6 @@ func mailSettings(secret *string) api.SetMailConnectionRequest {
 	}
 }
 
-func ptr[T any](v T) *T { return &v }
-
 // noSecretIn fails the test if the client secret is in any of texts.
 func noSecretIn(t *testing.T, what string, texts ...string) {
 	t.Helper()

@@ -15,6 +15,19 @@ export type MyInvitation = Schemas["MyInvitation"];
 export type PlatformOperator = Schemas["PlatformOperator"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type AuditPage = Schemas["AuditPage"];
+export type EntraTenant = Schemas["EntraTenant"];
+export type RegisterEntraTenantRequest = Schemas["RegisterEntraTenantRequest"];
+export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
+export type ConnectionTest = Schemas["ConnectionTest"];
+export type WriteMode = NonNullable<Schemas["WriteMode"]>;
+export type AppRegistration = Schemas["AppRegistration"];
+export type MemberDetail = Schemas["MemberDetail"];
+export type Team = Schemas["Team"];
+export type TeamRole = Schemas["TeamRole"];
+export type TeamMember = Schemas["TeamMember"];
+export type OwnershipTransfer = Schemas["OwnershipTransfer"];
+export type OrganizationDefaults = Schemas["OrganizationDefaults"];
+export type Violation = Schemas["Violation"];
 export type MailConnection = Schemas["MailConnection"];
 export type SetMailConnectionRequest = Schemas["SetMailConnectionRequest"];
 export type NotificationDelivery = Schemas["NotificationDelivery"];
@@ -31,6 +44,19 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+  }
+}
+
+/**
+ * Thrown when the API answers 422: the values break one or more rules. Each
+ * violation names its field and rule, and says how to fix it.
+ */
+export class ValidationFailedError extends ApiError {
+  readonly violations: Violation[];
+  constructor(code: string, message: string, violations: Violation[]) {
+    super(422, code, message);
+    this.name = "ValidationFailedError";
+    this.violations = violations;
   }
 }
 

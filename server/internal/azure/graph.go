@@ -1,0 +1,274 @@
+package azure
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+)
+
+// Credentials are an Entra connection: the client ID and client secret of a
+// single-tenant app registration in the Entra tenant.
+type Credentials struct {
+	TenantID     uuid.UUID
+	ClientID     uuid.UUID
+	ClientSecret logging.Secret
+}
+
+// Graph reaches Entra tenants through Microsoft Graph.
+type Graph interface {
+	// Tenant returns a client for one Entra tenant that authenticates with
+	// the Entra connection c. It's cheap: nothing is fetched until a method
+	// is called.
+	Tenant(c Credentials) TenantGraph
+}
+
+// TenantGraph reads one Entra tenant's app registrations through its Entra
+// connection. Every method fails with a *ConnectionError when the
+// connection itself is the problem.
+type TenantGraph interface {
+	// CheckToken asks Entra for a new access token for Microsoft Graph,
+	// within ctx, ignoring any cached one. Getting one proves the
+	// connection's credentials belong to an app registration in the tenant.
+	CheckToken(ctx context.Context) error
+	// Permissions reads the Microsoft Graph app roles granted to the
+	// connection's service principal, and the write mode they give.
+	Permissions(ctx context.Context) (Permissions, error)
+	// ApplicationsDelta runs a delta query of app registrations from
+	// deltaLink, following every page, and returns the changes and the
+	// delta link to start from next time. With an empty deltaLink it
+	// returns every app registration, complete. Applications changed since
+	// deltaLink may carry only their changed properties: fetch them again
+	// with Application. It fails with ErrDeltaExpired when Graph no longer
+	// accepts deltaLink.
+	ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error)
+	// Application reads one app registration, or fails with ErrNotFound.
+	Application(ctx context.Context, objectID uuid.UUID) (Application, error)
+	// Owners reads the object IDs of an app registration's Entra owners, or
+	// fails with ErrNotFound.
+	Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UUID, error)
+	// AllOwners reads the Entra owners of every app registration, by object
+	// ID, in a few paged requests. Delta queries don't report owner
+	// changes, so full syncs, and a delta sync every 15 minutes, read them
+	// this way.
+	AllOwners(ctx context.Context) (map[uuid.UUID][]uuid.UUID, error)
+	// PasswordLifetime reads the passwordLifetime restriction of the
+	// tenant's default app management policy.
+	PasswordLifetime(ctx context.Context) (PasswordLifetime, error)
+}
+
+// Application is an app registration as Graph returns it.
+type Application struct {
+	ObjectID      uuid.UUID
+	AppID         uuid.UUID
+	DisplayName   string
+	CreatedAt     *time.Time
+	ClientSecrets []ClientSecret
+	Certificates  []Certificate
+}
+
+// ClientSecret is a password credential. Graph never returns its value.
+type ClientSecret struct {
+	KeyID       uuid.UUID
+	DisplayName *string
+	Hint        *string
+	Start       *time.Time
+	End         *time.Time
+}
+
+// Certificate is a key credential.
+type Certificate struct {
+	KeyID       uuid.UUID
+	DisplayName *string
+	End         *time.Time
+}
+
+// Delta is the result of a delta query.
+type Delta struct {
+	// Changed are the app registrations added or changed, or, from the
+	// start, every one.
+	Changed []Application
+	// Removed are the object IDs of app registrations deleted in Entra.
+	Removed []uuid.UUID
+	// DeltaLink is where the next delta query starts.
+	DeltaLink string
+}
+
+// Errors.
+var (
+	// ErrNotFound means the app registration doesn't exist, or has been
+	// deleted.
+	ErrNotFound = errors.New("not found in Entra")
+	// ErrDeltaExpired means Graph no longer accepts the delta link, so a
+	// full sync is needed.
+	ErrDeltaExpired = errors.New("the delta link has expired")
+)
+
+// WriteMode is what an Entra connection may change in its Entra tenant,
+// detected from the permissions granted to it (ADR-0005).
+type WriteMode string
+
+// Write modes.
+const (
+	// WriteModeTenantWide is Application.ReadWrite.All: every app
+	// registration.
+	WriteModeTenantWide WriteMode = "tenant_wide"
+	// WriteModeOwnedOnly is Application.Read.All plus
+	// Application.ReadWrite.OwnedBy: only app registrations the connection
+	// is an Entra owner of.
+	WriteModeOwnedOnly WriteMode = "owned_only"
+	// WriteModeReadOnly is Application.Read.All alone: Lookout can mirror
+	// the tenant but never rotate.
+	WriteModeReadOnly WriteMode = "read_only"
+	// WriteModeInsufficient means Lookout can't read every app
+	// registration, so it can't mirror the tenant.
+	WriteModeInsufficient WriteMode = "insufficient"
+)
+
+// Microsoft Graph application permissions that decide the write mode.
+const (
+	PermissionApplicationReadAll          = "Application.Read.All"
+	PermissionApplicationReadWriteAll     = "Application.ReadWrite.All"
+	PermissionApplicationReadWriteOwnedBy = "Application.ReadWrite.OwnedBy"
+)
+
+// DetectWriteMode returns the write mode that the granted Microsoft Graph
+// application permissions give.
+func DetectWriteMode(granted []string) WriteMode {
+	has := func(p string) bool { return slices.Contains(granted, p) }
+	switch {
+	case has(PermissionApplicationReadWriteAll):
+		return WriteModeTenantWide
+	case has(PermissionApplicationReadAll) && has(PermissionApplicationReadWriteOwnedBy):
+		return WriteModeOwnedOnly
+	case has(PermissionApplicationReadAll):
+		return WriteModeReadOnly
+	default:
+		return WriteModeInsufficient
+	}
+}
+
+// Permissions are what's granted to an Entra connection.
+type Permissions struct {
+	// ServicePrincipalID is the connection's service principal: how
+	// Lookout appears among an app registration's Entra owners.
+	ServicePrincipalID uuid.UUID
+	// AppOwnerTenantID is the tenant that owns the connection's app
+	// registration: its home tenant. For a single-tenant app registration
+	// created in the Entra tenant, as Lookout needs, it's that tenant.
+	AppOwnerTenantID uuid.UUID
+	// Granted are the Microsoft Graph application permissions granted to
+	// it, by name, sorted.
+	Granted   []string
+	WriteMode WriteMode
+}
+
+// PasswordLifetimeStatus says whether the tenant limits client secret
+// lifetimes.
+type PasswordLifetimeStatus string
+
+// Password lifetime statuses.
+const (
+	PasswordLifetimeNotSet PasswordLifetimeStatus = "not_set"
+	PasswordLifetimeSet    PasswordLifetimeStatus = "set"
+	// PasswordLifetimeUnreadable means the connection may not read the app
+	// management policy: it needs Policy.Read.All or
+	// Policy.Read.ApplicationConfiguration for that.
+	PasswordLifetimeUnreadable PasswordLifetimeStatus = "unreadable"
+)
+
+// PasswordLifetime is the passwordLifetime restriction of a tenant's
+// default app management policy.
+type PasswordLifetime struct {
+	Status PasswordLifetimeStatus
+	// MaxLifetime is the ISO 8601 duration Entra returns, such as P90D,
+	// when Status is set.
+	MaxLifetime string
+	// Days is MaxLifetime in whole days, rounded down.
+	Days int
+}
+
+var isoDuration = regexp.MustCompile(`^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)
+
+// DurationDays converts an ISO 8601 duration, such as P90D or P1Y, to
+// whole days, rounded down. A year counts as 365 days and a month as 30.
+func DurationDays(d string) (int, error) {
+	m := isoDuration.FindStringSubmatch(d)
+	if m == nil || d == "P" || d == "PT" {
+		return 0, fmt.Errorf("%q isn't an ISO 8601 duration such as P90D", d)
+	}
+	n := func(i int) float64 {
+		if m[i] == "" {
+			return 0
+		}
+		f, _ := strconv.ParseFloat(m[i], 64)
+		return f
+	}
+	days := n(1)*365 + n(2)*30 + n(3)*7 + n(4) + (n(5)*3600+n(6)*60+n(7))/86400
+	return int(days), nil
+}
+
+// ConnectionProblem is why an Entra connection doesn't work.
+type ConnectionProblem string
+
+// Connection problems.
+const (
+	ProblemInvalidSecret  ConnectionProblem = "invalid_secret"
+	ProblemSecretExpired  ConnectionProblem = "secret_expired"
+	ProblemTenantNotFound ConnectionProblem = "tenant_not_found"
+	ProblemAppNotFound    ConnectionProblem = "app_not_found"
+	ProblemConsentMissing ConnectionProblem = "consent_missing"
+	ProblemUnreachable    ConnectionProblem = "unreachable"
+	ProblemFailed         ConnectionProblem = "failed"
+)
+
+// Advice says what to do about the problem.
+func (p ConnectionProblem) Advice() string {
+	switch p {
+	case ProblemInvalidSecret:
+		return "Entra rejected the client secret. Check that you copied the client secret's value, not its ID, and that it belongs to this client ID, then save it again."
+	case ProblemSecretExpired:
+		return "The client secret has expired. Create a new client secret on the connection's app registration and save it here."
+	case ProblemTenantNotFound:
+		return "Entra doesn't know this tenant ID. Check the tenant ID on the tenant's Overview page in the Entra admin center."
+	case ProblemAppNotFound:
+		return "Entra has no app registration with this client ID in this tenant. Check the client ID, and that the app registration lives in this Entra tenant."
+	case ProblemConsentMissing:
+		return "The connection signed in, but it hasn't been granted the Microsoft Graph permissions Lookout needs. Grant Application.ReadWrite.All (Tenant-wide), or Application.Read.All and Application.ReadWrite.OwnedBy (Owned-only), as application permissions with admin consent."
+	case ProblemUnreachable:
+		return "Lookout couldn't reach Entra or Microsoft Graph. Check the network path and DNS from Lookout to login.microsoftonline.com and graph.microsoft.com, then try again."
+	default:
+		return "Something unexpected went wrong talking to Entra. Try again; if it keeps failing, check Lookout's logs."
+	}
+}
+
+// ConnectionError means the Entra connection doesn't work.
+type ConnectionError struct {
+	Problem ConnectionProblem
+	Err     error
+}
+
+func (e *ConnectionError) Error() string {
+	if e.Err == nil {
+		return string(e.Problem) + ": " + e.Problem.Advice()
+	}
+	return fmt.Sprintf("%s: %s (%v)", e.Problem, e.Problem.Advice(), e.Err)
+}
+
+func (e *ConnectionError) Unwrap() error { return e.Err }
+
+// ProblemOf returns the connection problem behind err, or ProblemFailed.
+func ProblemOf(err error) ConnectionProblem {
+	var ce *ConnectionError
+	if errors.As(err, &ce) {
+		return ce.Problem
+	}
+	return ProblemFailed
+}

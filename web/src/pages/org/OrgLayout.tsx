@@ -54,6 +54,9 @@ export function OrgLayout() {
             >
               Overview
             </Link>
+            <Link to="/o/$orgSlug/teams" params={{ orgSlug }} className={tab}>
+              Teams
+            </Link>
             <Link to="/o/$orgSlug/members" params={{ orgSlug }} className={tab}>
               Members
             </Link>
@@ -61,6 +64,12 @@ export function OrgLayout() {
               <>
                 <Link to="/o/$orgSlug/invitations" params={{ orgSlug }} className={tab}>
                   Invitations
+                </Link>
+                <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={tab}>
+                  Entra tenants
+                </Link>
+                <Link to="/o/$orgSlug/defaults" params={{ orgSlug }} className={tab}>
+                  Defaults
                 </Link>
                 <Link to="/o/$orgSlug/mail" params={{ orgSlug }} className={tab}>
                   Mail connection

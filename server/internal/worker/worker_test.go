@@ -1,7 +1,9 @@
 package worker_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"log/slog"
 	"testing"
 	"time"
@@ -22,13 +24,24 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
+// testKeys returns a keyring with a fixed master key, so every call can
+// open what another sealed.
+func testKeys(t *testing.T) *secretbox.Keyring {
+	t.Helper()
+	keys, err := secretbox.Parse(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("k"), secretbox.KeySize)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}
+
 // start starts a worker on pool that sends notifications through mailer,
 // and returns its client.
 func start(t *testing.T, pool *pgxpool.Pool, mailer mail.Mailer) *river.Client[pgx.Tx] {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
-	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, secretbox.Fake()), mailer, log)
-	client, err := worker.New(pool, log, prometheus.NewRegistry(), deliverer)
+	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, testKeys(t)), mailer, log)
+	client, err := worker.New(pool, log, prometheus.NewRegistry(), deliverer, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +95,7 @@ func TestWorkerDeliversNotifications(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, account_id, role) VALUES ($1, $2, 'admin')`, m.OrgID, m.AccountID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mailconn.New(pool, secretbox.Fake()).Set(ctx, m, mailconn.Settings{
+	if _, err := mailconn.New(pool, testKeys(t)).Set(ctx, m, mailconn.Settings{
 		TenantID: uuid.New(), ClientID: uuid.New(), SenderMailbox: "lookout@contoso.example", ClientSecret: logging.Secret("x"),
 	}); err != nil {
 		t.Fatal(err)

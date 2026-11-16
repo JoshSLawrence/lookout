@@ -12,7 +12,7 @@ func TestLoadMailRealModeRequiresMasterKey(t *testing.T) {
 		"api": config.LoadAPI, "worker": config.LoadWorker,
 	} {
 		_, err := load(env(with(realSignIn(), config.EnvMasterKey, "")))
-		if err == nil || !strings.Contains(err.Error(), "neither LOOKOUT_MASTER_KEY_FILE nor LOOKOUT_MASTER_KEY is set") {
+		if err == nil || !strings.Contains(err.Error(), "no master key") {
 			t.Errorf("%s: error = %v, want one asking for the master key", name, err)
 		}
 		cfg, err := load(env(realSignIn()))

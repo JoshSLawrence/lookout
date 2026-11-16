@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 
 // Helpers shared by the end-to-end tests. They run against the Compose
 // stack in fake mode, whose database outlives each run, so every test
@@ -35,4 +35,30 @@ export async function createOrganization(page: Page, org: { name: string; slug: 
 
 export function orgTab(page: Page, name: string) {
   return page.getByRole("navigation", { name: "Organization" }).getByRole("link", { name });
+}
+
+/**
+ * Invites Dana to the Organization open in page, and has her sign in and
+ * accept in a browser context of her own, which it closes.
+ */
+export async function inviteDana(
+  page: Page,
+  browser: Browser,
+  org: { name: string; slug: string },
+) {
+  await orgTab(page, "Invitations").click();
+  await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
+  await page.getByRole("button", { name: "Send Invitation" }).click();
+  await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText("Pending");
+
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+  await dana
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Account" })
+    .click();
+  await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
+  await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
+  await danaContext.close();
 }

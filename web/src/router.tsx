@@ -13,12 +13,17 @@ import { AppShell } from "./components/AppShell";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
 import { DeliveriesPage } from "./pages/org/DeliveriesPage";
+import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
+import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { InvitationsPage } from "./pages/org/InvitationsPage";
 import { MailConnectionPage } from "./pages/org/MailConnectionPage";
+import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
 import { OrgLayout } from "./pages/org/OrgLayout";
+import { TeamPage } from "./pages/org/TeamPage";
+import { TeamsPage } from "./pages/org/TeamsPage";
 import { PlatformAuditPage } from "./pages/platform/PlatformAuditPage";
 import { PlatformLayout } from "./pages/platform/PlatformLayout";
 import { PlatformOperatorsPage } from "./pages/platform/PlatformOperatorsPage";
@@ -110,10 +115,40 @@ const membersRoute = createRoute({
   component: MembersPage,
 });
 
+const memberRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/members/$accountId",
+  component: MemberPage,
+});
+
+const teamsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/teams",
+  component: TeamsPage,
+});
+
+const teamRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/teams/$teamId",
+  component: TeamPage,
+});
+
 const invitationsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/invitations",
   component: InvitationsPage,
+});
+
+const entraTenantsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/entra-tenants",
+  component: EntraTenantsPage,
+});
+
+const defaultsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/defaults",
+  component: DefaultsPage,
 });
 
 const mailConnectionRoute = createRoute({
@@ -167,7 +202,12 @@ export const routeTree = rootRoute.addChildren([
     orgRoute.addChildren([
       orgIndexRoute,
       membersRoute,
+      memberRoute,
+      teamsRoute,
+      teamRoute,
       invitationsRoute,
+      entraTenantsRoute,
+      defaultsRoute,
       mailConnectionRoute,
       deliveriesRoute,
       orgAuditRoute,

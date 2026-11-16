@@ -1,6 +1,6 @@
 // Package tenancy manages Organizations, the tenancy boundary (ADR-0007):
-// Organization membership and roles, Invitations, the Default Organization
-// and the Platform operator role.
+// Organization membership and roles, Teams and Team ownership, Invitations,
+// the Default Organization and the Platform operator role.
 //
 // Every method that touches an Organization's data takes the Organization's
 // ID, usually inside the Membership that the HTTP API's authorization layer

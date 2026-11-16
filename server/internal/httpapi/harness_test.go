@@ -2,6 +2,8 @@ package httpapi_test
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"html"
 	"io"
@@ -23,9 +25,11 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
@@ -48,6 +52,16 @@ type harness struct {
 	client   *http.Client
 	// lastLogin is the response to the last GET /auth/login.
 	lastLogin *response
+	// graph is the fake Microsoft Graph behind the API and syncer.
+	graph *azure.FakeGraph
+	// syncer syncs Entra tenants from graph, as the worker does.
+	syncer *entra.Syncer
+	// entra is the API's Entra tenant service.
+	entra *entra.Service
+	// masterKey is the master key, as configured, and keys the keyring
+	// parsed from it.
+	masterKey string
+	keys      *secretbox.Keyring
 	// mail is the fake Mailer every notification email goes through.
 	mail      *mail.Fake
 	deliverer *notify.Deliverer
@@ -109,15 +123,22 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		}
 		idp = fake
 	}
-	if opts.tenants == nil {
-		opts.tenants = signin.NoRegisteredTenants{}
-	}
 	if opts.operators == nil {
 		opts.operators = []config.EntraIdentity{{TenantID: auth.FakeIdentities[0].TenantID, ObjectID: auth.FakeIdentities[0].ObjectID}}
 	}
 
 	logs := &lockedBuffer{}
 	log := logging.New(logs, slog.LevelDebug)
+	masterKey := testMasterKey(t)
+	keys, err := secretbox.Parse(masterKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := azure.NewFakeGraph()
+	entraTenants := entra.New(pool, keys, graph, log)
+	if opts.tenants == nil {
+		opts.tenants = entraTenants
+	}
 	sessions := session.NewStore(pool)
 
 	// The notification pipeline, as the api and worker commands build it,
@@ -126,7 +147,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conns := mailconn.New(pool, secretbox.Fake())
+	conns := mailconn.New(pool, keys)
 	fakeMail := &mail.Fake{}
 	deliverer := notify.NewDeliverer(pool, conns, fakeMail, log)
 	invitationMail := opts.mailer
@@ -141,6 +162,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Identity:        idp,
 		Sessions:        sessions,
 		Tenancy:         tenancy.New(pool, invitationMail, log),
+		Entra:           entraTenants,
 		MailConnections: conns,
 		Notifications:   notify.NewService(pool, deliverer, conns),
 		SignIn: signin.New(signin.Options{
@@ -163,7 +185,19 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	return &harness{
 		t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv),
 		mail: fakeMail, deliverer: deliverer, logs: logs,
+		graph: graph, syncer: entra.NewSyncer(pool, keys, graph, nil, log),
+		entra: entraTenants, masterKey: masterKey, keys: keys,
 	}
+}
+
+// testMasterKey is a fresh master key for one test.
+func testMasterKey(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, secretbox.KeySize)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(b)
 }
 
 // deliverAll does the worker's part of the notification pipeline: it

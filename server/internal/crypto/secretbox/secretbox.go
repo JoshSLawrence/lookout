@@ -1,165 +1,112 @@
-// Package secretbox encrypts the client secrets of Entra connections and
-// Mail connections, the only credentials Lookout stores (ADR-0002,
-// ADR-0003).
+// Package secretbox encrypts the client secrets of Lookout's own
+// connections (Entra connections and Mail connections) for storage in
+// Postgres (ADR-0003). Nothing else is ever stored this way: client secrets
+// that rotations generate exist only in memory (ADR-0002).
 //
-// It uses AES-256-GCM under a deployment master key, supplied as 32 bytes
-// of base64 in LOOKOUT_MASTER_KEY_FILE (preferred) or LOOKOUT_MASTER_KEY.
-// Every Sealed value records the version of the key that sealed it, so the
-// master key can be rotated: a Box opens values sealed under any key it
-// holds and seals new ones under its current key.
+// It uses AES-256-GCM under a master key from deployment config,
+// LOOKOUT_MASTER_KEY or LOOKOUT_MASTER_KEY_FILE. Every Sealed value records
+// the version of the key that sealed it, so the master key can be rotated:
+// configure the new key alongside the old one, with a higher version, and
+// new values are sealed with it while old ones still open.
 //
-// Callers pass additional authenticated data (AAD) that names the row and
-// column a value belongs to, such as "mail_connection:<org ID>:client_secret".
-// A ciphertext copied into another row then fails to open.
+// The configured value is either one base64-encoded 32-byte key, which is
+// version 1, or a comma-separated list of <version>:<base64 key> entries,
+// such as "2:<new key>,1:<old key>". The highest version seals.
+//
+// Bind each ciphertext to the row it belongs to with additional
+// authenticated data (AAD), such as the connection's ID, so a ciphertext
+// copied onto another row won't open.
 package secretbox
 
 import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 )
 
-// Environment variables that hold the master key. Set exactly one.
+// Environment variable names. Set one, not both.
 const (
 	EnvKey     = "LOOKOUT_MASTER_KEY"
 	EnvKeyFile = "LOOKOUT_MASTER_KEY_FILE"
 )
 
-// KeySize is the length of a master key in bytes.
+// KeySize is the length of a master key: AES-256.
 const KeySize = 32
 
-// FirstKeyVersion is the version of the master key that LOOKOUT_MASTER_KEY
-// or LOOKOUT_MASTER_KEY_FILE supplies.
-const FirstKeyVersion = 1
-
-const generateHint = "generate one with `openssl rand -base64 32`"
-
-// ErrOpen means a value couldn't be decrypted: it was sealed under a key
-// this Box doesn't hold, it was changed, or the AAD doesn't match.
-var ErrOpen = errors.New("can't decrypt the stored value: it was sealed under a different master key, or for a different row")
-
 // Sealed is an encrypted value and the version of the master key that
-// sealed it.
+// sealed it. Store both.
 type Sealed struct {
 	KeyVersion int
-	// Ciphertext is the GCM nonce followed by the sealed value and its tag.
+	// Ciphertext is the GCM nonce followed by the sealed data and its tag.
 	Ciphertext []byte
 }
 
-// Key is one version of the master key.
-type Key struct {
-	Version int
-	Bytes   []byte
-}
+// ErrOpen means a Sealed value didn't open: it was sealed under a key that
+// isn't configured, with different AAD, or it was tampered with.
+var ErrOpen = errors.New("secretbox: can't decrypt the value")
 
-// Box seals and opens values. Its keys never reach logs or output.
-type Box struct {
+// Keyring holds the configured master keys.
+type Keyring struct {
 	current int
 	aeads   map[int]cipher.AEAD
 }
 
-// New returns a Box that seals under current and also opens values sealed
-// under any of older.
-func New(current Key, older ...Key) (*Box, error) {
-	b := &Box{current: current.Version, aeads: map[int]cipher.AEAD{}}
-	for _, k := range append([]Key{current}, older...) {
-		if k.Version < 1 {
-			return nil, fmt.Errorf("master key version %d: versions start at 1", k.Version)
+// Parse reads a keyring from the configured value: one base64 key (version
+// 1), or comma-separated <version>:<base64 key> entries. It never includes
+// key material in its errors.
+func Parse(raw string) (*Keyring, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, fmt.Errorf("no master key: set %s or %s to a base64-encoded %d-byte key, such as the output of `openssl rand -base64 32`", EnvKey, EnvKeyFile, KeySize)
+	}
+	k := &Keyring{aeads: map[int]cipher.AEAD{}}
+	entries := strings.Split(raw, ",")
+	for i, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		version, encoded := 1, entry
+		if v, key, ok := strings.Cut(entry, ":"); ok {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || n < 1 {
+				return nil, fmt.Errorf("master key entry %d has version %q: use a whole number from 1, as in 2:<base64 key>", i+1, v)
+			}
+			version, encoded = n, strings.TrimSpace(key)
+		} else if len(entries) > 1 {
+			return nil, fmt.Errorf("master key entry %d has no version: with more than one key, write each as <version>:<base64 key>", i+1)
 		}
-		if _, dup := b.aeads[k.Version]; dup {
-			return nil, fmt.Errorf("master key version %d is given twice", k.Version)
+		if _, dup := k.aeads[version]; dup {
+			return nil, fmt.Errorf("master key version %d appears twice: give each key its own version", version)
 		}
-		if len(k.Bytes) != KeySize {
-			return nil, fmt.Errorf("master key version %d is %d bytes: it must be %d", k.Version, len(k.Bytes), KeySize)
+		key, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil || len(key) != KeySize {
+			return nil, fmt.Errorf("master key version %d isn't a base64-encoded %d-byte key: generate one with `openssl rand -base64 32`", version, KeySize)
 		}
-		block, err := aes.NewCipher(k.Bytes)
+		aead, err := newAEAD(key)
 		if err != nil {
-			return nil, fmt.Errorf("master key version %d: %w", k.Version, err)
+			return nil, err
 		}
-		aead, err := cipher.NewGCM(block)
-		if err != nil {
-			return nil, fmt.Errorf("master key version %d: %w", k.Version, err)
+		k.aeads[version] = aead
+		if version > k.current {
+			k.current = version
 		}
-		b.aeads[k.Version] = aead
 	}
-	return b, nil
+	return k, nil
 }
 
-// Seal encrypts plaintext under the current master key, bound to aad.
-func (b *Box) Seal(plaintext, aad []byte) (Sealed, error) {
-	aead := b.aeads[b.current]
-	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
-	if _, err := rand.Read(nonce); err != nil {
-		return Sealed{}, fmt.Errorf("generate nonce: %w", err)
-	}
-	return Sealed{KeyVersion: b.current, Ciphertext: aead.Seal(nonce, nonce, plaintext, aad)}, nil
-}
-
-// Open decrypts s, which must have been sealed with the same aad. It
-// returns ErrOpen if it can't.
-func (b *Box) Open(s Sealed, aad []byte) ([]byte, error) {
-	aead, ok := b.aeads[s.KeyVersion]
-	if !ok {
-		return nil, fmt.Errorf("%w (key version %d isn't configured)", ErrOpen, s.KeyVersion)
-	}
-	if len(s.Ciphertext) < aead.NonceSize()+aead.Overhead() {
-		return nil, ErrOpen
-	}
-	n := aead.NonceSize()
-	plaintext, err := aead.Open(nil, s.Ciphertext[:n], s.Ciphertext[n:], aad)
-	if err != nil {
-		return nil, ErrOpen
-	}
-	return plaintext, nil
-}
-
-// CurrentVersion is the version of the key Seal uses.
-func (b *Box) CurrentVersion() int { return b.current }
-
-// String implements fmt.Stringer without revealing any key.
-func (b *Box) String() string { return fmt.Sprintf("secretbox.Box{current key version %d}", b.current) }
-
-// GoString implements fmt.GoStringer, which covers %#v.
-func (b *Box) GoString() string { return b.String() }
-
-// LogValue implements slog.LogValuer.
-func (b *Box) LogValue() slog.Value { return slog.StringValue(b.String()) }
-
-// ParseKey decodes a base64 master key. Its errors never echo the value.
-func ParseKey(encoded string) ([]byte, error) {
-	encoded = strings.TrimSpace(encoded)
-	key, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		key, err = base64.RawStdEncoding.DecodeString(encoded)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("the master key isn't base64: %s", generateHint)
-	}
-	if len(key) != KeySize {
-		return nil, fmt.Errorf("the master key is %d bytes, not %d: %s", len(key), KeySize, generateHint)
-	}
-	return key, nil
-}
-
-// Load reads the master key from LOOKOUT_MASTER_KEY_FILE or
-// LOOKOUT_MASTER_KEY through getenv. It returns (nil, nil) if neither is
-// set, so the caller decides whether that's allowed. Its errors never echo
-// the key.
-func Load(getenv func(string) string) (*Box, error) {
+// FromEnv reads the keyring from EnvKey, or from the file EnvKeyFile names.
+func FromEnv(getenv func(string) string) (*Keyring, error) {
 	value, file := strings.TrimSpace(getenv(EnvKey)), strings.TrimSpace(getenv(EnvKeyFile))
 	switch {
 	case value != "" && file != "":
 		return nil, fmt.Errorf("both %s and %s are set: set only one", EnvKey, EnvKeyFile)
-	case value == "" && file == "":
-		return nil, nil
 	case file != "":
 		b, err := os.ReadFile(filepath.Clean(file))
 		if err != nil {
@@ -167,24 +114,107 @@ func Load(getenv func(string) string) (*Box, error) {
 		}
 		value = string(b)
 	}
-	key, err := ParseKey(value)
-	if err != nil {
-		name := EnvKey
-		if file != "" {
-			name = EnvKeyFile
-		}
-		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-	return New(Key{Version: FirstKeyVersion, Bytes: key})
+	return Parse(value)
 }
 
-// Fake returns a Box with a fixed, publicly known key, for fake mode only.
-// Anything it seals is readable by anyone with Lookout's source.
-func Fake() *Box {
-	key := sha256.Sum256([]byte("lookout fake-mode master key: never use it for real client secrets"))
-	b, err := New(Key{Version: FirstKeyVersion, Bytes: key[:]})
+func newAEAD(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("secretbox: %w", err)
 	}
-	return b
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("secretbox: %w", err)
+	}
+	return aead, nil
+}
+
+// CurrentVersion is the version of the key that Seal uses.
+func (k *Keyring) CurrentVersion() int { return k.current }
+
+// Versions lists the configured key versions, newest first.
+func (k *Keyring) Versions() []int {
+	vs := make([]int, 0, len(k.aeads))
+	for v := range k.aeads {
+		vs = append(vs, v)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(vs)))
+	return vs
+}
+
+// Seal encrypts plaintext under the current key, bound to aad.
+func (k *Keyring) Seal(plaintext, aad []byte) (Sealed, error) {
+	aead := k.aeads[k.current]
+	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
+	if _, err := rand.Read(nonce); err != nil {
+		return Sealed{}, fmt.Errorf("secretbox: read random nonce: %w", err)
+	}
+	return Sealed{KeyVersion: k.current, Ciphertext: aead.Seal(nonce, nonce, plaintext, aad)}, nil
+}
+
+// Open decrypts s, which must have been sealed with the same aad.
+func (k *Keyring) Open(s Sealed, aad []byte) ([]byte, error) {
+	aead, ok := k.aeads[s.KeyVersion]
+	if !ok {
+		return nil, fmt.Errorf("%w: it was sealed with master key version %d, which isn't configured: add it to %s alongside the current key", ErrOpen, s.KeyVersion, EnvKey)
+	}
+	if len(s.Ciphertext) < aead.NonceSize()+aead.Overhead() {
+		return nil, fmt.Errorf("%w: the ciphertext is truncated", ErrOpen)
+	}
+	nonce, sealed := s.Ciphertext[:aead.NonceSize()], s.Ciphertext[aead.NonceSize():]
+	plain, err := aead.Open(nil, nonce, sealed, aad)
+	if err != nil {
+		return nil, fmt.Errorf("%w: it was tampered with, or belongs to another record", ErrOpen)
+	}
+	return plain, nil
+}
+
+// NeedsResealing reports whether s was sealed with an older key than the
+// current one, so it should be opened and sealed again.
+func (k *Keyring) NeedsResealing(s Sealed) bool { return s.KeyVersion != k.current }
+
+// The process-wide keyring behind the package-level Seal and Open.
+var (
+	defaultMu  sync.Mutex
+	defaultKey *Keyring
+)
+
+// SetDefault makes k the keyring that the package-level Seal and Open use.
+// Lookout calls it at start-up with the keyring from its configuration.
+func SetDefault(k *Keyring) {
+	defaultMu.Lock()
+	defer defaultMu.Unlock()
+	defaultKey = k
+}
+
+func defaultKeyring() (*Keyring, error) {
+	defaultMu.Lock()
+	defer defaultMu.Unlock()
+	if defaultKey == nil {
+		k, err := FromEnv(os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		defaultKey = k
+	}
+	return defaultKey, nil
+}
+
+// Seal encrypts plaintext with the process-wide keyring: the one passed to
+// SetDefault, or else the one configured in the environment.
+func Seal(plaintext []byte, aad []byte) (Sealed, error) {
+	k, err := defaultKeyring()
+	if err != nil {
+		return Sealed{}, err
+	}
+	return k.Seal(plaintext, aad)
+}
+
+// Open decrypts s with the process-wide keyring.
+func Open(s Sealed, aad []byte) ([]byte, error) {
+	k, err := defaultKeyring()
+	if err != nil {
+		return nil, err
+	}
+	return k.Open(s, aad)
 }

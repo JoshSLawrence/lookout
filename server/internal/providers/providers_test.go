@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -12,7 +14,7 @@ import (
 )
 
 func TestFakeModeSelectsFakes(t *testing.T) {
-	set, err := providers.New(config.Config{Azure: config.AzureFake, PublicBaseURL: "http://localhost:8080", SignInClientID: config.FakeSignInClientID})
+	set, err := providers.New(config.Config{Azure: config.AzureFake, PublicBaseURL: "http://localhost:8080", SignInClientID: config.FakeSignInClientID}, prometheus.NewRegistry())
 	if err != nil {
 		t.Fatalf("New(fake): %v", err)
 	}
@@ -30,12 +32,28 @@ func TestFakeModeSelectsFakes(t *testing.T) {
 	}
 }
 
-func TestRealModeIsNotImplementedYet(t *testing.T) {
-	_, err := providers.New(config.Config{Azure: config.AzureReal})
-	if err == nil {
-		t.Fatal("New(real) succeeded, want an error until real implementations exist")
+func TestRealModeSelectsRealImplementations(t *testing.T) {
+	set, err := providers.New(config.Config{Azure: config.AzureReal, PublicBaseURL: "https://lookout.contoso.example", SignInClientID: config.FakeSignInClientID}, prometheus.NewRegistry())
+	if err != nil {
+		t.Fatalf("New(real): %v", err)
 	}
-	if !strings.Contains(err.Error(), "LOOKOUT_AZURE=fake") {
+	if _, ok := set.Azure.Graph.(*azure.GraphClient); !ok {
+		t.Errorf("Graph is %T, want *azure.GraphClient", set.Azure.Graph)
+	}
+	if _, ok := set.Mail.(*mail.Graph); !ok {
+		t.Errorf("Mail is %T, want *mail.Graph", set.Mail)
+	}
+	if _, ok := set.Identity.(*auth.Entra); !ok {
+		t.Errorf("Identity is %T, want *auth.Entra", set.Identity)
+	}
+}
+
+func TestUnknownModeTellsTheOperatorWhatToSet(t *testing.T) {
+	_, err := providers.New(config.Config{Azure: "bogus"}, nil)
+	if err == nil {
+		t.Fatal("New(bogus) succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), `"real"`) || !strings.Contains(err.Error(), `"fake"`) {
 		t.Errorf("error %q doesn't tell the operator how to proceed", err)
 	}
 }
