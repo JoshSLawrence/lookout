@@ -649,6 +649,9 @@ type TransferOwnershipRequest struct {
 
 	// TargetAccountId The Organization member who takes over.
 	TargetAccountId openapi_types.UUID `json:"targetAccountId"`
+
+	// TeamIds The IDs of the Teams in the preview, in any order. The transfer goes ahead only if it would change exactly these Teams.
+	TeamIds []openapi_types.UUID `json:"teamIds"`
 }
 
 // AccountId defines model for AccountId.

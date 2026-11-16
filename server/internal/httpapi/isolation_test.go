@@ -44,11 +44,11 @@ var isolationEndpoints = []isolationEndpoint{
 		}}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", func(to *orgFixture) any {
-		return api.TransferOwnershipRequest{TargetAccountId: to.admin.accountID}
+		return api.TransferOwnershipRequest{TargetAccountId: to.admin.accountID, TeamIds: []uuid.UUID{to.teamID}}
 	}).with(func(from, to *orgFixture) []attack {
 		return []attack{{
 			path: "/api/v1/orgs/" + from.slug + "/members/" + from.admin.accountID.String() + "/ownership-transfer",
-			body: api.TransferOwnershipRequest{TargetAccountId: to.memberID},
+			body: api.TransferOwnershipRequest{TargetAccountId: to.memberID, TeamIds: []uuid.UUID{from.teamID}},
 			want: []int{http.StatusForbidden, http.StatusConflict},
 		}}
 	}),

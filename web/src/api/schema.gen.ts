@@ -352,9 +352,13 @@ export interface paths {
          *     removes them if `removeSource` is set. Teams where the member is
          *     only a Team member are left alone.
          *
-         *     It's idempotent: once the member owns no Teams, it changes nothing.
-         *     Each Team it changes gets its own audit entry, all written in the
-         *     same transaction as the change.
+         *     Send `teamIds` from the preview. If the Teams the transfer would
+         *     change are no longer exactly those, because someone changed a Team
+         *     since the preview, it changes nothing and answers 409: preview
+         *     again. So sending the same request twice transfers once, and once
+         *     the member owns no Teams a transfer with no `teamIds` changes
+         *     nothing. Each Team it changes gets its own audit entry, all written
+         *     in the same transaction as the change.
          */
         post: operations["transferOwnership"];
         delete?: never;
@@ -910,6 +914,8 @@ export interface components {
              * @default false
              */
             removeSource: boolean;
+            /** @description The IDs of the Teams in the preview, in any order. The transfer goes ahead only if it would change exactly these Teams. */
+            teamIds: string[];
         };
         OwnershipTransfer: {
             source: components["schemas"]["AccountName"];

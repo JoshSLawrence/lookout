@@ -552,9 +552,13 @@ paths:
         removes them if `removeSource` is set. Teams where the member is
         only a Team member are left alone.
 
-        It's idempotent: once the member owns no Teams, it changes nothing.
-        Each Team it changes gets its own audit entry, all written in the
-        same transaction as the change.
+        Send `teamIds` from the preview. If the Teams the transfer would
+        change are no longer exactly those, because someone changed a Team
+        since the preview, it changes nothing and answers 409: preview
+        again. So sending the same request twice transfers once, and once
+        the member owns no Teams a transfer with no `teamIds` changes
+        nothing. Each Team it changes gets its own audit entry, all written
+        in the same transaction as the change.
       tags:
         - teams
       security:
@@ -1705,6 +1709,7 @@ components:
       additionalProperties: false
       required:
         - targetAccountId
+        - teamIds
       properties:
         targetAccountId:
           type: string
@@ -1714,6 +1719,14 @@ components:
           type: boolean
           default: false
           description: Remove the member from the Teams they owned, instead of making them a Team member.
+        teamIds:
+          type: array
+          description: The IDs of the Teams in the preview, in any order. The transfer goes ahead only if it would change exactly these Teams.
+          uniqueItems: true
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
     OwnershipTransfer:
       type: object
       additionalProperties: false

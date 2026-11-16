@@ -213,12 +213,13 @@ export async function transferOwnership(
   accountId: string,
   targetAccountId: string,
   removeSource: boolean,
+  teamIds: string[],
 ) {
   return unwrap(
     "Transferring Team ownership",
     await api.POST("/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", {
       params: { path: { orgSlug, accountId } },
-      body: { targetAccountId, removeSource },
+      body: { targetAccountId, removeSource, teamIds },
     }),
   );
 }

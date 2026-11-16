@@ -184,8 +184,17 @@ function TransferSection({
       setPreview(p);
     },
   });
+  // The transfer goes ahead only if it would change exactly the previewed
+  // Teams.
   const apply = useMutation({
-    mutationFn: () => transferOwnership(orgSlug, accountId, target, removeSource),
+    mutationFn: (previewed: OwnershipTransfer) =>
+      transferOwnership(
+        orgSlug,
+        accountId,
+        target,
+        removeSource,
+        previewed.teams.map((t) => t.team.id),
+      ),
     onSuccess: async (result) => {
       setPreview(null);
       setDone(result);
@@ -248,7 +257,7 @@ function TransferSection({
                   variant="primary"
                   disabled={apply.isPending}
                   onClick={() => {
-                    apply.mutate();
+                    apply.mutate(preview);
                   }}
                 >
                   Transfer ownership

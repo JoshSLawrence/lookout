@@ -71,6 +71,7 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrReplacementIsSame, http.StatusConflict, "replacement_is_same", "The Account taking over as Team owner must be someone other than the one handing over. Choose another member."},
 		{tenancy.ErrReplacementNotMember, http.StatusConflict, "replacement_not_member", "The Account you named to take over as Team owner isn't a member of this Organization. Reload the list of members and choose another."},
 		{tenancy.ErrReplacementNotNeeded, http.StatusConflict, "replacement_not_needed", "Name a replacement Team owner only when demoting or removing a Team owner, and only for Teams they're a Team owner of. Reload the page and try again."},
+		{tenancy.ErrTransferPlanChanged, http.StatusConflict, "transfer_plan_changed", "Team ownership changed since the preview, so nothing was transferred. Preview the transfer again and check it before applying it."},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
 	} {
 		if errors.Is(err, k.err) {

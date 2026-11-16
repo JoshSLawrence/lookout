@@ -182,7 +182,7 @@ func (s *Server) TransferOwnership(ctx context.Context, req api.TransferOwnershi
 		return nil, err
 	}
 	removeSource := req.Body.RemoveSource != nil && *req.Body.RemoveSource
-	t, err := s.Tenancy.TransferOwnership(ctx, m, req.AccountId, req.Body.TargetAccountId, removeSource)
+	t, err := s.Tenancy.TransferOwnership(ctx, m, req.AccountId, req.Body.TargetAccountId, removeSource, req.Body.TeamIds)
 	if err != nil {
 		return failure(err, memberNotFound)
 	}

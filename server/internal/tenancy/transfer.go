@@ -57,10 +57,16 @@ func (s *Service) PreviewTransfer(ctx context.Context, m Membership, sourceID, t
 	return planTransfer(ctx, s.q, m.OrgID, sourceID, targetID, removeSource)
 }
 
+// ErrTransferPlanChanged means the Teams a transfer would change aren't the
+// ones its preview showed.
+var ErrTransferPlanChanged = errors.New("team ownership changed since the preview")
+
 // TransferOwnership transfers the source's Team ownership to the target.
-// Only Organization admins can. Each Team it changes gets one audit entry,
-// in the same transaction.
-func (s *Service) TransferOwnership(ctx context.Context, m Membership, sourceID, targetID uuid.UUID, removeSource bool) (Transfer, error) {
+// Only Organization admins can. teamIDs are the Teams the preview showed:
+// if the transfer would now change any others, or not all of them, it
+// fails with ErrTransferPlanChanged and changes nothing. Each Team it
+// changes gets one audit entry, in the same transaction.
+func (s *Service) TransferOwnership(ctx context.Context, m Membership, sourceID, targetID uuid.UUID, removeSource bool, teamIDs []uuid.UUID) (Transfer, error) {
 	if !m.IsAdmin() {
 		return Transfer{}, ErrForbidden
 	}
@@ -73,6 +79,9 @@ func (s *Service) TransferOwnership(ctx context.Context, m Membership, sourceID,
 		if t, err = planTransfer(ctx, q, m.OrgID, sourceID, targetID, removeSource); err != nil {
 			return err
 		}
+		if !samePlan(t, teamIDs) {
+			return ErrTransferPlanChanged
+		}
 		for _, team := range t.Teams {
 			if err := applyTransfer(ctx, q, m, t, team); err != nil {
 				return err
@@ -84,6 +93,24 @@ func (s *Service) TransferOwnership(ctx context.Context, m Membership, sourceID,
 		return Transfer{}, err
 	}
 	return t, nil
+}
+
+// samePlan reports whether t changes exactly the Teams in teamIDs, in any
+// order.
+func samePlan(t Transfer, teamIDs []uuid.UUID) bool {
+	want := make(map[uuid.UUID]bool, len(teamIDs))
+	for _, id := range teamIDs {
+		want[id] = true
+	}
+	if len(want) != len(t.Teams) {
+		return false
+	}
+	for _, team := range t.Teams {
+		if !want[team.ID] {
+			return false
+		}
+	}
+	return true
 }
 
 func planTransfer(ctx context.Context, q *dbq.Queries, orgID, sourceID, targetID uuid.UUID, removeSource bool) (Transfer, error) {

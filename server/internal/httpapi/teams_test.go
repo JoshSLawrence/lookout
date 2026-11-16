@@ -472,7 +472,7 @@ func TestTransferTeamOwnership(t *testing.T) {
 
 	// Only Organization admins can.
 	wantError(t, preview(o.dana, ""), http.StatusForbidden, "organization_admin_required")
-	wantError(t, h.call(o.dana, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID}),
+	wantError(t, h.call(o.dana, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID, TeamIds: []uuid.UUID{}}),
 		http.StatusForbidden, "organization_admin_required")
 	wantError(t, h.get(o.avery.Client, path+"?targetAccountId="+o.blake.accountID.String()), http.StatusConflict, "replacement_is_same")
 	wantError(t, h.get(o.avery.Client, path+"?targetAccountId="+uuid.NewString()), http.StatusConflict, "replacement_not_member")
@@ -493,7 +493,9 @@ func TestTransferTeamOwnership(t *testing.T) {
 		t.Errorf("preview = %+v, want teams %+v", planned, want)
 	}
 
-	res = h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID})
+	// The apply names the previewed Teams, in any order.
+	apply := api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID, TeamIds: []uuid.UUID{payments, identity, billing}}
+	res = h.call(o.avery, http.MethodPost, path, apply)
 	wantStatus(t, res, http.StatusOK)
 	if done := decode[api.OwnershipTransfer](t, res); !slices.Equal(done.Teams, planned.Teams) {
 		t.Errorf("transfer = %+v, want what the preview showed: %+v", done.Teams, planned.Teams)
@@ -509,12 +511,15 @@ func TestTransferTeamOwnership(t *testing.T) {
 		t.Errorf("%d audit entries, want one per Team", n)
 	}
 
-	// Again, it changes nothing.
+	// Sending the same request again transfers nothing more: the plan it
+	// was bound to is done.
+	wantError(t, h.call(o.avery, http.MethodPost, path, apply), http.StatusConflict, "transfer_plan_changed")
+	// And a fresh preview shows nothing to do, which applying confirms.
 	again := decode[api.OwnershipTransfer](t, preview(o.avery, ""))
 	if len(again.Teams) != 0 {
 		t.Errorf("preview after the transfer = %+v, want nothing", again.Teams)
 	}
-	res = h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID})
+	res = h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID, TeamIds: []uuid.UUID{}})
 	wantStatus(t, res, http.StatusOK)
 	if done := decode[api.OwnershipTransfer](t, res); len(done.Teams) != 0 {
 		t.Errorf("second transfer = %+v, want nothing", done.Teams)
@@ -532,7 +537,7 @@ func TestTransferTeamOwnershipRemovingTheSource(t *testing.T) {
 
 	planned := decode[api.OwnershipTransfer](t, h.get(o.avery.Client, path+"?removeSource=true&targetAccountId="+o.dana.accountID.String()))
 	remove := true
-	res := h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID, RemoveSource: &remove})
+	res := h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID, RemoveSource: &remove, TeamIds: []uuid.UUID{payments}})
 	wantStatus(t, res, http.StatusOK)
 	done := decode[api.OwnershipTransfer](t, res)
 	want := []api.OwnershipTransferTeam{{Team: api.TeamName{Id: payments, Name: "Payments"}, Target: api.Added, Source: api.Removed}}
@@ -540,6 +545,41 @@ func TestTransferTeamOwnershipRemovingTheSource(t *testing.T) {
 		t.Errorf("preview %+v, transfer %+v, want %+v", planned, done, want)
 	}
 	wantRoles(t, h, payments, map[uuid.UUID]string{o.dana.accountID: "owner"})
+}
+
+// A transfer is bound to its preview: if the Teams it would change differ,
+// it changes nothing.
+func TestTransferTeamOwnershipRefusesAChangedPlan(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	payments := h.createTeam(o.blake, "contoso", "Payments").Id
+	path := "/api/v1/orgs/contoso/members/" + o.blake.accountID.String() + "/ownership-transfer"
+	planned := decode[api.OwnershipTransfer](t, h.get(o.avery.Client, path+"?targetAccountId="+o.dana.accountID.String()))
+	if len(planned.Teams) != 1 {
+		t.Fatalf("preview = %+v", planned.Teams)
+	}
+
+	// Blake creates another Team after the preview.
+	billing := h.createTeam(o.blake, "contoso", "Billing").Id
+	before := h.count(`SELECT count(*) FROM audit_entries`)
+	for name, ids := range map[string][]uuid.UUID{
+		"a Team was added": {payments},
+		"none named":       {},
+		"a Team not owned": {payments, billing, uuid.New()},
+	} {
+		res := h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID, TeamIds: ids})
+		if res.StatusCode != http.StatusConflict {
+			t.Errorf("%s: status %d, want 409\n%s", name, res.StatusCode, res.Body)
+		} else if e := decode[api.Error](t, res); e.Code != "transfer_plan_changed" {
+			t.Errorf("%s: code %q", name, e.Code)
+		}
+	}
+	for _, team := range []uuid.UUID{payments, billing} {
+		wantRoles(t, h, team, map[uuid.UUID]string{o.blake.accountID: "owner"})
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries`); n != before {
+		t.Errorf("wrote %d audit entries", n-before)
+	}
 }
 
 // teamManagementAttacks are the requests a member of the Organization who
@@ -607,7 +647,7 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 	wantError(t, h.removeTeamMember(o.blake, "contoso", teamA, mallory.accountID, nil), http.StatusNotFound, "not_found")
 	// Transfers and removal from the Organization are for Organization admins.
 	wantError(t, h.call(o.blake, http.MethodPost, "/api/v1/orgs/contoso/members/"+o.dana.accountID.String()+"/ownership-transfer",
-		api.TransferOwnershipRequest{TargetAccountId: o.blake.accountID}), http.StatusForbidden, "organization_admin_required")
+		api.TransferOwnershipRequest{TargetAccountId: o.blake.accountID, TeamIds: []uuid.UUID{teamB}}), http.StatusForbidden, "organization_admin_required")
 	wantError(t, h.call(o.blake, http.MethodDelete, "/api/v1/orgs/contoso/members/"+o.dana.accountID.String()+
 		"?replacementOwner="+teamB.String()+":"+o.blake.accountID.String(), nil), http.StatusForbidden, "organization_admin_required")
 

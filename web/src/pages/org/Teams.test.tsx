@@ -157,7 +157,9 @@ describe("Teams", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Transferred Team ownership of 1 Team to Dana Invitee.",
     );
-    expect(applied).toEqual([{ targetAccountId: dana.id, removeSource: true }]);
+    expect(applied).toEqual([
+      { targetAccountId: dana.id, removeSource: true, teamIds: [payments.id] },
+    ]);
   });
 
   it("names a replacement for each Team when removing its last Team owner", async () => {
