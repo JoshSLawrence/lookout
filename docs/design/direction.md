@@ -1,0 +1,223 @@
+# Lookout UI direction
+
+A design system proposal for the Lookout web app (React 19, Tailwind v4, TanStack Router and Query). [`mockup.html`](mockup.html) shows it on the master list, an app registration, a Team and the shell. Everything here is self-hostable: no CDN at runtime, fonts bundled from npm.
+
+## 1. Principles
+
+1. **A control room, not a brochure.** Users are platform and security engineers looking for "what expires next and who owns it." Density where data is dense (tables), air where decisions are made (headers, dialogs).
+2. **Tables for lists, cards for objects.** The master list, client secrets, members, audit log and deliveries stay tables. A card is for one thing with internal structure: a Rotation binding, an Entra tenant, a Note, a summary rail.
+3. **One place for actions.** Everything you can do to the object on screen sits in one action group in its header, primary first. Rows get one nowrap action group. Forms that need input open a dialog; they never expand the page in place.
+4. **Meaning in colour, never colour alone.** Six pill tones carry status; the text says the same thing the colour does.
+5. **Warm and quiet.** Keep the watchtower's warm neutrals and the orange, but orange only for the primary action, the active nav item and links. Status colours are soft fills with dark text in light mode, and dark fills with light text in dark mode.
+6. **Motion you only notice when it's missing.** 120–260ms, one easing curve, and nothing moves when `prefers-reduced-motion` is set.
+
+## 2. Tokens
+
+Tokens are plain CSS custom properties on `:root`, redefined for dark mode, and exposed to Tailwind through `@theme inline` so utilities like `bg-surface` and `text-fg-2` resolve to the variable at use time (and therefore switch with the theme without `dark:` variants).
+
+### 2.1 Colour
+
+All pairs below were checked with the WCAG 2.x formula; every text-on-background pair is at least 4.5:1 (AA for normal text), most are above 7:1.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--bg` | `#f7f5f2` | `#0f0e0d` | page background (`body`) |
+| `--surface` | `#ffffff` | `#1a1816` | cards, tables, sidebar, inputs |
+| `--surface-2` | `#f4f2ee` | `#23201d` | table headers, hover rows, card footers, nav hover |
+| `--surface-3` | `#ebe8e3` | `#2c2824` | pressed/selected, progress track |
+| `--border` | `#e4e1dc` | `#2e2a26` | hairlines |
+| `--border-strong` | `#cfcac3` | `#3f3a34` | inputs, secondary buttons |
+| `--fg` | `#1c1917` | `#f2efe9` | body text (15.4:1 dark) |
+| `--fg-2` | `#5c554e` | `#b3aca3` | secondary text (7.3 / 7.9) |
+| `--fg-3` | `#6f685f` | `#908780` | labels, captions (5.5 / 5.0; 4.9 / 4.6 on `surface-2`) |
+| `--accent` | `#c2410c` | `#fb923c` | primary button fill, active nav, focus |
+| `--accent-fg` | `#ffffff` | `#1c0a00` | text on accent (5.2 / 8.5) |
+| `--accent-hover` | `#9a3412` | `#fdba74` | |
+| `--accent-soft` / `-fg` | `#fdeee3` / `#9a3412` | `#3a1f0f` / `#fdba74` | active nav item, accent pill, filter chips (6.4 / 9.0) |
+| `--link` | `#b43b0a` | `#fdba74` | links (5.9 / 10.5) |
+| `--ring` | `#ea580c` | `#fb923c` | focus ring (never used for text) |
+| `--danger` / `-fg` | `#b91c1c` / `#fff` | `#f87171` / `#1f0505` | danger text, solid danger button (6.5 / 6.4) |
+| `--danger-soft` / `-fg` | `#fdecec` / `#991b1b` | `#3b1414` / `#fca5a5` | critical pill, danger callout (7.3 / 8.5) |
+| `--warning-soft` / `-fg` | `#fdf3dc` / `#8a4b06` | `#3a2a08` / `#fcd34d` | warning pill, callout (6.2 / 9.6) |
+| `--success-soft` / `-fg` | `#e6f6ea` / `#166534` | `#0f2e1a` / `#86efac` | Managed, Active, Sent (6.4 / 10.5) |
+| `--info-soft` / `-fg` | `#e8f0fe` / `#1e40af` | `#12233f` / `#93c5fd` | connections, informational (7.6 / 8.7) |
+| `--neutral-soft` / `-fg` | `#efede9` / `#4a443e` | `#2c2824` / `#d6d0c8` | Unmanaged, counts |
+| `--scrim` | `rgba(28,25,23,.45)` | `rgba(0,0,0,.6)` | dialog backdrop, drawer |
+
+Notes:
+
+- `--accent` light is orange-700, not the current orange-600: white text on orange-600 is 3.56:1 and fails AA. Dark mode flips to orange-400 with near-black text, which is both higher contrast (8.5:1) and reads as modern.
+- The brand mark keeps its own four colours (`--mark-sky-1/2`, `--mark-sun`, `--mark-ink`); in dark mode they can be nudged 10% less saturated so the tile doesn't glow.
+- Red is reserved for "expires in < 7 days", destructive actions and errors. Amber for "< 30 days", pending, superseded-awaiting-cleanup. Green for Managed/Active/Sent. Blue for Lookout's own connections. Grey for Unmanaged and counts.
+
+### 2.2 Typography
+
+Font: **Inter Variable** via `@fontsource-variable/inter` (bundled, no CDN), with `font-feature-settings: "cv11", "ss01"` for the single-storey a and open digits. Mono: `ui-monospace, "SF Mono", Menlo, Consolas` system stack; add `@fontsource-variable/jetbrains-mono` only if the system stack proves inconsistent (it's fine on macOS and Windows 11).
+
+| Role | Size / line | Weight | Tailwind |
+|---|---|---|---|
+| Page title | 22 / 28 | 600, `-0.01em` | `text-[22px]/7 font-semibold tracking-tight` → `text-title` |
+| Section heading | 15 / 22 | 600 | `text-heading` |
+| Card heading | 14 / 20 | 600 | `text-subheading` |
+| Body | 14 / 21 | 400 | `text-body` (base) |
+| Secondary / help | 13 / 19 | 400, `--fg-2` | `text-sm` |
+| Caption, labels, table header | 12 / 16 | 500, `--fg-3` | `text-xs` |
+| Nav group label | 11 / 16 | 600, uppercase, `0.06em` | |
+| Code / IDs | 0.86em mono | 400 | `font-mono` |
+
+Numbers in tables use `font-variant-numeric: tabular-nums`. Dates render as `16 Nov 2026, 09:46` (`Intl.DateTimeFormat` with `dateStyle: "medium", timeStyle: "short"`) with the ISO value in `datetime` and a tooltip for the full timestamp; relative text (`40 s ago`) only in addition, never instead.
+
+### 2.3 Spacing and radius
+
+- Spacing: Tailwind's 4px scale. Page gutter 32px (desktop), 24px (tablet), 16px (phone). Section gap 28px. Card padding 16px/18px. Table cell 9px 10px. Control gap 8px.
+- Radius: `--radius-sm` 6px (buttons, inputs, pills' container), `--radius-md` 10px (callouts, small panels), `--radius-lg` 14px (cards, tables, dialogs), `--radius-pill` 999px.
+- Control heights: 34px default, 28px small (table rows), 24px extra-small (inline in cards).
+
+### 2.4 Elevation and surfaces
+
+Three levels, expressed with background and a hairline rather than heavy shadows:
+
+| Level | What | Treatment |
+|---|---|---|
+| 0 | page | `--bg` |
+| 1 | card, table container, sidebar | `--surface`, 1px `--border`, `--shadow-sm` (1px, 6% alpha) |
+| 2 | popover, dropdown, toast | `--surface`, border, `--shadow-md` |
+| 3 | dialog | `--surface`, `--shadow-lg`, scrim |
+
+**When a card, when a table.** A table when the rows are the same shape and you compare across them (master list, client secrets, members, requests, audit, deliveries). A card when one object has internal structure or its own actions (Rotation binding, Entra tenant, Subscription, Note, summary rail). Never a card per table row. The master list stays a table; the expanded row is a nested mini-table on `--surface-2`.
+
+## 3. Component patterns
+
+### Buttons and action groups
+
+- Variants: `primary` (accent fill), `secondary` (surface + strong border; the default), `ghost` (no border, `--fg-2`), `danger` (ghost in red; confirm in a dialog), `danger-solid` (the dialog's confirm button only).
+- Sizes: `md` 34px, `sm` 28px, `xs` 24px. Optional leading icon (15px).
+- An **action group** is `inline-flex gap-1.5 whitespace-nowrap`, primary first, then secondary, then a divider, then ghost utilities (Subscribe, Refresh). Rows use `sm`; cards `sm`/`xs`; headers `md`.
+- One primary per view. In the master list the row's `Claim` is primary because it is the row's main verb; the page header then has no primary (`Subscribe to this filter` is secondary).
+- Destructive actions are never primary and never on the same visual weight as the primary: `Release` is a red ghost; `Delete Team` is a secondary with red text inside a danger-zone card.
+- Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`).
+
+### Page header
+
+`[breadcrumb in top bar]` then `title + pills` on the left, `description` beneath (max 70ch), action group on the right, wrapping under the title on phones with the primary stretched. The header is not sticky; the top bar is.
+
+### Pills (badges, status)
+
+22px, 11.5px/500, pill radius, soft fill + strong text, with a 6px dot for *status* (Expires in 1 day, Active, Request pending, Self-rotation on) and no dot for *classification* (Managed, Unmanaged, Entra connection, Team owner). `pill--outline` for values that aren't a status (`Yes`, `No expiry`). Tone comes from a `tone` prop, never free colour classes.
+
+### Tables
+
+Container with border, lg radius, `--surface`; header row on `--surface-2`, sticky inside the scroll container; 12px/500 `--fg-3` header text; `tabular-nums` right-aligned numeric columns; row hover on `--surface-2` at 60%; the actions column right-aligned and `nowrap`; the expander a 24px icon button that rotates 90° when open; wide tables scroll inside the container, never the page. Row count and active filters live in a `role="status"` line above the table.
+
+### Forms and fields
+
+`Field` = label (12px/500) + control + optional help (12px `--fg-3`) + error (12px danger). Controls are 34px, `--surface`, `--border-strong`, focus = `--ring` border + 3px 25% ring. Selects are styled (custom chevron, `appearance: none`), with `color-scheme` set so native popups match the theme. Settings forms group into cards with a single sticky-bottom save bar when the form is long (Defaults); short forms save inline. `Locked` checkboxes align in a fixed column beside the control.
+
+### Dialogs
+
+Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete. Text-match confirmation ("type the Team name") stays for Delete Team, inside the dialog.
+
+### Toasts
+
+Bottom-right, 360px, `--surface` + border + `--shadow-md`, icon by tone, title + one line, dismiss button, 6s auto-dismiss (paused on hover), `aria-live="polite"`. Used for successes that don't change the page (`Refreshed from Entra`, `Claimed billing-api for Payments`, `Saved`). Errors that need reading stay as inline callouts near the cause.
+
+### Tabs
+
+One component for both routed (TanStack `Link`) and local (`role="tab"`) tabs: 13.5px/500, 2px accent bar under the active tab inset 8px, optional count pill, arrow-key navigation for the local variant, overflow scroll with no fade (the sidebar removes the twelve-tab case; the Team page has four).
+
+### Callouts
+
+Inline notice with tone (`info`, `warning`, `danger`, `success`), 16px icon, md radius, soft fill. Replaces `Notice` and `ErrorAlert`.
+
+### Empty states
+
+Dashed border, lg radius, centred: 28px icon, 14px/600 title, one sentence, optional primary-small action. Variants for "nothing yet" (with action) and "nothing matches" (with Clear filters).
+
+### Loading
+
+Skeleton rows (3) with the table header visible; skeleton blocks for cards; never a lone `Loading…`. Mutations show spinners in their buttons.
+
+### App shell
+
+- **Sidebar** 248px, `--surface`, brand at the top, Organization switcher (card-style button opening a Radix DropdownMenu), three nav groups (Organization; Administration, admins only; Platform, operators only), each item icon + label, active = `--accent-soft`. Requests shows a count pill. Footer: avatar, name, email, menu (Account, theme, Sign out).
+- **Top bar** 52px, translucent `--bg` with blur, hamburger (phone), breadcrumb, right-side status (`Synced 40 s ago`).
+- **Content** max 1280px, gutters per §2.3.
+- Below 860px the sidebar is a drawer with scrim; Escape and scrim-click close it.
+
+### Detail page layout
+
+Two columns above 1024px: main `minmax(0,1fr)`, rail 300px sticky. Rail holds Details (definition list), Note, pending Claim requests, digest/summary. Below 1024px the rail stacks first.
+
+## 4. Motion
+
+- One easing: `cubic-bezier(0.2, 0, 0, 1)`. Durations 120ms (hover colour), 180ms (disclosure, screen fade, tab bar), 260ms (dialog, drawer, toast).
+- Hover/focus: colour and background only. Pressed: `translateY(0.5px)`.
+- Disclosure (More filters, expanded row): fade + 4px slide down.
+- Dialog: fade + 8px rise + 0.98 scale; backdrop fade.
+- Toast: 10px rise in, 6px fall out.
+- Drawer: transform slide.
+- Route change: content fades in 180ms; no exit animation.
+- `@media (prefers-reduced-motion: reduce)` sets every animation and transition to 0.01ms. No parallax, no auto-playing anything, no spinners longer than needed.
+
+## 5. Theme switch
+
+Three states: `system` (default), `light`, `dark`, persisted per browser in `localStorage["lookout-theme"]`, reads wrapped in `try/catch`.
+
+- `index.html` gets a 6-line inline script before any stylesheet that reads the key and sets `data-theme` on `<html>`; CSS defines dark tokens under both `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` and `:root[data-theme="dark"]`. No flash: the attribute is set before first paint, and `system` needs no JS at all.
+- `color-scheme: light|dark` is set in the same blocks so native form controls, scrollbars and `<dialog>` backdrops follow.
+- A `useTheme()` hook exposes `{ choice, setChoice, resolved }`; the control is a three-way segmented button in the Account menu (and optionally the sidebar footer). It listens to `matchMedia` for `system` so a change mid-session applies.
+- Tests: Vitest asserts the inline script sets the attribute for each stored value; Playwright asserts no `prefers-color-scheme` mismatch on first paint (screenshot `html` background colour before hydration).
+
+### Tailwind v4 wiring
+
+```css
+/* index.css */
+@import "tailwindcss";
+
+:root { --bg: #f7f5f2; --surface: #fff; /* … */ }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #0f0e0d; /* … */ } }
+:root[data-theme="dark"] { --bg: #0f0e0d; /* … */ }
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  /* … one line per token */
+  --radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+```
+
+Then components use `bg-surface text-fg border-border rounded-lg` and never a raw palette class. An ESLint rule (`no-restricted-syntax` on `/\b(bg|text|border)-(stone|orange|red|green|amber|blue)-\d+/` in JSX class strings) keeps raw palette classes out after migration.
+
+## 6. Libraries
+
+Lean by design. Add only what removes a class of bugs.
+
+| Add | Why | Size |
+|---|---|---|
+| `radix-ui` (the single umbrella package; import `Dialog`, `DropdownMenu`, `Tabs`, `Tooltip`, `Toast`, `Select`, `Checkbox`) | Accessible primitives for the five things that are hard to get right by hand: focus trapping and return, Escape/outside-click, roving tab index in menus and tabs, `aria-*` wiring, portal layering. Unstyled, so our tokens apply. Tree-shakes to only the parts used (~25–35 kB gz for this set). | small |
+| `lucide-react` | One consistent 24-grid stroke icon set; tree-shaken per icon; MIT. ~20 icons needed. | ~0.3 kB per icon |
+| `@fontsource-variable/inter` | Bundled font, no Google Fonts at runtime. | ~100 kB woff2, cached |
+
+Not adding:
+
+- **React Aria** instead of Radix: more complete but heavier and hook-based; Radix's component shape matches the existing JSX style better. Either is fine; choose one and don't mix.
+- **shadcn/ui**: a code generator over Radix + Tailwind. Its conventions (`cva`, `tailwind-merge`, `cn()`) are good; copy the pattern for `Button`/`Pill` by hand rather than installing the CLI and 30 files. If `cva` earns its keep for variants, add `class-variance-authority` (1 kB) then.
+- **Motion library** (Framer Motion / Motion One): everything in §4 is CSS transitions and keyframes. Radix emits `data-state` attributes for enter/exit, which CSS can animate.
+- **Headless table** (TanStack Table): the API already sorts and filters server-side; the table is a plain `<table>`.
+- **Theme library** (next-themes): it is 30 lines of code here; see §5.
+- Google Fonts: used in `mockup.html` only because the artifact rules allow it; the app bundles the font.
+
+## 7. Brand mark
+
+Keep `assets/icon.svg` and `favicon.svg`. Changes: express the sky gradient and ink through CSS variables when the mark is inlined in the sidebar so dark mode can soften it; use the 32-grid variant at 26px in the sidebar with a 7px radius and `--shadow-sm`. Wordmark is Inter 600 15px, `-0.01em`, next to the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
+
+## 8. What stays the same
+
+Glossary terms and all copy; TanStack routing and query structure; the `aria-label` conventions in `Claims.tsx` and the master list (the e2e tests depend on them); the API contract. The migration is in `web/src/components` and `web/src/pages` only.
