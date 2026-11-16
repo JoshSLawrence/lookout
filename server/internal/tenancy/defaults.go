@@ -64,9 +64,10 @@ func (s *Service) Defaults(ctx context.Context, m Membership) (OrganizationDefau
 
 // SetDefaults replaces the Organization defaults and the sync interval.
 // Only Organization admins can. A sync interval out of range fails with
-// ErrInvalidSyncInterval. Defaults that break a rule, including a Lifetime
-// or allowed Lifetime longer than the passwordLifetime policy of any of
-// the Organization's Entra tenants that Lookout knows, fail with
+// ErrInvalidSyncInterval. Defaults that break a rule, including a changed
+// Lifetime whose days or allowed Lifetimes are longer than the
+// passwordLifetime policy of any of the Organization's Entra tenants that
+// Lookout knows, fail with
 // rotationpolicy.Violations. Either way nothing changes. A change is
 // audited with the old and new values; saving the same ones again changes
 // and records nothing.
@@ -82,16 +83,22 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 		if err := lockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
-		// Checked here, against the Entra tenants as they are now.
-		policies, err := tenantPolicies(ctx, q, m.OrgID)
-		if err != nil {
-			return err
-		}
-		if err := rotationpolicy.ValidateDefaults(d.Defaults, policies); err != nil {
-			return err
-		}
 		old, err := loadDefaults(ctx, q, m.OrgID)
 		if err != nil {
+			return err
+		}
+		// The Entra tenants' policies, as they are now, apply only to a
+		// change of Lifetime. Saved Lifetimes that a policy has since
+		// tightened below don't block saving anything else: the Defaults
+		// page warns about them, and each Rotation binding is held to its
+		// own Entra tenant's policy.
+		var policies []rotationpolicy.TenantPolicy
+		if !old.Lifetime.Equal(d.Lifetime) {
+			if policies, err = tenantPolicies(ctx, q, m.OrgID); err != nil {
+				return err
+			}
+		}
+		if err := rotationpolicy.ValidateDefaults(d.Defaults, policies); err != nil {
 			return err
 		}
 		if old.Equal(d) {

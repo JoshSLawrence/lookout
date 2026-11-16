@@ -238,6 +238,23 @@ func TestNormalizedAndEqual(t *testing.T) {
 	if d.Equal(rotationpolicy.Builtin()) {
 		t.Error("defaults differing in a lock are Equal")
 	}
+
+	l := rotationpolicy.LifetimeDefault{Days: 180, AllowedDays: []int{365, 180}}
+	if !l.Equal(rotationpolicy.LifetimeDefault{Days: 180, AllowedDays: []int{180, 365}}) {
+		t.Error("Lifetimes differing only in the order of the allowed Lifetimes aren't Equal")
+	}
+	for _, o := range []rotationpolicy.LifetimeDefault{
+		{Days: 365, AllowedDays: []int{180, 365}},
+		{Days: 180, Locked: true, AllowedDays: []int{180, 365}},
+		{Days: 180, AllowedDays: []int{180}},
+	} {
+		if l.Equal(o) {
+			t.Errorf("%+v is Equal to %+v", l, o)
+		}
+	}
+	if l.AllowedDays[0] != 365 {
+		t.Error("Equal sorted the allowed Lifetimes it was called on")
+	}
 }
 
 func TestBuiltinIsValid(t *testing.T) {

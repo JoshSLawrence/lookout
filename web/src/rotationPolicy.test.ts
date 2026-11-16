@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 import {
   builtinDefaults,
   resolve,
+  sameLifetime,
   validateDefaults,
   type Effective,
+  type LifetimeDays,
   type OrganizationDefaults,
   type Overrides,
   type TenantPolicy,
@@ -84,5 +86,18 @@ describe("the shared rotation policy vectors", () => {
       check(got.violations, v);
       if (v.violations.length === 0) expect(got.effective).toEqual(v.effective);
     });
+  });
+});
+
+describe("sameLifetime", () => {
+  const a: OrganizationDefaults["lifetime"] = { days: 180, locked: false, allowedDays: [365, 180] };
+  it("ignores the order of the allowed Lifetimes", () => {
+    const reordered: LifetimeDays[] = [180, 365];
+    expect(sameLifetime(a, { ...a, allowedDays: reordered })).toBe(true);
+  });
+  it("sees a change of days, lock or allowed Lifetimes", () => {
+    expect(sameLifetime(a, { ...a, days: 365 })).toBe(false);
+    expect(sameLifetime(a, { ...a, locked: true })).toBe(false);
+    expect(sameLifetime(a, { ...a, allowedDays: [180] })).toBe(false);
   });
 });

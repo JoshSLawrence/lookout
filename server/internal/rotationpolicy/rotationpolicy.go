@@ -94,12 +94,18 @@ func (d Defaults) Normalized() Defaults {
 // of their lists.
 func (d Defaults) Equal(o Defaults) bool {
 	d, o = d.Normalized(), o.Normalized()
-	return d.Lifetime.Days == o.Lifetime.Days && d.Lifetime.Locked == o.Lifetime.Locked &&
-		slices.Equal(d.Lifetime.AllowedDays, o.Lifetime.AllowedDays) &&
+	return d.Lifetime.Equal(o.Lifetime) &&
 		d.RotationThreshold == o.RotationThreshold &&
 		d.HeadsUpOffset == o.HeadsUpOffset &&
 		d.DeletionWarningOffset == o.DeletionWarningOffset &&
 		slices.Equal(d.UnmanagedExpiryWarningOffsets.Days, o.UnmanagedExpiryWarningOffsets.Days)
+}
+
+// Equal reports whether l and o are the same Lifetime default, ignoring the
+// order of the allowed Lifetimes.
+func (l LifetimeDefault) Equal(o LifetimeDefault) bool {
+	return l.Days == o.Days && l.Locked == o.Locked &&
+		slices.Equal(slices.Sorted(slices.Values(l.AllowedDays)), slices.Sorted(slices.Values(o.AllowedDays)))
 }
 
 // TenantPolicy is what an Entra tenant's app management policy says about
@@ -294,9 +300,11 @@ func ValidateDefaults(d Defaults, policies []TenantPolicy) error {
 }
 
 // checkAllowedLifetimes checks an unlocked Lifetime's allowed Lifetimes
-// against each policy, naming the allowed Lifetimes over its limit.
+// against each policy, naming the allowed Lifetimes over its limit. The fix
+// it suggests meets every policy, not just that one.
 func checkAllowedLifetimes(allowed []int, policies []TenantPolicy) Violations {
 	var v Violations
+	strict := strictest(policies)
 	for _, p := range policies {
 		limit := p.MaxPasswordLifetimeDays
 		if limit == nil {
@@ -317,8 +325,8 @@ func checkAllowedLifetimes(allowed []int, policies []TenantPolicy) Violations {
 		}
 		v = append(v, Violation{AllowedLifetimesField, RuleAllowedLifetimesPolicyCap, fmt.Sprintf(
 			"%s, so it would refuse %s%s. %s", p.limits(), which, daysList(over, "and"), fixes(
-				// Only if some Lifetime on offer meets the policy.
-				fix{!slices.ContainsFunc(Lifetimes, func(d int) bool { return d <= *limit }), fmt.Sprintf("allow only Lifetimes of %d days or less", *limit)},
+				// Only if some Lifetime on offer meets every policy.
+				fix{!slices.ContainsFunc(Lifetimes, func(d int) bool { return d <= *strict }), fmt.Sprintf("allow only Lifetimes of %d days or less", *strict)},
 				fix{false, "ask an Entra admin to relax the policy"}))})
 	}
 	return v
@@ -425,14 +433,16 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 		v = append(v, Violation{f.lifetime, RuleLifetimeNotOffered,
 			fmt.Sprintf("%d days isn't a Lifetime Lookout offers. %s", lifetime, fixes(choose))})
 	}
+	// The strictest limit of all the policies, so that a fix suggested for
+	// one policy doesn't break another.
+	limit := strictest(policies)
 	for _, p := range policies {
-		limit := p.MaxPasswordLifetimeDays
-		if limit == nil || lifetime <= *limit {
+		if l := p.MaxPasswordLifetimeDays; l == nil || lifetime <= *l {
 			continue
 		}
 		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap, fmt.Sprintf(
 			"%s, so a Lifetime of %d days would be refused. %s", p.limits(), lifetime, fixes(
-				// Only if some Lifetime on offer meets the policy.
+				// Only if some Lifetime on offer meets every policy.
 				fix{c.lifetime || !slices.ContainsFunc(c.choices, func(d int) bool { return d <= *limit }), fmt.Sprintf("choose a Lifetime of %d days or less", *limit)},
 				fix{false, "ask an Entra admin to relax the policy"}))})
 	}
@@ -452,7 +462,6 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 
 	// A longer Lifetime is a fix only if one on offer, within every
 	// policy, is longer than days.
-	limit := strictest(policies)
 	longerLifetime := func(days int) fix {
 		longer := slices.ContainsFunc(c.choices, func(d int) bool {
 			return d > days && (limit == nil || d <= *limit)

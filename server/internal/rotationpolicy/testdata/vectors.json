@@ -84,6 +84,34 @@
       ]
     },
     {
+      "name": "with several Entra tenants, the Lifetime suggested meets the strictest passwordLifetime policy",
+      "defaults": { "lifetime": { "days": 545, "locked": true, "allowedDays": [90, 180, 365, 545, 730] } },
+      "policies": [
+        { "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 365 },
+        { "entraTenant": "Fabrikam", "maxPasswordLifetimeDays": 180 }
+      ],
+      "violations": [
+        ["lifetime.days", "lifetime_policy_cap"],
+        ["lifetime.days", "lifetime_policy_cap"]
+      ],
+      "requiredHints": ["choose a Lifetime of 180 days or less"],
+      "forbiddenHints": ["365 days or less"]
+    },
+    {
+      "name": "with several Entra tenants, the allowed Lifetimes suggested meet the strictest passwordLifetime policy",
+      "defaults": {},
+      "policies": [
+        { "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 365 },
+        { "entraTenant": "Fabrikam", "maxPasswordLifetimeDays": 180 }
+      ],
+      "violations": [
+        ["lifetime.allowedDays", "allowed_lifetimes_policy_cap"],
+        ["lifetime.allowedDays", "allowed_lifetimes_policy_cap"]
+      ],
+      "requiredHints": ["allow only Lifetimes of 180 days or less"],
+      "forbiddenHints": ["365 days or less"]
+    },
+    {
       "name": "Entra tenants whose passwordLifetime policy isn't known are skipped",
       "defaults": {},
       "policies": [{ "entraTenant": "Tailspin Toys" }],

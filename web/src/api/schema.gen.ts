@@ -627,13 +627,17 @@ export interface paths {
          *     - The allowed Lifetimes are Lifetimes Lookout offers, each once
          *       (`allowed_lifetimes_invalid`). Unless the Lifetime is Locked, they
          *       include the default (`allowed_lifetimes_exclude_default`).
-         *     - Neither the Lifetime (`lifetime_policy_cap`) nor, unless the
-         *       Lifetime is Locked, any allowed Lifetime
-         *       (`allowed_lifetimes_policy_cap`) is longer than the
-         *       `passwordLifetime` policy of any of the Organization's Entra
-         *       tenants. Each violation names the Entra tenant. Entra tenants whose
-         *       policy Lookout doesn't know (`passwordLifetime.status` other than
-         *       `set`) are skipped.
+         *     - If the Lifetime changes (its `days`, `locked` or `allowedDays`),
+         *       neither its `days` (`lifetime_policy_cap`) nor, unless it's
+         *       Locked, any allowed Lifetime (`allowed_lifetimes_policy_cap`) is
+         *       longer than the `passwordLifetime` policy of any of the
+         *       Organization's Entra tenants. Each violation names the Entra
+         *       tenant, and suggests Lifetimes within the strictest policy.
+         *       Entra tenants whose policy Lookout doesn't know
+         *       (`passwordLifetime.status` other than `set`) are skipped. A saved
+         *       Lifetime that a policy has since tightened below doesn't block
+         *       other changes; each Rotation binding is still held to its own
+         *       Entra tenant's policy.
          *
          *     A sync interval outside 30 to 3600 seconds answers 400
          *     `invalid_sync_interval`.

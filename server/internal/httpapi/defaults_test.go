@@ -256,6 +256,12 @@ func TestSyncInterval(t *testing.T) {
 	if got := h.auditActions(org.Id); !slices.Equal(got, []string{"organization.created"}) {
 		t.Fatalf("refused sync intervals were audited: %v", got)
 	}
+	// The database refuses them too.
+	for _, seconds := range []int{29, 3601} {
+		if _, err := h.pool.Exec(t.Context(), `UPDATE organizations SET sync_interval_seconds = $2 WHERE id = $1`, org.Id, seconds); err == nil {
+			t.Errorf("the database accepted a %d-second sync interval", seconds)
+		}
+	}
 	for _, seconds := range []int{30, 3600} {
 		d := builtinDefaults()
 		d.SyncIntervalSeconds = seconds
@@ -341,10 +347,11 @@ func (h *harness) syncIntervalChanges(orgID uuid.UUID) [][2]int {
 }
 
 // TestOrganizationDefaultsMeetEntraTenantPolicies proves that PUT
-// /defaults checks the Lifetime, and the allowed Lifetimes while it isn't
-// Locked, against the passwordLifetime policy of each of the
+// /defaults checks a changed Lifetime, and its allowed Lifetimes while it
+// isn't Locked, against the passwordLifetime policy of each of the
 // Organization's Entra tenants that Lookout knows, naming the Entra
-// tenant, and against no other Organization's.
+// tenant, and against no other Organization's; and that a saved Lifetime
+// a policy has since tightened below blocks no other change.
 func TestOrganizationDefaultsMeetEntraTenantPolicies(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
@@ -390,10 +397,15 @@ func TestOrganizationDefaultsMeetEntraTenantPolicies(t *testing.T) {
 		}
 	}
 
-	// The built-in defaults allow 545 and 730 days, over Contoso's policy.
+	// The saved built-in defaults allow 545 and 730 days, over Contoso's
+	// policy. That doesn't block saving anything but the Lifetime: here,
+	// the sync interval.
 	d := builtinDefaults()
+	d.SyncIntervalSeconds = 90
+	check(d)
+	// Changing the Lifetime does, until it meets the policy.
+	d.Lifetime.AllowedDays = []api.LifetimeDays{90, 180, 365, 545}
 	check(d, violation{"lifetime.allowedDays", "allowed_lifetimes_policy_cap", "Contoso production"})
-	// Narrowed to what the policy allows, they're fine.
 	d.Lifetime.AllowedDays = []api.LifetimeDays{90, 180, 365}
 	check(d)
 	// A Locked Lifetime ignores the allowed Lifetimes, but must meet the
@@ -403,23 +415,48 @@ func TestOrganizationDefaultsMeetEntraTenantPolicies(t *testing.T) {
 	d.Lifetime.Days = 545
 	check(d, violation{"lifetime.days", "lifetime_policy_cap", "Contoso production"})
 
-	// Once Tailspin Toys sets a 90-day policy, it applies too.
+	// Tailspin Toys sets a 90-day policy, below the saved 365 days.
 	h.exec(`UPDATE entra_tenants SET password_lifetime_status = 'set', password_max_lifetime = 'P90D', password_lifetime_days = 90
 		WHERE tenant_id = $1`, tailspinSeed.TenantID)
-	d.Lifetime = api.LifetimeDefault{Days: 180, AllowedDays: []api.LifetimeDays{90, 180, 365}}
+	saved := d
+	saved.Lifetime.Days = 365
+	audited := len(h.syncIntervalChanges(org.Id))
+	// Saving the same defaults again still works and records nothing.
+	check(saved)
+	if got := len(h.syncIntervalChanges(org.Id)); got != audited {
+		t.Errorf("saving unchanged defaults audited %d changes", got-audited)
+	}
+	// So does changing something other than the Lifetime.
+	saved.RotationThreshold.Days = 35
+	check(saved)
+	// But a new Lifetime must meet every policy, and the fix suggested
+	// meets the strictest of them.
+	d = saved
+	d.Lifetime = api.LifetimeDefault{Days: 545, AllowedDays: []api.LifetimeDays{90, 180, 365, 545}}
 	check(d,
+		violation{"lifetime.days", "lifetime_policy_cap", "Contoso production"},
 		violation{"lifetime.days", "lifetime_policy_cap", "Tailspin Toys"},
+		violation{"lifetime.allowedDays", "allowed_lifetimes_policy_cap", "Contoso production"},
 		violation{"lifetime.allowedDays", "allowed_lifetimes_policy_cap", "Tailspin Toys"})
+	body := strings.ToLower(string(h.setDefaults(avery, "contoso", d).Body))
+	if strings.Count(body, "choose a lifetime of 90 days or less") != 4 || strings.Count(body, "allow only lifetimes of 90 days or less") != 4 ||
+		strings.Contains(body, "365 days or less") {
+		t.Errorf("the fixes don't all suggest Lifetimes within the strictest, 90-day policy: %s", body)
+	}
 	d.Lifetime = api.LifetimeDefault{Days: 90, AllowedDays: []api.LifetimeDays{90}}
 	check(d)
 	if got := h.defaults(avery, "contoso"); !sameDefaults(got, d) {
 		t.Errorf("defaults = %+v, want %+v", got, d)
 	}
-	if got := h.syncIntervalChanges(org.Id); len(got) != 3 {
-		t.Errorf("%d changes audited, want the 3 saved", len(got))
+	// The sync interval, the two narrowed Lifetimes, the rotation
+	// threshold and the 90-day Lifetime.
+	if got := h.syncIntervalChanges(org.Id); len(got) != 5 {
+		t.Errorf("%d changes audited, want the 5 saved", len(got))
 	}
 
 	// Another Organization isn't held to Contoso's Entra tenants.
 	h.createOrg(avery, "Fabrikam", "fabrikam")
-	wantStatus(t, h.setDefaults(avery, "fabrikam", builtinDefaults()), http.StatusOK)
+	other := builtinDefaults()
+	other.Lifetime.Days = 730
+	wantStatus(t, h.setDefaults(avery, "fabrikam", other), http.StatusOK)
 }

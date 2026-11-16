@@ -175,29 +175,45 @@ describe("Organization defaults", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("checks the Lifetimes against each Entra tenant's passwordLifetime policy it knows", async () => {
+  it("checks a changed Lifetime against each Entra tenant's passwordLifetime policy it knows", async () => {
     useDefaults([entraTenant("Contoso production", 365), entraTenant("Fabrikam", null)]);
     renderApp("/o/contoso/defaults");
     await field("Rotation threshold (days)");
     const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    const allowed = screen.getByRole("group", { name: "Lifetimes a Rotation binding may choose" });
     const save = screen.getByRole("button", { name: "Save defaults" });
 
-    // The built-in defaults allow 545 and 730 days, over Contoso's policy.
+    // The saved built-in defaults allow 545 and 730 days, over Contoso's
+    // policy. That's a warning, which doesn't block saving anything else.
     await waitFor(() => {
       expect(lifetime).toHaveAccessibleDescription(
-        /Entra tenant "Contoso production" limits client secrets to 365 days .*the allowed Lifetimes of 545 and 730 days/,
+        /Warning: The app management policy of Entra tenant "Contoso production" limits client secrets to 365 days .*the allowed Lifetimes of 545 and 730 days/,
       );
     });
     expect(lifetime).not.toHaveAccessibleDescription(/Fabrikam/);
+    expect(lifetime).toHaveAttribute("aria-invalid", "false");
+    const interval = await field("Sync interval (seconds)");
+    await userEvent.clear(interval);
+    await userEvent.type(interval, "90");
+    expect(save).toBeEnabled();
+
+    // A changed Lifetime must meet the policy.
     await userEvent.selectOptions(lifetime, "545");
+    expect(lifetime).toHaveAttribute("aria-invalid", "true");
     expect(lifetime).toHaveAccessibleDescription(/a Lifetime of 545 days would be refused/);
     expect(save).toBeDisabled();
-
-    const allowed = screen.getByRole("group", { name: "Lifetimes a Rotation binding may choose" });
     await userEvent.selectOptions(lifetime, "180");
+    expect(lifetime).toHaveAttribute("aria-invalid", "false");
+    expect(save).toBeEnabled();
+
     await userEvent.click(within(allowed).getByRole("checkbox", { name: "545 days" }));
+    expect(lifetime).toHaveAttribute("aria-invalid", "true");
+    expect(lifetime).toHaveAccessibleDescription(/refuse the allowed Lifetime of 730 days/);
+    expect(lifetime).not.toHaveAccessibleDescription(/Warning/);
+    expect(save).toBeDisabled();
     await userEvent.click(within(allowed).getByRole("checkbox", { name: "730 days" }));
     expect(lifetime).toHaveAttribute("aria-invalid", "false");
+    expect(lifetime).not.toHaveAccessibleDescription(/Contoso production/);
     expect(save).toBeEnabled();
   });
 

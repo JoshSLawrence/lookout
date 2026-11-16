@@ -11,6 +11,8 @@ import { Button, ErrorAlert, Loading, inputStyles } from "../../components/ui";
 import {
   ALLOWED_LIFETIMES_FIELD,
   LIFETIMES,
+  POLICY_CAP_RULES,
+  sameLifetime,
   validateDefaults,
   type LifetimeDays,
   type TenantPolicy,
@@ -165,8 +167,16 @@ function DefaultsForm({
 
   // Inline validation: the same rules the API applies, as people type.
   const { defaults, errors } = parse(draft);
+  // Saved Lifetimes that an Entra tenant's policy has since tightened below
+  // don't block saving: the API checks the policies only when the Lifetime
+  // changes, and holds each Rotation binding to its own Entra tenant's.
+  const lifetimeWarnings: string[] = [];
   if (defaults) {
-    for (const v of validateDefaults(defaults, policies)) (errors[v.field] ??= []).push(v.message);
+    const lifetimeUnchanged = sameLifetime(defaults.lifetime, saved.lifetime);
+    for (const v of validateDefaults(defaults, policies)) {
+      if (lifetimeUnchanged && POLICY_CAP_RULES.includes(v.rule)) lifetimeWarnings.push(v.message);
+      else (errors[v.field] ??= []).push(v.message);
+    }
     const seconds = defaults.syncIntervalSeconds;
     if (seconds < MIN_SYNC_INTERVAL_SECONDS || seconds > MAX_SYNC_INTERVAL_SECONDS) {
       errors[SYNC_INTERVAL_FIELD] = [syncIntervalRange];
@@ -195,6 +205,7 @@ function DefaultsForm({
         label="Lifetime"
         help="How long a new client secret stays valid. Never more than 730 days (24 months)."
         errors={[...(errors["lifetime.days"] ?? []), ...(errors[ALLOWED_LIFETIMES_FIELD] ?? [])]}
+        warnings={lifetimeWarnings}
         lock={{
           locked: draft.lifetimeLocked,
           label: "Lock the Lifetime",
@@ -345,11 +356,15 @@ interface InputProps {
   "aria-invalid": boolean;
 }
 
-/** One Organization default: its input, its lock, help and any errors. */
+/**
+ * One Organization default: its input, its lock, help, any errors and any
+ * warnings, which don't block saving.
+ */
 function Setting({
   label,
   help,
   errors = [],
+  warnings = [],
   lock,
   input,
   children,
@@ -357,6 +372,7 @@ function Setting({
   label: string;
   help: string;
   errors?: string[];
+  warnings?: string[];
   lock?: Lock;
   input: (props: InputProps) => ReactNode;
   children?: ReactNode;
@@ -397,6 +413,12 @@ function Setting({
         {errors.map((message) => (
           <p key={message} className="mt-1 text-sm text-red-700">
             {message}
+          </p>
+        ))}
+        {warnings.map((message) => (
+          <p key={message} className="mt-1 text-sm text-amber-800">
+            Warning: {message} Until then, Rotation bindings in that Entra tenant can’t use the
+            longer Lifetimes.
           </p>
         ))}
       </div>

@@ -42,6 +42,30 @@ export function builtinDefaults(): OrganizationDefaults {
   };
 }
 
+/**
+ * The rules that check the Lifetime against the Entra tenants'
+ * passwordLifetime policies. The API applies them to Organization defaults
+ * only when the Lifetime changes.
+ */
+export const POLICY_CAP_RULES: readonly ViolationRule[] = [
+  "lifetime_policy_cap",
+  "allowed_lifetimes_policy_cap",
+];
+
+/**
+ * Whether a and b are the same Lifetime default, ignoring the order of the
+ * allowed Lifetimes.
+ */
+export function sameLifetime(
+  a: RotationDefaults["lifetime"],
+  b: RotationDefaults["lifetime"],
+): boolean {
+  const sorted = (xs: readonly number[]) => [...xs].sort((x, y) => x - y).join(",");
+  return (
+    a.days === b.days && a.locked === b.locked && sorted(a.allowedDays) === sorted(b.allowedDays)
+  );
+}
+
 /** What an Entra tenant's app management policy says about client secrets. */
 export interface TenantPolicy {
   /**
@@ -183,7 +207,8 @@ export function validateDefaults(
 
 /**
  * Checks an unlocked Lifetime's allowed Lifetimes against each policy,
- * naming the allowed Lifetimes over its limit.
+ * naming the allowed Lifetimes over its limit. The fix it suggests meets
+ * every policy, not just that one.
  */
 function checkAllowedLifetimes(
   allowed: readonly number[],
@@ -195,15 +220,16 @@ function checkAllowedLifetimes(
     if (limit === undefined) continue;
     const over = allowed.filter((d) => d > limit).sort((a, b) => a - b);
     if (over.length === 0) continue;
+    const strict = Math.min(limit, strictest(policies) ?? limit);
     const which = over.length > 1 ? "the allowed Lifetimes of " : "the allowed Lifetime of ";
     v.push({
       field: ALLOWED_LIFETIMES_FIELD,
       rule: "allowed_lifetimes_policy_cap",
       message: `${limits(p, limit)}, so it would refuse ${which}${daysList(over, "and")}. ${fixes(
-        // Only if some Lifetime on offer meets the policy.
+        // Only if some Lifetime on offer meets every policy.
         {
-          locked: !LIFETIMES.some((d) => d <= limit),
-          text: `allow only Lifetimes of ${String(limit)} days or less`,
+          locked: !LIFETIMES.some((d) => d <= strict),
+          text: `allow only Lifetimes of ${String(strict)} days or less`,
         },
         { locked: false, text: "ask an Entra admin to relax the policy" },
       )}`,
@@ -350,17 +376,21 @@ function checkValues(
       message: `${n(lifetime)} days isn't a Lifetime Lookout offers. ${fixes(choose)}`,
     });
   }
+  // The strictest limit of all the policies, so that a fix suggested for
+  // one policy doesn't break another.
+  const limit = strictest(policies);
   for (const p of policies) {
-    const limit = p.maxPasswordLifetimeDays;
-    if (limit === undefined || lifetime <= limit) continue;
+    const own = p.maxPasswordLifetimeDays;
+    if (own === undefined || lifetime <= own) continue;
+    const strict = Math.min(own, limit ?? own);
     v.push({
       field: f.lifetime,
       rule: "lifetime_policy_cap",
-      message: `${limits(p, limit)}, so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
-        // Only if some Lifetime on offer meets the policy.
+      message: `${limits(p, own)}, so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
+        // Only if some Lifetime on offer meets every policy.
         {
-          locked: c.lifetime || !c.choices.some((d) => d <= limit),
-          text: `choose a Lifetime of ${n(limit)} days or less`,
+          locked: c.lifetime || !c.choices.some((d) => d <= strict),
+          text: `choose a Lifetime of ${n(strict)} days or less`,
         },
         { locked: false, text: "ask an Entra admin to relax the policy" },
       )}`,
@@ -378,7 +408,6 @@ function checkValues(
 
   // A longer Lifetime is a fix only if one on offer, within every policy,
   // is longer than days.
-  const limit = strictest(policies);
   const longerLifetime = (days: number): Fix => ({
     locked: c.lifetime || !c.choices.some((d) => d > days && (limit === undefined || d <= limit)),
     text: "choose a longer Lifetime",
