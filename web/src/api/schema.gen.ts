@@ -749,16 +749,112 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List mirrored app registrations
-         * @description The app registrations in the Organization's Entra tenants, as the
-         *     last sync saw them, by display name, one page at a time, with their
-         *     client secrets (never their values) and certificates. It includes
-         *     app registrations deleted in Entra, with `deletedInEntraAt` set. Any
-         *     member can list them. Lookout reads them from its own database, never
-         *     from Entra.
+         * List the master list of app registrations
+         * @description The master list: the app registrations in the Organization's Entra
+         *     tenants, as Lookout last mirrored them, with their client secrets
+         *     (never their values) and certificates. Any member can list them.
+         *     Lookout reads them from its own database, never from Entra.
+         *
+         *     It includes app registrations deleted in Entra, with
+         *     `deletedInEntraAt` set. Filters combine: an app registration is
+         *     listed only if it matches every filter given. It's sorted by
+         *     `sort` and `order`, with ties broken by `id`, one page at a time.
          */
         get: operations["listAppRegistrations"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an app registration
+         * @description One app registration from the master list, with its Entra owners,
+         *     client secrets, certificates and Notes. Any member can read it.
+         */
+        get: operations["getAppRegistration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh an app registration from Entra
+         * @description Reads the app registration live from Microsoft Graph, with its
+         *     client secrets, certificates and Entra owners, rather than waiting
+         *     for the next sync, and answers with it as Lookout now has it. If
+         *     it's gone from Entra, it's flagged as deleted in Entra; if it's
+         *     back, it's restored. Any member can refresh an app registration,
+         *     at most once every 10 seconds; sooner answers 429, with
+         *     `Retry-After`.
+         */
+        post: operations["refreshAppRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit an app registration's Note
+         * @description Replaces the app registration's Note. Send the `version` of the
+         *     Note you started from, 0 if nobody had written it: if someone has
+         *     saved another version since, nothing changes and it answers 409, so
+         *     reload it and edit again. For now only Organization admins can edit
+         *     Notes. Every edit is audited, with the lengths and hashes of the old
+         *     and new text.
+         */
+        put: operations["setAppRegistrationNote"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit a client secret's Note
+         * @description Replaces the Note on one of the app registration's client secrets,
+         *     as for the app registration's own Note.
+         */
+        put: operations["setClientSecretNote"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1468,6 +1564,8 @@ export interface components {
             startAt: string | null;
             /** Format: date-time */
             endAt: string | null;
+            /** @description Whether a Rotation binding manages it. */
+            managed: boolean;
         };
         Certificate: {
             /** Format: uuid */
@@ -1506,12 +1604,39 @@ export interface components {
             /** @description Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets. */
             lookoutIsOwner: boolean;
             /**
+             * @description Whether Lookout can rotate its client secrets: its Entra
+             *     tenant's write mode is Tenant-wide, or Owned-only and Lookout is
+             *     one of its Entra owners, and it hasn't been deleted in Entra.
+             */
+            writeAccess: boolean;
+            /**
+             * Format: uuid
+             * @description The Team that claims it. Null while it's unclaimed.
+             */
+            teamId: string | null;
+            /** @description Whether it's managed, which is whether a Team claims it. */
+            managed: boolean;
+            /**
              * Format: date-time
              * @description When a sync found it deleted in Entra. Null while it exists.
+             *     Lookout drops it, with its Notes, 30 days after that unless it's
+             *     restored.
              */
             deletedInEntraAt: string | null;
             /** Format: date-time */
             lastSyncedAt: string;
+            /**
+             * Format: date-time
+             * @description When someone last refreshed it from Entra. Null if nobody has.
+             */
+            refreshedAt: string | null;
+            clientSecretCount: number;
+            /**
+             * Format: date-time
+             * @description When its next client secret expires. Null if none is still to expire.
+             */
+            nextExpiryAt: string | null;
+            /** @description Its client secrets, soonest to expire first. */
             clientSecrets: components["schemas"]["ClientSecret"][];
             certificates: components["schemas"]["Certificate"][];
         };
@@ -1519,6 +1644,47 @@ export interface components {
             appRegistrations: components["schemas"]["AppRegistration"][];
             /** @description Pass it as `cursor` to get the next page. Null on the last page. */
             nextCursor: string | null;
+            /** @description How many app registrations match the filters, on all pages together. */
+            total: number;
+        };
+        AppRegistrationDetail: {
+            appRegistration: components["schemas"]["AppRegistration"];
+            note: components["schemas"]["Note"];
+            /** @description The Notes on its client secrets that someone has written. */
+            clientSecretNotes: components["schemas"]["ClientSecretNote"][];
+            /** @description Whether the signed-in Account may edit the Notes on it and its client secrets. */
+            canEditNotes: boolean;
+        };
+        ClientSecretNote: {
+            /** Format: uuid */
+            clientSecretId: string;
+            note: components["schemas"]["Note"];
+        };
+        /**
+         * @description A Note: shared Markdown text that Lookout keeps and never writes
+         *     back to Entra. A Note nobody has written has version 0 and an empty
+         *     body.
+         */
+        Note: {
+            body: components["schemas"]["NoteBody"];
+            /** @description How many times it has been edited. Send it back to edit it. */
+            version: number;
+            /** Format: date-time */
+            updatedAt: string | null;
+            updatedBy: components["schemas"]["NoteEditor"];
+        };
+        /** @description Who last edited it. Null if nobody has, or their Account is gone. */
+        NoteEditor: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+        } | null;
+        /** @description Markdown. Lookout shows it with raw HTML removed. */
+        NoteBody: string;
+        SetNoteRequest: {
+            body: components["schemas"]["NoteBody"];
+            /** @description The version of the Note you started editing, 0 if nobody had written it. */
+            version: number;
         };
     };
     responses: {
@@ -1588,6 +1754,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Microsoft Graph didn't answer, or refused the Entra connection. The message says what to do. */
+        GraphFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
     parameters: {
         /** @description The Organization's slug. */
@@ -1596,6 +1771,10 @@ export interface components {
         InvitationId: string;
         /** @description The Entra tenant's ID (its directory ID). */
         EntraTenantId: string;
+        /** @description Lookout's ID for the app registration. */
+        AppRegistrationId: string;
+        /** @description Lookout's ID for the client secret. */
+        ClientSecretId: string;
         TeamId: string;
         /**
          * @description Who becomes a Team owner in this same action, when you demote or
@@ -2711,7 +2890,44 @@ export interface operations {
             query?: {
                 /** @description Only app registrations in this Entra tenant. */
                 entraTenantId?: string;
-                /** @description The `nextCursor` of the previous page. Leave it out for the first page. */
+                /** @description Only app registrations whose display name contains this, ignoring case. */
+                name?: string;
+                /** @description Only app registrations this Team claims. */
+                teamId?: string;
+                /** @description Only app registrations a Team claims (true), or only unclaimed ones (false). */
+                claimed?: boolean;
+                /** @description Only managed app registrations (true), or only unmanaged ones (false). */
+                managed?: boolean;
+                /** @description Only app registrations with (true), or without (false), a client secret that no Rotation binding manages. */
+                hasUnmanagedClientSecrets?: boolean;
+                /** @description Only app registrations with at least this many client secrets. */
+                minClientSecrets?: number;
+                /** @description Only app registrations with at most this many client secrets. */
+                maxClientSecrets?: number;
+                /** @description Only app registrations with a client secret that hasn't expired yet but will within this many days. */
+                expiringWithinDays?: number;
+                /** @description Only app registrations with (true), or without (false), a client secret that has expired. */
+                hasExpiredClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations whose client secrets Lookout can (true),
+                 *     or can't (false), rotate: see `writeAccess` on each. In an
+                 *     Owned-only Entra tenant, that's whether Lookout is one of its
+                 *     Entra owners.
+                 */
+                writeAccess?: boolean;
+                /**
+                 * @description What to sort by: display name ignoring case, when the next
+                 *     client secret expires (app registrations with none still to
+                 *     expire come last either way), or how many client secrets each
+                 *     has.
+                 */
+                sort?: "name" | "nextExpiry" | "clientSecretCount";
+                /** @description Ascending or descending. */
+                order?: "asc" | "desc";
+                /**
+                 * @description The `nextCursor` of the previous page, requested with the same
+                 *     filters, `sort` and `order`. Leave it out for the first page.
+                 */
                 cursor?: string;
                 /** @description How many app registrations to return. */
                 limit?: number;
@@ -2737,6 +2953,145 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getAppRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The app registration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppRegistrationDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    refreshAppRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The app registration, refreshed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppRegistrationDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The app registration was refreshed less than 10 seconds ago. */
+            429: {
+                headers: {
+                    /** @description Seconds until it can be refreshed again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["GraphFailed"];
+        };
+    };
+    setAppRegistrationNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description The Note as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setClientSecretNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the client secret. */
+                clientSecretId: components["parameters"]["ClientSecretId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description The Note as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listAllOrganizations: {

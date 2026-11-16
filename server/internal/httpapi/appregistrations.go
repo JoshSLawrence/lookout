@@ -1,0 +1,252 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// The master list, app registration details, refresh and Notes. Any
+// Organization member may use them; package notes decides who may edit a
+// Note (NoteRoutes).
+
+const appRegistrationNotFound = "This Organization has no app registration with this ID. It may have been dropped 30 days after it was deleted in Entra. Reload the master list."
+
+const unknownNoteTarget = "This app registration has no client secret with this ID. It may have been removed in Entra since; reload the app registration."
+
+// ListAppRegistrations implements GET /api/v1/orgs/{orgSlug}/app-registrations.
+func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegistrationsRequestObject) (api.ListAppRegistrationsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p := req.Params
+	o := entra.ListOptions{
+		Size: entra.DefaultPageSize,
+		Sort: entra.SortName,
+		Filter: entra.Filter{
+			EntraTenantID:             p.EntraTenantId,
+			TeamID:                    p.TeamId,
+			Claimed:                   p.Claimed,
+			Managed:                   p.Managed,
+			HasUnmanagedClientSecrets: p.HasUnmanagedClientSecrets,
+			MinClientSecrets:          p.MinClientSecrets,
+			MaxClientSecrets:          p.MaxClientSecrets,
+			ExpiringWithinDays:        p.ExpiringWithinDays,
+			HasExpiredClientSecrets:   p.HasExpiredClientSecrets,
+			WriteAccess:               p.WriteAccess,
+		},
+	}
+	if p.Limit != nil {
+		o.Size = *p.Limit
+	}
+	if p.Name != nil {
+		o.Filter.Name = *p.Name
+	}
+	if p.Sort != nil {
+		o.Sort = entra.Sort(*p.Sort)
+	}
+	if p.Order != nil {
+		if *p.Order != api.Asc && *p.Order != api.Desc {
+			return badRequest("order must be asc or desc."), nil
+		}
+		o.Descending = *p.Order == api.Desc
+	}
+	if p.Cursor != nil {
+		o.After = *p.Cursor
+	}
+	if o.Size < 1 || o.Size > entra.MaxPageSize {
+		return badRequest(fmt.Sprintf("limit must be between 1 and %d.", entra.MaxPageSize)), nil
+	}
+	if !o.Sort.Valid() {
+		return badRequest("sort must be name, nextExpiry or clientSecretCount."), nil
+	}
+	page, err := s.Entra.AppRegistrations(ctx, m, o)
+	if errors.Is(err, entra.ErrInvalidFilter) {
+		return badRequest(err.Error() + ". Check the filters against openapi.yaml."), nil
+	}
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out := api.AppRegistrationPage{AppRegistrations: make([]api.AppRegistration, len(page.Items)), Total: page.Total}
+	for i, a := range page.Items {
+		out.AppRegistrations[i] = appRegistrationJSON(a)
+	}
+	if page.Next != "" {
+		out.NextCursor = &page.Next
+	}
+	return api.ListAppRegistrations200JSONResponse(out), nil
+}
+
+// GetAppRegistration implements GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}.
+func (s *Server) GetAppRegistration(ctx context.Context, req api.GetAppRegistrationRequestObject) (api.GetAppRegistrationResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.appRegistrationDetail(ctx, m, req.AppRegistrationId)
+	if err != nil {
+		return failure(err, appRegistrationNotFound)
+	}
+	return api.GetAppRegistration200JSONResponse(d), nil
+}
+
+// RefreshAppRegistration implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh.
+func (s *Server) RefreshAppRegistration(ctx context.Context, req api.RefreshAppRegistrationRequestObject) (api.RefreshAppRegistrationResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = s.Entra.Refresh(ctx, m, req.AppRegistrationId)
+	if limited, ok := errors.AsType[*entra.RefreshLimitedError](err); ok {
+		wait := max(int(limited.RetryAfter.Seconds()), 1)
+		return api.RefreshAppRegistration429JSONResponse{
+			Body: api.Error{Code: "rate_limited", Message: fmt.Sprintf(
+				"Lookout refreshes an app registration at most once every %d seconds. Try again in %d seconds.",
+				int(entra.RefreshInterval.Seconds()), wait)},
+			Headers: api.RefreshAppRegistration429ResponseHeaders{RetryAfter: wait},
+		}, nil
+	}
+	if failed, ok := errors.AsType[*entra.RefreshFailedError](err); ok {
+		s.Log.WarnContext(ctx, "refreshing an app registration failed", "app_registration_id", req.AppRegistrationId, "error", err)
+		message := "Microsoft Graph didn't answer the refresh. Try again in a minute; if it keeps failing, ask an Organization admin to test the Entra connection."
+		if failed.Problem != "" {
+			message = "Microsoft Graph refused the Entra connection, so Lookout couldn't refresh this app registration. " + failed.Problem.Advice()
+		}
+		return apiError{http.StatusBadGateway, "graph_failed", message}, nil
+	}
+	if err != nil {
+		return failure(err, appRegistrationNotFound)
+	}
+	d, err := s.appRegistrationDetail(ctx, m, req.AppRegistrationId)
+	if err != nil {
+		return failure(err, appRegistrationNotFound)
+	}
+	return api.RefreshAppRegistration200JSONResponse(d), nil
+}
+
+// SetAppRegistrationNote implements PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note.
+func (s *Server) SetAppRegistrationNote(ctx context.Context, req api.SetAppRegistrationNoteRequestObject) (api.SetAppRegistrationNoteResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	n, err := s.Notes.Save(ctx, m, notes.Target{AppRegistrationID: req.AppRegistrationId}, req.Body.Body, req.Body.Version)
+	if err != nil {
+		return noteFailure(err, appRegistrationNotFound)
+	}
+	return api.SetAppRegistrationNote200JSONResponse(noteJSON(n)), nil
+}
+
+// SetClientSecretNote implements PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note.
+func (s *Server) SetClientSecretNote(ctx context.Context, req api.SetClientSecretNoteRequestObject) (api.SetClientSecretNoteResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	secret := req.ClientSecretId
+	t := notes.Target{AppRegistrationID: req.AppRegistrationId, ClientSecretID: &secret}
+	n, err := s.Notes.Save(ctx, m, t, req.Body.Body, req.Body.Version)
+	if err != nil {
+		return noteFailure(err, unknownNoteTarget)
+	}
+	return api.SetClientSecretNote200JSONResponse(noteJSON(n)), nil
+}
+
+func noteFailure(err error, notFound string) (apiError, error) {
+	switch {
+	case errors.Is(err, notes.ErrConflict):
+		return apiError{http.StatusConflict, "note_changed",
+			"Someone saved this Note since you opened it, so yours wasn't saved. Copy your text, reload the Note, and edit it again."}, nil
+	case errors.Is(err, notes.ErrInvalid):
+		return badRequest(fmt.Sprintf("The Note can't be saved: %v. Notes are Markdown of up to %d characters.", err, notes.MaxLength)), nil
+	case errors.Is(err, tenancy.ErrForbidden):
+		return apiError{http.StatusForbidden, "forbidden",
+			"Only Organization admins can edit Notes for now. Ask one of this Organization's admins."}, nil
+	}
+	return failure(err, notFound)
+}
+
+// appRegistrationDetail is an app registration with its Notes, and whether
+// the member may edit them.
+func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership, id uuid.UUID) (api.AppRegistrationDetail, error) {
+	a, err := s.Entra.AppRegistration(ctx, m, id)
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
+	list, err := s.Notes.List(ctx, m, id)
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
+	canEdit, err := s.Notes.CanEdit(ctx, m, id)
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
+	out := api.AppRegistrationDetail{
+		AppRegistration:   appRegistrationJSON(a),
+		Note:              noteJSON(notes.Note{}),
+		ClientSecretNotes: []api.ClientSecretNote{},
+		CanEditNotes:      canEdit,
+	}
+	for _, n := range list {
+		if n.ClientSecretID == nil {
+			out.Note = noteJSON(n)
+			continue
+		}
+		out.ClientSecretNotes = append(out.ClientSecretNotes, api.ClientSecretNote{ClientSecretId: *n.ClientSecretID, Note: noteJSON(n)})
+	}
+	return out, nil
+}
+
+func noteJSON(n notes.Note) api.Note {
+	out := api.Note{Body: n.Body, Version: n.Version, UpdatedAt: n.UpdatedAt}
+	if n.UpdatedBy != nil && n.UpdatedByName != nil {
+		out.UpdatedBy = &api.NoteEditor{Id: *n.UpdatedBy, DisplayName: *n.UpdatedByName}
+	}
+	return out
+}
+
+func appRegistrationJSON(a entra.AppRegistration) api.AppRegistration {
+	out := api.AppRegistration{
+		Id:                a.ID,
+		EntraTenantId:     a.EntraTenantID,
+		ObjectId:          a.ObjectID,
+		AppId:             a.AppID,
+		DisplayName:       a.DisplayName,
+		CreatedInEntraAt:  a.CreatedInEntraAt,
+		OwnerObjectIds:    a.OwnerObjectIds,
+		IsEntraConnection: a.IsEntraConnection,
+		LookoutIsOwner:    a.LookoutIsOwner,
+		WriteAccess:       a.WriteAccess,
+		TeamId:            a.TeamID,
+		Managed:           a.Managed,
+		DeletedInEntraAt:  a.DeletedInEntraAt,
+		LastSyncedAt:      a.LastSyncedAt,
+		RefreshedAt:       a.RefreshedAt,
+		ClientSecretCount: a.ClientSecretCount,
+		NextExpiryAt:      a.NextExpiry,
+		ClientSecrets:     make([]api.ClientSecret, len(a.ClientSecrets)),
+		Certificates:      make([]api.Certificate, len(a.Certificates)),
+	}
+	if out.OwnerObjectIds == nil {
+		out.OwnerObjectIds = []uuid.UUID{}
+	}
+	for i, cs := range a.ClientSecrets {
+		out.ClientSecrets[i] = api.ClientSecret{
+			Id: cs.ID, KeyId: cs.KeyID, DisplayName: cs.DisplayName, Hint: cs.Hint, StartAt: cs.StartAt, EndAt: cs.EndAt,
+			Managed: cs.Managed,
+		}
+	}
+	for i, c := range a.Certificates {
+		out.Certificates[i] = api.Certificate{Id: c.ID, KeyId: c.KeyID, DisplayName: c.DisplayName, EndAt: c.EndAt}
+	}
+	return out
+}

@@ -36,6 +36,28 @@ type AppRegistration struct {
 	DeletedInEntraAt *time.Time
 	FirstSyncedAt    time.Time
 	LastSyncedAt     time.Time
+	RefreshedAt      *time.Time
+}
+
+type AppRegistrationView struct {
+	ID                uuid.UUID
+	OrganizationID    uuid.UUID
+	EntraTenantID     uuid.UUID
+	ObjectID          uuid.UUID
+	AppID             uuid.UUID
+	DisplayName       string
+	SortName          string
+	CreatedInEntraAt  *time.Time
+	OwnerObjectIds    []uuid.UUID
+	DeletedInEntraAt  *time.Time
+	FirstSyncedAt     time.Time
+	LastSyncedAt      time.Time
+	RefreshedAt       *time.Time
+	TeamID            *uuid.UUID
+	Managed           bool
+	IsEntraConnection bool
+	LookoutIsOwner    bool
+	WriteAccess       bool
 }
 
 type AuditEntry struct {
@@ -68,6 +90,18 @@ type ClientSecret struct {
 	StartAt           *time.Time
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
+}
+
+type ClientSecretView struct {
+	ID                uuid.UUID
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	DisplayName       *string
+	Hint              *string
+	StartAt           *time.Time
+	EndAt             *time.Time
+	FirstSyncedAt     time.Time
+	Managed           bool
 }
 
 type EntraTenant struct {
@@ -110,6 +144,17 @@ type Invitation struct {
 	ExpiresAt      time.Time
 	RespondedAt    *time.Time
 	RespondedBy    *uuid.UUID
+}
+
+type Note struct {
+	ID                uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	ClientSecretID    *uuid.UUID
+	Body              string
+	Version           int32
+	UpdatedBy         *uuid.UUID
+	UpdatedAt         time.Time
 }
 
 type Organization struct {

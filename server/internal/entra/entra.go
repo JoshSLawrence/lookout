@@ -62,7 +62,6 @@ var (
 	ErrInvalidClientSecret   = errors.New("invalid client secret")
 	ErrClientSecretRequired  = errors.New("a new client ID needs its client secret")
 	ErrConfirmationMismatch  = errors.New("confirmation doesn't match the Entra tenant's display name")
-	ErrInvalidCursor         = errors.New("invalid cursor")
 	errConnectionUnavailable = errors.New("can't open the connection's client secret")
 )
 

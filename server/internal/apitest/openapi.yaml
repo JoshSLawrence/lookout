@@ -1283,14 +1283,17 @@ paths:
   /api/v1/orgs/{orgSlug}/app-registrations:
     get:
       operationId: listAppRegistrations
-      summary: List mirrored app registrations
+      summary: List the master list of app registrations
       description: |
-        The app registrations in the Organization's Entra tenants, as the
-        last sync saw them, by display name, one page at a time, with their
-        client secrets (never their values) and certificates. It includes
-        app registrations deleted in Entra, with `deletedInEntraAt` set. Any
-        member can list them. Lookout reads them from its own database, never
-        from Entra.
+        The master list: the app registrations in the Organization's Entra
+        tenants, as Lookout last mirrored them, with their client secrets
+        (never their values) and certificates. Any member can list them.
+        Lookout reads them from its own database, never from Entra.
+
+        It includes app registrations deleted in Entra, with
+        `deletedInEntraAt` set. Filters combine: an app registration is
+        listed only if it matches every filter given. It's sorted by
+        `sort` and `order`, with ties broken by `id`, one page at a time.
       tags:
         - app-registrations
       parameters:
@@ -1301,9 +1304,96 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: name
+          in: query
+          description: Only app registrations whose display name contains this, ignoring case.
+          schema:
+            type: string
+            maxLength: 200
+        - name: teamId
+          in: query
+          description: Only app registrations this Team claims.
+          schema:
+            type: string
+            format: uuid
+        - name: claimed
+          in: query
+          description: Only app registrations a Team claims (true), or only unclaimed ones (false).
+          schema:
+            type: boolean
+        - name: managed
+          in: query
+          description: Only managed app registrations (true), or only unmanaged ones (false).
+          schema:
+            type: boolean
+        - name: hasUnmanagedClientSecrets
+          in: query
+          description: Only app registrations with (true), or without (false), a client secret that no Rotation binding manages.
+          schema:
+            type: boolean
+        - name: minClientSecrets
+          in: query
+          description: Only app registrations with at least this many client secrets.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 10000
+        - name: maxClientSecrets
+          in: query
+          description: Only app registrations with at most this many client secrets.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 10000
+        - name: expiringWithinDays
+          in: query
+          description: Only app registrations with a client secret that hasn't expired yet but will within this many days.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 3650
+        - name: hasExpiredClientSecrets
+          in: query
+          description: Only app registrations with (true), or without (false), a client secret that has expired.
+          schema:
+            type: boolean
+        - name: writeAccess
+          in: query
+          description: |
+            Only app registrations whose client secrets Lookout can (true),
+            or can't (false), rotate: see `writeAccess` on each. In an
+            Owned-only Entra tenant, that's whether Lookout is one of its
+            Entra owners.
+          schema:
+            type: boolean
+        - name: sort
+          in: query
+          description: |
+            What to sort by: display name ignoring case, when the next
+            client secret expires (app registrations with none still to
+            expire come last either way), or how many client secrets each
+            has.
+          schema:
+            type: string
+            enum:
+              - name
+              - nextExpiry
+              - clientSecretCount
+            default: name
+        - name: order
+          in: query
+          description: Ascending or descending.
+          schema:
+            type: string
+            enum:
+              - asc
+              - desc
+            default: asc
         - name: cursor
           in: query
-          description: The `nextCursor` of the previous page. Leave it out for the first page.
+          description: |
+            The `nextCursor` of the previous page, requested with the same
+            filters, `sort` and `order`. Leave it out for the first page.
           schema:
             type: string
             pattern: "^[A-Za-z0-9_-]+$"
@@ -1329,6 +1419,162 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}:
+    get:
+      operationId: getAppRegistration
+      summary: Get an app registration
+      description: |
+        One app registration from the master list, with its Entra owners,
+        client secrets, certificates and Notes. Any member can read it.
+      tags:
+        - app-registrations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      responses:
+        "200":
+          description: The app registration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppRegistrationDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh:
+    post:
+      operationId: refreshAppRegistration
+      summary: Refresh an app registration from Entra
+      description: |
+        Reads the app registration live from Microsoft Graph, with its
+        client secrets, certificates and Entra owners, rather than waiting
+        for the next sync, and answers with it as Lookout now has it. If
+        it's gone from Entra, it's flagged as deleted in Entra; if it's
+        back, it's restored. Any member can refresh an app registration,
+        at most once every 10 seconds; sooner answers 429, with
+        `Retry-After`.
+      tags:
+        - app-registrations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      responses:
+        "200":
+          description: The app registration, refreshed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppRegistrationDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          description: The app registration was refreshed less than 10 seconds ago.
+          headers:
+            Retry-After:
+              description: Seconds until it can be refreshed again.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          $ref: "#/components/responses/GraphFailed"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note:
+    put:
+      operationId: setAppRegistrationNote
+      summary: Edit an app registration's Note
+      description: |
+        Replaces the app registration's Note. Send the `version` of the
+        Note you started from, 0 if nobody had written it: if someone has
+        saved another version since, nothing changes and it answers 409, so
+        reload it and edit again. For now only Organization admins can edit
+        Notes. Every edit is audited, with the lengths and hashes of the old
+        and new text.
+      tags:
+        - app-registrations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetNoteRequest"
+      responses:
+        "200":
+          description: The Note as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note:
+    put:
+      operationId: setClientSecretNote
+      summary: Edit a client secret's Note
+      description: |
+        Replaces the Note on one of the app registration's client secrets,
+        as for the app registration's own Note.
+      tags:
+        - app-registrations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/ClientSecretId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetNoteRequest"
+      responses:
+        "200":
+          description: The Note as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/v1/platform/organizations:
     get:
       operationId: listAllOrganizations
@@ -1527,6 +1773,22 @@ components:
       schema:
         type: string
         format: uuid
+    AppRegistrationId:
+      name: appRegistrationId
+      in: path
+      required: true
+      description: Lookout's ID for the app registration.
+      schema:
+        type: string
+        format: uuid
+    ClientSecretId:
+      name: clientSecretId
+      in: path
+      required: true
+      description: Lookout's ID for the client secret.
+      schema:
+        type: string
+        format: uuid
     TeamId:
       name: teamId
       in: path
@@ -1608,6 +1870,12 @@ components:
             $ref: "#/components/schemas/ValidationError"
     TooManyRequests:
       description: Too soon after the last request of this kind. The message says when to try again.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    GraphFailed:
+      description: Microsoft Graph didn't answer, or refused the Entra connection. The message says what to do.
       content:
         application/json:
           schema:
@@ -2841,6 +3109,7 @@ components:
         - hint
         - startAt
         - endAt
+        - managed
       properties:
         id:
           type: string
@@ -2863,6 +3132,9 @@ components:
           type: string
           format: date-time
           nullable: true
+        managed:
+          type: boolean
+          description: Whether a Rotation binding manages it.
     Certificate:
       type: object
       additionalProperties: false
@@ -2898,8 +3170,14 @@ components:
         - ownerObjectIds
         - isEntraConnection
         - lookoutIsOwner
+        - writeAccess
+        - teamId
+        - managed
         - deletedInEntraAt
         - lastSyncedAt
+        - refreshedAt
+        - clientSecretCount
+        - nextExpiryAt
         - clientSecrets
         - certificates
       properties:
@@ -2936,16 +3214,47 @@ components:
         lookoutIsOwner:
           type: boolean
           description: Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
+        writeAccess:
+          type: boolean
+          description: |
+            Whether Lookout can rotate its client secrets: its Entra
+            tenant's write mode is Tenant-wide, or Owned-only and Lookout is
+            one of its Entra owners, and it hasn't been deleted in Entra.
+        teamId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The Team that claims it. Null while it's unclaimed.
+        managed:
+          type: boolean
+          description: Whether it's managed, which is whether a Team claims it.
         deletedInEntraAt:
           type: string
           format: date-time
           nullable: true
-          description: When a sync found it deleted in Entra. Null while it exists.
+          description: |
+            When a sync found it deleted in Entra. Null while it exists.
+            Lookout drops it, with its Notes, 30 days after that unless it's
+            restored.
         lastSyncedAt:
           type: string
           format: date-time
+        refreshedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When someone last refreshed it from Entra. Null if nobody has.
+        clientSecretCount:
+          type: integer
+          minimum: 0
+        nextExpiryAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When its next client secret expires. Null if none is still to expire.
         clientSecrets:
           type: array
+          description: Its client secrets, soonest to expire first.
           items:
             $ref: "#/components/schemas/ClientSecret"
         certificates:
@@ -2958,6 +3267,7 @@ components:
       required:
         - appRegistrations
         - nextCursor
+        - total
       properties:
         appRegistrations:
           type: array
@@ -2967,3 +3277,96 @@ components:
           type: string
           nullable: true
           description: Pass it as `cursor` to get the next page. Null on the last page.
+        total:
+          type: integer
+          minimum: 0
+          description: How many app registrations match the filters, on all pages together.
+    AppRegistrationDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - appRegistration
+        - note
+        - clientSecretNotes
+        - canEditNotes
+      properties:
+        appRegistration:
+          $ref: "#/components/schemas/AppRegistration"
+        note:
+          $ref: "#/components/schemas/Note"
+        clientSecretNotes:
+          type: array
+          description: The Notes on its client secrets that someone has written.
+          items:
+            $ref: "#/components/schemas/ClientSecretNote"
+        canEditNotes:
+          type: boolean
+          description: Whether the signed-in Account may edit the Notes on it and its client secrets.
+    ClientSecretNote:
+      type: object
+      additionalProperties: false
+      required:
+        - clientSecretId
+        - note
+      properties:
+        clientSecretId:
+          type: string
+          format: uuid
+        note:
+          $ref: "#/components/schemas/Note"
+    Note:
+      type: object
+      additionalProperties: false
+      description: |
+        A Note: shared Markdown text that Lookout keeps and never writes
+        back to Entra. A Note nobody has written has version 0 and an empty
+        body.
+      required:
+        - body
+        - version
+        - updatedAt
+        - updatedBy
+      properties:
+        body:
+          $ref: "#/components/schemas/NoteBody"
+        version:
+          type: integer
+          minimum: 0
+          description: How many times it has been edited. Send it back to edit it.
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedBy:
+          $ref: "#/components/schemas/NoteEditor"
+    NoteEditor:
+      type: object
+      additionalProperties: false
+      nullable: true
+      description: Who last edited it. Null if nobody has, or their Account is gone.
+      required:
+        - id
+        - displayName
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+    NoteBody:
+      type: string
+      maxLength: 10000
+      description: Markdown. Lookout shows it with raw HTML removed.
+    SetNoteRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - body
+        - version
+      properties:
+        body:
+          $ref: "#/components/schemas/NoteBody"
+        version:
+          type: integer
+          minimum: 0
+          description: The version of the Note you started editing, 0 if nobody had written it.

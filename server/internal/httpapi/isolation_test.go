@@ -140,6 +140,23 @@ var isolationEndpoints = []isolationEndpoint{
 			}
 		},
 	},
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note", func(*orgFixture) any {
+		return api.SetNoteRequest{Body: "Hijacked", Version: 1}
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note", func(*orgFixture) any {
+		return api.SetNoteRequest{Body: "Hijacked", Version: 1}
+	}).with(func(from, to *orgFixture) []attack {
+		// Your own app registration doesn't reach another Organization's
+		// client secret.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() +
+				"/client-secrets/" + to.clientSecretID.String() + "/note",
+			body: api.SetNoteRequest{Body: "Hijacked", Version: 1},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
 		// Valid and different from the target's, so a write would show.
@@ -247,10 +264,13 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{teamId}", to.teamID.String(),
 			"{tenantId}", to.tenantID.String(),
 			"{adminId}", to.admin.accountID.String(),
+			"{appRegistrationId}", to.appRegistrationID.String(),
+			"{clientSecretId}", to.clientSecretID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
-		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}")
+		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}") ||
+		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -274,9 +294,11 @@ type orgFixture struct {
 	id, memberID, invitationID, teamID uuid.UUID
 	slug, name, inviteEmail, teamName  string
 	admin, member                      *browser
-	// An Entra tenant, synced from the fake Graph, and one of its app
-	// registrations.
+	// An Entra tenant, synced from the fake Graph, one of its app
+	// registrations, and one of that app registration's client secrets.
 	tenantID            uuid.UUID
+	appRegistrationID   uuid.UUID
+	clientSecretID      uuid.UUID
 	tenantName, appName string
 	connectionClientID  uuid.UUID
 	connectionSecret    string
@@ -288,7 +310,13 @@ func (f *orgFixture) secrets() []string {
 	return []string{
 		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
 		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
+		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
 	}
+}
+
+// noteText is the Note each Organization keeps on its app registration.
+func (f *orgFixture) noteText() string {
+	return "Owned by the " + f.teamName + " Team"
 }
 
 // TestOrganizationIsolation proves that an Account in one Organization can't
@@ -348,9 +376,14 @@ func TestOrganizationIsolation(t *testing.T) {
 		f.tenantName = reg.seed.DisplayName + " tenant of " + f.slug
 		h.registerFakeTenant(f.admin, f.slug, reg.seed, f.tenantName)
 		h.sync(f.tenantID)
-		if !slices.ContainsFunc(h.appRegistrations(f.admin, f.slug, ""), func(a api.AppRegistration) bool { return a.DisplayName == f.appName }) {
-			t.Fatalf("%s's Entra tenant didn't sync %q", f.slug, f.appName)
+		app := findApp(h.appRegistrations(f.admin, f.slug, ""), f.appName)
+		if app == nil || len(app.ClientSecrets) == 0 {
+			t.Fatalf("%s's Entra tenant didn't sync %q with its client secrets", f.slug, f.appName)
 		}
+		f.appRegistrationID, f.clientSecretID = app.Id, app.ClientSecrets[0].Id
+		// Each has Notes to read and change, at version 1.
+		wantStatus(t, h.setNote(f.admin, f.slug, app.Id, nil, f.noteText(), 0), http.StatusOK)
+		wantStatus(t, h.setNote(f.admin, f.slug, app.Id, &f.clientSecretID, f.noteText(), 0), http.StatusOK)
 	}
 
 	for _, tc := range []struct {
@@ -426,7 +459,9 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 		}
 	}
 	// And every route open to plain members is a real route.
-	for name, routes := range map[string]map[string]bool{"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes} {
+	for name, routes := range map[string]map[string]bool{
+		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
+	} {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
 			if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {
@@ -467,7 +502,8 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'entraTenants', (SELECT jsonb_agg(e ORDER BY e.tenant_id) FROM entra_tenants e WHERE e.organization_id = $1),
 		'appRegistrations', (SELECT jsonb_agg(r ORDER BY r.id) FROM app_registrations r WHERE r.organization_id = $1),
 		'clientSecrets', (SELECT count(*) FROM client_secrets s
-			JOIN app_registrations r ON r.id = s.app_registration_id WHERE r.organization_id = $1)
+			JOIN app_registrations r ON r.id = s.app_registration_id WHERE r.organization_id = $1),
+		'notes', (SELECT jsonb_agg(n ORDER BY n.id) FROM notes n WHERE n.organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {
 		t.Fatal(err)

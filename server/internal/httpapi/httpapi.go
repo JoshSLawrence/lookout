@@ -16,6 +16,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -42,6 +43,8 @@ type Server struct {
 	// Entra manages Entra tenants and their Entra connections, and reads
 	// the mirror of their app registrations.
 	Entra *entra.Service
+	// Notes reads and edits Notes on app registrations and client secrets.
+	Notes *notes.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)

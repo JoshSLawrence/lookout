@@ -150,3 +150,11 @@ func (e apiError) VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) er
 func (e apiError) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
+func (e apiError) VisitGetAppRegistrationResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitRefreshAppRegistrationResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error { return e.visit(w) }

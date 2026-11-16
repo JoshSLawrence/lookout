@@ -26,6 +26,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -114,6 +115,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Sessions:      sessions,
 		Tenancy:       tenancy.New(pool, opts.mailer, log),
 		Entra:         entraTenants,
+		Notes:         notes.New(pool, log),
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
