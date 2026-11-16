@@ -1320,6 +1320,45 @@ paths:
           $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation:
+    put:
+      operationId: setEntraSelfRotation
+      summary: Turn self-rotation of an Entra connection on or off
+      description: |
+        Organization admins only. Self-rotation is on by default: Lookout
+        rotates the Entra connection's own client secret through the
+        connection, once it's within the Organization default rotation
+        threshold. Turned off, Lookout sends Organization admins Expiry
+        warnings instead. The change is audited.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetSelfRotationRequest"
+      responses:
+        "200":
+          description: The Entra connection's self-rotation, changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SelfRotation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/app-registrations:
     get:
       operationId: listAppRegistrations
@@ -2352,6 +2391,46 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/mail-connection/self-rotation:
+    put:
+      operationId: setMailSelfRotation
+      summary: Turn self-rotation of the Mail connection on or off
+      description: |
+        Organization admins only. Self-rotation is on by default: Lookout
+        rotates the Mail connection's client secret through the Entra
+        connection of the same Entra tenant, when that connection may write
+        to the mail app registration. Turned off, or when it may not,
+        Lookout sends Organization admins Expiry warnings instead. The
+        change is audited. 404 with `mail_connection_not_configured` means
+        the Organization has no Mail connection.
+      tags:
+        - mail
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetSelfRotationRequest"
+      responses:
+        "200":
+          description: The Mail connection's self-rotation, changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SelfRotation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/mail-connection/test:
     post:
       operationId: sendTestEmail
@@ -3896,6 +3975,133 @@ components:
           type: integer
           nullable: true
           description: Seconds since the last successful sync. Null if it has never synced.
+    SelfRotation:
+      type: object
+      additionalProperties: false
+      description: |
+        How Lookout rotates a connection's own client secret (self-rotation):
+        an Entra connection's through the connection itself, and the Mail
+        connection's through the Entra connection of the same Entra tenant.
+        Never the client secret's value.
+      required:
+        - enabled
+        - status
+        - expiryStatus
+        - clientSecretKeyId
+        - expiresAt
+        - lastRotatedAt
+        - lastAttemptAt
+        - consecutiveFailures
+        - failingSince
+        - problem
+        - lastError
+        - supersededClientSecrets
+      properties:
+        enabled:
+          type: boolean
+          description: Whether self-rotation is on. It's on unless an Organization admin turns it off.
+        status:
+          type: string
+          description: |
+            What Lookout is doing about the client secret:
+
+            - `scheduled`: it rotates it once it's within the Organization
+              default rotation threshold.
+            - `pending`: the worker hasn't looked at it yet.
+            - `disabled`: self-rotation is off, so Lookout sends Organization
+              admins Expiry warnings instead.
+            - `blocked`: Lookout can't create client secrets on the app
+              registration; `problem` says why and what to do. Lookout sends
+              Expiry warnings instead.
+            - `expiry_unknown`: Lookout can't tell which client secret is the
+              stored one, so when it expires; `problem` says what to do.
+            - `rotation_failing`: rotations have failed repeatedly; `lastError` says
+              why. The stored client secret works until it expires.
+          enum:
+            - scheduled
+            - pending
+            - disabled
+            - blocked
+            - expiry_unknown
+            - rotation_failing
+        expiryStatus:
+          type: string
+          description: |
+            How Lookout knows which of the app registration's client secrets
+            is the stored one: `known` once Lookout created it or matched it
+            by its hint, `unchecked` until it has looked, `ambiguous` when
+            several match (`expiresAt` is then the soonest of their
+            expiries), `not_found` when none does, and `unseen` when no Entra
+            connection of the Organization can read the app registration's
+            client secrets.
+          enum:
+            - unchecked
+            - known
+            - ambiguous
+            - not_found
+            - unseen
+        clientSecretKeyId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The key ID of the stored client secret, once known.
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the stored client secret expires, once known; with several candidates, the soonest of them.
+        lastRotatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastAttemptAt:
+          type: string
+          format: date-time
+          nullable: true
+        consecutiveFailures:
+          type: integer
+          minimum: 0
+        failingSince:
+          type: string
+          format: date-time
+          nullable: true
+        problem:
+          type: string
+          nullable: true
+          description: What stops Lookout rotating it, and what to do, if anything does.
+        lastError:
+          type: string
+          nullable: true
+          description: Why the last rotation failed, and what to do. Null once one succeeds.
+        supersededClientSecrets:
+          type: array
+          description: |
+            The client secrets self-rotation replaced. Each stays valid until
+            it expires, and Lookout then removes it.
+          items:
+            $ref: "#/components/schemas/SupersededConnectionClientSecret"
+    SupersededConnectionClientSecret:
+      type: object
+      additionalProperties: false
+      required:
+        - keyId
+        - expiresAt
+      properties:
+        keyId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+    SetSelfRotationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
     EntraTenant:
       type: object
       additionalProperties: false
@@ -3907,6 +4113,7 @@ components:
         - writeMode
         - passwordLifetime
         - sync
+        - selfRotation
         - appRegistrationCount
         - createdAt
       properties:
@@ -3926,6 +4133,8 @@ components:
           $ref: "#/components/schemas/PasswordLifetime"
         sync:
           $ref: "#/components/schemas/EntraTenantSync"
+        selfRotation:
+          $ref: "#/components/schemas/SelfRotation"
         appRegistrationCount:
           type: integer
           minimum: 0
@@ -4081,6 +4290,7 @@ components:
         - claimedAt
         - managed
         - isMailConnection
+        - selfRotation
         - deletedInEntraAt
         - lastSyncedAt
         - refreshedAt
@@ -4151,6 +4361,14 @@ components:
             Whether this is the app registration of the Organization's Mail
             connection, by client ID. Like an Entra connection's, it can
             never be claimed.
+        selfRotation:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/SelfRotation"
+          nullable: true
+          description: |
+            For a connection's app registration, how Lookout rotates its
+            client secret itself. Null for every other app registration.
         deletedInEntraAt:
           type: string
           format: date-time
@@ -4930,6 +5148,7 @@ components:
         - clientSecretSetAt
         - updatedAt
         - updatedBy
+        - selfRotation
       properties:
         tenantId:
           type: string
@@ -4953,6 +5172,8 @@ components:
           format: date-time
         updatedBy:
           $ref: "#/components/schemas/AccountName"
+        selfRotation:
+          $ref: "#/components/schemas/SelfRotation"
     SetMailConnectionRequest:
       type: object
       additionalProperties: false
@@ -5020,6 +5241,10 @@ components:
             - claim_request_decided
             - rotated
             - rotation_failed
+            - connection_rotated
+            - connection_rotation_failed
+            - connection_expiry_warning
+            - connection_expiry_unknown
             - deleted
             - broken_binding
             - deleted_in_entra

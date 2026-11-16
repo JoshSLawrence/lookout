@@ -153,9 +153,9 @@ func wantMentions(t *testing.T, m mail.Message, want ...string) {
 // TestLifecycleEventsOfABinding walks one Rotation binding through its
 // lifecycle by a controllable clock: Heads-up, Rotated, Deletion warning
 // and Deleted. Each event fires once, at the right time, to the Team's
-// members and the extra recipients of the binding and of the app
-// registration default, and nothing fires twice when the scheduler runs
-// again, restarts, or runs on several workers at once.
+// members and the binding's extra recipients, but not the app registration
+// default's, which only pre-fill new bindings. Nothing fires twice when the
+// scheduler runs again, restarts, or runs on several workers at once.
 func TestLifecycleEventsOfABinding(t *testing.T) {
 	o := newBindingsOrg(t)
 	o.addDana()
@@ -171,7 +171,7 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 	cur := b.CurrentClientSecret
 	key, end := cur.KeyId, *cur.EndAt
 	clock := h.useClock()
-	everyone := []string{"blake@contoso.example", "dana@fabrikam.example", "oncall@contoso.example", "platform@contoso.example"}
+	everyone := []string{"blake@contoso.example", "dana@fabrikam.example", "oncall@contoso.example"}
 	appURL := h.base + "/o/contoso/app-registrations/" + o.hr.Id.String()
 
 	// A day before the heads-up offset (40 days before expiry): nothing.

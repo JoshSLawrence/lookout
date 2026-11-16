@@ -36,6 +36,7 @@ const app: AppRegistration = {
   ownerObjectIds: [],
   isEntraConnection: false,
   isMailConnection: false,
+  selfRotation: null,
   lookoutIsOwner: false,
   writeAccess: true,
   teamId: null,

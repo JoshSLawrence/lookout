@@ -514,6 +514,19 @@ func (t *graphTenant) Application(ctx context.Context, objectID uuid.UUID) (Appl
 	return a.toApplication(), nil
 }
 
+// ApplicationByAppID implements TenantGraph.
+func (t *graphTenant) ApplicationByAppID(ctx context.Context, appID uuid.UUID) (Application, error) {
+	var a graphApplication
+	err := t.get(ctx, "/applications(appId='"+appID.String()+"')?$select="+applicationSelect, &a)
+	if isStatus(err, http.StatusNotFound) {
+		return Application{}, ErrNotFound
+	}
+	if err != nil {
+		return Application{}, err
+	}
+	return a.toApplication(), nil
+}
+
 // Owners implements TenantGraph.
 func (t *graphTenant) Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UUID, error) {
 	var owners []uuid.UUID

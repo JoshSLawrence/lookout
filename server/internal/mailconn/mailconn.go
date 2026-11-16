@@ -134,7 +134,7 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, in Settings) (d
 		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
-		_, err := q.LockMailConnection(ctx, m.OrgID)
+		before, err := q.LockMailConnection(ctx, m.OrgID)
 		exists := err == nil
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read the Mail connection: %w", err)
@@ -195,6 +195,13 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, in Settings) (d
 		if err != nil {
 			return fmt.Errorf("save the Mail connection: %w", err)
 		}
+		// What self-rotation knew about the old app registration or client
+		// secret no longer holds.
+		if exists && (sealed != nil || before.TenantID != in.TenantID || before.ClientID != in.ClientID) {
+			if err := q.ResetMailSelfRotation(ctx, m.OrgID); err != nil {
+				return fmt.Errorf("reset the Mail connection's self-rotation: %w", err)
+			}
+		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
 			Actor:        audit.Account(m.AccountID, audit.RoleOrganizationAdmin),
@@ -238,6 +245,30 @@ func (s *Service) Credentials(ctx context.Context, orgID uuid.UUID) (mail.Connec
 		ClientSecret: logging.Secret(secret),
 		Sender:       row.SenderMailbox,
 	}, nil
+}
+
+// SealClientSecret seals a client secret of the Organization's Mail
+// connection, as it's stored on its mail_connections row, for package
+// selfrotation, which seals the client secrets it creates.
+func SealClientSecret(keys *secretbox.Keyring, orgID uuid.UUID, secret logging.Secret) (version int32, ciphertext []byte, err error) {
+	v, err := keys.Seal([]byte(secret.Reveal()), aad(orgID))
+	if err != nil {
+		return 0, nil, fmt.Errorf("encrypt the client secret: %w", err)
+	}
+	if v.KeyVersion < 1 || v.KeyVersion > math.MaxInt32 {
+		return 0, nil, fmt.Errorf("master key version %d is out of range", v.KeyVersion)
+	}
+	return int32(v.KeyVersion), v.Ciphertext, nil
+}
+
+// OpenClientSecret opens the Mail connection's sealed client secret, for
+// package selfrotation. Never return it to a client.
+func OpenClientSecret(keys *secretbox.Keyring, orgID uuid.UUID, version int32, ciphertext []byte) (logging.Secret, error) {
+	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(orgID))
+	if err != nil {
+		return "", fmt.Errorf("decrypt the Mail connection's client secret: check that LOOKOUT_MASTER_KEY is the key it was saved under, or enter the client secret again: %w", err)
+	}
+	return logging.Secret(plain), nil
 }
 
 func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {

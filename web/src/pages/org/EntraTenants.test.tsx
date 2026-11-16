@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
-import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -32,6 +32,7 @@ const synced: EntraTenant = {
     lastErrorAt: null,
     lagSeconds: 42,
   },
+  selfRotation: selfRotation(),
   appRegistrationCount: 17,
   createdAt: "2026-11-10T09:00:00Z",
 };

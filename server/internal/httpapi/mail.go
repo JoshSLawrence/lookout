@@ -7,6 +7,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
 // The Mail connection and delivery log handlers. Every one is for
@@ -22,7 +23,11 @@ func (s *Server) GetMailConnection(ctx context.Context, _ api.GetMailConnectionR
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	return api.GetMailConnection200JSONResponse(mailConnectionJSON(row)), nil
+	v, err := s.SelfRotation.ForMail(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.GetMailConnection200JSONResponse(mailConnectionJSON(row, v)), nil
 }
 
 // SetMailConnection implements PUT /api/v1/orgs/{orgSlug}/mail-connection.
@@ -43,7 +48,11 @@ func (s *Server) SetMailConnection(ctx context.Context, req api.SetMailConnectio
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	return api.SetMailConnection200JSONResponse(mailConnectionJSON(row)), nil
+	v, err := s.SelfRotation.ForMail(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.SetMailConnection200JSONResponse(mailConnectionJSON(row, v)), nil
 }
 
 // SendTestEmail implements POST /api/v1/orgs/{orgSlug}/mail-connection/test.
@@ -77,8 +86,8 @@ func (s *Server) ListNotificationDeliveries(ctx context.Context, _ api.ListNotif
 }
 
 // mailConnectionJSON never includes the client secret, only when it was
-// set.
-func mailConnectionJSON(r dbq.GetMailConnectionRow) api.MailConnection {
+// set, and how Lookout rotates it.
+func mailConnectionJSON(r dbq.GetMailConnectionRow, v selfrotation.View) api.MailConnection {
 	return api.MailConnection{
 		TenantId:          r.TenantID,
 		ClientId:          r.ClientID,
@@ -86,6 +95,7 @@ func mailConnectionJSON(r dbq.GetMailConnectionRow) api.MailConnection {
 		ClientSecretSetAt: r.ClientSecretSetAt,
 		UpdatedAt:         r.UpdatedAt,
 		UpdatedBy:         api.AccountName{Id: r.UpdatedBy, DisplayName: r.UpdatedByName},
+		SelfRotation:      selfRotationJSON(v),
 	}
 }
 

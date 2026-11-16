@@ -1,0 +1,10 @@
+Expiry unknown: {{.Connection}}
+
+Lookout can't tell when the client secret of {{.Connection}} in
+{{.OrganizationName}} expires, so it doesn't rotate it.
+
+{{.Reason}}{{if .SettingsURL}}
+
+Open the connection's settings:
+
+{{.SettingsURL}}{{end}}

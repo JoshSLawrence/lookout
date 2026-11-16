@@ -1102,14 +1102,12 @@ SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_
     t.write_mode, t.password_lifetime_status, t.password_lifetime_days, t.display_name AS entra_tenant_name,
     t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     o.name AS organization_name, o.slug AS organization_slug,
-    c.key_id AS current_key_id, c.end_at AS current_end_at,
-    coalesce(ad.extra_recipients, '{}')::text[] AS default_extra_recipients
+    c.key_id AS current_key_id, c.end_at AS current_end_at
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-LEFT JOIN app_registration_rotation_defaults ad ON ad.app_registration_id = b.app_registration_id
 WHERE b.id = $2::uuid
 FOR NO KEY UPDATE OF b
 `
@@ -1169,15 +1167,12 @@ type LockBindingForRotationRow struct {
 	OrganizationSlug          string
 	CurrentKeyID              *uuid.UUID
 	CurrentEndAt              *time.Time
-	DefaultExtraRecipients    []string
 }
 
 // Locks a binding for a rotation, with what the rotation needs to know of
 // its app registration, Entra tenant and Organization. lease_active is
 // whether another rotation's lease, younger than lease_secs by the
-// database's clock, is still held. default_extra_recipients are the app
-// registration default's extra recipients, which every notification event
-// about the binding goes to as well as its own.
+// database's clock, is still held.
 func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingForRotationParams) (LockBindingForRotationRow, error) {
 	row := q.db.QueryRow(ctx, lockBindingForRotation, arg.LeaseSecs, arg.ID)
 	var i LockBindingForRotationRow
@@ -1231,7 +1226,6 @@ func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingFor
 		&i.OrganizationSlug,
 		&i.CurrentKeyID,
 		&i.CurrentEndAt,
-		&i.DefaultExtraRecipients,
 	)
 	return i, err
 }

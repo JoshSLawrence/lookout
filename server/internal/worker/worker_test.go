@@ -41,7 +41,7 @@ func start(t *testing.T, pool *pgxpool.Pool, mailer mail.Mailer) *river.Client[p
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, testKeys(t)), mailer, log)
-	client, err := worker.New(pool, log, prometheus.NewRegistry(), deliverer, nil, nil, nil)
+	client, err := worker.New(pool, log, prometheus.NewRegistry(), deliverer, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

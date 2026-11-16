@@ -64,11 +64,37 @@ func (q *Queries) DeleteStaleLifecycleOccurrences(ctx context.Context, before ti
 	return result.RowsAffected(), nil
 }
 
+const getBindingClientSecretRole = `-- name: GetBindingClientSecretRole :one
+SELECT c.role
+FROM rotation_bindings b
+JOIN binding_client_secrets c ON c.binding_id = b.id
+WHERE b.id = $1 AND c.key_id = $2
+  AND b.paused_at IS NULL AND b.broken_at IS NULL
+  AND (c.role <> 'current' OR b.rotation_requested_at IS NULL)
+  AND c.cleanup_requested_at IS NULL
+`
+
+type GetBindingClientSecretRoleParams struct {
+	BindingID uuid.UUID
+	KeyID     uuid.UUID
+}
+
+// The role a binding gives a client secret if a Heads-up or Deletion
+// warning about it is still due: the binding isn't paused or broken, no
+// rotation is asked for (for its current client secret) and no cleanup is
+// forced (for a superseded one). No row means it isn't.
+func (q *Queries) GetBindingClientSecretRole(ctx context.Context, arg GetBindingClientSecretRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, getBindingClientSecretRole, arg.BindingID, arg.KeyID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const listDueDeletionWarnings = `-- name: ListDueDeletionWarnings :many
 SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_slug,
     b.app_registration_id, a.display_name AS app_registration_name, a.team_id, a.team_name,
     b.id AS binding_id, b.vault_uri, b.key_vault_secret_name,
-    (b.extra_recipients || coalesce(ad.extra_recipients, '{}'))::text[] AS extra_recipients,
+    b.extra_recipients,
     c.key_id, s.display_name, s.hint, c.end_at::timestamptz AS end_at,
     e.deletion_warning_days::integer AS offset_days,
     (c.end_at - make_interval(hours => e.deletion_warning_days * 24))::timestamptz AS due_at
@@ -77,7 +103,6 @@ JOIN rotation_bindings b ON b.id = c.binding_id
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-LEFT JOIN app_registration_rotation_defaults ad ON ad.app_registration_id = b.app_registration_id
 LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
 CROSS JOIN LATERAL (SELECT
     CASE WHEN d.deletion_warning_offset_locked THEN d.deletion_warning_offset_days
@@ -179,11 +204,12 @@ SELECT a.organization_id, o.name AS organization_name, o.slug AS organization_sl
     s.key_id, s.display_name, s.hint, s.end_at::timestamptz AS end_at
 FROM client_secrets s
 JOIN app_registration_view a ON a.id = s.app_registration_id
+JOIN app_registrations ar ON ar.id = s.app_registration_id
 JOIN organizations o ON o.id = a.organization_id
 WHERE s.end_at IS NOT NULL
   AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
   AND s.end_at <= $1::timestamptz
-  AND s.end_at >= s.first_synced_at - make_interval(secs => $2::integer)
+  AND s.end_at >= greatest(s.first_synced_at, ar.connection_released_at) - make_interval(secs => $2::integer)
   AND NOT EXISTS (
       SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
   )
@@ -272,13 +298,14 @@ SELECT a.organization_id, o.name AS organization_name, o.slug AS organization_sl
     (s.end_at - make_interval(hours => w.days * 24))::timestamptz AS due_at
 FROM client_secrets s
 JOIN app_registration_view a ON a.id = s.app_registration_id
+JOIN app_registrations ar ON ar.id = s.app_registration_id
 JOIN organizations o ON o.id = a.organization_id
 JOIN windows w ON w.organization_id = a.organization_id
 WHERE s.end_at IS NOT NULL
   AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
   AND s.end_at <= $1::timestamptz + make_interval(hours => w.days * 24)
   AND s.end_at > $1::timestamptz + make_interval(hours => w.next_days * 24)
-  AND s.end_at - make_interval(hours => w.days * 24) >= s.first_synced_at - make_interval(secs => $2::integer)
+  AND s.end_at - make_interval(hours => w.days * 24) >= greatest(s.first_synced_at, ar.connection_released_at) - make_interval(secs => $2::integer)
   AND NOT EXISTS (
       SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
   )
@@ -325,7 +352,8 @@ type ListDueExpiryWarningsRow struct {
 // Connections' app registrations are left out: Lookout rotates their
 // client secrets itself and warns about them separately. So are app
 // registrations deleted in Entra. Lookout first saw it when it first
-// synced it.
+// synced it, or when its app registration stopped being a connection's,
+// whichever is later.
 func (q *Queries) ListDueExpiryWarnings(ctx context.Context, arg ListDueExpiryWarningsParams) ([]ListDueExpiryWarningsRow, error) {
 	rows, err := q.db.Query(ctx, listDueExpiryWarnings,
 		arg.Now,
@@ -370,7 +398,7 @@ const listDueHeadsUps = `-- name: ListDueHeadsUps :many
 SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_slug,
     b.app_registration_id, a.display_name AS app_registration_name, a.team_id, a.team_name,
     b.id AS binding_id, b.vault_uri, b.key_vault_secret_name,
-    (b.extra_recipients || coalesce(ad.extra_recipients, '{}'))::text[] AS extra_recipients,
+    b.extra_recipients,
     c.key_id, s.display_name, s.hint, c.end_at::timestamptz AS end_at,
     e.heads_up_days::integer AS offset_days,
     (c.end_at - make_interval(hours => e.heads_up_days * 24))::timestamptz AS due_at,
@@ -380,7 +408,6 @@ JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-LEFT JOIN app_registration_rotation_defaults ad ON ad.app_registration_id = b.app_registration_id
 LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
 CROSS JOIN LATERAL (SELECT
     CASE WHEN d.heads_up_offset_locked THEN d.heads_up_offset_days
@@ -491,6 +518,20 @@ func (q *Queries) ListDueHeadsUps(ctx context.Context, arg ListDueHeadsUpsParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockBindingForEvent = `-- name: LockBindingForEvent :one
+SELECT id FROM rotation_bindings WHERE id = $1 FOR SHARE
+`
+
+// Locks a binding against rotation and cleanup, which lock it to change
+// it, for the rest of the transaction. Read what it says only after this,
+// in a later statement, which sees what they committed while it waited.
+func (q *Queries) LockBindingForEvent(ctx context.Context, bindingID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockBindingForEvent, bindingID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const setLifecycleOccurrenceEvent = `-- name: SetLifecycleOccurrenceEvent :exec

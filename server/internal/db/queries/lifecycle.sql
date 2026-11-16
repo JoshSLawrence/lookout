@@ -18,7 +18,7 @@
 SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_slug,
     b.app_registration_id, a.display_name AS app_registration_name, a.team_id, a.team_name,
     b.id AS binding_id, b.vault_uri, b.key_vault_secret_name,
-    (b.extra_recipients || coalesce(ad.extra_recipients, '{}'))::text[] AS extra_recipients,
+    b.extra_recipients,
     c.key_id, s.display_name, s.hint, c.end_at::timestamptz AS end_at,
     e.heads_up_days::integer AS offset_days,
     (c.end_at - make_interval(hours => e.heads_up_days * 24))::timestamptz AS due_at,
@@ -28,7 +28,6 @@ JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-LEFT JOIN app_registration_rotation_defaults ad ON ad.app_registration_id = b.app_registration_id
 LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
 CROSS JOIN LATERAL (SELECT
     CASE WHEN d.heads_up_offset_locked THEN d.heads_up_offset_days
@@ -60,7 +59,7 @@ LIMIT sqlc.arg(max_rows)::integer;
 SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_slug,
     b.app_registration_id, a.display_name AS app_registration_name, a.team_id, a.team_name,
     b.id AS binding_id, b.vault_uri, b.key_vault_secret_name,
-    (b.extra_recipients || coalesce(ad.extra_recipients, '{}'))::text[] AS extra_recipients,
+    b.extra_recipients,
     c.key_id, s.display_name, s.hint, c.end_at::timestamptz AS end_at,
     e.deletion_warning_days::integer AS offset_days,
     (c.end_at - make_interval(hours => e.deletion_warning_days * 24))::timestamptz AS due_at
@@ -69,7 +68,6 @@ JOIN rotation_bindings b ON b.id = c.binding_id
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-LEFT JOIN app_registration_rotation_defaults ad ON ad.app_registration_id = b.app_registration_id
 LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
 CROSS JOIN LATERAL (SELECT
     CASE WHEN d.deletion_warning_offset_locked THEN d.deletion_warning_offset_days
@@ -98,7 +96,8 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- Connections' app registrations are left out: Lookout rotates their
 -- client secrets itself and warns about them separately. So are app
 -- registrations deleted in Entra. Lookout first saw it when it first
--- synced it.
+-- synced it, or when its app registration stopped being a connection's,
+-- whichever is later.
 WITH org_offsets AS (
     SELECT org.id AS organization_id,
         coalesce(d.unmanaged_expiry_warning_offset_days, sqlc.arg(builtin_offsets)::integer[]) AS all_days
@@ -117,13 +116,14 @@ SELECT a.organization_id, o.name AS organization_name, o.slug AS organization_sl
     (s.end_at - make_interval(hours => w.days * 24))::timestamptz AS due_at
 FROM client_secrets s
 JOIN app_registration_view a ON a.id = s.app_registration_id
+JOIN app_registrations ar ON ar.id = s.app_registration_id
 JOIN organizations o ON o.id = a.organization_id
 JOIN windows w ON w.organization_id = a.organization_id
 WHERE s.end_at IS NOT NULL
   AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
   AND s.end_at <= sqlc.arg(now)::timestamptz + make_interval(hours => w.days * 24)
   AND s.end_at > sqlc.arg(now)::timestamptz + make_interval(hours => w.next_days * 24)
-  AND s.end_at - make_interval(hours => w.days * 24) >= s.first_synced_at - make_interval(secs => sqlc.arg(catch_up_secs)::integer)
+  AND s.end_at - make_interval(hours => w.days * 24) >= greatest(s.first_synced_at, ar.connection_released_at) - make_interval(secs => sqlc.arg(catch_up_secs)::integer)
   AND NOT EXISTS (
       SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
   )
@@ -146,11 +146,12 @@ SELECT a.organization_id, o.name AS organization_name, o.slug AS organization_sl
     s.key_id, s.display_name, s.hint, s.end_at::timestamptz AS end_at
 FROM client_secrets s
 JOIN app_registration_view a ON a.id = s.app_registration_id
+JOIN app_registrations ar ON ar.id = s.app_registration_id
 JOIN organizations o ON o.id = a.organization_id
 WHERE s.end_at IS NOT NULL
   AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
   AND s.end_at <= sqlc.arg(now)::timestamptz
-  AND s.end_at >= s.first_synced_at - make_interval(secs => sqlc.arg(catch_up_secs)::integer)
+  AND s.end_at >= greatest(s.first_synced_at, ar.connection_released_at) - make_interval(secs => sqlc.arg(catch_up_secs)::integer)
   AND NOT EXISTS (
       SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
   )
@@ -164,6 +165,25 @@ WHERE s.end_at IS NOT NULL
   )
 ORDER BY s.end_at, s.key_id
 LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockBindingForEvent :one
+-- Locks a binding against rotation and cleanup, which lock it to change
+-- it, for the rest of the transaction. Read what it says only after this,
+-- in a later statement, which sees what they committed while it waited.
+SELECT id FROM rotation_bindings WHERE id = @binding_id FOR SHARE;
+
+-- name: GetBindingClientSecretRole :one
+-- The role a binding gives a client secret if a Heads-up or Deletion
+-- warning about it is still due: the binding isn't paused or broken, no
+-- rotation is asked for (for its current client secret) and no cleanup is
+-- forced (for a superseded one). No row means it isn't.
+SELECT c.role
+FROM rotation_bindings b
+JOIN binding_client_secrets c ON c.binding_id = b.id
+WHERE b.id = @binding_id AND c.key_id = @key_id
+  AND b.paused_at IS NULL AND b.broken_at IS NULL
+  AND (c.role <> 'current' OR b.rotation_requested_at IS NULL)
+  AND c.cleanup_requested_at IS NULL;
 
 -- name: ClaimLifecycleOccurrence :execrows
 -- Records that an occurrence fires, unless it already has: the primary key

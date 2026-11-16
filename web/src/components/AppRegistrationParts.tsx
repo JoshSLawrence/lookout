@@ -1,5 +1,6 @@
 import type { AppRegistration } from "../api/client";
 import { describeExpiry, expiresWithin } from "../labels";
+import { SelfRotationBadge } from "./SelfRotation";
 import { Badge, Cell, Table } from "./ui";
 
 /** Badges for what's notable about an app registration. */
@@ -8,6 +9,7 @@ export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
     <>
       {app.isEntraConnection && <Badge>Entra connection</Badge>}
       {app.isMailConnection && <Badge>Mail connection</Badge>}
+      {app.selfRotation && <SelfRotationBadge selfRotation={app.selfRotation} />}
       {app.deletedInEntraAt && (
         <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
           Deleted in Entra

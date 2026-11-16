@@ -128,6 +128,9 @@ var isolationEndpoints = []isolationEndpoint{
 		},
 	},
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", func(*orgFixture) any {
+		return api.SetSelfRotationRequest{Enabled: false}
+	}),
 	{
 		// Filtering the mirror by another Organization's Entra tenant finds
 		// nothing.
@@ -299,6 +302,9 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/mail-connection", func(*orgFixture) any {
 		secret := "attacker-client-secret"
 		return api.SetMailConnectionRequest{TenantId: uuid.New(), ClientId: uuid.New(), SenderMailbox: "attacker@contoso.example", ClientSecret: &secret}
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/mail-connection/self-rotation", func(*orgFixture) any {
+		return api.SetSelfRotationRequest{Enabled: false}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/mail-connection/test", func(*orgFixture) any {
 		return api.SendTestEmailRequest{To: "attacker@contoso.example"}

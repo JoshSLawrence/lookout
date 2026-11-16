@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -353,26 +352,8 @@ const orphanReads = 3
 const orphanWindow = time.Hour
 
 // mayHaveActed reports whether an addPassword failure leaves it unclear
-// whether Graph created the client secret: a server error, a timeout or a
-// lost answer, rather than a refusal or a token failure.
-func mayHaveActed(err error) bool {
-	if errors.Is(err, azure.ErrNotFound) {
-		return false
-	}
-	var ge *azure.GraphError
-	if errors.As(err, &ge) {
-		return ge.Status >= 500 || ge.Status == http.StatusRequestTimeout
-	}
-	var ce *azure.ConnectionError
-	if errors.As(err, &ce) {
-		switch ce.Problem {
-		case azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemTenantNotFound,
-			azure.ProblemAppNotFound, azure.ProblemConsentMissing:
-			return false
-		}
-	}
-	return true
-}
+// whether Graph created the client secret (azure.AddPasswordMayHaveActed).
+func mayHaveActed(err error) bool { return azure.AddPasswordMayHaveActed(err) }
 
 // findOrphans looks, up to reads times, for client secrets on the app
 // registration that match attempt, by display name and expiry, and that no
@@ -573,7 +554,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			data.SupersededKeyID = cur.CurrentKeyID.String()
 		}
 		_, err = r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
-			Kind: notify.KindRotated, Addresses: extraRecipients(cur), TeamMembersOf: cur.TeamID, Data: data,
+			Kind: notify.KindRotated, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID, Data: data,
 		})
 		return err
 	})
@@ -623,7 +604,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		// It's become failing: tell its recipients and every Organization
 		// admin, once.
 		_, err = r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
-			Kind: notify.KindRotationFailed, Addresses: extraRecipients(cur), TeamMembersOf: cur.TeamID, OrganizationAdmins: true,
+			Kind: notify.KindRotationFailed, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID, OrganizationAdmins: true,
 			Data: notify.RotationFailedData{
 				OrganizationName: cur.OrganizationName, TeamName: deref(cur.TeamName), AppRegistrationName: cur.AppRegistrationName,
 				VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, Failures: int(updated.ConsecutiveFailures),
@@ -703,13 +684,6 @@ func (r *Rotator) appRegistrationURL(row dbq.LockBindingForRotationRow) string {
 		return ""
 	}
 	return r.baseURL + "/o/" + row.OrganizationSlug + "/app-registrations/" + row.AppRegistrationID.String()
-}
-
-// extraRecipients are the addresses every notification event about a
-// binding goes to besides its Team's members: its own extra recipients and
-// those of its app registration's default.
-func extraRecipients(row dbq.LockBindingForRotationRow) []string {
-	return slices.Concat(row.ExtraRecipients, row.DefaultExtraRecipients)
 }
 
 // thresholdDays is a binding's rotation threshold: the Organization

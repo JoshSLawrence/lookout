@@ -8,6 +8,7 @@ import type {
   OwnershipTransfer,
   Role,
   RotationBinding,
+  SelfRotation,
   TeamRole,
   WriteMode,
 } from "./api/client";
@@ -65,10 +66,24 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   deleted: "Deleted",
   broken_binding: "Broken binding",
   deleted_in_entra: "Deleted in Entra",
+  connection_rotated: "Connection rotated",
+  connection_rotation_failed: "Connection rotation failed",
+  connection_expiry_warning: "Connection expiry warning",
+  connection_expiry_unknown: "Connection expiry unknown",
   heads_up: "Heads-up",
   deletion_warning: "Deletion warning",
   expiry_warning: "Expiry warning",
   expired: "Expired",
+};
+
+/** How the UI names what Lookout is doing about a connection's client secret. */
+export const selfRotationStatusLabel: Record<SelfRotation["status"], string> = {
+  scheduled: "On",
+  pending: "Not checked yet",
+  disabled: "Off",
+  blocked: "Can’t rotate",
+  expiry_unknown: "Expiry unknown",
+  rotation_failing: "Failing",
 };
 
 /** How the UI names each Rotation binding state. */
@@ -210,6 +225,16 @@ export function describeAuditEntry(e: AuditEntry): string {
       return d.failing === true
         ? `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed; the binding is failing`
         : `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed`;
+    case "connection.self_rotation_changed":
+      return `Turned self-rotation ${d.enabled === true ? "on" : "off"} for ${connectionName(d)}`;
+    case "connection.rotated":
+      return `Rotated the client secret of ${connectionName(d)}`;
+    case "connection.rotation_failed":
+      return d.failing === true
+        ? `Self-rotation of ${connectionName(d)} failed again; it keeps failing`
+        : `Self-rotation of ${connectionName(d)} failed`;
+    case "connection.cleaned_up":
+      return `Removed a superseded client secret of ${connectionName(d)}`;
     case "app_registration.rotation_default_changed":
       return d.cleared === true
         ? `Cleared the app registration default of ${text(d, "appRegistration")}`
@@ -228,6 +253,13 @@ function clientSecretName(d: Record<string, unknown>): string {
 }
 
 /** How an app_registration.claimed entry's method reads. */
+/** Names the connection a self-rotation audit entry is about. */
+function connectionName(d: Record<string, unknown>): string {
+  if (text(d, "connection") === "mail") return "the Mail connection";
+  const name = text(d, "displayName");
+  return name ? `the Entra connection of ${name}` : "an Entra connection";
+}
+
 function claimMethod(method: string): string {
   switch (method) {
     case "entra_owner":

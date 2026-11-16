@@ -33,11 +33,15 @@
 // current client secret, for a Heads-up; when it was superseded, for a
 // Deletion warning. So connecting an Entra tenant doesn't send a burst of
 // warnings for client secrets long past their offsets, or Expired for ones
-// that expired long ago.
+// that expired long ago. For an app registration that has stopped being a
+// connection's, Lookout first saw its client secrets as unmanaged then.
+// Migration 00018 recorded every offset and expiry that had already passed
+// when it ran as fired, without an event, so deploying onto an existing
+// database fires nothing retroactively either.
 //
 // Recipients. Heads-up and Deletion warning go to the owning Team's members
-// and to the extra recipients of the binding and of its app registration's
-// default. Until Subscriptions exist, Expiry warning and Expired go to the
+// and to the binding's extra recipients. (The app registration default's
+// extra recipients only pre-fill new bindings.) Until Subscriptions exist, Expiry warning and Expired go to the
 // claiming Team's members, and to nobody while the app registration is
 // unclaimed; the event is recorded anyway. The notification pipeline
 // delivers each at once and deduplicates them per person.
@@ -106,6 +110,11 @@ type occurrence struct {
 	offsetDays          int32
 	dueAt               time.Time
 	event               notify.Event
+	// binding, for a Heads-up or Deletion warning, is the binding whose
+	// client secret it's about, which must still give it role when the
+	// event fires.
+	binding *uuid.UUID
+	role    string
 }
 
 // Run fires every occurrence due by the Scheduler's clock that hasn't fired,
@@ -143,6 +152,26 @@ func (s *Scheduler) fire(ctx context.Context, o occurrence) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := s.q.WithTx(tx)
+	if o.binding != nil {
+		// The binding may have rotated or cleaned up since the scheduler
+		// listed it. Lock it, so neither can commit until this does, then
+		// check the event is still due, so it never lands after Rotated or
+		// Deleted.
+		_, err := q.LockBindingForEvent(ctx, *o.binding)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("lock the Rotation binding of the %s of client secret %s: %w", o.kind, o.keyID, err)
+		}
+		role, err := q.GetBindingClientSecretRole(ctx, dbq.GetBindingClientSecretRoleParams{BindingID: *o.binding, KeyID: o.keyID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && role != o.role) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("check the %s of client secret %s is still due: %w", o.kind, o.keyID, err)
+		}
+	}
 	n, err := q.ClaimLifecycleOccurrence(ctx, dbq.ClaimLifecycleOccurrenceParams{
 		OrganizationID: o.orgID, AppRegistrationID: o.appID, KeyID: o.keyID, Kind: string(o.kind), OffsetDays: o.offsetDays, DueAt: o.dueAt,
 	})
@@ -187,7 +216,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 	for _, r := range headsUps {
 		rotatesAt := r.RotatesAt
 		out = append(out, s.managed(notify.KindHeadsUp, r.OffsetDays, r.DueAt, managedRow{
-			orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
+			bindingID: r.BindingID, role: "current", orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
 			appID: r.AppRegistrationID, appName: r.AppRegistrationName, teamID: r.TeamID, teamName: r.TeamName,
 			vault: r.VaultUri, secretName: r.KeyVaultSecretName, extra: r.ExtraRecipients,
 			keyID: r.KeyID, displayName: r.DisplayName, hint: r.Hint, endAt: r.EndAt, rotatesAt: &rotatesAt,
@@ -203,7 +232,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 	}
 	for _, r := range warnings {
 		out = append(out, s.managed(notify.KindDeletionWarning, r.OffsetDays, r.DueAt, managedRow{
-			orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
+			bindingID: r.BindingID, role: "superseded", orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
 			appID: r.AppRegistrationID, appName: r.AppRegistrationName, teamID: r.TeamID, teamName: r.TeamName,
 			vault: r.VaultUri, secretName: r.KeyVaultSecretName, extra: r.ExtraRecipients,
 			keyID: r.KeyID, displayName: r.DisplayName, hint: r.Hint, endAt: r.EndAt,
@@ -284,6 +313,8 @@ const maxDays = 3650
 
 // managedRow is what a Heads-up or Deletion warning needs to know.
 type managedRow struct {
+	bindingID         uuid.UUID
+	role              string
 	orgID             uuid.UUID
 	orgName, orgSlug  string
 	appID             uuid.UUID
@@ -301,6 +332,7 @@ type managedRow struct {
 func (s *Scheduler) managed(kind notify.Kind, offset int32, dueAt time.Time, r managedRow) occurrence {
 	return occurrence{
 		orgID: r.orgID, appID: r.appID, keyID: r.keyID, kind: kind, offsetDays: offset, dueAt: dueAt,
+		binding: &r.bindingID, role: r.role,
 		event: notify.Event{
 			Kind: kind, Addresses: r.extra, TeamMembersOf: r.teamID,
 			Data: notify.ManagedClientSecretData{

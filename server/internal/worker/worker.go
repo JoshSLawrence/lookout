@@ -28,6 +28,9 @@
 //     resuming those whose app registration is deleted in Entra or
 //     restored (bindings.Rotator.Reconcile, wired as the syncer's
 //     OnSynced);
+//   - every selfrotation.ScheduleInterval, a job that queues a look at each
+//     connection's client secret that's due one, and those jobs
+//     themselves, which rotate it (package selfrotation);
 //   - every lifecycle.Interval, firing the scheduled notification events
 //     that are due: Heads-up, Deletion warning, Expiry warning and Expired
 //     (package lifecycle).
@@ -50,6 +53,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
 // HeartbeatInterval is how often the heartbeat job runs.
@@ -77,12 +81,13 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 
 // New returns a River client that runs every Lookout job, delivering
 // notifications with deliverer. Start it with Start and stop it with Stop.
-// syncer syncs Entra tenants, and rotator rotates Rotation bindings and
-// cleans up their superseded client secrets; with nil, they don't. With
-// both, each sync reconciles the Entra tenant's bindings' states. scheduler
-// fires the scheduled notification events; with nil, it doesn't.
+// syncer syncs Entra tenants, rotator rotates Rotation bindings and cleans
+// up their superseded client secrets, selfRotator rotates connection
+// client secrets, and scheduler fires the scheduled notification events;
+// with nil, they don't. With syncer and rotator, each sync reconciles the
+// Entra tenant's bindings' states.
 func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer,
-	rotator *bindings.Rotator, scheduler *lifecycle.Scheduler,
+	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator, scheduler *lifecycle.Scheduler,
 ) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
@@ -174,6 +179,20 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 				&river.PeriodicJobOpts{RunOnStart: true},
 			),
 		)
+	}
+
+	if selfRotator != nil {
+		if err := river.AddWorkerSafely(workers, &selfrotation.CheckWorker{Rotator: selfRotator}); err != nil {
+			return nil, fmt.Errorf("register self-rotation worker: %w", err)
+		}
+		if err := river.AddWorkerSafely(workers, &selfrotation.ScheduleWorker{Queries: dbq.New(pool), Log: log}); err != nil {
+			return nil, fmt.Errorf("register self-rotation scheduler: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(selfrotation.ScheduleInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return selfrotation.ScheduleArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
 	}
 
 	if scheduler != nil {

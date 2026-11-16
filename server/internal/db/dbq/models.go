@@ -25,18 +25,19 @@ type Account struct {
 }
 
 type AppRegistration struct {
-	ID               uuid.UUID
-	OrganizationID   uuid.UUID
-	EntraTenantID    uuid.UUID
-	ObjectID         uuid.UUID
-	AppID            uuid.UUID
-	DisplayName      string
-	CreatedInEntraAt *time.Time
-	OwnerObjectIds   []uuid.UUID
-	DeletedInEntraAt *time.Time
-	FirstSyncedAt    time.Time
-	LastSyncedAt     time.Time
-	RefreshedAt      *time.Time
+	ID                   uuid.UUID
+	OrganizationID       uuid.UUID
+	EntraTenantID        uuid.UUID
+	ObjectID             uuid.UUID
+	AppID                uuid.UUID
+	DisplayName          string
+	CreatedInEntraAt     *time.Time
+	OwnerObjectIds       []uuid.UUID
+	DeletedInEntraAt     *time.Time
+	FirstSyncedAt        time.Time
+	LastSyncedAt         time.Time
+	RefreshedAt          *time.Time
+	ConnectionReleasedAt *time.Time
 }
 
 type AppRegistrationRotationDefault struct {
@@ -156,6 +157,46 @@ type ClientSecretView struct {
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
 	Managed           *bool
+}
+
+type ConnectionSelfRotation struct {
+	ID                      uuid.UUID
+	OrganizationID          uuid.UUID
+	Connection              string
+	EntraTenantID           *uuid.UUID
+	MailOrganizationID      *uuid.UUID
+	Enabled                 bool
+	Generation              int32
+	KeyID                   *uuid.UUID
+	EndAt                   *time.Time
+	ExpiryStatus            string
+	ExpiryUnknownNotifiedAt *time.Time
+	ExpiryWarnedOffset      *int32
+	Blocked                 *string
+	PendingKeyID            *uuid.UUID
+	PendingEndAt            *time.Time
+	PendingKeyVersion       *int32
+	PendingCiphertext       []byte
+	Lease                   *uuid.UUID
+	StartedAt               *time.Time
+	AttemptName             *string
+	AttemptEnd              *time.Time
+	ConsecutiveFailures     int32
+	FailingSince            *time.Time
+	LastError               *string
+	LastAttemptAt           *time.Time
+	LastRotatedAt           *time.Time
+	LastCheckedAt           *time.Time
+	UpdatedAt               time.Time
+}
+
+type ConnectionSupersededClientSecret struct {
+	SelfRotationID uuid.UUID
+	EntraTenantID  uuid.UUID
+	ObjectID       uuid.UUID
+	KeyID          uuid.UUID
+	EndAt          *time.Time
+	SupersededAt   time.Time
 }
 
 type EntraTenant struct {

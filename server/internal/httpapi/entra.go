@@ -7,6 +7,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
 // The Entra tenant and mirror handlers. Like every Organization-scoped
@@ -25,10 +26,14 @@ func (s *Server) ListEntraTenants(ctx context.Context, _ api.ListEntraTenantsReq
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
+	views, err := s.selfRotations(ctx, m)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	out := api.EntraTenantList{EntraTenants: make([]api.EntraTenant, len(tenants))}
 	for i, t := range tenants {
-		out.EntraTenants[i] = entraTenantJSON(t, now)
+		out.EntraTenants[i] = entraTenantJSON(t, now, views)
 	}
 	return api.ListEntraTenants200JSONResponse(out), nil
 }
@@ -51,7 +56,11 @@ func (s *Server) RegisterEntraTenant(ctx context.Context, req api.RegisterEntraT
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	return api.RegisterEntraTenant201JSONResponse(entraTenantJSON(t, time.Now())), nil
+	views, err := s.selfRotations(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	return api.RegisterEntraTenant201JSONResponse(entraTenantJSON(t, time.Now(), views)), nil
 }
 
 // GetEntraTenant implements GET /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}.
@@ -64,7 +73,11 @@ func (s *Server) GetEntraTenant(ctx context.Context, req api.GetEntraTenantReque
 	if err != nil {
 		return failure(err, entraTenantNotFound)
 	}
-	return api.GetEntraTenant200JSONResponse(entraTenantJSON(t, time.Now())), nil
+	views, err := s.selfRotations(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetEntraTenant200JSONResponse(entraTenantJSON(t, time.Now(), views)), nil
 }
 
 // UpdateEntraTenant implements PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}.
@@ -87,7 +100,11 @@ func (s *Server) UpdateEntraTenant(ctx context.Context, req api.UpdateEntraTenan
 	if err != nil {
 		return failure(err, entraTenantNotFound)
 	}
-	return api.UpdateEntraTenant200JSONResponse(entraTenantJSON(t, time.Now())), nil
+	views, err := s.selfRotations(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateEntraTenant200JSONResponse(entraTenantJSON(t, time.Now(), views)), nil
 }
 
 // RemoveEntraTenant implements DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}.
@@ -127,7 +144,9 @@ func (s *Server) TestEntraConnection(ctx context.Context, req api.TestEntraConne
 	return api.TestEntraConnection200JSONResponse(out), nil
 }
 
-func entraTenantJSON(t entra.Tenant, now time.Time) api.EntraTenant {
+// entraTenantJSON is t, with its Entra connection's self-rotation from
+// views.
+func entraTenantJSON(t entra.Tenant, now time.Time, views map[selfrotation.AppKey]selfrotation.View) api.EntraTenant {
 	granted := t.GrantedPermissions
 	if granted == nil {
 		granted = []string{}
@@ -154,6 +173,7 @@ func entraTenantJSON(t entra.Tenant, now time.Time) api.EntraTenant {
 			LastError:       t.LastSyncError,
 			LastErrorAt:     t.LastSyncErrorAt,
 		},
+		SelfRotation:         selfRotationJSON(views[selfrotation.AppKey{TenantID: t.TenantID, ClientID: t.ClientID}]),
 		AppRegistrationCount: int(t.AppRegistrations),
 		CreatedAt:            t.CreatedAt,
 	}

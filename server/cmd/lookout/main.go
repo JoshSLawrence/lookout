@@ -37,6 +37,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -178,6 +179,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
+		SelfRotation:    selfrotation.New(pool),
 	})
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
@@ -220,8 +222,15 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
+		Keys: cfg.MasterKey, Graph: set.Azure.Graph, Recorder: recorder,
+		PublicBaseURL: cfg.PublicBaseURL, Metrics: reg, Log: log,
+	})
+	if err != nil {
+		return err
+	}
 	scheduler := lifecycle.New(pool, recorder, cfg.PublicBaseURL, log)
-	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, scheduler)
+	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler)
 	if err != nil {
 		return err
 	}
