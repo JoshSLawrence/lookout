@@ -39,6 +39,9 @@
   --neutral-soft: #efede9;
   --neutral-soft-fg: #4a443e;
   --scrim: rgba(28, 25, 23, 0.45);
+  --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.06);
+  --shadow-md: 0 4px 12px -2px rgba(28, 25, 23, 0.1), 0 1px 3px rgba(28, 25, 23, 0.06);
+  --shadow-lg: 0 20px 40px -12px rgba(28, 25, 23, 0.25);
   color-scheme: light;
 }
 
@@ -73,6 +76,9 @@
     --neutral-soft: #2c2824;
     --neutral-soft-fg: #d6d0c8;
     --scrim: rgba(0, 0, 0, 0.6);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
     color-scheme: dark;
   }
 }
@@ -107,6 +113,9 @@
   --neutral-soft: #2c2824;
   --neutral-soft-fg: #d6d0c8;
   --scrim: rgba(0, 0, 0, 0.6);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
   color-scheme: dark;
 }
 
@@ -157,6 +166,11 @@
   --color-neutral-soft: var(--neutral-soft);
   --color-neutral-soft-fg: var(--neutral-soft-fg);
   --color-scrim: var(--scrim);
+
+  /* Same names as Tailwind's own, so shadow-sm and the rest follow the theme. */
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -210,18 +224,19 @@
  * Until each page moves to the tokens (#64–#69), its raw palette classes,
  * such as text-stone-900 and bg-orange-600, follow the tokens in dark mode,
  * so unmigrated pages stay legible. Light mode keeps the palette, except
- * stone-100, the fill of pills and hovers, which would vanish into --bg.
+ * where --bg would break it: stone-100, the fill of pills and hovers, would
+ * vanish into it, and stone-400 and stone-500 text would fall below AA.
  * Delete this block once ESLint's raw palette rule is an error (#71).
  */
 :root {
   --color-stone-100: var(--neutral-soft);
+  --color-stone-400: var(--fg-3);
+  --color-stone-500: var(--fg-3);
   @variant dark {
     --color-white: var(--surface);
     --color-stone-50: var(--surface-2);
     --color-stone-200: var(--border);
     --color-stone-300: var(--border-strong);
-    --color-stone-400: var(--fg-3);
-    --color-stone-500: var(--fg-3);
     --color-stone-600: var(--fg-2);
     --color-stone-700: var(--fg-2);
     --color-stone-800: var(--fg);
@@ -247,11 +262,14 @@
     --color-green-900: var(--success-soft-fg);
   }
 }
-*,
-::before,
-::after {
-  @variant dark {
-    --tw-ring-offset-color: var(--bg);
+/* In the base layer, so a ring-offset-* utility still wins. */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    @variant dark {
+      --tw-ring-offset-color: var(--bg);
+    }
   }
 }
 

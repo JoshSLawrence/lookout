@@ -3,9 +3,10 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-// docs/design/direction.md §2.1 is the source of truth for the colour
-// tokens; index.css must define exactly its tokens, with its values, in the
-// light block and both dark blocks. Change both in the same commit.
+// docs/design/direction.md is the source of truth for the colour tokens
+// (§2.1) and the shadows (§2.4); index.css must define exactly its tokens,
+// with its values, in the light block and both dark blocks. Change both in
+// the same commit.
 
 const direction = readFileSync(join(import.meta.dirname, "../../docs/design/direction.md"), "utf8");
 const css = readFileSync(join(import.meta.dirname, "index.css"), "utf8").replace(
@@ -15,7 +16,7 @@ const css = readFileSync(join(import.meta.dirname, "index.css"), "utf8").replace
 
 type Tokens = Record<string, string>;
 
-/** Makes equal colours compare equal: case, spacing, #fff, .45. */
+/** Makes equal values compare equal: case, spacing, #fff, .45. */
 function normalize(value: string) {
   return value
     .toLowerCase()
@@ -29,13 +30,14 @@ function backticked(cell: string) {
 }
 
 /**
- * Reads the colour table. A row can hold a pair, such as
- * `--danger` / `-fg`, whose second name is a suffix of the first.
+ * Reads the token table in a section of direction.md. A row can hold a
+ * pair, such as `--danger` / `-fg`, whose second name is a suffix of the
+ * first.
  */
-function directionTokens(): { light: Tokens; dark: Tokens } {
-  const start = direction.indexOf("### 2.1 Colour");
+function directionTokens(heading: string): { light: Tokens; dark: Tokens } {
+  const start = direction.indexOf(`### ${heading}`);
   const end = direction.indexOf("\n### ", start + 1);
-  if (start < 0 || end < 0) throw new Error("direction.md has no '### 2.1 Colour' section");
+  if (start < 0 || end < 0) throw new Error(`direction.md has no '### ${heading}' section`);
 
   const light: Tokens = {};
   const dark: Tokens = {};
@@ -80,11 +82,17 @@ function customProperties(body: string): Tokens {
   return tokens;
 }
 
-const expected = directionTokens();
+const colours = directionTokens("2.1 Colour");
+const shadows = directionTokens("2.4 Elevation and surfaces");
+const expected = {
+  light: { ...colours.light, ...shadows.light },
+  dark: { ...colours.dark, ...shadows.dark },
+};
 
 describe("the design tokens", () => {
   it("reads a full colour table from direction.md", () => {
-    expect(Object.keys(expected.light).length).toBeGreaterThan(20);
+    expect(Object.keys(colours.light).length).toBeGreaterThan(20);
+    expect(Object.keys(shadows.light)).toEqual(["--shadow-sm", "--shadow-md", "--shadow-lg"]);
     expect(Object.keys(expected.dark)).toEqual(Object.keys(expected.light));
   });
 
@@ -103,13 +111,14 @@ describe("the design tokens", () => {
     expect(customProperties(block)).toEqual(expected.dark);
   });
 
-  it("each have a Tailwind colour utility", () => {
+  it("each have a Tailwind utility", () => {
     const theme = customProperties(blockBody(css, /^@theme inline\s*\{/m));
-    for (const name of Object.keys(expected.light)) {
-      expect(theme, `@theme inline maps ${name}`).toHaveProperty(
-        `--color-${name.slice(2)}`,
-        `var(${name})`,
-      );
+    const utilities = [
+      ...Object.keys(colours.light).map((name) => [name, `--color-${name.slice(2)}`]),
+      ...Object.keys(shadows.light).map((name) => [name, name]),
+    ];
+    for (const [name = "", utility = ""] of utilities) {
+      expect(theme, `@theme inline maps ${name}`).toHaveProperty(utility, `var(${name})`);
     }
   });
 });

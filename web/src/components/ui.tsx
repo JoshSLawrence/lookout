@@ -32,7 +32,7 @@ export function TabNav({ label, children }: { label: string; children: ReactNode
       resize?.disconnect();
     };
   }, []);
-  const fade = "pointer-events-none absolute inset-y-0 w-10 from-white to-transparent";
+  const fade = "pointer-events-none absolute inset-y-0 w-10 from-bg to-transparent";
   return (
     <div className="relative mt-4">
       <nav
