@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
 
 import { meQuery, signOut } from "../api/queries";
+import { ThemeToggle } from "./ThemeToggle";
 import { pageWidth } from "./ui";
 
 /** The frame around every signed-in page. */
@@ -19,28 +20,27 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b border-stone-200">
+      <header className="border-b border-border">
         <nav
           aria-label="Main"
-          className={`${pageWidth} flex flex-wrap items-center gap-x-6 gap-y-2 py-3 text-sm text-stone-700`}
+          className={`${pageWidth} flex flex-wrap items-center gap-x-6 gap-y-2 py-3 text-sm text-fg-2`}
         >
-          <Link to="/" className="flex items-center gap-2 text-base font-semibold text-stone-900">
+          <Link to="/" className="flex items-center gap-2 text-base font-semibold text-fg">
             <img src="/favicon.svg" alt="" width={24} height={24} />
             Lookout
           </Link>
           <OrganizationSwitcher />
           {me.data?.isPlatformOperator && (
-            <Link
-              to="/platform"
-              className="whitespace-nowrap hover:text-stone-900 [&.active]:font-medium"
-            >
+            <Link to="/platform" className="whitespace-nowrap hover:text-fg [&.active]:font-medium">
               Operator console
             </Link>
           )}
-          <Link to="/account" className="hover:text-stone-900 [&.active]:font-medium">
+          <Link to="/account" className="hover:text-fg [&.active]:font-medium">
             Account
           </Link>
           <div className="ml-auto flex items-center gap-x-6">
+            {/* For now; it moves to the Account menu with the sidebar (#64). */}
+            <ThemeToggle />
             {/* The Account page shows it too, so it makes way on narrow screens. */}
             <span className="hidden whitespace-nowrap lg:inline">
               {me.data?.account.displayName}
@@ -51,7 +51,7 @@ export function AppShell() {
                 signOutMutation.mutate();
               }}
               disabled={signOutMutation.isPending}
-              className="rounded-md border border-stone-300 px-3 py-1 whitespace-nowrap hover:bg-stone-100 disabled:opacity-50"
+              className="rounded-md border border-border-strong px-3 py-1 whitespace-nowrap hover:bg-surface-2 disabled:opacity-50"
             >
               Sign out
             </button>
@@ -59,7 +59,7 @@ export function AppShell() {
         </nav>
       </header>
       {signOutMutation.isError && (
-        <p role="alert" className={`${pageWidth} pt-4 text-sm text-red-700`}>
+        <p role="alert" className={`${pageWidth} pt-4 text-sm text-danger`}>
           {signOutMutation.error.message}
         </p>
       )}
@@ -87,7 +87,7 @@ function OrganizationSwitcher() {
       onChange={(e) => {
         void navigate({ to: "/o/$orgSlug", params: { orgSlug: e.target.value } });
       }}
-      className="max-w-48 rounded-md border border-stone-300 bg-white px-2 py-1 text-sm text-stone-900"
+      className="max-w-48 rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-fg"
     >
       {!orgs.some((o) => o.slug === current) && (
         <option value="" disabled>

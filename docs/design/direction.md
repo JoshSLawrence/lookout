@@ -193,7 +193,7 @@ Three states: `system` (default), `light`, `dark`, persisted per browser in `loc
 }
 ```
 
-Then components use `bg-surface text-fg border-border rounded-lg` and never a raw palette class. An ESLint rule (`no-restricted-syntax` on `/\b(bg|text|border)-(stone|orange|red|green|amber|blue)-\d+/` in JSX class strings) keeps raw palette classes out after migration.
+Then components use `bg-surface text-fg border-border rounded-lg` and never a raw palette class. An ESLint rule (`no-restricted-syntax` in `web/eslint.config.js`, matching any Tailwind colour utility with a palette colour, such as `bg-stone-100`, `text-orange-600` or `text-white`, in string literals) keeps raw palette classes out after migration.
 
 ## 6. Libraries
 

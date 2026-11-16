@@ -11,29 +11,26 @@ export function SignInPage() {
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6">
       <img src="/icon-192.png" alt="" width={64} height={64} />
-      <h1 className="text-3xl font-semibold tracking-tight text-stone-900">Sign in to Lookout</h1>
-      <p className="text-stone-600">
+      <h1 className="text-3xl font-semibold tracking-tight text-fg">Sign in to Lookout</h1>
+      <p className="text-fg-2">
         Sign in with your work or school Microsoft account. You need an Invitation to a Lookout
         Organization, or to be a member of one already.
       </p>
       {error !== undefined && (
-        <p
-          role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-        >
+        <p role="alert" className="rounded-md bg-danger-soft px-4 py-3 text-sm text-danger-soft-fg">
           {signInErrorMessage(error)}
         </p>
       )}
       {/* A full page navigation: the API redirects to Entra and back. */}
       <a
         href="/api/v1/auth/login"
-        className="rounded-md bg-orange-600 px-4 py-2 text-center font-medium text-white hover:bg-orange-700 focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 focus:outline-none"
+        className="rounded-md bg-accent px-4 py-2 text-center font-medium text-accent-fg hover:bg-accent-hover"
       >
         Sign in with Microsoft
       </a>
       {meta.isSuccess && (
-        <p className="text-sm text-stone-500">
-          Server version <span className="font-mono text-stone-900">{meta.data.version}</span>
+        <p className="text-sm text-fg-3">
+          Server version <span className="font-mono text-fg">{meta.data.version}</span>
         </p>
       )}
     </main>

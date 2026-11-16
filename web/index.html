@@ -2,6 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      Applies the stored theme before first paint, so dark mode doesn't flash.
+      nginx/security-headers.conf allows this script by its hash; theme.test.ts
+      fails if the two drift apart.
+    -->
+    <script>
+      try {
+        const theme = localStorage.getItem("lookout-theme");
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
