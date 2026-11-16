@@ -686,13 +686,15 @@ stored client secret records the version that encrypted it.
 2. Give `api` and `worker` the new value together, and restart both. Until
    both have it, one may encrypt with a key the other doesn't have yet, so
    expect a moment's errors if they restart minutes apart.
-3. As `worker` starts, it re-encrypts ("reseals") every Entra connection's
-   and Mail connection's client secret under the newest key, and logs how
-   many it resealed. If it can't open one, it logs an error naming the
-   Organization or Entra tenant and why, such as which key version is
-   missing, skips it, and starts anyway: only that connection stops working.
-   An Entra connection shows the error as its Entra tenant's sync error; a
-   Mail connection shows it on its self-rotation.
+3. As `worker` starts, it checks that every Entra connection's and Mail
+   connection's client secret decrypts, re-encrypts ("reseals") each one
+   under the newest key, and logs how many it resealed. If it can't open
+   one, it logs an error naming the Organization or Entra tenant and why,
+   such as which key version is missing, skips it, and starts anyway: only
+   that connection stops working. The Entra tenants page or the Mail
+   connection page shows that connection's client secret as unreadable, with
+   what to do. The mark clears when a later start can decrypt it, or when an
+   Organization admin enters the client secret again.
 4. Before dropping the old key, check nothing still uses it. A self-rotation
    in progress keeps its pending value under the key it started with, and
    brings that key version back when it completes, so run this against
@@ -801,7 +803,7 @@ client secret doesn't open, and only that connection stops working; the log
 line names its Organization or Entra tenant. If it says `sealed with master
 key version N, which isn't configured`, it's encrypted under a key you've
 dropped: put that version back in the keyring, alongside the current one,
-and see [Rotating the master key](#rotating-the-master-key). Otherwise, such
+restart `worker`, which then clears the mark, and see [Rotating the master key](#rotating-the-master-key). Otherwise, such
 as when it was tampered with, an Organization admin enters the connection's
 client secret again.
 

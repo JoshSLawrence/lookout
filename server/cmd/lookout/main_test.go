@@ -150,7 +150,7 @@ func TestWorkerStartsWithAnUndecryptableConnection(t *testing.T) {
 		var synced, marked bool
 		if err := pool.QueryRow(ctx, `SELECT
 			EXISTS (SELECT 1 FROM entra_tenants WHERE tenant_id = $1 AND last_sync_succeeded_at IS NOT NULL),
-			EXISTS (SELECT 1 FROM entra_tenants WHERE tenant_id = $2 AND last_sync_error LIKE '%version 7%')`,
+			EXISTS (SELECT 1 FROM entra_tenants WHERE tenant_id = $2 AND client_secret_unreadable_reason LIKE '%version 7%')`,
 			good.TenantID, bad.TenantID).Scan(&synced, &marked); err != nil {
 			t.Fatal(err)
 		}

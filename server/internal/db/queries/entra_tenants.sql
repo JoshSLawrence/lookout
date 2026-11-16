@@ -49,6 +49,8 @@ SET client_id = @client_id,
     client_secret_key_version = @client_secret_key_version,
     client_secret_ciphertext = @client_secret_ciphertext,
     client_secret_set_at = now(),
+    client_secret_unreadable_at = NULL,
+    client_secret_unreadable_reason = NULL,
     updated_at = now(),
     write_mode = NULL,
     granted_permissions = '{}',
@@ -141,20 +143,28 @@ SET last_sync_finished_at = now(),
     delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE delta_link END
 WHERE tenant_id = @tenant_id;
 
--- name: ListEntraConnectionsToReseal :many
--- Connection client secrets sealed with a master key version other than
--- the current one.
-SELECT tenant_id, organization_id, display_name, client_secret_key_version, client_secret_ciphertext
+-- name: ListEntraConnectionSecrets :many
+-- Every Entra connection's sealed client secret, for the worker to check
+-- it decrypts, and reseal it under the current master key, as it starts.
+SELECT tenant_id, organization_id, display_name, client_secret_key_version, client_secret_ciphertext,
+    client_secret_unreadable_at
 FROM entra_tenants
-WHERE client_secret_key_version <> sqlc.arg(current_version)::integer;
+ORDER BY tenant_id;
 
--- name: RecordEntraConnectionUnreadable :execrows
--- Records, as the Entra tenant's sync error, that Lookout can't decrypt the
--- connection's client secret, unless it has changed since it was read.
--- Every sync fails the same way until it's fixed.
+-- name: MarkEntraConnectionUnreadable :execrows
+-- Marks the Entra connection's client secret as one Lookout can't decrypt,
+-- with what to do, unless it has changed since it was read.
 UPDATE entra_tenants
-SET last_sync_error = sqlc.arg(error)::text,
-    last_sync_error_at = now()
+SET client_secret_unreadable_at = coalesce(client_secret_unreadable_at, now()),
+    client_secret_unreadable_reason = sqlc.arg(reason)::text
+WHERE tenant_id = sqlc.arg(tenant_id)::uuid
+  AND client_secret_key_version = sqlc.arg(key_version)::integer
+  AND client_secret_ciphertext = sqlc.arg(ciphertext)::bytea;
+
+-- name: ClearEntraConnectionUnreadable :execrows
+-- Clears the mark once the Entra connection's client secret decrypts again.
+UPDATE entra_tenants
+SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
 WHERE tenant_id = sqlc.arg(tenant_id)::uuid
   AND client_secret_key_version = sqlc.arg(key_version)::integer
   AND client_secret_ciphertext = sqlc.arg(ciphertext)::bytea;

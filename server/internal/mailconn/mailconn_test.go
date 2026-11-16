@@ -256,21 +256,28 @@ func TestResealSecretsRetiresOldMasterKeys(t *testing.T) {
 	}
 
 	// A value sealed with a key that's no longer configured is skipped, and
-	// the Mail connection's self-rotation fails, saying which version it
-	// needs.
+	// the Mail connection is marked unreadable, naming the version it needs.
 	if _, err := pool.Exec(ctx, `UPDATE mail_connections SET client_secret_key_version = 7 WHERE organization_id = $1`, a.OrgID); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := mailconn.ResealSecrets(ctx, pool, onlyNew, log); err != nil || n != 0 {
 		t.Errorf("reseal without the key = %d, %v; want 0 and no error", n, err)
 	}
-	var lastError *string
-	var failing bool
-	if err := pool.QueryRow(ctx, `SELECT last_error, failing_since IS NOT NULL FROM connection_self_rotations
-		WHERE connection = 'mail' AND mail_organization_id = $1`, a.OrgID).Scan(&lastError, &failing); err != nil {
-		t.Fatalf("the Mail connection's self-rotation: %v", err)
+	marked, err := mailconn.New(pool, onlyNew).Get(ctx, a)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !failing || lastError == nil || !strings.Contains(*lastError, "version 7") || !strings.Contains(*lastError, "Enter the Mail connection's client secret again") {
-		t.Errorf("Mail connection self-rotation after resealing without the key: failing %v, last error %v; want failing, naming version 7", failing, lastError)
+	if marked.ClientSecretUnreadableAt == nil || marked.ClientSecretUnreadableReason == nil ||
+		!strings.Contains(*marked.ClientSecretUnreadableReason, "master key version 7") ||
+		!strings.Contains(*marked.ClientSecretUnreadableReason, "Enter the Mail connection's client secret again") {
+		t.Errorf("Mail connection after resealing without the key: unreadable since %v, %v; want marked, naming version 7",
+			marked.ClientSecretUnreadableAt, marked.ClientSecretUnreadableReason)
+	}
+	// Entering the client secret again clears the mark.
+	if _, err := mailconn.New(pool, onlyNew).Set(ctx, a, settings(a.Slug+"-new-value")); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := mailconn.New(pool, onlyNew).Get(ctx, a); err != nil || again.ClientSecretUnreadableAt != nil || again.ClientSecretUnreadableReason != nil {
+		t.Errorf("after entering the client secret again: %+v, %v; want the mark cleared", again, err)
 	}
 }

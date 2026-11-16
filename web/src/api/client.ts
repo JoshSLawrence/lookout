@@ -41,6 +41,7 @@ export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
 export type Violation = Schemas["Violation"];
 export type MailConnection = Schemas["MailConnection"];
+export type ClientSecretUnreadable = Schemas["ClientSecretUnreadable"];
 export type SetMailConnectionRequest = Schemas["SetMailConnectionRequest"];
 export type NotificationDelivery = Schemas["NotificationDelivery"];
 export type ClaimRequest = Schemas["ClaimRequest"];

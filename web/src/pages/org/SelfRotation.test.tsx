@@ -16,6 +16,7 @@ const tenant: EntraTenant = {
   connection: {
     clientId: "bbbbbbbb-2222-4222-8222-222222222222",
     clientSecretSetAt: "2026-11-01T00:00:00Z",
+    clientSecretUnreadable: null,
   },
   writeMode: {
     mode: "owned_only",
@@ -148,6 +149,7 @@ describe("self-rotation", () => {
         clientId: "22222222-2222-4222-8222-222222222222",
         senderMailbox: "lookout@contoso.example",
         clientSecretSetAt: "2026-11-15T12:00:00Z",
+        clientSecretUnreadable: null,
         updatedAt: "2026-11-15T12:00:00Z",
         updatedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
         selfRotation: selfRotation({

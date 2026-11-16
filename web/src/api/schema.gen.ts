@@ -2360,6 +2360,26 @@ export interface components {
              * @description When its client secret was last saved.
              */
             clientSecretSetAt: string;
+            /** @description Set while Lookout can't decrypt the stored client secret, so the connection doesn't work. */
+            clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
+        };
+        /**
+         * @description Lookout can't decrypt a connection's stored client secret, so the
+         *     connection doesn't work: the master key version it was saved under
+         *     isn't configured, or it was tampered with. The worker checks as it
+         *     starts, and clears this once the client secret decrypts again, or
+         *     once an Organization admin enters a new one.
+         */
+        ClientSecretUnreadable: {
+            /**
+             * Format: date-time
+             * @description When the worker first found it couldn't decrypt it.
+             */
+            since: string;
+            /** @description The master key version the client secret was saved under. */
+            keyVersion: number;
+            /** @description Why, and what to do. Never the client secret. */
+            message: string;
         };
         WriteModeStatus: {
             mode: components["schemas"]["WriteMode"];
@@ -3028,6 +3048,8 @@ export interface components {
              * @description When the client secret was last entered. The client secret itself is never returned.
              */
             clientSecretSetAt: string;
+            /** @description Set while Lookout can't decrypt the stored client secret, so it can't send email. */
+            clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
             /** Format: date-time */
             updatedAt: string;
             updatedBy: components["schemas"]["AccountName"];

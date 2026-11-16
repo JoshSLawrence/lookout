@@ -156,8 +156,9 @@ func entraTenantJSON(t entra.Tenant, now time.Time, views map[selfrotation.AppKe
 		DisplayName:    t.DisplayName,
 		UsersMaySignIn: t.UsersMaySignIn,
 		Connection: api.EntraConnection{
-			ClientId:          t.ClientID,
-			ClientSecretSetAt: t.ClientSecretSetAt,
+			ClientId:               t.ClientID,
+			ClientSecretSetAt:      t.ClientSecretSetAt,
+			ClientSecretUnreadable: clientSecretUnreadableJSON(t.ClientSecretUnreadableAt, t.ClientSecretUnreadableReason, t.ClientSecretKeyVersion),
 		},
 		WriteMode: api.WriteModeStatus{GrantedPermissions: granted, CheckedAt: t.WriteModeCheckedAt},
 		PasswordLifetime: api.PasswordLifetime{

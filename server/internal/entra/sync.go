@@ -213,7 +213,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	}
 	if err := s.q.RecordSyncFailed(context.WithoutCancel(ctx), dbq.RecordSyncFailedParams{
 		TenantID:        tenantID,
-		Error:           new(describe(syncErr, s.keys)),
+		Error:           new(describe(syncErr, s.keys, row.ClientSecretKeyVersion)),
 		ForgetDeltaLink: errors.Is(syncErr, azure.ErrDeltaExpired),
 	}); err != nil {
 		return res, errors.Join(syncErr, fmt.Errorf("record sync failure: %w", err))
@@ -223,14 +223,14 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 
 // describe turns a sync error into what the Entra tenant's sync status
 // shows an Organization admin.
-func describe(err error, keys *secretbox.Keyring) string {
+func describe(err error, keys *secretbox.Keyring, keyVersion int32) string {
 	msg := err.Error()
 	var ce *azure.ConnectionError
 	switch {
 	case errors.Is(err, errStopped):
 		msg = "The sync was stopped before it finished: it took too long, or the worker shut down. The next sync starts again; if this keeps happening, check Lookout's logs and Microsoft Graph throttling."
 	case errors.Is(err, secretbox.ErrOpen):
-		msg = unreadableAdvice(keys, err)
+		msg = unreadableAdvice(keys, keyVersion, err)
 	case errors.As(err, &ce):
 		msg = ce.Problem.Advice()
 	}

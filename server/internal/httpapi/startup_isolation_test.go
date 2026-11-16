@@ -9,6 +9,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
@@ -93,17 +94,17 @@ func testUndecryptableConnection(t *testing.T, corruptEntra, corruptMail string)
 		t.Errorf("the start-up log contains Fabrikam's client secret:\n%s", out)
 	}
 
-	// Both broken connections show they need attention.
-	fabrikam := h.entraTenant(o.avery, "contoso", o.fabr)
-	if e := fabrikam.Sync.LastError; e == nil || !strings.Contains(*e, "can't decrypt this Entra connection's client secret") ||
-		!strings.Contains(*e, "Enter the connection's client secret again") {
-		t.Errorf("Fabrikam's sync status = %+v, want an error saying to enter the client secret again", fabrikam.Sync)
+	// Both broken connections are marked unreadable, saying what to do, and
+	// nothing else about them changes; Contoso's isn't marked.
+	wantUnreadable(t, h.entraTenant(o.avery, "contoso", o.fabr).Connection.ClientSecretUnreadable, "Fabrikam's Entra connection",
+		"Enter the connection's client secret again")
+	if u := h.entraTenant(o.avery, "contoso", o.contoso).Connection.ClientSecretUnreadable; u != nil {
+		t.Errorf("Contoso's Entra connection is marked unreadable: %+v", u)
 	}
-	res = h.get(o.avery.Client, "/api/v1/orgs/contoso/mail-connection")
-	wantStatus(t, res, http.StatusOK)
-	if sr := decode[api.MailConnection](t, res).SelfRotation; sr.Status != api.SelfRotationStatusRotationFailing || sr.LastError == nil ||
-		!strings.Contains(*sr.LastError, "Enter the Mail connection's client secret again") {
-		t.Errorf("the Mail connection's self-rotation = %+v, want failing, saying to enter the client secret again", sr)
+	mailConn := h.mailConnection(o.avery)
+	wantUnreadable(t, mailConn.ClientSecretUnreadable, "the Mail connection", "Enter the Mail connection's client secret again")
+	if sr := mailConn.SelfRotation; sr.Status == api.SelfRotationStatusRotationFailing || sr.FailingSince != nil || sr.LastError != nil {
+		t.Errorf("the Mail connection's self-rotation changed: %+v", sr)
 	}
 
 	// The worker's jobs, with the worker's master keys.
@@ -168,10 +169,63 @@ func testUndecryptableConnection(t *testing.T, corruptEntra, corruptMail string)
 	}
 }
 
+// TestUnreadableMarkClears covers clearing a connection's unreadable mark:
+// once the missing master key is configured again and the worker restarts,
+// and once an Organization admin enters a new client secret.
+func TestUnreadableMarkClears(t *testing.T) {
+	o := newSelfRotationOrg(t)
+	h := o.h
+	log := slog.New(slog.DiscardHandler)
+	rotated, onlyNew := masterKeys(h)
+	mark := func(keys *secretbox.Keyring, version string) {
+		t.Helper()
+		if err := reseal.Secrets(t.Context(), h.pool, keys, log); err != nil {
+			t.Fatalf("the start-up reseal failed: %v", err)
+		}
+		wantUnreadable(t, h.entraTenant(o.avery, "contoso", o.contoso).Connection.ClientSecretUnreadable, "Contoso's Entra connection",
+			"lists master key version "+version)
+		wantUnreadable(t, h.mailConnection(o.avery).ClientSecretUnreadable, "the Mail connection", "lists master key version "+version)
+	}
+
+	// The worker starts with only the new master key: the old one was
+	// dropped too soon. Then the old key comes back, alongside the new one:
+	// the next start clears both marks and reseals both client secrets.
+	mark(onlyNew, "1")
+	if err := reseal.Secrets(t.Context(), h.pool, rotated, log); err != nil {
+		t.Fatalf("the start-up reseal with the old key back failed: %v", err)
+	}
+	if u := h.entraTenant(o.avery, "contoso", o.contoso).Connection.ClientSecretUnreadable; u != nil {
+		t.Errorf("Contoso's Entra connection is still marked unreadable with the old key back: %+v", u)
+	}
+	if u := h.mailConnection(o.avery).ClientSecretUnreadable; u != nil {
+		t.Errorf("the Mail connection is still marked unreadable with the old key back: %+v", u)
+	}
+	if n := h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1 AND client_secret_key_version = 2`, o.contoso); n != 1 {
+		t.Error("Contoso's Entra connection wasn't resealed once the old key was back")
+	}
+
+	// Entering a new client secret clears the mark too.
+	h.exec(`UPDATE entra_tenants SET client_secret_key_version = 7 WHERE tenant_id = $1`, o.contoso)
+	h.exec(`UPDATE mail_connections SET client_secret_key_version = 7 WHERE organization_id = $1`, o.orgID)
+	mark(rotated, "7")
+	res := h.call(o.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String(),
+		api.UpdateEntraTenantRequest{ClientSecret: new(contosoSeed.ClientSecret)})
+	wantStatus(t, res, http.StatusOK)
+	if u := decode[api.EntraTenant](t, res).Connection.ClientSecretUnreadable; u != nil {
+		t.Errorf("Contoso's Entra connection is still marked unreadable after entering its client secret again: %+v", u)
+	}
+	secret := mailSecret
+	res = h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", mailSettings(&secret))
+	wantStatus(t, res, http.StatusOK)
+	if u := decode[api.MailConnection](t, res).ClientSecretUnreadable; u != nil {
+		t.Errorf("the Mail connection is still marked unreadable after entering its client secret again: %+v", u)
+	}
+}
+
 // TestResealSkipsUndecryptablePendingClientSecret covers a self-rotation's
-// pending client secret that no longer decrypts: the start-up reseal skips
-// it and marks the self-rotation failing, saying why, and still reseals the
-// other pending client secrets.
+// pending client secret that no longer decrypts: the start-up reseal logs
+// and skips it, and still reseals the other pending client secrets, and the
+// self-rotation fails cleanly, saying why, when it next tries to finish.
 func TestResealSkipsUndecryptablePendingClientSecret(t *testing.T) {
 	o := newSelfRotationOrg(t)
 	h := o.h
@@ -189,8 +243,28 @@ func TestResealSkipsUndecryptablePendingClientSecret(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND pending_key_version = 2`, mailID); n != 1 {
 		t.Error("the reseal didn't carry on to reseal the Mail connection's pending client secret")
 	}
-	sr := h.entraTenant(o.avery, "contoso", o.contoso).SelfRotation
-	if sr.Status != api.SelfRotationStatusRotationFailing || sr.LastError == nil || !strings.Contains(*sr.LastError, "version 7") {
-		t.Errorf("Contoso's self-rotation = %+v, want failing, naming master key version 7", sr)
+	if sr := h.entraTenant(o.avery, "contoso", o.contoso).SelfRotation; sr.Status == api.SelfRotationStatusRotationFailing || sr.LastError != nil {
+		t.Errorf("the reseal changed Contoso's self-rotation: %+v", sr)
 	}
+	var failure *selfrotation.RotationError
+	if got, err := h.selfRotatorWithKeys(rotated).Check(t.Context(), id, true); got != selfrotation.OutcomeFailed || !errors.As(err, &failure) ||
+		!strings.Contains(failure.Message, "interrupted rotation stored") {
+		t.Errorf("finishing the rotation: %s, %v; want a failed rotation saying why", got, err)
+	}
+}
+
+// wantUnreadable checks that a connection is marked unreadable, with a
+// message that contains want.
+func wantUnreadable(t *testing.T, u *api.ClientSecretUnreadable, what, want string) {
+	t.Helper()
+	if u == nil || u.KeyVersion < 1 || u.Since.IsZero() || !strings.Contains(u.Message, want) {
+		t.Errorf("%s: unreadable = %+v, want marked, with a message containing %q", what, u, want)
+	}
+}
+
+func (h *harness) mailConnection(b *browser) api.MailConnection {
+	h.t.Helper()
+	res := h.get(b.Client, "/api/v1/orgs/contoso/mail-connection")
+	wantStatus(h.t, res, http.StatusOK)
+	return decode[api.MailConnection](h.t, res)
 }

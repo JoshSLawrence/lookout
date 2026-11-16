@@ -12,6 +12,29 @@ import (
 	"github.com/google/uuid"
 )
 
+const clearEntraConnectionUnreadable = `-- name: ClearEntraConnectionUnreadable :execrows
+UPDATE entra_tenants
+SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE tenant_id = $1::uuid
+  AND client_secret_key_version = $2::integer
+  AND client_secret_ciphertext = $3::bytea
+`
+
+type ClearEntraConnectionUnreadableParams struct {
+	TenantID   uuid.UUID
+	KeyVersion int32
+	Ciphertext []byte
+}
+
+// Clears the mark once the Entra connection's client secret decrypts again.
+func (q *Queries) ClearEntraConnectionUnreadable(ctx context.Context, arg ClearEntraConnectionUnreadableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearEntraConnectionUnreadable, arg.TenantID, arg.KeyVersion, arg.Ciphertext)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countAppRegistrationsByEntraTenant = `-- name: CountAppRegistrationsByEntraTenant :many
 SELECT entra_tenant_id, count(*) AS app_registrations
 FROM app_registrations
@@ -55,7 +78,7 @@ INSERT INTO entra_tenants (
     $1, $2, $3, $4,
     $5, $6, $7, $8
 )
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason
 `
 
 type CreateEntraTenantParams struct {
@@ -111,6 +134,8 @@ func (q *Queries) CreateEntraTenant(ctx context.Context, arg CreateEntraTenantPa
 		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
+		&i.ClientSecretUnreadableAt,
+		&i.ClientSecretUnreadableReason,
 	)
 	return i, err
 }
@@ -150,7 +175,7 @@ func (q *Queries) EntraTenantAllowsSignIn(ctx context.Context, tenantID uuid.UUI
 }
 
 const getEntraTenant = `-- name: GetEntraTenant :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason FROM entra_tenants
 WHERE organization_id = $1 AND tenant_id = $2
 `
 
@@ -189,6 +214,8 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
+		&i.ClientSecretUnreadableAt,
+		&i.ClientSecretUnreadableReason,
 	)
 	return i, err
 }
@@ -232,7 +259,7 @@ func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID)
 }
 
 const getEntraTenantForUpdate = `-- name: GetEntraTenantForUpdate :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason FROM entra_tenants
 WHERE organization_id = $1 AND tenant_id = $2
 FOR UPDATE
 `
@@ -272,41 +299,46 @@ func (q *Queries) GetEntraTenantForUpdate(ctx context.Context, arg GetEntraTenan
 		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
+		&i.ClientSecretUnreadableAt,
+		&i.ClientSecretUnreadableReason,
 	)
 	return i, err
 }
 
-const listEntraConnectionsToReseal = `-- name: ListEntraConnectionsToReseal :many
-SELECT tenant_id, organization_id, display_name, client_secret_key_version, client_secret_ciphertext
+const listEntraConnectionSecrets = `-- name: ListEntraConnectionSecrets :many
+SELECT tenant_id, organization_id, display_name, client_secret_key_version, client_secret_ciphertext,
+    client_secret_unreadable_at
 FROM entra_tenants
-WHERE client_secret_key_version <> $1::integer
+ORDER BY tenant_id
 `
 
-type ListEntraConnectionsToResealRow struct {
-	TenantID               uuid.UUID
-	OrganizationID         uuid.UUID
-	DisplayName            string
-	ClientSecretKeyVersion int32
-	ClientSecretCiphertext []byte
+type ListEntraConnectionSecretsRow struct {
+	TenantID                 uuid.UUID
+	OrganizationID           uuid.UUID
+	DisplayName              string
+	ClientSecretKeyVersion   int32
+	ClientSecretCiphertext   []byte
+	ClientSecretUnreadableAt *time.Time
 }
 
-// Connection client secrets sealed with a master key version other than
-// the current one.
-func (q *Queries) ListEntraConnectionsToReseal(ctx context.Context, currentVersion int32) ([]ListEntraConnectionsToResealRow, error) {
-	rows, err := q.db.Query(ctx, listEntraConnectionsToReseal, currentVersion)
+// Every Entra connection's sealed client secret, for the worker to check
+// it decrypts, and reseal it under the current master key, as it starts.
+func (q *Queries) ListEntraConnectionSecrets(ctx context.Context) ([]ListEntraConnectionSecretsRow, error) {
+	rows, err := q.db.Query(ctx, listEntraConnectionSecrets)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListEntraConnectionsToResealRow
+	var items []ListEntraConnectionSecretsRow
 	for rows.Next() {
-		var i ListEntraConnectionsToResealRow
+		var i ListEntraConnectionSecretsRow
 		if err := rows.Scan(
 			&i.TenantID,
 			&i.OrganizationID,
 			&i.DisplayName,
 			&i.ClientSecretKeyVersion,
 			&i.ClientSecretCiphertext,
+			&i.ClientSecretUnreadableAt,
 		); err != nil {
 			return nil, err
 		}
@@ -350,7 +382,7 @@ func (q *Queries) ListEntraTenantSyncTimes(ctx context.Context) ([]ListEntraTena
 }
 
 const listEntraTenants = `-- name: ListEntraTenants :many
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason FROM entra_tenants
 WHERE organization_id = $1
 ORDER BY display_name, tenant_id
 `
@@ -391,6 +423,8 @@ func (q *Queries) ListEntraTenants(ctx context.Context, organizationID uuid.UUID
 			&i.OwnersRefreshedAt,
 			&i.LastSyncError,
 			&i.LastSyncErrorAt,
+			&i.ClientSecretUnreadableAt,
+			&i.ClientSecretUnreadableReason,
 		); err != nil {
 			return nil, err
 		}
@@ -433,28 +467,27 @@ func (q *Queries) ListEntraTenantsDueForSync(ctx context.Context) ([]uuid.UUID, 
 	return items, nil
 }
 
-const recordEntraConnectionUnreadable = `-- name: RecordEntraConnectionUnreadable :execrows
+const markEntraConnectionUnreadable = `-- name: MarkEntraConnectionUnreadable :execrows
 UPDATE entra_tenants
-SET last_sync_error = $1::text,
-    last_sync_error_at = now()
+SET client_secret_unreadable_at = coalesce(client_secret_unreadable_at, now()),
+    client_secret_unreadable_reason = $1::text
 WHERE tenant_id = $2::uuid
   AND client_secret_key_version = $3::integer
   AND client_secret_ciphertext = $4::bytea
 `
 
-type RecordEntraConnectionUnreadableParams struct {
-	Error      string
+type MarkEntraConnectionUnreadableParams struct {
+	Reason     string
 	TenantID   uuid.UUID
 	KeyVersion int32
 	Ciphertext []byte
 }
 
-// Records, as the Entra tenant's sync error, that Lookout can't decrypt the
-// connection's client secret, unless it has changed since it was read.
-// Every sync fails the same way until it's fixed.
-func (q *Queries) RecordEntraConnectionUnreadable(ctx context.Context, arg RecordEntraConnectionUnreadableParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordEntraConnectionUnreadable,
-		arg.Error,
+// Marks the Entra connection's client secret as one Lookout can't decrypt,
+// with what to do, unless it has changed since it was read.
+func (q *Queries) MarkEntraConnectionUnreadable(ctx context.Context, arg MarkEntraConnectionUnreadableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markEntraConnectionUnreadable,
+		arg.Reason,
 		arg.TenantID,
 		arg.KeyVersion,
 		arg.Ciphertext,
@@ -631,6 +664,8 @@ SET client_id = $1,
     client_secret_key_version = $2,
     client_secret_ciphertext = $3,
     client_secret_set_at = now(),
+    client_secret_unreadable_at = NULL,
+    client_secret_unreadable_reason = NULL,
     updated_at = now(),
     write_mode = NULL,
     granted_permissions = '{}',
@@ -644,7 +679,7 @@ SET client_id = $1,
     last_sync_error = NULL,
     last_sync_error_at = NULL
 WHERE organization_id = $4 AND tenant_id = $5
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason
 `
 
 type SetEntraConnectionParams struct {
@@ -694,6 +729,8 @@ func (q *Queries) SetEntraConnection(ctx context.Context, arg SetEntraConnection
 		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
+		&i.ClientSecretUnreadableAt,
+		&i.ClientSecretUnreadableReason,
 	)
 	return i, err
 }
@@ -702,7 +739,7 @@ const updateEntraTenant = `-- name: UpdateEntraTenant :one
 UPDATE entra_tenants
 SET display_name = $1, users_may_sign_in = $2, updated_at = now()
 WHERE organization_id = $3 AND tenant_id = $4
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason
 `
 
 type UpdateEntraTenantParams struct {
@@ -747,6 +784,8 @@ func (q *Queries) UpdateEntraTenant(ctx context.Context, arg UpdateEntraTenantPa
 		&i.OwnersRefreshedAt,
 		&i.LastSyncError,
 		&i.LastSyncErrorAt,
+		&i.ClientSecretUnreadableAt,
+		&i.ClientSecretUnreadableReason,
 	)
 	return i, err
 }

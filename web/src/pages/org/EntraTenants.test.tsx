@@ -15,6 +15,7 @@ const synced: EntraTenant = {
   connection: {
     clientId: "bbbbbbbb-2222-4222-8222-222222222222",
     clientSecretSetAt: "2026-11-10T09:00:00Z",
+    clientSecretUnreadable: null,
   },
   writeMode: {
     mode: "owned_only",
@@ -75,6 +76,34 @@ describe("Entra tenants", () => {
     expect(within(broken).getByText("Write mode not checked yet")).toBeInTheDocument();
     expect(within(broken).getByText("Not synced yet")).toBeInTheDocument();
     expect(within(broken).getByRole("alert")).toHaveTextContent("Entra rejected the client secret");
+  });
+
+  it("says when Lookout can't decrypt a connection's client secret", async () => {
+    const unreadable: EntraTenant = {
+      ...synced,
+      connection: {
+        ...synced.connection,
+        clientSecretUnreadable: {
+          since: "2026-11-16T08:00:00Z",
+          keyVersion: 7,
+          message:
+            "Enter the connection's client secret again, or check that LOOKOUT_MASTER_KEY lists master key version 7.",
+        },
+      },
+    };
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [unreadable] }),
+    );
+    renderApp("/o/contoso/entra-tenants");
+
+    const card = await screen.findByRole("region", { name: "Contoso production" });
+    const alert = within(card).getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Lookout can’t decrypt the client secret of the Entra connection of Contoso production",
+    );
+    expect(alert).toHaveTextContent("lists master key version 7");
   });
 
   it("registers an Entra tenant with the CSRF token", async () => {

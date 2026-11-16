@@ -15,6 +15,7 @@ const tenant: EntraTenant = {
   connection: {
     clientId: "bbbbbbbb-2222-4222-8222-222222222222",
     clientSecretSetAt: "2026-11-10T09:00:00Z",
+    clientSecretUnreadable: null,
   },
   writeMode: { mode: "tenant_wide", grantedPermissions: [], checkedAt: "2026-11-15T12:00:00Z" },
   passwordLifetime: { status: "not_set", maxLifetime: null, days: null },

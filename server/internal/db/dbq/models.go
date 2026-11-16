@@ -215,32 +215,34 @@ type DigestRun struct {
 }
 
 type EntraTenant struct {
-	TenantID               uuid.UUID
-	OrganizationID         uuid.UUID
-	DisplayName            string
-	UsersMaySignIn         bool
-	ClientID               uuid.UUID
-	ClientSecretKeyVersion int32
-	ClientSecretCiphertext []byte
-	ClientSecretSetAt      time.Time
-	CreatedBy              *uuid.UUID
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	WriteMode              *string
-	GrantedPermissions     []string
-	ServicePrincipalID     *uuid.UUID
-	WriteModeCheckedAt     *time.Time
-	PasswordLifetimeStatus string
-	PasswordMaxLifetime    *string
-	PasswordLifetimeDays   *int32
-	DeltaLink              *string
-	LastSyncStartedAt      *time.Time
-	LastSyncFinishedAt     *time.Time
-	LastSyncSucceededAt    *time.Time
-	LastFullSyncAt         *time.Time
-	OwnersRefreshedAt      *time.Time
-	LastSyncError          *string
-	LastSyncErrorAt        *time.Time
+	TenantID                     uuid.UUID
+	OrganizationID               uuid.UUID
+	DisplayName                  string
+	UsersMaySignIn               bool
+	ClientID                     uuid.UUID
+	ClientSecretKeyVersion       int32
+	ClientSecretCiphertext       []byte
+	ClientSecretSetAt            time.Time
+	CreatedBy                    *uuid.UUID
+	CreatedAt                    time.Time
+	UpdatedAt                    time.Time
+	WriteMode                    *string
+	GrantedPermissions           []string
+	ServicePrincipalID           *uuid.UUID
+	WriteModeCheckedAt           *time.Time
+	PasswordLifetimeStatus       string
+	PasswordMaxLifetime          *string
+	PasswordLifetimeDays         *int32
+	DeltaLink                    *string
+	LastSyncStartedAt            *time.Time
+	LastSyncFinishedAt           *time.Time
+	LastSyncSucceededAt          *time.Time
+	LastFullSyncAt               *time.Time
+	OwnersRefreshedAt            *time.Time
+	LastSyncError                *string
+	LastSyncErrorAt              *time.Time
+	ClientSecretUnreadableAt     *time.Time
+	ClientSecretUnreadableReason *string
 }
 
 type Invitation struct {
@@ -268,16 +270,18 @@ type LifecycleOccurrence struct {
 }
 
 type MailConnection struct {
-	OrganizationID         uuid.UUID
-	TenantID               uuid.UUID
-	ClientID               uuid.UUID
-	SenderMailbox          string
-	ClientSecretCiphertext []byte
-	ClientSecretKeyVersion int32
-	ClientSecretSetAt      time.Time
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	UpdatedBy              uuid.UUID
+	OrganizationID               uuid.UUID
+	TenantID                     uuid.UUID
+	ClientID                     uuid.UUID
+	SenderMailbox                string
+	ClientSecretCiphertext       []byte
+	ClientSecretKeyVersion       int32
+	ClientSecretSetAt            time.Time
+	CreatedAt                    time.Time
+	UpdatedAt                    time.Time
+	UpdatedBy                    uuid.UUID
+	ClientSecretUnreadableAt     *time.Time
+	ClientSecretUnreadableReason *string
 }
 
 type Note struct {
