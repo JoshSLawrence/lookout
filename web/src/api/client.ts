@@ -21,6 +21,11 @@ export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
 export type ConnectionTest = Schemas["ConnectionTest"];
 export type WriteMode = NonNullable<Schemas["WriteMode"]>;
 export type AppRegistration = Schemas["AppRegistration"];
+export type MemberDetail = Schemas["MemberDetail"];
+export type Team = Schemas["Team"];
+export type TeamRole = Schemas["TeamRole"];
+export type TeamMember = Schemas["TeamMember"];
+export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,

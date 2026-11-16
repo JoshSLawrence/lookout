@@ -14,10 +14,13 @@ import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { InvitationsPage } from "./pages/org/InvitationsPage";
+import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
 import { OrgLayout } from "./pages/org/OrgLayout";
+import { TeamPage } from "./pages/org/TeamPage";
+import { TeamsPage } from "./pages/org/TeamsPage";
 import { PlatformAuditPage } from "./pages/platform/PlatformAuditPage";
 import { PlatformLayout } from "./pages/platform/PlatformLayout";
 import { PlatformOperatorsPage } from "./pages/platform/PlatformOperatorsPage";
@@ -109,6 +112,24 @@ const membersRoute = createRoute({
   component: MembersPage,
 });
 
+const memberRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/members/$accountId",
+  component: MemberPage,
+});
+
+const teamsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/teams",
+  component: TeamsPage,
+});
+
+const teamRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/teams/$teamId",
+  component: TeamPage,
+});
+
 const invitationsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/invitations",
@@ -160,6 +181,9 @@ export const routeTree = rootRoute.addChildren([
     orgRoute.addChildren([
       orgIndexRoute,
       membersRoute,
+      memberRoute,
+      teamsRoute,
+      teamRoute,
       invitationsRoute,
       entraTenantsRoute,
       orgAuditRoute,

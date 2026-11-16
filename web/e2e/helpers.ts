@@ -1,0 +1,62 @@
+import { expect, type Browser, type Page } from "@playwright/test";
+
+// These run against the Compose stack in fake mode, whose database outlives
+// each run, so every test creates Organizations with names of its own.
+
+export function unique(prefix: string) {
+  const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    name: `${prefix} ${suffix}`,
+    slug: `${prefix.toLowerCase().replace(/ /g, "-")}-${suffix}`,
+  };
+}
+
+export async function signIn(page: Page, who: RegExp) {
+  await page.goto("/sign-in");
+  await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
+  await page.getByRole("link", { name: who }).click();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+}
+
+/** Creates an Organization in the operator console, and opens it. */
+export async function createOrganization(page: Page, org: { name: string; slug: string }) {
+  await page.goto("/platform");
+  await page.getByRole("textbox", { name: "Name" }).fill(org.name);
+  await expect(page.getByRole("textbox", { name: "Slug" })).toHaveValue(org.slug);
+  await page.getByRole("button", { name: "Create Organization" }).click();
+  const row = page.getByRole("row", { name: new RegExp(org.name) });
+  await expect(row).toContainText(org.slug);
+  await row.getByRole("link", { name: `Open ${org.name}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
+  await expect(page.getByRole("heading", { name: org.name })).toBeVisible();
+}
+
+export function orgTab(page: Page, name: string) {
+  return page.getByRole("navigation", { name: "Organization" }).getByRole("link", { name });
+}
+
+/**
+ * Invites Dana to the Organization open in page, and has her sign in and
+ * accept in a browser context of her own, which it closes.
+ */
+export async function inviteDana(
+  page: Page,
+  browser: Browser,
+  org: { name: string; slug: string },
+) {
+  await orgTab(page, "Invitations").click();
+  await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
+  await page.getByRole("button", { name: "Send Invitation" }).click();
+  await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText("Pending");
+
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+  await dana
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Account" })
+    .click();
+  await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
+  await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
+  await danaContext.close();
+}

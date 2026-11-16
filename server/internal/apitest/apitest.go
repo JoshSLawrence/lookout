@@ -22,8 +22,6 @@ import (
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
-
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 )
 
 // TB is the part of testing.TB that Validate reports through.
@@ -43,7 +41,7 @@ func load() (routers.Router, error) {
 	loadOnce.Do(func() {
 		// HTML pages are validated as plain strings.
 		openapi3filter.RegisterBodyDecoder("text/html", openapi3filter.PlainBodyDecoder)
-		spec, loadErr = api.GetSpec()
+		spec, loadErr = Spec()
 		if loadErr != nil {
 			return
 		}
