@@ -507,6 +507,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a Team's Team digest settings
+         * @description Any member. When the Team digest goes out to the Team's members:
+         *     off, daily or weekly, at a time of day (and, weekly, on a weekday)
+         *     in the Organization's time zone. A Team that has never changed it
+         *     has the default, weekly on Monday at 08:00.
+         */
+        get: operations["getTeamDigest"];
+        /**
+         * Change a Team's Team digest settings
+         * @description Team owners, and Organization admins for any Team. Turning the
+         *     digest on from off starts its next period now, so the first digest
+         *     covers what happens from then on. A change is audited; saving the
+         *     same settings again records nothing.
+         */
+        put: operations["setTeamDigest"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/invitations": {
         parameters: {
             query?: never;
@@ -649,6 +679,65 @@ export interface paths {
          *     same defaults again records nothing.
          */
         put: operations["setOrganizationDefaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/time-zone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the Organization's time zone
+         * @description Any member. The IANA time zone Team digests are scheduled in. It starts as `UTC`.
+         */
+        get: operations["getOrganizationTimeZone"];
+        /**
+         * Change the Organization's time zone
+         * @description Organization admins only. An IANA time zone name, such as
+         *     `Europe/London`; anything else answers 400 `invalid_time_zone`. Team
+         *     digests go out at their time of day in it from their next send time
+         *     on. A change is audited; saving the same time zone again records
+         *     nothing.
+         */
+        put: operations["setOrganizationTimeZone"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get your Organization digest settings
+         * @description Any member, for themselves. The Organization digest covers the whole
+         *     Organization. It's off until the member opts in, with their own
+         *     cadence, time of day, weekday and time zone. Until then the time
+         *     zone shown is the Organization's.
+         */
+        get: operations["getOrganizationDigest"];
+        /**
+         * Opt in to or out of the Organization digest, or change it
+         * @description Any member, for themselves only. A time zone that isn't an IANA name
+         *     answers 400 `invalid_time_zone`. Turning the digest on from off
+         *     starts its first period now, so it covers what happens from then on,
+         *     not all history. A change is audited; saving the same settings again
+         *     records nothing.
+         */
+        put: operations["setOrganizationDigest"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1934,6 +2023,66 @@ export interface components {
         LifetimeDays: 90 | 180 | 365 | 545 | 730;
         /** @description A number of days. */
         DefaultDays: number;
+        /**
+         * @description How often a digest goes out, if at all.
+         * @enum {string}
+         */
+        DigestCadence: "off" | "daily" | "weekly";
+        /**
+         * @description The day of the week a weekly digest goes out. A daily one ignores it.
+         * @enum {string}
+         */
+        DigestWeekday: "sunday" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday";
+        /**
+         * @description A time of day, as 24-hour HH:MM.
+         * @example 08:00
+         */
+        TimeOfDay: string;
+        /**
+         * @description An IANA time zone name.
+         * @example Europe/London
+         */
+        TimeZoneName: string;
+        OrganizationTimeZone: {
+            timeZone: components["schemas"]["TimeZoneName"];
+        };
+        /** @description When a Team's Team digest goes out to its members. */
+        TeamDigest: {
+            cadence: components["schemas"]["DigestCadence"];
+            time: components["schemas"]["TimeOfDay"];
+            weekday: components["schemas"]["DigestWeekday"];
+            timeZone: components["schemas"]["TimeZoneName"];
+            /**
+             * Format: date-time
+             * @description When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
+             */
+            nextDigestAt: string | null;
+            /** @description Whether the signed-in Account can change it, as a Team owner or an Organization admin. */
+            canManage: boolean;
+        };
+        SetTeamDigestRequest: {
+            cadence: components["schemas"]["DigestCadence"];
+            time: components["schemas"]["TimeOfDay"];
+            weekday: components["schemas"]["DigestWeekday"];
+        };
+        /** @description When the signed-in member's own Organization digest goes out to them. */
+        OrganizationDigest: {
+            cadence: components["schemas"]["DigestCadence"];
+            time: components["schemas"]["TimeOfDay"];
+            weekday: components["schemas"]["DigestWeekday"];
+            timeZone: components["schemas"]["TimeZoneName"];
+            /**
+             * Format: date-time
+             * @description When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
+             */
+            nextDigestAt: string | null;
+        };
+        SetOrganizationDigestRequest: {
+            cadence: components["schemas"]["DigestCadence"];
+            time: components["schemas"]["TimeOfDay"];
+            weekday: components["schemas"]["DigestWeekday"];
+            timeZone: components["schemas"]["TimeZoneName"];
+        };
         /**
          * @description An Organization's defaults for rotation and notification timing.
          *     Each applies when a Rotation binding doesn't set its own. A Locked
@@ -3604,6 +3753,65 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    getTeamDigest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Team digest settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamDigest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setTeamDigest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTeamDigestRequest"];
+            };
+        };
+        responses: {
+            /** @description The Team digest settings, as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamDigest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listInvitations: {
         parameters: {
             query?: never;
@@ -3809,6 +4017,120 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
+        };
+    };
+    getOrganizationTimeZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Organization's time zone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationTimeZone"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setOrganizationTimeZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganizationTimeZone"];
+            };
+        };
+        responses: {
+            /** @description The Organization's time zone, as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationTimeZone"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOrganizationDigest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your Organization digest settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDigest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setOrganizationDigest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrganizationDigestRequest"];
+            };
+        };
+        responses: {
+            /** @description Your Organization digest settings, as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDigest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listEntraTenants: {

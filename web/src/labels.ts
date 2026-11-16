@@ -164,6 +164,12 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Transferred Team ownership of ${text(d, "team")} from ${name(d, "from")} to ${name(d, "to")}`;
     case "organization_defaults.changed":
       return describeDefaultsChange(d);
+    case "organization.time_zone_changed":
+      return `Changed the Organization’s time zone from ${text(d, "from")} to ${text(d, "to")}`;
+    case "team.digest_changed":
+      return `Set the Team digest of ${text(d, "team")} to ${describeDigest(d.to)}`;
+    case "organization_digest.changed":
+      return `Set their Organization digest to ${describeDigest(d.to)}`;
     case "note.edited":
       if (text(d, "bindingId")) {
         return `Edited the Note on the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
@@ -357,6 +363,21 @@ const defaultNames: Record<string, string> = {
   unmanagedExpiryWarningOffsets: "Expiry warning offsets",
   syncIntervalSeconds: "sync interval",
 };
+
+const weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** Describes digest settings as an audit entry records them. */
+export function describeDigest(v: unknown): string {
+  if (typeof v !== "object" || v === null) return "unknown settings";
+  const s = v as Record<string, unknown>;
+  if (s.cadence === "off") return "off";
+  const minute = typeof s.minute === "number" ? s.minute : 0;
+  const at = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+  const zone = typeof s.timeZone === "string" ? ` ${s.timeZone}` : "";
+  if (s.cadence === "daily") return `daily at ${at}${zone}`;
+  const day = typeof s.weekday === "number" ? (weekdayNames[s.weekday] ?? "") : "";
+  return `weekly on ${day} at ${at}${zone}`;
+}
 
 /** Names the Organization defaults an audit entry's from and to differ in. */
 function describeDefaultsChange(d: Record<string, unknown>): string {

@@ -53,6 +53,13 @@ describe("AccountPage", () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.myInvitations(),
+      handlers.organizationDigest({
+        cadence: "off",
+        time: "08:00",
+        weekday: "monday",
+        timeZone: "UTC",
+        nextDigestAt: null,
+      }),
       handlers.setDefaultOrganization((request) => {
         void request
           .clone()

@@ -10,6 +10,7 @@ import {
   myInvitationsQuery,
   setDefaultOrganization,
 } from "../api/queries";
+import { OrganizationDigestSection } from "../components/Digests";
 import { Button, ErrorAlert, Loading, Section, Time } from "../components/ui";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -23,7 +24,10 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const none = <span className="text-stone-400">None</span>;
 
-/** Who you're signed in as, your Default Organization and your pending Invitations. */
+/**
+ * Who you're signed in as, your Default Organization, your pending
+ * Invitations and your Organization digests.
+ */
 export function AccountPage() {
   const me = useQuery(meQuery);
   if (!me.data) return null;
@@ -50,6 +54,7 @@ export function AccountPage() {
       </dl>
       <PendingInvitations />
       <DefaultOrganization me={me.data} />
+      <OrganizationDigestSection me={me.data} />
     </main>
   );
 }

@@ -1,0 +1,755 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+)
+
+// useDigestClock drives the digest scheduler and the digest settings from
+// c, until the test ends.
+func (h *harness) useDigestClock(c *testClock) {
+	h.t.Helper()
+	h.digests.Now, h.digestSettings.Now = c.Now, c.Now
+	h.t.Cleanup(func() { h.digests.Now, h.digestSettings.Now = time.Now, time.Now })
+}
+
+// sendDigests runs the digest scheduler, as the worker's periodic job does,
+// and returns how many digests it sent.
+func (h *harness) sendDigests(s *digest.Scheduler) int {
+	h.t.Helper()
+	n, err := s.Run(h.t.Context())
+	if err != nil {
+		h.t.Fatalf("run the digest scheduler: %v", err)
+	}
+	return n
+}
+
+// restartedDigests is a fresh digest Scheduler on c, as a restarted or
+// second worker builds it.
+func (h *harness) restartedDigests(c *testClock) *digest.Scheduler {
+	s := digest.NewScheduler(h.pool, h.recorder, h.base, nil)
+	s.Now = c.Now
+	return s
+}
+
+// recordEvent records a notification event in the Organization, as domain
+// code does, and returns its ID.
+func (h *harness) recordEvent(orgID uuid.UUID, e notify.Event) uuid.UUID {
+	h.t.Helper()
+	tx, err := h.pool.Begin(h.t.Context())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(h.t.Context()) }()
+	id, err := h.recorder.Record(h.t.Context(), tx, orgID, e)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err := tx.Commit(h.t.Context()); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
+// eventAt moves a notification event to when it was recorded.
+func (h *harness) eventAt(id uuid.UUID, at time.Time) {
+	h.t.Helper()
+	h.exec(`UPDATE notification_events SET created_at = $2 WHERE id = $1`, id, at)
+}
+
+// digestData is what the digest events of kind say, oldest first.
+func (h *harness) digestData(kind notify.Kind) []notify.DigestData {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT data FROM notification_events WHERE kind = $1 ORDER BY created_at, id`, string(kind))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	raws, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	out := make([]notify.DigestData, len(raws))
+	for i, raw := range raws {
+		if err := json.Unmarshal(raw, &out[i]); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// digestRuns are a Team's digest periods, as "start → end status", in UTC.
+func (h *harness) digestRuns(teamID uuid.UUID) []string {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT period_start, period_end, status FROM digest_runs WHERE team_id = $1 ORDER BY period_end`, teamID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var start, end time.Time
+		var status string
+		if err := rows.Scan(&start, &end, &status); err != nil {
+			h.t.Fatal(err)
+		}
+		out = append(out, start.UTC().Format(time.RFC3339)+" → "+end.UTC().Format(time.RFC3339)+" "+status)
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	return out
+}
+
+// itemsOf names a digest section's items as "What: app registration".
+func itemsOf(s notify.DigestSection) []string {
+	out := make([]string, len(s.Items))
+	for i, it := range s.Items {
+		out[i] = it.What + ": " + it.AppRegistrationName
+	}
+	slices.Sort(out)
+	return out
+}
+
+func countsOf(s notify.DigestSection) map[string]int {
+	out := map[string]int{}
+	for _, c := range s.Counts {
+		out[c.Label] = c.Count
+	}
+	return out
+}
+
+func teamDigestPath(teamID uuid.UUID) string {
+	return "/api/v1/orgs/contoso/teams/" + teamID.String() + "/digest"
+}
+
+// atMinute is t's time of day, as the API takes it.
+func atMinute(t time.Time) string { return t.UTC().Format("15:04") }
+
+// TestTeamDigestSettings covers the Team digest settings: any member reads
+// them, with the default of weekly on Monday at 08:00 in the Organization's
+// time zone; only the Team's Team owners and Organization admins change
+// them, audited once per change. And the Organization's time zone, which
+// any member reads and only Organization admins change.
+func TestTeamDigestSettings(t *testing.T) {
+	o := newClaimsOrg(t)
+	h := o.h
+
+	// Dana isn't on Payments: she reads its settings but can't change them.
+	res := h.call(o.dana, http.MethodGet, teamDigestPath(o.payments.Id), nil)
+	wantStatus(t, res, http.StatusOK)
+	d := decode[api.TeamDigest](t, res)
+	if d.Cadence != api.Weekly || d.Time != "08:00" || d.Weekday != api.Monday || d.TimeZone != "UTC" || d.CanManage || d.NextDigestAt == nil {
+		t.Errorf("the default Team digest: %+v", d)
+	}
+	if d.NextDigestAt.Weekday() != time.Monday || d.NextDigestAt.UTC().Format("15:04") != "08:00" || !d.NextDigestAt.After(time.Now()) {
+		t.Errorf("the next default Team digest is %s, want a coming Monday at 08:00 UTC", d.NextDigestAt)
+	}
+	daily := api.SetTeamDigestRequest{Cadence: api.Daily, Time: "17:45", Weekday: api.Friday}
+	wantError(t, h.call(o.dana, http.MethodPut, teamDigestPath(o.payments.Id), daily), http.StatusForbidden, "forbidden")
+
+	// Blake owns Payments; Avery is an Organization admin.
+	before := len(h.auditActions(o.orgID))
+	res = h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), daily)
+	wantStatus(t, res, http.StatusOK)
+	d = decode[api.TeamDigest](t, res)
+	if d.Cadence != api.Daily || d.Time != "17:45" || !d.CanManage || d.NextDigestAt == nil || d.NextDigestAt.UTC().Format("15:04") != "17:45" {
+		t.Errorf("after Blake's change: %+v", d)
+	}
+	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), daily), http.StatusOK)
+	off := api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday}
+	res = h.call(o.avery, http.MethodPut, teamDigestPath(o.ops.Id), off)
+	wantStatus(t, res, http.StatusOK)
+	if d := decode[api.TeamDigest](t, res); d.Cadence != api.Off || d.NextDigestAt != nil {
+		t.Errorf("Operations, turned off: %+v", d)
+	}
+	if got := h.auditActions(o.orgID)[before:]; !slices.Equal(got, []string{"team.digest_changed", "team.digest_changed"}) {
+		t.Errorf("audited %v, want one entry per change", got)
+	}
+	var details string
+	if err := h.pool.QueryRow(t.Context(), `SELECT details::text FROM audit_entries WHERE action = 'team.digest_changed' AND target_id = $1`,
+		o.payments.Id.String()).Scan(&details); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(details, `"cadence": "daily"`) || !strings.Contains(details, `"cadence": "weekly"`) {
+		t.Errorf("the audit entry doesn't record the old and new settings: %s", details)
+	}
+
+	// A Team in another Organization, or none, isn't found.
+	wantStatus(t, h.call(o.blake, http.MethodGet, teamDigestPath(uuid.New()), nil), http.StatusNotFound)
+
+	// The Organization's time zone.
+	res = h.call(o.blake, http.MethodGet, "/api/v1/orgs/contoso/time-zone", nil)
+	wantStatus(t, res, http.StatusOK)
+	if tz := decode[api.OrganizationTimeZone](t, res); tz.TimeZone != "UTC" {
+		t.Errorf("the default time zone is %q", tz.TimeZone)
+	}
+	london := api.OrganizationTimeZone{TimeZone: "Europe/London"}
+	wantError(t, h.call(o.blake, http.MethodPut, "/api/v1/orgs/contoso/time-zone", london), http.StatusForbidden, "organization_admin_required")
+	for _, bad := range []string{"Mars/Olympus_Mons", "Local", "europe/nowhere"} {
+		wantError(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/time-zone", api.OrganizationTimeZone{TimeZone: bad}),
+			http.StatusBadRequest, "invalid_time_zone")
+	}
+	before = len(h.auditActions(o.orgID))
+	for range 2 {
+		res = h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/time-zone", london)
+		wantStatus(t, res, http.StatusOK)
+	}
+	if got := h.auditActions(o.orgID)[before:]; !slices.Equal(got, []string{"organization.time_zone_changed"}) {
+		t.Errorf("audited %v, want one time zone change", got)
+	}
+	// Team digests are scheduled in it now.
+	res = h.call(o.dana, http.MethodGet, teamDigestPath(o.payments.Id), nil)
+	wantStatus(t, res, http.StatusOK)
+	d = decode[api.TeamDigest](t, res)
+	loc, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.TimeZone != "Europe/London" || d.NextDigestAt.In(loc).Format("15:04") != "17:45" {
+		t.Errorf("after the time zone change: %+v", d)
+	}
+}
+
+// TestOrganizationDigestSettings covers each member's own Organization
+// digest: off until they opt in, with their own cadence, time and time
+// zone, audited, and never anyone else's.
+func TestOrganizationDigestSettings(t *testing.T) {
+	o := newClaimsOrg(t)
+	h := o.h
+	const path = "/api/v1/orgs/contoso/organization-digest"
+
+	res := h.call(o.blake, http.MethodGet, path, nil)
+	wantStatus(t, res, http.StatusOK)
+	if d := decode[api.OrganizationDigest](t, res); d.Cadence != api.Off || d.NextDigestAt != nil || d.TimeZone != "UTC" {
+		t.Errorf("before opting in: %+v", d)
+	}
+	before := len(h.auditActions(o.orgID))
+	// Opting out without having opted in changes nothing.
+	wantStatus(t, h.call(o.blake, http.MethodPut, path, api.SetOrganizationDigestRequest{
+		Cadence: api.Off, Time: "08:00", Weekday: api.Monday, TimeZone: "UTC",
+	}), http.StatusOK)
+	wantError(t, h.call(o.blake, http.MethodPut, path, api.SetOrganizationDigestRequest{
+		Cadence: api.Weekly, Time: "07:30", Weekday: api.Tuesday, TimeZone: "Nowhere/Special",
+	}), http.StatusBadRequest, "invalid_time_zone")
+	optIn := api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "07:30", Weekday: api.Tuesday, TimeZone: "America/New_York"}
+	for range 2 {
+		res = h.call(o.blake, http.MethodPut, path, optIn)
+		wantStatus(t, res, http.StatusOK)
+	}
+	d := decode[api.OrganizationDigest](t, res)
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Cadence != api.Weekly || d.TimeZone != "America/New_York" || d.NextDigestAt == nil ||
+		d.NextDigestAt.In(ny).Weekday() != time.Tuesday || d.NextDigestAt.In(ny).Format("15:04") != "07:30" {
+		t.Errorf("after opting in: %+v", d)
+	}
+	if got := h.auditActions(o.orgID)[before:]; !slices.Equal(got, []string{"organization_digest.changed"}) {
+		t.Errorf("audited %v, want one change", got)
+	}
+	// Dana's is her own, still off.
+	res = h.call(o.dana, http.MethodGet, path, nil)
+	wantStatus(t, res, http.StatusOK)
+	if d := decode[api.OrganizationDigest](t, res); d.Cadence != api.Off {
+		t.Errorf("Blake's opt-in changed Dana's: %+v", d)
+	}
+	// Saving the same settings twice kept one row.
+	if n := h.count(`SELECT count(*) FROM organization_digest_settings WHERE account_id = $1`, o.blake.accountID); n != 1 {
+		t.Fatalf("%d rows for Blake", n)
+	}
+}
+
+// digestScene is a Rotation binding of Payments' HR Portal, rotated, so
+// it has a current and a superseded client secret, and Payments' Build
+// Pipeline with its unmanaged client secret ci, in an Organization whose
+// Payments Team digest goes out daily at a time just after now.
+type digestScene struct {
+	*bindingsOrg
+	binding         api.RotationBinding
+	clock           *testClock
+	sendAt          time.Time
+	threshold       int
+	ciKey, otherKey uuid.UUID
+}
+
+func newDigestScene(t *testing.T) *digestScene {
+	t.Helper()
+	o := newBindingsOrg(t)
+	o.addDana()
+	h := o.h
+	sc := &digestScene{bindingsOrg: o}
+	sc.binding = o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	sc.threshold = sc.binding.Effective.RotationThresholdDays
+	sc.ciKey = keyOf(t, o.build, "ci")
+	sc.otherKey = keyOf(t, o.build, "ci-next")
+
+	// Daily, at the next whole minute an hour from now.
+	sc.sendAt = time.Now().Add(time.Hour).Truncate(time.Minute)
+	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(o.payments.Id), api.SetTeamDigestRequest{
+		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday,
+	}), http.StatusOK)
+	// Operations' digest is off, so only Payments' is due.
+	wantStatus(t, h.call(o.dana, http.MethodPut, teamDigestPath(o.ops.Id), api.SetTeamDigestRequest{
+		Cadence: api.Off, Time: "08:00", Weekday: api.Monday,
+	}), http.StatusOK)
+	sc.clock = &testClock{now: time.Now()}
+	h.useDigestClock(sc.clock)
+	return sc
+}
+
+// TestTeamDigestContents walks a Team digest through three days by a
+// controllable clock. Each digest lists exactly the period's events, once
+// each, and what's due before the next digest, only for the Team's claimed
+// app registrations, and never a client secret's value. It goes to the
+// Team's members once per period, however often and wherever the scheduler
+// runs, and an empty one isn't sent.
+func TestTeamDigestContents(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	x := sc.sendAt
+
+	// Before the send time, nothing is due.
+	sc.clock.Set(x.Add(-time.Minute))
+	if n := h.sendDigests(h.digests); n != 0 {
+		t.Fatalf("%d digests before the send time", n)
+	}
+
+	// The period's events, besides the rotation the binding made: a
+	// binding that failed to rotate, twice, which is one item; a cleanup,
+	// a Broken binding, an expired unmanaged client secret and an app
+	// registration deleted in Entra.
+	payments, ops := o.payments.Id, o.ops.Id
+	appURL := func(id uuid.UUID) string { return h.base + "/o/contoso/app-registrations/" + id.String() }
+	failed := notify.RotationFailedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, VaultURI: testVault,
+		KeyVaultSecretName: "hr-portal-client-secret", Failures: 5, Error: "Key Vault refused the write: grant Lookout Key Vault Secrets Officer",
+		AppRegistrationURL: appURL(o.hr.Id),
+	}
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotationFailed, TeamMembersOf: &payments, Data: failed})
+	failed.Failures = 6
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotationFailed, TeamMembersOf: &payments, Data: failed})
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindDeleted, TeamMembersOf: &payments, Data: notify.DeletedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, VaultURI: testVault,
+		KeyVaultSecretName: "hr-portal-client-secret", KeyID: uuid.NewString(), DisplayName: "hr-portal-old", AppRegistrationURL: appURL(o.hr.Id),
+	}})
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindBrokenBinding, TeamMembersOf: &payments, Data: notify.BrokenBindingData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, VaultURI: testVault,
+		KeyVaultSecretName: "hr-portal-client-secret", MissingKeyID: uuid.NewString(), AppRegistrationURL: appURL(o.hr.Id),
+	}})
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindExpired, TeamMembersOf: &payments, Data: notify.UnmanagedClientSecretData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.build.DisplayName, KeyID: sc.otherKey.String(),
+		DisplayName: "ci-next", ExpiresAt: time.Now(), AppRegistrationURL: appURL(o.build.Id),
+	}})
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindDeletedInEntra, TeamMembersOf: &payments, Data: notify.DeletedInEntraData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.build.DisplayName,
+		Bindings: []string{"ci-client-secret in " + testVault}, RestoreBy: time.Now().Add(30 * day), AppRegistrationURL: appURL(o.build.Id),
+	}})
+	// Not in the digest: another Team's event, an event before the digest
+	// was enabled (when the Team was created), one after the send time,
+	// and events digests don't list.
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, TeamMembersOf: &ops, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Operations", AppRegistrationName: "Operations Secret App", NewKeyID: uuid.NewString(),
+	}})
+	early := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, TeamMembersOf: &payments, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Before Enabled App", NewKeyID: uuid.NewString(),
+	}})
+	h.eventAt(early, o.payments.CreatedAt.Add(-time.Hour))
+	late := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, TeamMembersOf: &payments, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Day Three App", NewKeyID: uuid.NewString(),
+	}})
+	h.eventAt(late, x.Add(day+time.Hour))
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindHeadsUp, TeamMembersOf: &payments, Data: notify.ManagedClientSecretData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Heads-up App",
+	}})
+
+	// Coming up before the next digest, a day later: the binding's
+	// rotation, its superseded client secret's cleanup, and ci's expiry.
+	// Operations' Payroll API's client secret expires then too, but it
+	// isn't Payments'.
+	wantStatus(t, h.claim(o.avery, o.payroll.Id, ops), http.StatusOK)
+	cur, sup := sc.binding.CurrentClientSecret.KeyId, sc.binding.SupersededClientSecrets[0].KeyId
+	h.exec(`UPDATE binding_client_secrets SET end_at = $2 WHERE key_id = $1`, cur, x.Add(time.Duration(sc.threshold)*day+6*time.Hour))
+	h.exec(`UPDATE binding_client_secrets SET end_at = $2 WHERE key_id = $1`, sup, x.Add(18*time.Hour))
+	h.exec(`UPDATE client_secrets SET end_at = $2 WHERE key_id = $1`, sc.ciKey, x.Add(12*time.Hour))
+	h.exec(`UPDATE client_secrets SET end_at = $2 WHERE key_id = $1`, keyOf(t, o.payroll, "payroll-prod"), x.Add(12*time.Hour))
+	h.deliverAll()
+
+	// Day one: due, once, however often and wherever the scheduler runs.
+	sc.clock.Set(x.Add(2 * time.Minute))
+	sent := len(h.mail.Sent())
+	total := h.sendDigests(h.digests) + h.sendDigests(h.digests) + h.sendDigests(h.restartedDigests(sc.clock))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for range 3 {
+		wg.Go(func() {
+			n, err := h.restartedDigests(sc.clock).Run(t.Context())
+			if err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			total += n
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	if total != 1 {
+		t.Fatalf("sent %d digests for one period, want 1", total)
+	}
+	digests := h.digestData(notify.KindTeamDigest)
+	if len(digests) != 1 {
+		t.Fatalf("%d Team digest events", len(digests))
+	}
+	d := digests[0]
+	if !d.PeriodStart.Equal(o.payments.CreatedAt) || !d.PeriodEnd.Equal(x) || !d.NextDigestAt.Equal(x.Add(day)) {
+		t.Errorf("period %s to %s, next %s; want from the Team's creation, %s, to %s, next %s",
+			d.PeriodStart, d.PeriodEnd, d.NextDigestAt, o.payments.CreatedAt, x, x.Add(day))
+	}
+	wantSince := []string{
+		"Broken binding: Contoso HR Portal", "Cleaned up: Contoso HR Portal", "Deleted in Entra: Contoso Build Pipeline",
+		"Expired: Contoso Build Pipeline", "Rotated: Contoso HR Portal", "Rotation failed: Contoso HR Portal",
+	}
+	if got := itemsOf(d.Since); !slices.Equal(got, wantSince) {
+		t.Errorf("since the last digest:\n got %v\nwant %v", got, wantSince)
+	}
+	if d.Since.Total != 6 || d.Since.More != 0 || countsOf(d.Since)["Rotation failures"] != 1 || countsOf(d.Since)["Rotations"] != 1 {
+		t.Errorf("since the last digest: %+v", d.Since)
+	}
+	for _, it := range d.Since.Items {
+		if it.What == "Rotation failed" && !strings.Contains(it.Detail, "6 times") {
+			t.Errorf("the rotation failure isn't the latest: %q", it.Detail)
+		}
+	}
+	wantUpcoming := []string{"Cleanup: Contoso HR Portal", "Expiry: Contoso Build Pipeline", "Rotation: Contoso HR Portal"}
+	if got := itemsOf(d.Upcoming); !slices.Equal(got, wantUpcoming) {
+		t.Errorf("coming up:\n got %v\nwant %v", got, wantUpcoming)
+	}
+	if want := map[string]int{"Scheduled rotations": 1, "Cleanups": 1, "Unmanaged client secrets expiring": 1}; !mapsEqual(countsOf(d.Upcoming), want) {
+		t.Errorf("coming up counts %v, want %v", countsOf(d.Upcoming), want)
+	}
+	if !strings.Contains(d.Upcoming.ListURL, "teamId="+payments.String()) || !strings.Contains(d.Upcoming.ListURL, "expiringWithinDays=") ||
+		!strings.Contains(d.Since.ListURL, "teamId="+payments.String()) {
+		t.Errorf("master list links: %q, %q", d.Since.ListURL, d.Upcoming.ListURL)
+	}
+
+	// It goes to Payments' members, Blake and Dana, and says what it lists.
+	msgs := h.mailSince(sent, "Daily Team digest for Payments")
+	if got := recipients(msgs); !slices.Equal(got, []string{"blake@contoso.example", "dana@fabrikam.example"}) {
+		t.Fatalf("the Team digest went to %v", got)
+	}
+	m := msgs[0]
+	if m.Subject != "Daily Team digest for Payments: 6 since the last digest, 3 coming up" {
+		t.Errorf("subject %q", m.Subject)
+	}
+	wantMentions(t, m, "Since the last digest", "Contoso HR Portal", "Contoso Build Pipeline", "Rotation failed", "Broken binding",
+		"Deleted in Entra", "hr-portal-client-secret", "Scheduled rotations")
+	for _, never := range []string{"Operations Secret App", "Before Enabled App", "Day Three App", "Heads-up App", "Contoso Payroll API"} {
+		if strings.Contains(m.Text, never) || strings.Contains(m.HTML, never) {
+			t.Errorf("the Team digest mentions %q", never)
+		}
+	}
+	noSecretValues(t, h, msgs)
+
+	// Day two: nothing happened, and the binding's rotation and cleanup
+	// are no longer coming up, so the digest is empty and isn't sent, but
+	// its period has run.
+	h.exec(`UPDATE binding_client_secrets SET end_at = $2 WHERE key_id = ANY($1)`, []uuid.UUID{cur, sup}, x.Add(300*day))
+	sc.clock.Set(x.Add(day + 3*time.Minute))
+	sent = len(h.mail.Sent())
+	if n := h.sendDigests(h.digests); n != 0 {
+		t.Errorf("sent %d empty digests", n)
+	}
+	if got := h.mailSince(sent, "Daily Team digest"); len(got) != 0 {
+		t.Errorf("an empty digest went out: %v", got)
+	}
+
+	// Day three: the event from then, alone.
+	sc.clock.Set(x.Add(2*day + time.Minute))
+	if n := h.sendDigests(h.digests); n != 1 {
+		t.Fatalf("day three: sent %d digests", n)
+	}
+	digests = h.digestData(notify.KindTeamDigest)
+	if got := itemsOf(digests[len(digests)-1].Since); !slices.Equal(got, []string{"Rotated: Day Three App"}) {
+		t.Errorf("day three: %v", got)
+	}
+	start := o.payments.CreatedAt.UTC().Format(time.RFC3339)
+	want := []string{
+		start + " → " + x.UTC().Format(time.RFC3339) + " sent",
+		x.UTC().Format(time.RFC3339) + " → " + x.Add(day).UTC().Format(time.RFC3339) + " empty",
+		x.Add(day).UTC().Format(time.RFC3339) + " → " + x.Add(2*day).UTC().Format(time.RFC3339) + " sent",
+	}
+	if got := h.digestRuns(payments); !slices.Equal(got, want) {
+		t.Errorf("digest periods:\n got %v\nwant %v", got, want)
+	}
+}
+
+func mapsEqual(a, b map[string]int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// noSecretValues checks that no email says a value Lookout wrote to Key
+// Vault.
+func noSecretValues(t *testing.T, h *harness, msgs []mail.Message) {
+	t.Helper()
+	values := h.keyVault.AllValues()
+	if len(values) == 0 {
+		t.Fatal("no Key Vault values to look for")
+	}
+	for _, m := range msgs {
+		for _, secret := range values {
+			v := secret.Reveal()
+			if strings.Contains(m.Text, v) || strings.Contains(m.HTML, v) || strings.Contains(m.Subject, v) {
+				t.Errorf("%q includes a client secret value", m.Subject)
+			}
+		}
+	}
+}
+
+// TestTeamDigestFirstCoversFromEnabling turns a Team digest off and on
+// again: the first digest after covers from when it was turned on, not
+// what happened while it was off.
+func TestTeamDigestFirstCoversFromEnabling(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	payments := o.payments.Id
+	off := api.SetTeamDigestRequest{Cadence: api.Off, Time: atMinute(sc.sendAt), Weekday: api.Monday}
+	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(payments), off), http.StatusOK)
+	// The rotation the scene made happened while it was on; this one
+	// while it's off.
+	whileOff := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, TeamMembersOf: &payments, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "While Off App", NewKeyID: uuid.NewString(),
+	}})
+	enabled := time.Now().Add(time.Minute)
+	sc.clock.Set(enabled)
+	h.eventAt(whileOff, enabled.Add(-time.Second))
+	on := api.SetTeamDigestRequest{Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday}
+	wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(payments), on), http.StatusOK)
+	after := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, TeamMembersOf: &payments, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "After Enabling App", NewKeyID: uuid.NewString(),
+	}})
+	h.eventAt(after, enabled.Add(time.Second))
+
+	sc.clock.Set(sc.sendAt.Add(time.Minute))
+	if n := h.sendDigests(h.digests); n != 1 {
+		t.Fatalf("sent %d digests", n)
+	}
+	d := h.digestData(notify.KindTeamDigest)[0]
+	if !d.PeriodStart.Equal(enabled) {
+		t.Errorf("the first period starts %s, want when it was turned on, %s", d.PeriodStart, enabled)
+	}
+	if got := itemsOf(d.Since); !slices.Equal(got, []string{"Rotated: After Enabling App"}) {
+		t.Errorf("since the last digest: %v", got)
+	}
+}
+
+// TestTeamDigestAcrossClockChanges runs Team digests in an Organization in
+// New York through the nights clocks change, by a clock that steps every
+// ten minutes: each day has exactly one period, at its time of day, and
+// the periods follow on from each other, so no period is sent twice or
+// skipped, even at a time the change skips or repeats.
+func TestTeamDigestAcrossClockChanges(t *testing.T) {
+	o := newClaimsOrg(t)
+	h := o.h
+	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/time-zone", api.OrganizationTimeZone{TimeZone: "America/New_York"}),
+		http.StatusOK)
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := &testClock{now: time.Now()}
+	h.useDigestClock(clock)
+
+	for _, tc := range []struct {
+		name, at string
+		from     time.Time
+		want     []string
+	}{
+		{"the skipped hour", "02:30", time.Date(2026, 3, 7, 0, 0, 0, 0, ny), []string{
+			"2026-03-07 02:30 EST", "2026-03-08 03:30 EDT", "2026-03-09 02:30 EDT",
+		}},
+		{"the repeated hour", "01:30", time.Date(2026, 10, 31, 0, 0, 0, 0, ny), []string{
+			"2026-10-31 01:30 EDT", "2026-11-01 01:30 EDT", "2026-11-02 01:30 EST",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			team := h.createTeam(o.blake, "contoso", "Night Shift "+tc.at[:2])
+			wantStatus(t, h.call(o.blake, http.MethodPut, teamDigestPath(team.Id), api.SetTeamDigestRequest{
+				Cadence: api.Daily, Time: tc.at, Weekday: api.Monday,
+			}), http.StatusOK)
+			// Enabled just before the first day.
+			h.exec(`UPDATE team_digest_settings SET enabled_at = $2 WHERE team_id = $1`, team.Id, tc.from.Add(-time.Hour))
+			for now := tc.from; now.Before(tc.from.Add(3 * day)); now = now.Add(10 * time.Minute) {
+				clock.Set(now)
+				h.sendDigests(h.digests)
+			}
+			rows, err := h.pool.Query(t.Context(), `SELECT period_start, period_end FROM digest_runs WHERE team_id = $1 ORDER BY period_end`, team.Id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			type period struct{ start, end time.Time }
+			periods, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (period, error) {
+				var p period
+				return p, r.Scan(&p.start, &p.end)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for i, p := range periods {
+				got = append(got, p.end.In(ny).Format("2006-01-02 15:04 MST"))
+				if i > 0 && !p.start.Equal(periods[i-1].end) {
+					t.Errorf("period %d starts %s, not where the last ended, %s", i, p.start, periods[i-1].end)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("periods ended\n got %v\nwant %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestOrganizationDigestContents covers an Organization digest: it covers
+// every Team's app registrations and unclaimed ones, from when the member
+// opted in, goes to that member alone, and never includes another
+// Organization's.
+func TestOrganizationDigestContents(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	payments, ops := o.payments.Id, o.ops.Id
+
+	// Another Organization, whose events and client secrets mustn't show.
+	h.createOrg(o.avery, "Northwind", "northwind")
+	var northwind uuid.UUID
+	if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = 'northwind'`).Scan(&northwind); err != nil {
+		t.Fatal(err)
+	}
+
+	before := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, TeamMembersOf: &payments, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Before Opting In App", NewKeyID: uuid.NewString(),
+	}})
+	optedIn := time.Now().Add(time.Minute)
+	h.eventAt(before, optedIn.Add(-time.Second))
+	sc.clock.Set(optedIn)
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dana's goes out at the same moment as Payments' Team digest.
+	wantStatus(t, h.call(o.dana, http.MethodPut, "/api/v1/orgs/contoso/organization-digest", api.SetOrganizationDigestRequest{
+		Cadence: api.Daily, Time: sc.sendAt.In(tokyo).Format("15:04"), Weekday: api.Monday, TimeZone: "Asia/Tokyo",
+	}), http.StatusOK)
+	for _, e := range []struct {
+		org  uuid.UUID
+		team *uuid.UUID
+		app  string
+	}{
+		{o.orgID, &payments, "Payments App"},
+		{o.orgID, &ops, "Operations App"},
+		{o.orgID, nil, "Unclaimed App"},
+		{northwind, nil, "Northwind Secret App"},
+	} {
+		id := h.recordEvent(e.org, notify.Event{Kind: notify.KindExpired, TeamMembersOf: e.team, Data: notify.UnmanagedClientSecretData{
+			OrganizationName: "Contoso", AppRegistrationName: e.app, KeyID: uuid.NewString(), ExpiresAt: optedIn,
+		}})
+		h.eventAt(id, optedIn.Add(time.Second))
+	}
+	// Coming up: an unclaimed app registration's client secret.
+	h.exec(`UPDATE client_secrets SET end_at = $2 WHERE key_id = $1`, keyOf(t, o.export, "export"), sc.sendAt.Add(6*time.Hour))
+	h.deliverAll()
+
+	sc.clock.Set(sc.sendAt.Add(time.Minute))
+	sent := len(h.mail.Sent())
+	// The Payments Team digest and Dana's Organization digest.
+	if n := h.sendDigests(h.digests); n != 2 {
+		t.Fatalf("sent %d digests, want 2", n)
+	}
+	if n := h.sendDigests(h.restartedDigests(sc.clock)); n != 0 {
+		t.Fatalf("sent %d digests again", n)
+	}
+	digests := h.digestData(notify.KindOrganizationDigest)
+	if len(digests) != 1 {
+		t.Fatalf("%d Organization digests", len(digests))
+	}
+	d := digests[0]
+	if d.TeamName != "" || d.TimeZone != "Asia/Tokyo" || !d.PeriodStart.Equal(optedIn) {
+		t.Errorf("the Organization digest: %+v", d)
+	}
+	if got, want := itemsOf(d.Since), []string{"Expired: Operations App", "Expired: Payments App", "Expired: Unclaimed App"}; !slices.Equal(got, want) {
+		t.Errorf("since the last digest:\n got %v\nwant %v", got, want)
+	}
+	if got := itemsOf(d.Upcoming); !slices.Contains(got, "Expiry: Contoso Data Export") {
+		t.Errorf("coming up: %v, want the unclaimed Data Export's client secret", got)
+	}
+	msgs := h.mailSince(sent, "Daily Organization digest for Contoso")
+	if got := recipients(msgs); !slices.Equal(got, []string{"dana@fabrikam.example"}) {
+		t.Fatalf("the Organization digest went to %v", got)
+	}
+	for _, never := range []string{"Northwind", "Before Opting In App"} {
+		if strings.Contains(msgs[0].Text, never) || strings.Contains(msgs[0].HTML, never) {
+			t.Errorf("the Organization digest mentions %q", never)
+		}
+	}
+	wantMentions(t, msgs[0], "Asia/Tokyo", "JST", "Unclaimed App")
+	// And the Team digest still has only Payments' events.
+	for _, td := range h.digestData(notify.KindTeamDigest) {
+		for _, it := range append(td.Since.Items, td.Upcoming.Items...) {
+			if it.AppRegistrationName == "Operations App" || it.AppRegistrationName == "Unclaimed App" || it.AppRegistrationName == "Contoso Data Export" {
+				t.Errorf("Payments' Team digest lists %q", it.AppRegistrationName)
+			}
+		}
+	}
+}
+
+// TestDigestSectionsListUpTo25 fills a digest with more events than a
+// section lists: it counts them all, lists the newest 25, and links to the
+// master list for the rest.
+func TestDigestSectionsListUpTo25(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	payments := o.payments.Id
+	for i := range 30 {
+		id := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindExpired, TeamMembersOf: &payments, Data: notify.UnmanagedClientSecretData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: fmt.Sprintf("App %02d", i), KeyID: uuid.NewString(),
+		}})
+		h.eventAt(id, time.Now().Add(time.Duration(i)*time.Second))
+	}
+	sc.clock.Set(sc.sendAt.Add(time.Minute))
+	if n := h.sendDigests(h.digests); n != 1 {
+		t.Fatalf("sent %d digests", n)
+	}
+	d := h.digestData(notify.KindTeamDigest)[0]
+	// 30 expired, and the binding's rotation.
+	if d.Since.Total != 31 || len(d.Since.Items) != notify.MaxDigestItems || d.Since.More != 6 || countsOf(d.Since)["Expired client secrets"] != 30 {
+		t.Errorf("since the last digest: total %d, %d items, %d more, counts %v", d.Since.Total, len(d.Since.Items), d.Since.More, d.Since.Counts)
+	}
+	if d.Since.Items[0].AppRegistrationName != "App 29" {
+		t.Errorf("the newest item first: %+v", d.Since.Items[0])
+	}
+	msgs := h.mailSince(0, "Daily Team digest")
+	if len(msgs) == 0 {
+		t.Fatal("no digest email")
+	}
+	wantMentions(t, msgs[0], "and 6 more", h.base+"/o/contoso/app-registrations?teamId="+payments.String())
+}

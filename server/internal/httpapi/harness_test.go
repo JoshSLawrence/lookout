@@ -33,6 +33,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
@@ -92,6 +93,10 @@ type harness struct {
 	// lifecycle fires the scheduled ones, as the worker does.
 	recorder  *notify.Recorder
 	lifecycle *lifecycle.Scheduler
+	// digests sends the digests that are due, as the worker does, and
+	// digestSettings is the API's digest service.
+	digests        *digest.Scheduler
+	digestSettings *digest.Service
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -215,6 +220,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
 
+	digestSettings := digest.New(pool, log)
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:         "1.2.3",
 		Log:             log,
@@ -229,6 +235,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, keys, vault, jobs, nil, log),
 		SelfRotation:    selfrotation.New(pool),
+		Digests:         digestSettings,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -254,6 +261,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		selfRotator: selfRotator,
 		keyVault:    fakeVault, rotator: rotator, hooks: hk,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
+		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
 	}
 }
 

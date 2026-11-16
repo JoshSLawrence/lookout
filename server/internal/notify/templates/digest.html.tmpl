@@ -1,0 +1,35 @@
+{{define "section" -}}
+{{if .Total -}}
+<p style="margin:0 0 8px;">{{range $i, $c := .Counts}}{{if $i}} · {{end}}<strong>{{$c.Label}}:</strong> {{$c.Count}}{{end}}</p>
+<ul style="margin:0 0 8px;padding-left:20px;">
+{{- range .Items}}
+  <li style="margin:0 0 8px;">
+    <span style="color:#57534e;">{{local .At $.TimeZone}}</span> · <strong>{{.What}}</strong> ·
+    {{if .URL}}<a href="{{.URL}}">{{.AppRegistrationName}}</a>{{else}}{{.AppRegistrationName}}{{end}}{{if .TeamName}} ({{.TeamName}}){{end}}<br>
+    {{.Detail}}
+  </li>
+{{- end}}
+</ul>
+{{if .More -}}
+<p>…and {{.More}} more{{if .ListURL}}: <a href="{{.ListURL}}">see them in Lookout</a>{{end}}.</p>
+{{- else if .ListURL -}}
+<p><a href="{{.ListURL}}">See them in Lookout</a>.</p>
+{{- end}}
+{{- else -}}
+<p style="color:#57534e;">Nothing.</p>
+{{- end}}
+{{- end}}
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">{{if .TeamName}}Team digest for {{.TeamName}}{{else}}Organization digest for {{.OrganizationName}}{{end}}</h1>
+<p>{{if .TeamName}}What happened to the <strong>{{.TeamName}}</strong> Team’s claimed app registrations in {{.OrganizationName}}{{else}}What happened across <strong>{{.OrganizationName}}</strong>{{end}}, and what’s due before the next digest. Times are in {{.TimeZone}}.</p>
+<h2 style="margin:24px 0 8px;font-size:16px;">Since the last digest</h2>
+<p style="margin:0 0 8px;font-size:14px;color:#57534e;">{{local .PeriodStart .TimeZone}} to {{local .PeriodEnd .TimeZone}}</p>
+{{template "section" section .Since .TimeZone}}
+<h2 style="margin:24px 0 8px;font-size:16px;">Coming up before the next digest</h2>
+<p style="margin:0 0 8px;font-size:14px;color:#57534e;">Until {{local .NextDigestAt .TimeZone}}</p>
+{{template "section" section .Upcoming .TimeZone}}
+{{if .SettingsURL -}}
+<p style="font-size:14px;color:#57534e;margin-top:24px;"><a href="{{.SettingsURL}}">Change this digest’s settings</a>.</p>
+{{- end}}
+{{- end}}
+{{template "layout" .}}

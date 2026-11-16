@@ -172,6 +172,60 @@ func (e ConnectionProblem) Valid() bool {
 	}
 }
 
+// Defines values for DigestCadence.
+const (
+	Daily  DigestCadence = "daily"
+	Off    DigestCadence = "off"
+	Weekly DigestCadence = "weekly"
+)
+
+// Valid indicates whether the value is a known member of the DigestCadence enum.
+func (e DigestCadence) Valid() bool {
+	switch e {
+	case Daily:
+		return true
+	case Off:
+		return true
+	case Weekly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DigestWeekday.
+const (
+	Friday    DigestWeekday = "friday"
+	Monday    DigestWeekday = "monday"
+	Saturday  DigestWeekday = "saturday"
+	Sunday    DigestWeekday = "sunday"
+	Thursday  DigestWeekday = "thursday"
+	Tuesday   DigestWeekday = "tuesday"
+	Wednesday DigestWeekday = "wednesday"
+)
+
+// Valid indicates whether the value is a known member of the DigestWeekday enum.
+func (e DigestWeekday) Valid() bool {
+	switch e {
+	case Friday:
+		return true
+	case Monday:
+		return true
+	case Saturday:
+		return true
+	case Sunday:
+		return true
+	case Thursday:
+		return true
+	case Tuesday:
+		return true
+	case Wednesday:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvitationStatus.
 const (
 	InvitationStatusAccepted InvitationStatus = "accepted"
@@ -1165,6 +1219,12 @@ type DeleteTeamRequest struct {
 	ConfirmName string `json:"confirmName"`
 }
 
+// DigestCadence How often a digest goes out, if at all.
+type DigestCadence string
+
+// DigestWeekday The day of the week a weekly digest goes out. A daily one ignores it.
+type DigestWeekday string
+
 // EffectiveValues A Rotation binding's values once its overrides are resolved against the Organization defaults.
 type EffectiveValues struct {
 	DeletionWarningOffsetDays int `json:"deletionWarningOffsetDays"`
@@ -1588,6 +1648,28 @@ type OrganizationDefaults struct {
 	UnmanagedExpiryWarningOffsets OffsetsDefault `json:"unmanagedExpiryWarningOffsets"`
 }
 
+// OrganizationDigest When the signed-in member's own Organization digest goes out to them.
+type OrganizationDigest struct {
+	// Cadence How often a digest goes out, if at all.
+	Cadence DigestCadence `json:"cadence"`
+
+	// NextDigestAt When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
+	NextDigestAt *time.Time `json:"nextDigestAt"`
+
+	// Time A time of day, as 24-hour HH:MM.
+	//
+	// Example: 08:00
+	Time TimeOfDay `json:"time"`
+
+	// TimeZone An IANA time zone name.
+	//
+	// Example: Europe/London
+	TimeZone TimeZoneName `json:"timeZone"`
+
+	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	Weekday DigestWeekday `json:"weekday"`
+}
+
 // OrganizationList defines model for OrganizationList.
 type OrganizationList struct {
 	Organizations []Organization `json:"organizations"`
@@ -1607,6 +1689,14 @@ type OrganizationName struct {
 //
 // Example: contoso
 type OrganizationSlug = string
+
+// OrganizationTimeZone defines model for OrganizationTimeZone.
+type OrganizationTimeZone struct {
+	// TimeZone An IANA time zone name.
+	//
+	// Example: Europe/London
+	TimeZone TimeZoneName `json:"timeZone"`
+}
 
 // OverwriteExisting Confirms that a Key Vault secret that already exists, and that
 // Lookout didn't write, may be overwritten by this binding's rotations.
@@ -1952,9 +2042,42 @@ type SetNoteRequest struct {
 	Version int `json:"version"`
 }
 
+// SetOrganizationDigestRequest defines model for SetOrganizationDigestRequest.
+type SetOrganizationDigestRequest struct {
+	// Cadence How often a digest goes out, if at all.
+	Cadence DigestCadence `json:"cadence"`
+
+	// Time A time of day, as 24-hour HH:MM.
+	//
+	// Example: 08:00
+	Time TimeOfDay `json:"time"`
+
+	// TimeZone An IANA time zone name.
+	//
+	// Example: Europe/London
+	TimeZone TimeZoneName `json:"timeZone"`
+
+	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	Weekday DigestWeekday `json:"weekday"`
+}
+
 // SetSelfRotationRequest defines model for SetSelfRotationRequest.
 type SetSelfRotationRequest struct {
 	Enabled bool `json:"enabled"`
+}
+
+// SetTeamDigestRequest defines model for SetTeamDigestRequest.
+type SetTeamDigestRequest struct {
+	// Cadence How often a digest goes out, if at all.
+	Cadence DigestCadence `json:"cadence"`
+
+	// Time A time of day, as 24-hour HH:MM.
+	//
+	// Example: 08:00
+	Time TimeOfDay `json:"time"`
+
+	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	Weekday DigestWeekday `json:"weekday"`
 }
 
 // SetTeamMemberRoleRequest defines model for SetTeamMemberRoleRequest.
@@ -1995,6 +2118,31 @@ type Team struct {
 // TeamMyRole The signed-in Account's role in the Team, or null if it isn't on it.
 type TeamMyRole string
 
+// TeamDigest When a Team's Team digest goes out to its members.
+type TeamDigest struct {
+	// Cadence How often a digest goes out, if at all.
+	Cadence DigestCadence `json:"cadence"`
+
+	// CanManage Whether the signed-in Account can change it, as a Team owner or an Organization admin.
+	CanManage bool `json:"canManage"`
+
+	// NextDigestAt When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
+	NextDigestAt *time.Time `json:"nextDigestAt"`
+
+	// Time A time of day, as 24-hour HH:MM.
+	//
+	// Example: 08:00
+	Time TimeOfDay `json:"time"`
+
+	// TimeZone An IANA time zone name.
+	//
+	// Example: Europe/London
+	TimeZone TimeZoneName `json:"timeZone"`
+
+	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	Weekday DigestWeekday `json:"weekday"`
+}
+
 // TeamList defines model for TeamList.
 type TeamList struct {
 	Teams []Team `json:"teams"`
@@ -2023,6 +2171,16 @@ type TeamName struct {
 
 // TeamRole A Team member's role in the Team. Team owners manage the Team.
 type TeamRole string
+
+// TimeOfDay A time of day, as 24-hour HH:MM.
+//
+// Example: 08:00
+type TimeOfDay = string
+
+// TimeZoneName An IANA time zone name.
+//
+// Example: Europe/London
+type TimeZoneName = string
 
 // TransferOwnershipRequest defines model for TransferOwnershipRequest.
 type TransferOwnershipRequest struct {
@@ -2460,17 +2618,26 @@ type TransferOwnershipJSONRequestBody = TransferOwnershipRequest
 // SetMemberRoleJSONRequestBody defines body for SetMemberRole for application/json ContentType.
 type SetMemberRoleJSONRequestBody = SetMemberRoleRequest
 
+// SetOrganizationDigestJSONRequestBody defines body for SetOrganizationDigest for application/json ContentType.
+type SetOrganizationDigestJSONRequestBody = SetOrganizationDigestRequest
+
 // CreateTeamJSONRequestBody defines body for CreateTeam for application/json ContentType.
 type CreateTeamJSONRequestBody = CreateTeamRequest
 
 // DeleteTeamJSONRequestBody defines body for DeleteTeam for application/json ContentType.
 type DeleteTeamJSONRequestBody = DeleteTeamRequest
 
+// SetTeamDigestJSONRequestBody defines body for SetTeamDigest for application/json ContentType.
+type SetTeamDigestJSONRequestBody = SetTeamDigestRequest
+
 // AddTeamMemberJSONRequestBody defines body for AddTeamMember for application/json ContentType.
 type AddTeamMemberJSONRequestBody = AddTeamMemberRequest
 
 // SetTeamMemberRoleJSONRequestBody defines body for SetTeamMemberRole for application/json ContentType.
 type SetTeamMemberRoleJSONRequestBody = SetTeamMemberRoleRequest
+
+// SetOrganizationTimeZoneJSONRequestBody defines body for SetOrganizationTimeZone for application/json ContentType.
+type SetOrganizationTimeZoneJSONRequestBody = OrganizationTimeZone
 
 // GrantPlatformOperatorJSONRequestBody defines body for GrantPlatformOperator for application/json ContentType.
 type GrantPlatformOperatorJSONRequestBody = GrantPlatformOperatorRequest
@@ -2645,6 +2812,12 @@ type ServerInterface interface {
 	// ListNotificationDeliveries List recent notification emails
 	// (GET /api/v1/orgs/{orgSlug}/notification-deliveries)
 	ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// GetOrganizationDigest Get your Organization digest settings
+	// (GET /api/v1/orgs/{orgSlug}/organization-digest)
+	GetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
+	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
+	SetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListTeams List the Organization's Teams
 	// (GET /api/v1/orgs/{orgSlug}/teams)
 	ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -2657,6 +2830,12 @@ type ServerInterface interface {
 	// DeleteTeam Delete a Team
 	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/delete)
 	DeleteTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// GetTeamDigest Get a Team's Team digest settings
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/digest)
+	GetTeamDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// SetTeamDigest Change a Team's Team digest settings
+	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest)
+	SetTeamDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
@@ -2669,6 +2848,12 @@ type ServerInterface interface {
 	// SetTeamMemberRole Make someone a Team owner or Team member
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role)
 	SetTeamMemberRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, accountId AccountId)
+	// GetOrganizationTimeZone Get the Organization's time zone
+	// (GET /api/v1/orgs/{orgSlug}/time-zone)
+	GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetOrganizationTimeZone Change the Organization's time zone
+	// (PUT /api/v1/orgs/{orgSlug}/time-zone)
+	SetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(w http.ResponseWriter, r *http.Request, params ListPlatformAuditParams)
@@ -4817,6 +5002,58 @@ func (siw *ServerInterfaceWrapper) ListNotificationDeliveries(w http.ResponseWri
 	handler.ServeHTTP(w, r)
 }
 
+// GetOrganizationDigest operation middleware
+func (siw *ServerInterfaceWrapper) GetOrganizationDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrganizationDigest(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrganizationDigest operation middleware
+func (siw *ServerInterfaceWrapper) SetOrganizationDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrganizationDigest(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTeams operation middleware
 func (siw *ServerInterfaceWrapper) ListTeams(w http.ResponseWriter, r *http.Request) {
 
@@ -4930,6 +5167,76 @@ func (siw *ServerInterfaceWrapper) DeleteTeam(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteTeam(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTeamDigest operation middleware
+func (siw *ServerInterfaceWrapper) GetTeamDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTeamDigest(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetTeamDigest operation middleware
+func (siw *ServerInterfaceWrapper) SetTeamDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetTeamDigest(w, r, orgSlug, teamId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5104,6 +5411,58 @@ func (siw *ServerInterfaceWrapper) SetTeamMemberRole(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetTeamMemberRole(w, r, orgSlug, teamId, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrganizationTimeZone operation middleware
+func (siw *ServerInterfaceWrapper) GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrganizationTimeZone(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrganizationTimeZone operation middleware
+func (siw *ServerInterfaceWrapper) SetOrganizationTimeZone(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrganizationTimeZone(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5386,6 +5745,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", wrapper.AddTeamMember)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", wrapper.RemoveTeamMember)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role", wrapper.SetTeamMemberRole)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", wrapper.GetTeamDigest)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", wrapper.SetTeamDigest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
@@ -5393,6 +5754,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit", wrapper.ListOrganizationAudit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.GetOrganizationDefaults)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.SetOrganizationDefaults)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.GetOrganizationTimeZone)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.SetOrganizationTimeZone)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.GetOrganizationDigest)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.SetOrganizationDigest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.ListEntraTenants)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.RegisterEntraTenant)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.RemoveEntraTenant)
@@ -9938,6 +10303,149 @@ func (response ListNotificationDeliveries404JSONResponse) VisitListNotificationD
 	return err
 }
 
+type GetOrganizationDigestRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetOrganizationDigestResponseObject interface {
+	VisitGetOrganizationDigestResponse(w http.ResponseWriter) error
+}
+
+type GetOrganizationDigest200JSONResponse OrganizationDigest
+
+func (response GetOrganizationDigest200JSONResponse) VisitGetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDigest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOrganizationDigest400JSONResponse) VisitGetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDigest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOrganizationDigest401JSONResponse) VisitGetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDigest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetOrganizationDigest404JSONResponse) VisitGetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetOrganizationDigestJSONRequestBody
+}
+
+type SetOrganizationDigestResponseObject interface {
+	VisitSetOrganizationDigestResponse(w http.ResponseWriter) error
+}
+
+type SetOrganizationDigest200JSONResponse OrganizationDigest
+
+func (response SetOrganizationDigest200JSONResponse) VisitSetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetOrganizationDigest400JSONResponse) VisitSetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetOrganizationDigest401JSONResponse) VisitSetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetOrganizationDigest403JSONResponse) VisitSetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetOrganizationDigest404JSONResponse) VisitSetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTeamsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -10244,6 +10752,151 @@ func (response DeleteTeam409JSONResponse) VisitDeleteTeamResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamDigestRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+}
+
+type GetTeamDigestResponseObject interface {
+	VisitGetTeamDigestResponse(w http.ResponseWriter) error
+}
+
+type GetTeamDigest200JSONResponse TeamDigest
+
+func (response GetTeamDigest200JSONResponse) VisitGetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamDigest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetTeamDigest400JSONResponse) VisitGetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamDigest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetTeamDigest401JSONResponse) VisitGetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamDigest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetTeamDigest404JSONResponse) VisitGetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamDigestRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+	Body    *SetTeamDigestJSONRequestBody
+}
+
+type SetTeamDigestResponseObject interface {
+	VisitSetTeamDigestResponse(w http.ResponseWriter) error
+}
+
+type SetTeamDigest200JSONResponse TeamDigest
+
+func (response SetTeamDigest200JSONResponse) VisitSetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamDigest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetTeamDigest400JSONResponse) VisitSetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamDigest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetTeamDigest401JSONResponse) VisitSetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamDigest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetTeamDigest403JSONResponse) VisitSetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamDigest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetTeamDigest404JSONResponse) VisitSetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10587,6 +11240,149 @@ func (response SetTeamMemberRole409JSONResponse) VisitSetTeamMemberRoleResponse(
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationTimeZoneRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetOrganizationTimeZoneResponseObject interface {
+	VisitGetOrganizationTimeZoneResponse(w http.ResponseWriter) error
+}
+
+type GetOrganizationTimeZone200JSONResponse OrganizationTimeZone
+
+func (response GetOrganizationTimeZone200JSONResponse) VisitGetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationTimeZone400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOrganizationTimeZone400JSONResponse) VisitGetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationTimeZone401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOrganizationTimeZone401JSONResponse) VisitGetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationTimeZone404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetOrganizationTimeZone404JSONResponse) VisitGetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationTimeZoneRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetOrganizationTimeZoneJSONRequestBody
+}
+
+type SetOrganizationTimeZoneResponseObject interface {
+	VisitSetOrganizationTimeZoneResponse(w http.ResponseWriter) error
+}
+
+type SetOrganizationTimeZone200JSONResponse OrganizationTimeZone
+
+func (response SetOrganizationTimeZone200JSONResponse) VisitSetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationTimeZone400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetOrganizationTimeZone400JSONResponse) VisitSetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationTimeZone401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetOrganizationTimeZone401JSONResponse) VisitSetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationTimeZone403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetOrganizationTimeZone403JSONResponse) VisitSetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationTimeZone404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetOrganizationTimeZone404JSONResponse) VisitSetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11176,6 +11972,12 @@ type StrictServerInterface interface {
 	// ListNotificationDeliveries List recent notification emails
 	// (GET /api/v1/orgs/{orgSlug}/notification-deliveries)
 	ListNotificationDeliveries(ctx context.Context, request ListNotificationDeliveriesRequestObject) (ListNotificationDeliveriesResponseObject, error)
+	// GetOrganizationDigest Get your Organization digest settings
+	// (GET /api/v1/orgs/{orgSlug}/organization-digest)
+	GetOrganizationDigest(ctx context.Context, request GetOrganizationDigestRequestObject) (GetOrganizationDigestResponseObject, error)
+	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
+	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
+	SetOrganizationDigest(ctx context.Context, request SetOrganizationDigestRequestObject) (SetOrganizationDigestResponseObject, error)
 	// ListTeams List the Organization's Teams
 	// (GET /api/v1/orgs/{orgSlug}/teams)
 	ListTeams(ctx context.Context, request ListTeamsRequestObject) (ListTeamsResponseObject, error)
@@ -11188,6 +11990,12 @@ type StrictServerInterface interface {
 	// DeleteTeam Delete a Team
 	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/delete)
 	DeleteTeam(ctx context.Context, request DeleteTeamRequestObject) (DeleteTeamResponseObject, error)
+	// GetTeamDigest Get a Team's Team digest settings
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/digest)
+	GetTeamDigest(ctx context.Context, request GetTeamDigestRequestObject) (GetTeamDigestResponseObject, error)
+	// SetTeamDigest Change a Team's Team digest settings
+	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest)
+	SetTeamDigest(ctx context.Context, request SetTeamDigestRequestObject) (SetTeamDigestResponseObject, error)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	ListTeamMembers(ctx context.Context, request ListTeamMembersRequestObject) (ListTeamMembersResponseObject, error)
@@ -11200,6 +12008,12 @@ type StrictServerInterface interface {
 	// SetTeamMemberRole Make someone a Team owner or Team member
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role)
 	SetTeamMemberRole(ctx context.Context, request SetTeamMemberRoleRequestObject) (SetTeamMemberRoleResponseObject, error)
+	// GetOrganizationTimeZone Get the Organization's time zone
+	// (GET /api/v1/orgs/{orgSlug}/time-zone)
+	GetOrganizationTimeZone(ctx context.Context, request GetOrganizationTimeZoneRequestObject) (GetOrganizationTimeZoneResponseObject, error)
+	// SetOrganizationTimeZone Change the Organization's time zone
+	// (PUT /api/v1/orgs/{orgSlug}/time-zone)
+	SetOrganizationTimeZone(ctx context.Context, request SetOrganizationTimeZoneRequestObject) (SetOrganizationTimeZoneResponseObject, error)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(ctx context.Context, request ListPlatformAuditRequestObject) (ListPlatformAuditResponseObject, error)
@@ -12880,6 +13694,65 @@ func (sh *strictHandler) ListNotificationDeliveries(w http.ResponseWriter, r *ht
 	}
 }
 
+// GetOrganizationDigest operation middleware
+func (sh *strictHandler) GetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetOrganizationDigestRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOrganizationDigest(ctx, request.(GetOrganizationDigestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrganizationDigest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrganizationDigestResponseObject); ok {
+		if err := validResponse.VisitGetOrganizationDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetOrganizationDigest operation middleware
+func (sh *strictHandler) SetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetOrganizationDigestRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetOrganizationDigestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetOrganizationDigest(ctx, request.(SetOrganizationDigestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetOrganizationDigest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetOrganizationDigestResponseObject); ok {
+		if err := validResponse.VisitSetOrganizationDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListTeams operation middleware
 func (sh *strictHandler) ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
 	var request ListTeamsRequestObject
@@ -12993,6 +13866,67 @@ func (sh *strictHandler) DeleteTeam(w http.ResponseWriter, r *http.Request, orgS
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DeleteTeamResponseObject); ok {
 		if err := validResponse.VisitDeleteTeamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTeamDigest operation middleware
+func (sh *strictHandler) GetTeamDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request GetTeamDigestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTeamDigest(ctx, request.(GetTeamDigestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTeamDigest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTeamDigestResponseObject); ok {
+		if err := validResponse.VisitGetTeamDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetTeamDigest operation middleware
+func (sh *strictHandler) SetTeamDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request SetTeamDigestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	var body SetTeamDigestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetTeamDigest(ctx, request.(SetTeamDigestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetTeamDigest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetTeamDigestResponseObject); ok {
+		if err := validResponse.VisitSetTeamDigestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -13118,6 +14052,65 @@ func (sh *strictHandler) SetTeamMemberRole(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetTeamMemberRoleResponseObject); ok {
 		if err := validResponse.VisitSetTeamMemberRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOrganizationTimeZone operation middleware
+func (sh *strictHandler) GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetOrganizationTimeZoneRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOrganizationTimeZone(ctx, request.(GetOrganizationTimeZoneRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrganizationTimeZone")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrganizationTimeZoneResponseObject); ok {
+		if err := validResponse.VisitGetOrganizationTimeZoneResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetOrganizationTimeZone operation middleware
+func (sh *strictHandler) SetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetOrganizationTimeZoneRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetOrganizationTimeZoneJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetOrganizationTimeZone(ctx, request.(SetOrganizationTimeZoneRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetOrganizationTimeZone")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetOrganizationTimeZoneResponseObject); ok {
+		if err := validResponse.VisitSetOrganizationTimeZoneResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

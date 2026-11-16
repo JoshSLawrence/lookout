@@ -1,0 +1,410 @@
+// Package digest sends Digests: scheduled summary emails, separate from
+// Subscriptions and complete rather than deduplicated against the emails
+// people were already sent about the same events.
+//
+//   - A Team digest covers one Team's claimed app registrations and goes to
+//     the Team's members. Team owners, and Organization admins, set it off,
+//     daily or weekly, at a time of day (and weekday) in the Organization's
+//     time zone. The default is weekly, on Monday at 08:00.
+//   - An Organization digest covers the whole Organization. It's off until
+//     an Organization member opts in, with their own cadence, time and IANA
+//     time zone, and goes to that member alone.
+//
+// Each digest has two sections. "Since the last digest" lists the period's
+// rotations, cleanups, rotation failures, client secrets that expired,
+// Broken bindings and app registrations deleted in Entra, from the
+// recorded notification events, once each however many events there were
+// about the same thing. "Coming up before the next digest" lists the
+// scheduled rotations (a current client secret crossing its rotation
+// threshold), cleanups (a superseded client secret expiring) and expiries
+// of unmanaged client secrets due before the next digest. Each section
+// shows a count of each kind and up to notify.MaxDigestItems items, and
+// links to the master list, filtered, for the rest. A digest with nothing
+// in either section isn't sent.
+//
+// Periods. A digest is due at each send time of its Schedule. Its period
+// runs from the end of its last period, or from when it was enabled if
+// that's later, to the send time, so the first digest after a digest is
+// turned on covers from then, not all history, and a worker that was down
+// over several send times sends one digest covering them all rather than
+// skipping any events. The Scheduler records each period in digest_runs,
+// in the same transaction as the notification event that delivers it, and
+// the table's unique key on target and period refuses a second, from a
+// later run, a restarted worker or a concurrent one alike. Changes of
+// clocks are safe: see Schedule.
+//
+// Team digests are scoped to a Team through the events' Team: each event
+// about a claimed app registration names the Team that claimed it when it
+// happened, as the Team whose members it goes to.
+package digest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// DefaultTimeZone is an Organization's time zone until an Organization
+// admin changes it.
+const DefaultTimeZone = "UTC"
+
+// Service reads and changes digest settings and the Organization's time
+// zone, for the HTTP API.
+type Service struct {
+	pool *pgxpool.Pool
+	q    *dbq.Queries
+	log  *slog.Logger
+	// Now is the clock; tests replace it.
+	Now func() time.Time
+}
+
+// New returns a Service.
+func New(pool *pgxpool.Pool, log *slog.Logger) *Service {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Service{pool: pool, q: dbq.New(pool), log: log, Now: time.Now}
+}
+
+func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// TimeZone returns the Organization's time zone. Any Organization member
+// can read it.
+func (s *Service) TimeZone(ctx context.Context, m tenancy.Membership) (string, error) {
+	tz, err := s.q.GetOrganizationTimeZone(ctx, m.OrgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", tenancy.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the Organization's time zone: %w", err)
+	}
+	return tz, nil
+}
+
+// SetTimeZone changes the Organization's time zone to the IANA time zone
+// called name, failing with ErrInvalidTimeZone if it isn't one. Only
+// Organization admins can. A change is audited; saving the same one again
+// records nothing.
+func (s *Service) SetTimeZone(ctx context.Context, m tenancy.Membership, name string) (string, error) {
+	if !m.IsAdmin() {
+		return "", tenancy.ErrForbidden
+	}
+	if _, err := LoadTimeZone(name); err != nil {
+		return "", err
+	}
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		old, err := q.GetOrganizationTimeZone(ctx, m.OrgID)
+		if err != nil {
+			return fmt.Errorf("read the Organization's time zone: %w", err)
+		}
+		if old == name {
+			return nil
+		}
+		if err := q.SetOrganizationTimeZone(ctx, dbq.SetOrganizationTimeZoneParams{OrganizationID: m.OrgID, TimeZone: name}); err != nil {
+			return fmt.Errorf("save the Organization's time zone: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.Actor(),
+			Action:       audit.OrganizationTimeZoneChanged,
+			TargetType:   audit.TargetOrganization,
+			TargetID:     m.OrgID.String(),
+			Details:      map[string]any{"from": old, "to": name},
+		})
+	})
+	if err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// TeamDigest is a Team's Team digest settings, as an Organization member
+// sees them.
+type TeamDigest struct {
+	Settings
+	// TimeZone is the Organization's, which the digest is scheduled in.
+	TimeZone string
+	// NextAt is when the next digest is due, unless it's off.
+	NextAt *time.Time
+	// CanManage is whether the member can change them: a Team owner of the
+	// Team or an Organization admin.
+	CanManage bool
+}
+
+// TeamDigest returns one of the Organization's Teams' Team digest
+// settings, or tenancy.ErrTeamNotFound. Any Organization member can read
+// them.
+func (s *Service) TeamDigest(ctx context.Context, m tenancy.Membership, teamID uuid.UUID) (TeamDigest, error) {
+	team, err := s.q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TeamDigest{}, tenancy.ErrTeamNotFound
+	}
+	if err != nil {
+		return TeamDigest{}, fmt.Errorf("read Team: %w", err)
+	}
+	d, err := s.teamDigest(ctx, s.q, m.OrgID, teamID)
+	if err != nil {
+		return TeamDigest{}, err
+	}
+	d.CanManage = m.IsAdmin() || (team.MyRole != nil && tenancy.TeamRole(*team.MyRole) == tenancy.TeamRoleOwner)
+	return d, nil
+}
+
+func (s *Service) teamDigest(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.UUID) (TeamDigest, error) {
+	row, err := q.GetTeamDigestSettings(ctx, dbq.GetTeamDigestSettingsParams{OrganizationID: orgID, TeamID: teamID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TeamDigest{}, tenancy.ErrTeamNotFound
+	}
+	if err != nil {
+		return TeamDigest{}, fmt.Errorf("read the Team digest settings: %w", err)
+	}
+	tz, err := q.GetOrganizationTimeZone(ctx, orgID)
+	if err != nil {
+		return TeamDigest{}, fmt.Errorf("read the Organization's time zone: %w", err)
+	}
+	d := TeamDigest{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: tz}
+	d.NextAt = s.nextAt(d.Settings, tz)
+	return d, nil
+}
+
+// nextAt is when a digest with these settings is next due after now, or
+// nil if it's off or its time zone can't be loaded.
+func (s *Service) nextAt(st Settings, tz string) *time.Time {
+	loc, err := LoadTimeZone(tz)
+	if err != nil {
+		return nil
+	}
+	next, ok := Schedule{Settings: st, Location: loc}.Next(s.Now())
+	if !ok {
+		return nil
+	}
+	return &next
+}
+
+// SetTeamDigest changes a Team's Team digest settings. Only the Team's
+// Team owners and Organization admins can. Settings that aren't valid fail
+// with ErrInvalidSettings. Turning the digest on, from off, starts its next
+// period now, so its first digest doesn't cover what happened while it was
+// off. A change is audited, with the old and new settings; saving the same
+// ones again records nothing.
+func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, st Settings) (TeamDigest, error) {
+	if err := st.Validate(); err != nil {
+		return TeamDigest{}, err
+	}
+	var out TeamDigest
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		access, err := tenancy.LockTeam(ctx, q, m, teamID)
+		if err != nil {
+			return err
+		}
+		if !access.CanManage() {
+			return tenancy.ErrForbidden
+		}
+		row, err := q.GetTeamDigestSettings(ctx, dbq.GetTeamDigestSettingsParams{OrganizationID: m.OrgID, TeamID: teamID})
+		if err != nil {
+			return fmt.Errorf("read the Team digest settings: %w", err)
+		}
+		old := settingsOf(row.Cadence, row.SendMinute, row.Weekday)
+		if old != st || !row.Saved {
+			enabledAt := row.EnabledAt
+			if old.Cadence == CadenceOff && st.Cadence != CadenceOff {
+				enabledAt = s.Now()
+			}
+			params, err := upsertTeam(m.OrgID, teamID, st, enabledAt, m.AccountID)
+			if err != nil {
+				return err
+			}
+			if err := q.UpsertTeamDigestSettings(ctx, params); err != nil {
+				return fmt.Errorf("save the Team digest settings: %w", err)
+			}
+		}
+		if old != st {
+			if err := audit.Record(ctx, q, audit.Entry{
+				Organization: &m.OrgID,
+				Actor:        access.ManagerActor(),
+				Action:       audit.TeamDigestChanged,
+				TargetType:   audit.TargetTeam,
+				TargetID:     teamID.String(),
+				Details:      map[string]any{"team": access.TeamName(), "from": old, "to": st},
+			}); err != nil {
+				return err
+			}
+		}
+		out, err = s.teamDigest(ctx, q, m.OrgID, teamID)
+		return err
+	})
+	if err != nil {
+		return TeamDigest{}, err
+	}
+	out.CanManage = true
+	return out, nil
+}
+
+func upsertTeam(orgID, teamID uuid.UUID, st Settings, enabledAt time.Time, by uuid.UUID) (dbq.UpsertTeamDigestSettingsParams, error) {
+	minute, weekday, err := settingsRow(st)
+	if err != nil {
+		return dbq.UpsertTeamDigestSettingsParams{}, err
+	}
+	return dbq.UpsertTeamDigestSettingsParams{
+		TeamID: teamID, OrganizationID: orgID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday,
+		EnabledAt: enabledAt, UpdatedBy: &by,
+	}, nil
+}
+
+// OrganizationDigest is an Organization member's own Organization digest
+// settings.
+type OrganizationDigest struct {
+	Settings
+	// TimeZone is the member's own choice. Until they opt in, it's the
+	// Organization's.
+	TimeZone string
+	// NextAt is when the next digest is due, unless it's off.
+	NextAt *time.Time
+}
+
+// OrganizationDigest returns the member's own Organization digest
+// settings. Until they opt in, it's off.
+func (s *Service) OrganizationDigest(ctx context.Context, m tenancy.Membership) (OrganizationDigest, error) {
+	return s.organizationDigest(ctx, s.q, m)
+}
+
+func (s *Service) organizationDigest(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (OrganizationDigest, error) {
+	row, err := q.GetOrganizationDigestSettings(ctx, dbq.GetOrganizationDigestSettingsParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		tz, err := q.GetOrganizationTimeZone(ctx, m.OrgID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return OrganizationDigest{}, tenancy.ErrNotFound
+		}
+		if err != nil {
+			return OrganizationDigest{}, fmt.Errorf("read the Organization's time zone: %w", err)
+		}
+		st := DefaultTeamSettings
+		st.Cadence = CadenceOff
+		return OrganizationDigest{Settings: st, TimeZone: tz}, nil
+	}
+	if err != nil {
+		return OrganizationDigest{}, fmt.Errorf("read your Organization digest settings: %w", err)
+	}
+	st := settingsOf(row.Cadence, row.SendMinute, row.Weekday)
+	return OrganizationDigest{Settings: st, TimeZone: row.TimeZone, NextAt: s.nextAt(st, row.TimeZone)}, nil
+}
+
+// organizationDigestAudit is how the audit log records Organization digest
+// settings.
+type organizationDigestAudit struct {
+	Settings
+	TimeZone string `json:"timeZone"`
+}
+
+// SetOrganizationDigest changes the member's own Organization digest
+// settings, opting in or out. Any Organization member can, for themselves
+// only. Settings that aren't valid fail with ErrInvalidSettings, and a time
+// zone that isn't an IANA one with ErrInvalidTimeZone. Turning the digest
+// on, from off, starts its next period now. A change is audited; saving the
+// same settings again records nothing.
+func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membership, st Settings, tz string) (OrganizationDigest, error) {
+	if err := st.Validate(); err != nil {
+		return OrganizationDigest{}, err
+	}
+	if _, err := LoadTimeZone(tz); err != nil {
+		return OrganizationDigest{}, err
+	}
+	var out OrganizationDigest
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if _, err := tenancy.LockAsMember(ctx, q, m); err != nil {
+			return err
+		}
+		var from *organizationDigestAudit
+		enabledAt := s.Now()
+		row, err := q.GetOrganizationDigestSettings(ctx, dbq.GetOrganizationDigestSettingsParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("read your Organization digest settings: %w", err)
+		default:
+			old := organizationDigestAudit{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: row.TimeZone}
+			from = &old
+			if old.Cadence != CadenceOff {
+				enabledAt = row.EnabledAt
+			}
+		}
+		to := organizationDigestAudit{Settings: st, TimeZone: tz}
+		if from != nil && *from == to {
+			out, err = s.organizationDigest(ctx, q, m)
+			return err
+		}
+		if from == nil && st.Cadence == CadenceOff {
+			// Opting out without having opted in changes nothing.
+			out, err = s.organizationDigest(ctx, q, m)
+			return err
+		}
+		minute, weekday, err := settingsRow(st)
+		if err != nil {
+			return err
+		}
+		if err := q.UpsertOrganizationDigestSettings(ctx, dbq.UpsertOrganizationDigestSettingsParams{
+			OrganizationID: m.OrgID, AccountID: m.AccountID, Cadence: string(st.Cadence), SendMinute: minute, Weekday: weekday,
+			TimeZone: tz, EnabledAt: enabledAt,
+		}); err != nil {
+			return fmt.Errorf("save your Organization digest settings: %w", err)
+		}
+		if err := audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        audit.Account(m.AccountID, audit.RoleOrganizationMember),
+			Action:       audit.OrganizationDigestChanged,
+			TargetType:   audit.TargetAccount,
+			TargetID:     m.AccountID.String(),
+			Details:      map[string]any{"from": from, "to": to},
+		}); err != nil {
+			return err
+		}
+		out, err = s.organizationDigest(ctx, q, m)
+		return err
+	})
+	if err != nil {
+		return OrganizationDigest{}, err
+	}
+	return out, nil
+}
+
+// settingsOf is a settings row's Settings.
+func settingsOf(cadence string, minute, weekday int32) Settings {
+	return Settings{Cadence: Cadence(cadence), Minute: int(minute), Weekday: time.Weekday(weekday)}
+}
+
+// settingsRow is st's time of day and weekday as the database stores them.
+// Validate keeps them in range; this guards against a caller that skipped
+// it.
+func settingsRow(st Settings) (minute, weekday int32, err error) {
+	m, w := st.Minute, int(st.Weekday)
+	if err := st.Validate(); err != nil || m < 0 || m >= 24*60 || w < 0 || w > 6 {
+		return 0, 0, ErrInvalidSettings
+	}
+	return int32(m), int32(w), nil
+}

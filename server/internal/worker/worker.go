@@ -33,7 +33,9 @@
 //     themselves, which rotate it (package selfrotation);
 //   - every lifecycle.Interval, firing the scheduled notification events
 //     that are due: Heads-up, Deletion warning, Expiry warning and Expired
-//     (package lifecycle).
+//     (package lifecycle);
+//   - every digest.Interval, sending the Team digests and Organization
+//     digests that are due (package digest).
 package worker
 
 import (
@@ -50,6 +52,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -83,11 +86,11 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 // notifications with deliverer. Start it with Start and stop it with Stop.
 // syncer syncs Entra tenants, rotator rotates Rotation bindings and cleans
 // up their superseded client secrets, selfRotator rotates connection
-// client secrets, and scheduler fires the scheduled notification events;
-// with nil, they don't. With syncer and rotator, each sync reconciles the
-// Entra tenant's bindings' states.
+// client secrets, scheduler fires the scheduled notification events, and
+// digests sends digests; with nil, they don't. With syncer and rotator,
+// each sync reconciles the Entra tenant's bindings' states.
 func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer,
-	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator, scheduler *lifecycle.Scheduler,
+	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator, scheduler *lifecycle.Scheduler, digests *digest.Scheduler,
 ) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
@@ -202,6 +205,17 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		periodic = append(periodic, river.NewPeriodicJob(
 			river.PeriodicInterval(lifecycle.Interval),
 			func() (river.JobArgs, *river.InsertOpts) { return lifecycle.Args{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+
+	if digests != nil {
+		if err := river.AddWorkerSafely(workers, &digest.Worker{Scheduler: digests}); err != nil {
+			return nil, fmt.Errorf("register digest worker: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(digest.Interval),
+			func() (river.JobArgs, *river.InsertOpts) { return digest.Args{}, nil },
 			&river.PeriodicJobOpts{RunOnStart: true},
 		))
 	}

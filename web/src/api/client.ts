@@ -52,6 +52,12 @@ export type AppRegistrationDefault = Schemas["AppRegistrationDefault"];
 export type CreateRotationBindingRequest = Schemas["CreateRotationBindingRequest"];
 export type UpdateRotationBindingRequest = Schemas["UpdateRotationBindingRequest"];
 export type SetAppRegistrationDefaultRequest = Schemas["SetAppRegistrationDefaultRequest"];
+export type DigestCadence = Schemas["DigestCadence"];
+export type DigestWeekday = Schemas["DigestWeekday"];
+export type TeamDigest = Schemas["TeamDigest"];
+export type SetTeamDigestRequest = Schemas["SetTeamDigestRequest"];
+export type OrganizationDigest = Schemas["OrganizationDigest"];
+export type SetOrganizationDigestRequest = Schemas["SetOrganizationDigestRequest"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,

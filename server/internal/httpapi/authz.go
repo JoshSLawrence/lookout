@@ -27,7 +27,9 @@ import (
 //     which package notes authorizes (NoteRoutes), and those that claim,
 //     release and request app registrations, which package claims
 //     authorizes (ClaimRoutes), and those that configure rotation, which
-//     package bindings authorizes (BindingRoutes).
+//     package bindings authorizes (BindingRoutes), and those of a member's
+//     own Organization digest, which package digest scopes to them
+//     (DigestRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -59,6 +61,10 @@ var OrgMemberRoutes = map[string]bool{
 	// Members see their own Teams' claim requests; package claims filters
 	// them. Organization admins see every one.
 	"GET " + OrgPrefix + "{orgSlug}/claim-requests": true,
+	// Members see when Team digests go out, and in which time zone. Only
+	// Organization admins change the time zone.
+	"GET " + OrgPrefix + "{orgSlug}/time-zone":             true,
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest": true,
 }
 
 // TeamRoutes are the Organization-scoped routes, as ServeMux patterns, that
@@ -73,6 +79,9 @@ var TeamRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/members":                 true,
 	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/members/{accountId}/role": true,
 	"DELETE " + OrgPrefix + "{orgSlug}/teams/{teamId}/members/{accountId}":   true,
+	// Package digest authorizes this one the same way, through
+	// tenancy.LockTeam.
+	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest": true,
 }
 
 // NoteRoutes are the Organization-scoped routes, as ServeMux patterns, that
@@ -115,6 +124,15 @@ var ClaimRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":               true,
 }
 
+// DigestRoutes are the Organization-scoped routes, as ServeMux patterns,
+// of a member's own Organization digest. Any Organization member may reach
+// them: package digest reads and changes only the acting member's own.
+// (A Team digest changes through TeamRoutes.)
+var DigestRoutes = map[string]bool{
+	"GET " + OrgPrefix + "{orgSlug}/organization-digest": true,
+	"PUT " + OrgPrefix + "{orgSlug}/organization-digest": true,
+}
+
 func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.Pattern
@@ -155,7 +173,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
-			!BindingRoutes[r.Pattern] && !m.IsAdmin() {
+			!BindingRoutes[r.Pattern] && !DigestRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return
