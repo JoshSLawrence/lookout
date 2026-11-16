@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -353,26 +352,8 @@ const orphanReads = 3
 const orphanWindow = time.Hour
 
 // mayHaveActed reports whether an addPassword failure leaves it unclear
-// whether Graph created the client secret: a server error, a timeout or a
-// lost answer, rather than a refusal or a token failure.
-func mayHaveActed(err error) bool {
-	if errors.Is(err, azure.ErrNotFound) {
-		return false
-	}
-	var ge *azure.GraphError
-	if errors.As(err, &ge) {
-		return ge.Status >= 500 || ge.Status == http.StatusRequestTimeout
-	}
-	var ce *azure.ConnectionError
-	if errors.As(err, &ce) {
-		switch ce.Problem {
-		case azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemTenantNotFound,
-			azure.ProblemAppNotFound, azure.ProblemConsentMissing:
-			return false
-		}
-	}
-	return true
-}
+// whether Graph created the client secret (azure.AddPasswordMayHaveActed).
+func mayHaveActed(err error) bool { return azure.AddPasswordMayHaveActed(err) }
 
 // findOrphans looks, up to reads times, for client secrets on the app
 // registration that match attempt, by display name and expiry, and that no

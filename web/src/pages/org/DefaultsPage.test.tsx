@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { CSRF_HEADER, type EntraTenant } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -42,6 +42,7 @@ function entraTenant(displayName: string, days: number | null): EntraTenant {
       lastErrorAt: null,
       lagSeconds: null,
     },
+    selfRotation: selfRotation(),
     appRegistrationCount: 0,
     createdAt: "2026-11-10T09:00:00Z",
   };

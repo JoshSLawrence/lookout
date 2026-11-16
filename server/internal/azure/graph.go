@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -51,6 +52,9 @@ type TenantGraph interface {
 	ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error)
 	// Application reads one app registration, or fails with ErrNotFound.
 	Application(ctx context.Context, objectID uuid.UUID) (Application, error)
+	// ApplicationByAppID reads one app registration by its application
+	// (client) ID, or fails with ErrNotFound.
+	ApplicationByAppID(ctx context.Context, appID uuid.UUID) (Application, error)
 	// Owners reads the object IDs of an app registration's Entra owners, or
 	// fails with ErrNotFound.
 	Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UUID, error)
@@ -267,6 +271,28 @@ func (p ConnectionProblem) Advice() string {
 	default:
 		return "Something unexpected went wrong talking to Entra. Try again; if it keeps failing, check Lookout's logs."
 	}
+}
+
+// AddPasswordMayHaveActed reports whether an AddPassword failure leaves it
+// unclear whether Graph created the client secret: a server error, a
+// timeout or a lost answer, rather than a refusal or a token failure. The
+// caller then looks for it by its display name and expiry.
+func AddPasswordMayHaveActed(err error) bool {
+	if errors.Is(err, ErrNotFound) {
+		return false
+	}
+	var ge *GraphError
+	if errors.As(err, &ge) {
+		return ge.Status >= 500 || ge.Status == http.StatusRequestTimeout
+	}
+	var ce *ConnectionError
+	if errors.As(err, &ce) {
+		switch ce.Problem {
+		case ProblemInvalidSecret, ProblemSecretExpired, ProblemTenantNotFound, ProblemAppNotFound, ProblemConsentMissing:
+			return false
+		}
+	}
+	return true
 }
 
 // ConnectionError means the Entra connection doesn't work.

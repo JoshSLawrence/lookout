@@ -1,0 +1,118 @@
+package selfrotation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+)
+
+// CheckArgs are the arguments of the job that looks at one connection's
+// client secret (Rotator.Check): only its self-rotation's ID, never
+// anything of a client secret.
+type CheckArgs struct {
+	SelfRotationID uuid.UUID `json:"selfRotationId"`
+}
+
+// Kind implements river.JobArgs.
+func (CheckArgs) Kind() string { return "self_rotate_connection" }
+
+// InsertOpts implements river.JobArgsWithInsertOpts. There's at most one
+// look at a connection queued or running at a time. One whose rotation
+// failed is retried with River's backoff, MaxFailures times in all.
+func (CheckArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		MaxAttempts: MaxFailures,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs: true,
+			ByState: []rivertype.JobState{
+				rivertype.JobStateAvailable,
+				rivertype.JobStatePending,
+				rivertype.JobStateRunning,
+				rivertype.JobStateRetryable,
+				rivertype.JobStateScheduled,
+			},
+		},
+	}
+}
+
+// CheckWorker is the River worker for CheckArgs.
+type CheckWorker struct {
+	river.WorkerDefaults[CheckArgs]
+	Rotator *Rotator
+}
+
+// Timeout implements river.Worker.
+func (w *CheckWorker) Timeout(*river.Job[CheckArgs]) time.Duration {
+	return RotateTimeout + 2*time.Minute
+}
+
+// Work implements river.Worker. A failed rotation returns its error, so
+// River retries it with backoff. Once rotations have failed repeatedly, a
+// job tries once: the scheduler tries again every RetryFailingEvery.
+func (w *CheckWorker) Work(ctx context.Context, job *river.Job[CheckArgs]) error {
+	_, err := w.Rotator.Check(ctx, job.Args.SelfRotationID, false)
+	var failure *RotationError
+	if errors.As(err, &failure) && failure.Failing {
+		return river.JobCancel(err)
+	}
+	return err
+}
+
+// ScheduleArgs are the (empty) arguments of the periodic job that queues a
+// look at each connection that's due one.
+type ScheduleArgs struct{}
+
+// Kind implements river.JobArgs.
+func (ScheduleArgs) Kind() string { return "schedule_self_rotations" }
+
+// ScheduleWorker creates the self-rotation of every new connection, and
+// queues a CheckArgs job for each one the worker hasn't looked at for
+// CheckEvery, that an Organization admin just changed, or whose rotation
+// was interrupted.
+type ScheduleWorker struct {
+	river.WorkerDefaults[ScheduleArgs]
+	Queries *dbq.Queries
+	Log     *slog.Logger
+}
+
+// Work implements river.Worker.
+func (w *ScheduleWorker) Work(ctx context.Context, _ *river.Job[ScheduleArgs]) error {
+	ids, err := Due(ctx, w.Queries)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	params := make([]river.InsertManyParams, len(ids))
+	for i, id := range ids {
+		params[i] = river.InsertManyParams{Args: CheckArgs{SelfRotationID: id}}
+	}
+	if _, err := river.ClientFromContext[pgx.Tx](ctx).InsertMany(ctx, params); err != nil {
+		return fmt.Errorf("queue self-rotation checks: %w", err)
+	}
+	w.Log.DebugContext(ctx, "queued self-rotation checks", "connections", len(ids))
+	return nil
+}
+
+// Due creates the self-rotation of every connection that has none, and
+// lists the self-rotations due a look, as the scheduler queues them.
+func Due(ctx context.Context, q *dbq.Queries) ([]uuid.UUID, error) {
+	if _, err := q.EnsureSelfRotations(ctx); err != nil {
+		return nil, fmt.Errorf("create self-rotations: %w", err)
+	}
+	ids, err := q.ListSelfRotationsDue(ctx, dbq.ListSelfRotationsDueParams{
+		CheckEverySecs: int32(CheckEvery / time.Second),
+		LeaseSecs:      int32(LeaseTimeout / time.Second),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list self-rotations due a look: %w", err)
+	}
+	return ids, nil
+}

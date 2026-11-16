@@ -251,6 +251,13 @@ also binds `lookout-test-03` to the vault in `LOOKOUT_DEV_KEY_VAULT_URI` and
 rotates for real, checks the result in Entra and Key Vault, and removes what
 it created.
 
+`LOOKOUT_TEST_LIVE_SELF_ROTATION=1 mise run test:go ./internal/httpapi` creates
+a temporary app registration, `lookout-e2e-selfrot-<random>`, in the tenant in
+`LOOKOUT_DEV_TENANT_ID`, as the account the az CLI is signed in with (it must
+be able to create app registrations and grant admin consent), registers it as an Owned-only Entra connection,
+self-rotates its client secret, checks the new one works and a sync uses it,
+and deletes the app registration again however the test ends.
+
 `.env.example` lists the settings for local development. Each process serves
 `/healthz`, `/readyz` and Prometheus `/metrics` on its listen address; the web
 container proxies only `/api/` to the API.

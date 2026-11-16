@@ -7,9 +7,11 @@ import {
   orgQuery,
   registerEntraTenant,
   removeEntraTenant,
+  setEntraSelfRotation,
   testEntraConnection,
   updateEntraTenant,
 } from "../../api/queries";
+import { SelfRotationStatus } from "../../components/SelfRotation";
 import { Badge, Button, ErrorAlert, Loading, Notice, Time, inputStyles } from "../../components/ui";
 import { formatLag, writeModeHelp, writeModeLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
@@ -258,6 +260,19 @@ function TenantCard({
           : {tenant.sync.lastError}
         </p>
       )}
+
+      <SelfRotationStatus
+        selfRotation={tenant.selfRotation}
+        label={`the Entra connection of ${tenant.displayName}`}
+        onToggle={
+          isAdmin
+            ? async (enabled) => {
+                await setEntraSelfRotation(orgSlug, tenant.tenantId, enabled);
+                await refresh();
+              }
+            : undefined
+        }
+      />
 
       {test.data && <TestResult result={test.data} />}
       <ErrorAlert error={test.error} />

@@ -121,6 +121,10 @@ A Rotation binding whose current client secret no longer exists in Entra, becaus
 A Rotation binding whose rotations keep failing: five in a row, or one once its current client secret is within three days of expiry. Its current client secret still works, and Lookout keeps trying; it's active again once a rotation succeeds.
 _Avoid_: Failed binding, broken (for this)
 
+**Self-rotation**:
+Lookout rotating the client secret of its own Entra connection or Mail connection: the Entra connection's through itself, the Mail connection's through the Entra connection of the same Entra tenant. The new value goes into Lookout's own encrypted store, not a Key Vault, so a connection's app registration never has a Rotation binding. It's on unless an Organization admin turns it off.
+_Avoid_: Auto-rotation, connection rotation binding
+
 **Rotation threshold**:
 How many days before a managed client secret expires its replacement is created.
 

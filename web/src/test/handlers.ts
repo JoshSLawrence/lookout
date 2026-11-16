@@ -56,6 +56,31 @@ function noContent(
 type Me = ResponseBody<"/api/v1/me", "get", 200>;
 type MyOrganization = Me["organizations"][number];
 
+type SelfRotation = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation",
+  "put",
+  200
+>;
+
+/** A connection's self-rotation: on, with its client secret matched. */
+export function selfRotation(overrides: Partial<SelfRotation> = {}): SelfRotation {
+  return {
+    enabled: true,
+    status: "scheduled",
+    expiryStatus: "known",
+    clientSecretKeyId: "5e5e5e5e-0000-4000-8000-000000000001",
+    expiresAt: "2027-05-01T00:00:00Z",
+    lastRotatedAt: null,
+    lastAttemptAt: null,
+    consecutiveFailures: 0,
+    failingSince: null,
+    problem: null,
+    lastError: null,
+    supersededClientSecrets: [],
+    ...overrides,
+  };
+}
+
 export const contoso: MyOrganization = {
   id: "c0c0c0c0-0000-4000-8000-000000000001",
   slug: "contoso",
@@ -228,6 +253,23 @@ export const handlers = {
   testEntraConnection: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", "post", 200>,
   ) => json("post", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", 200, body),
+
+  setEntraSelfRotation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", "put", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation",
+      200,
+      body,
+      onRequest,
+    ),
+
+  setMailSelfRotation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/mail-connection/self-rotation", "put", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("put", "/api/v1/orgs/{orgSlug}/mail-connection/self-rotation", 200, body, onRequest),
 
   removeEntraTenant: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
     noContent("delete", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", onRequest),

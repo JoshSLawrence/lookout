@@ -2,7 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
 import type { MailConnection, NotificationDelivery } from "../../api/client";
-import { mailConnectionQuery, meQuery, sendTestEmail, setMailConnection } from "../../api/queries";
+import {
+  mailConnectionQuery,
+  meQuery,
+  sendTestEmail,
+  setMailConnection,
+  setMailSelfRotation,
+} from "../../api/queries";
+import { SelfRotationStatus } from "../../components/SelfRotation";
 import { Button, ErrorAlert, Loading, Time, inputStyles } from "../../components/ui";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -30,6 +37,7 @@ function Field({
  */
 export function MailConnectionPage() {
   const orgSlug = useOrgSlug();
+  const queryClient = useQueryClient();
   const connection = useQuery(mailConnectionQuery(orgSlug));
 
   return (
@@ -45,6 +53,26 @@ export function MailConnectionPage() {
       {connection.isSuccess && (
         // Remount when the saved connection changes, so the form starts from it.
         <ConnectionForm key={connection.data?.updatedAt ?? "new"} current={connection.data} />
+      )}
+      {connection.data && (
+        <div className="mt-8 max-w-xl text-sm">
+          <h2 className="text-lg font-semibold text-stone-900">Client secret rotation</h2>
+          <p className="mt-1 text-stone-600">
+            Lookout rotates the Mail connection’s client secret through the Entra connection of the
+            same Entra tenant, when that connection may write to the mail app registration.
+            Otherwise it emails Organization admins Expiry warnings before it expires.
+          </p>
+          <SelfRotationStatus
+            selfRotation={connection.data.selfRotation}
+            label="the Mail connection"
+            onToggle={async (enabled) => {
+              await setMailSelfRotation(orgSlug, enabled);
+              await queryClient.invalidateQueries({
+                queryKey: mailConnectionQuery(orgSlug).queryKey,
+              });
+            }}
+          />
+        </div>
       )}
       {connection.data && <TestEmail />}
     </main>
