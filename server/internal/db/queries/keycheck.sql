@@ -1,7 +1,7 @@
 -- Key check values (package keycheck, ADR-0011).
 
 -- name: GetMasterKeyCheck :one
-SELECT check_value FROM master_key_checks WHERE version = $1;
+SELECT check_value, created_at FROM master_key_checks WHERE version = $1;
 
 -- name: InsertMasterKeyCheck :exec
 -- Records a master key version's key check value, unless another process

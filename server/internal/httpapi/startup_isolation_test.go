@@ -263,7 +263,7 @@ func TestWrongKeyringStopsTheWorker(t *testing.T) {
 		{"the wrong key, on upgrading", wrong, false, false,
 			[]string{"none of the 3 stored values sealed with master key version 1 decrypts", "isn't the key this deployment used", "LOOKOUT_MASTER_KEY"}},
 		{"the wrong key, once checked", wrong, false, true,
-			[]string{"isn't the master key version 1 this deployment already uses", "LOOKOUT_MASTER_KEY"}},
+			[]string{"isn't the key this deployment recorded for master key version 1", "LOOKOUT_MASTER_KEY"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.newer {

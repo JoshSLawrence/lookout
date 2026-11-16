@@ -821,7 +821,9 @@ Lookout records a key check value for each version (ADR-0011): a known value
 encrypted with that version's key. The first `api` or `worker` to start with
 a version records it, and from then on `api` and `worker` refuse to start
 with any other key for that version. So once you've started either with a
-new key, its key is fixed: give the other the very same keyring.
+new key, its key is fixed: give the other the very same keyring. A version
+stays tied to its key even after you drop it from the keyring, so always
+give a new key a version higher than any you've used before.
 
 1. Generate a new key, `openssl rand -base64 32`, and list it with a higher
    version alongside the current one: `2:<new key>,1:<old key>`. A plain key
@@ -1116,14 +1118,37 @@ stops working; the log line names its Organization or Entra tenant. It was
 likely tampered with, or restored from another deployment: an Organization
 admin enters the connection's client secret again.
 
-**`api` or `worker` exits with `isn't the master key version N this
-deployment already uses`, `isn't the key this deployment used`, `master key
-version N, which LOOKOUT_MASTER_KEY doesn't list`, or `newer than version
-N`.** Its keyring is wrong: it holds a different key for a version than the
-one the deployment recorded, or it's missing a version that stored values
-use. It won't start rather than mark connections as broken or seal values
-under the wrong key. Give `api` and `worker` the same keyring, with the
-original key for every version, and see
+**`api` or `worker` exits with `isn't the key this deployment recorded`.**
+Its keyring holds a different key for master key version N than the one the
+deployment recorded a key check value for, at the time the message gives.
+That recorded key is the one that counts, even if you generated the other
+key: whichever `api` or `worker` started first with version N recorded it,
+and may already have encrypted client secrets with it. **Don't discard the
+keyring that opens it.** Find the `api` or `worker` that's running, or last
+ran, without this error, and copy its keyring, unchanged, to every other
+`api` and `worker`. Then restart them.
+
+Only if nothing has been encrypted with version N yet, and you'd rather use
+the other key, can you remove the recorded key check value instead. Stop
+every `api` and `worker` first, so nothing encrypts with version N while you
+check, then, connected as the owner role, confirm this returns 0:
+
+```sql
+SELECT (SELECT count(*) FROM entra_tenants WHERE client_secret_key_version = N)
+     + (SELECT count(*) FROM mail_connections WHERE client_secret_key_version = N)
+     + (SELECT count(*) FROM connection_self_rotations WHERE pending_key_version = N);
+```
+
+If it does, run `DELETE FROM master_key_checks WHERE version = N;`, and start
+everything with the same keyring. If it doesn't, keep the recorded key.
+
+**`api` or `worker` exits with `isn't the key this deployment used`,
+`master key version N, which LOOKOUT_MASTER_KEY doesn't list`, or `newer
+than version N`.** Its keyring is wrong: its key for a version doesn't open
+the client secrets already stored with that version, or it's missing a
+version they use. It won't start rather than mark connections as broken or
+encrypt values under the wrong key. Give `api` and `worker` the keyring that
+saved them, with the original key for every version, and see
 [Rotating the master key](#rotating-the-master-key).
 
 **`FAKE MODE` in the logs.** `LOOKOUT_AZURE` is `fake`. Unset it, or set it to

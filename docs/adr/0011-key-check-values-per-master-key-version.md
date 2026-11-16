@@ -7,9 +7,11 @@ So the deployment records, for each master key version, a **key check value**: a
 ## Consequences
 
 - The first process to start with a version decides that version's key. A deployment upgrading to a release with key check values has none, so its first start trusts the keyring it's given, with one safeguard: if values are already sealed with a version, at least one of them must decrypt before Lookout records that version's key check value.
-- A key check value is never resealed or replaced, so a version's key can't be swapped for another once recorded. The app role may read and insert key check values, but not update or delete them.
-- A stored value sealed with a version the keyring doesn't list still stops the worker, as it can't tell that value's key is right.
-- Dropping a version from the keyring leaves its key check value behind. That's harmless: only versions in the keyring are checked.
+- A process checks every version before it records any key check value, so a keyring it refuses records nothing.
+- A key check value is never resealed or replaced, so a version's key can't be swapped for another once recorded. The app role may read and insert key check values, but not update or delete them. Removing one is an owner-role step, safe only while nothing is sealed with that version.
+- The refusal names when the key check value was recorded, and says to keep the keyring that opens it: the first process to start with a new version may already have sealed values with its key, even if an operator generated the other one.
+- A stored value sealed with a version the keyring doesn't list stops both api and worker, as neither can tell that value's key is right.
+- Dropping a version from the keyring leaves its key check value behind, so that version number can't be reused for another key: the next new key takes a higher version. The leftover is otherwise harmless, as only versions in the keyring are checked.
 
 ## Considered Options
 

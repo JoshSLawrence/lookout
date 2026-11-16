@@ -7,19 +7,25 @@ package dbq
 
 import (
 	"context"
+	"time"
 )
 
 const getMasterKeyCheck = `-- name: GetMasterKeyCheck :one
 
-SELECT check_value FROM master_key_checks WHERE version = $1
+SELECT check_value, created_at FROM master_key_checks WHERE version = $1
 `
 
+type GetMasterKeyCheckRow struct {
+	CheckValue []byte
+	CreatedAt  time.Time
+}
+
 // Key check values (package keycheck, ADR-0011).
-func (q *Queries) GetMasterKeyCheck(ctx context.Context, version int32) ([]byte, error) {
+func (q *Queries) GetMasterKeyCheck(ctx context.Context, version int32) (GetMasterKeyCheckRow, error) {
 	row := q.db.QueryRow(ctx, getMasterKeyCheck, version)
-	var check_value []byte
-	err := row.Scan(&check_value)
-	return check_value, err
+	var i GetMasterKeyCheckRow
+	err := row.Scan(&i.CheckValue, &i.CreatedAt)
+	return i, err
 }
 
 const insertMasterKeyCheck = `-- name: InsertMasterKeyCheck :exec

@@ -77,6 +77,31 @@ func TestFreshInstall(t *testing.T) {
 	wantMismatch(t, verify(t, pool, keyring(t, "2:"+a+",1:"+newKey(t))), "1")
 }
 
+// A keyring refused for one version records nothing for the others: with
+// version 1's key check value recorded, api starting with a new version 2
+// and the wrong version 1 key refuses, and leaves version 2 free, so the
+// right keyring, with another new version 2 key, still starts.
+func TestRefusedStartRecordsNothing(t *testing.T) {
+	pool := dbtest.Pool(t)
+	b := newKey(t)
+	if err := verify(t, pool, keyring(t, "1:"+b)); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	err := verify(t, pool, keyring(t, "2:"+newKey(t)+",1:"+newKey(t)))
+	wantMismatch(t, err, "1")
+	for _, want := range []string{"recorded for master key version 1 at", "don't discard it", "docs/self-hosting.md"} {
+		if err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q doesn't say %q", err, want)
+		}
+	}
+	if n := countChecks(t, pool); n != 1 {
+		t.Fatalf("the refused start left %d key check values, want 1", n)
+	}
+	if err := verify(t, pool, keyring(t, "2:"+newKey(t)+",1:"+b)); err != nil {
+		t.Errorf("the right keyring after a refused start: %v", err)
+	}
+}
+
 // A wrong key for a version nothing is sealed with yet, as when rotating:
 // api records version 2's key check value, and a worker with another
 // version 2 key refuses to start, rather than reseal everything under it.
