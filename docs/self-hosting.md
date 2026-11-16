@@ -688,8 +688,11 @@ stored client secret records the version that encrypted it.
    expect a moment's errors if they restart minutes apart.
 3. As `worker` starts, it re-encrypts ("reseals") every Entra connection's
    and Mail connection's client secret under the newest key, and logs how
-   many it resealed. If it can't open one, it refuses to start and says which
-   version is missing.
+   many it resealed. If it can't open one, it logs an error naming the
+   Organization or Entra tenant and why, such as which key version is
+   missing, skips it, and starts anyway: only that connection stops working.
+   An Entra connection shows the error as its Entra tenant's sync error; a
+   Mail connection shows it on its self-rotation.
 4. Before dropping the old key, check nothing still uses it. A self-rotation
    in progress keeps its pending value under the key it started with, and
    brings that key version back when it completes, so run this against
@@ -729,8 +732,8 @@ don't run an older release against a database a newer one has migrated. To go
 back, restore the backup from step 2.
 
 The old `api` and `worker` keep running while `migrate` runs, unless a
-release's notes say to stop them first. `worker` refuses to start until
-`migrate` has run. `GET /api/v1/meta` returns the running version.
+release's notes say to stop them first. `api` and `worker` refuse to start
+until `migrate` has run. `GET /api/v1/meta` returns the running version.
 
 ## Backups
 
@@ -788,15 +791,19 @@ connects with no password. Check UID `65532` can read the file, and that its
 line matches the URL; `*` matches any value in a field. In the password, and
 any other field, escape `:` as `\:` and `\` as `\\`.
 
-**`relation "…" does not exist`, or `worker` exits saying to check that
-`lookout migrate` has run.** The schema is missing or behind: run `migrate`
-to completion first. (`worker` may report this while resealing, with a hint
-about the master key; the missing schema is the cause.)
+**`relation "…" does not exist`, or `api` or `worker` exits saying to run
+`lookout migrate`.** The schema is missing or behind: run `migrate` to
+completion first.
 
-**`worker` exits with `sealed with master key version N, which isn't
-configured`.** A connection client secret is encrypted under a key you've
-dropped. Put that version back in the keyring, alongside the current one, and
-see [Rotating the master key](#rotating-the-master-key).
+**`worker` logs `can't decrypt an Entra connection's client secret` or
+`can't decrypt a Mail connection's client secret`.** That connection's
+client secret doesn't open, and only that connection stops working; the log
+line names its Organization or Entra tenant. If it says `sealed with master
+key version N, which isn't configured`, it's encrypted under a key you've
+dropped: put that version back in the keyring, alongside the current one,
+and see [Rotating the master key](#rotating-the-master-key). Otherwise, such
+as when it was tampered with, an Organization admin enters the connection's
+client secret again.
 
 **`FAKE MODE` in the logs.** `LOOKOUT_AZURE` is `fake`. Unset it, or set it to
 `real`.

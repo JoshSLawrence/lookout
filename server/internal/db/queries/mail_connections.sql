@@ -30,9 +30,10 @@ WHERE organization_id = $1;
 -- name: ListMailConnectionsToReseal :many
 -- Mail connection client secrets sealed with a master key version other
 -- than the current one.
-SELECT organization_id, client_secret_key_version, client_secret_ciphertext
-FROM mail_connections
-WHERE client_secret_key_version <> sqlc.arg(current_version)::integer;
+SELECT m.organization_id, o.slug AS organization_slug, m.client_secret_key_version, m.client_secret_ciphertext
+FROM mail_connections m
+JOIN organizations o ON o.id = m.organization_id
+WHERE m.client_secret_key_version <> sqlc.arg(current_version)::integer;
 
 -- name: ResealMailConnectionSecret :execrows
 -- Replaces a sealed client secret with the same value sealed under the

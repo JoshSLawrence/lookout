@@ -131,10 +131,14 @@ func TestResealSecretsRetiresOldMasterKeys(t *testing.T) {
 	if _, err := syncer.Sync(t.Context(), fabrikamSeed.TenantID); err != nil {
 		t.Errorf("sync with only the new master key: %v", err)
 	}
-	// A value sealed with a key that's no longer configured says which
-	// version it needs.
+	// A value sealed with a key that's no longer configured is skipped, and
+	// its Entra tenant's sync status says which version it needs.
 	h.exec(`UPDATE entra_tenants SET client_secret_key_version = 7 WHERE tenant_id = $1`, contosoSeed.TenantID)
-	if _, err := entra.ResealSecrets(t.Context(), h.pool, onlyNew, log); err == nil || !strings.Contains(err.Error(), "version 7") {
-		t.Errorf("reseal without the key: %v", err)
+	if n, err := entra.ResealSecrets(t.Context(), h.pool, onlyNew, log); err != nil || n != 0 {
+		t.Errorf("reseal without the key = %d, %v; want 0 and no error", n, err)
+	}
+	got := h.entraTenant(avery, "contoso", contosoSeed.TenantID).Sync
+	if got.LastError == nil || !strings.Contains(*got.LastError, "version 7") || got.LastErrorAt == nil {
+		t.Errorf("sync status after resealing without the key = %+v, want an error naming version 7", got)
 	}
 }

@@ -790,6 +790,69 @@ func (q *Queries) RecordExpiryWarned(ctx context.Context, arg RecordExpiryWarned
 	return result.RowsAffected(), nil
 }
 
+const recordMailConnectionUnreadable = `-- name: RecordMailConnectionUnreadable :execrows
+UPDATE connection_self_rotations s
+SET failing_since = coalesce(s.failing_since, now()), last_error = $1::text, updated_at = now()
+FROM mail_connections m
+WHERE s.connection = 'mail' AND s.mail_organization_id = m.organization_id
+  AND m.organization_id = $2::uuid
+  AND m.client_secret_key_version = $3::integer
+  AND m.client_secret_ciphertext = $4::bytea
+`
+
+type RecordMailConnectionUnreadableParams struct {
+	LastError      string
+	OrganizationID uuid.UUID
+	KeyVersion     int32
+	Ciphertext     []byte
+}
+
+// Marks the Mail connection's self-rotation failing because Lookout can't
+// decrypt the Mail connection's client secret, unless that has changed
+// since it was read. Entering the client secret again resets it.
+func (q *Queries) RecordMailConnectionUnreadable(ctx context.Context, arg RecordMailConnectionUnreadableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordMailConnectionUnreadable,
+		arg.LastError,
+		arg.OrganizationID,
+		arg.KeyVersion,
+		arg.Ciphertext,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordPendingClientSecretUnreadable = `-- name: RecordPendingClientSecretUnreadable :execrows
+UPDATE connection_self_rotations
+SET failing_since = coalesce(failing_since, now()), last_error = $1::text, updated_at = now()
+WHERE id = $2::uuid
+  AND pending_key_version = $3::integer
+  AND pending_ciphertext = $4::bytea
+`
+
+type RecordPendingClientSecretUnreadableParams struct {
+	LastError  string
+	ID         uuid.UUID
+	KeyVersion int32
+	Ciphertext []byte
+}
+
+// Marks the self-rotation failing because Lookout can't decrypt its
+// pending client secret, unless that has changed since it was read.
+func (q *Queries) RecordPendingClientSecretUnreadable(ctx context.Context, arg RecordPendingClientSecretUnreadableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordPendingClientSecretUnreadable,
+		arg.LastError,
+		arg.ID,
+		arg.KeyVersion,
+		arg.Ciphertext,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordSelfRotationCheck = `-- name: RecordSelfRotationCheck :execrows
 UPDATE connection_self_rotations
 SET key_id = $1, end_at = $2, expiry_status = $3, blocked = $4,

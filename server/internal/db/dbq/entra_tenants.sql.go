@@ -277,13 +277,15 @@ func (q *Queries) GetEntraTenantForUpdate(ctx context.Context, arg GetEntraTenan
 }
 
 const listEntraConnectionsToReseal = `-- name: ListEntraConnectionsToReseal :many
-SELECT tenant_id, client_secret_key_version, client_secret_ciphertext
+SELECT tenant_id, organization_id, display_name, client_secret_key_version, client_secret_ciphertext
 FROM entra_tenants
 WHERE client_secret_key_version <> $1::integer
 `
 
 type ListEntraConnectionsToResealRow struct {
 	TenantID               uuid.UUID
+	OrganizationID         uuid.UUID
+	DisplayName            string
 	ClientSecretKeyVersion int32
 	ClientSecretCiphertext []byte
 }
@@ -299,7 +301,13 @@ func (q *Queries) ListEntraConnectionsToReseal(ctx context.Context, currentVersi
 	var items []ListEntraConnectionsToResealRow
 	for rows.Next() {
 		var i ListEntraConnectionsToResealRow
-		if err := rows.Scan(&i.TenantID, &i.ClientSecretKeyVersion, &i.ClientSecretCiphertext); err != nil {
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.OrganizationID,
+			&i.DisplayName,
+			&i.ClientSecretKeyVersion,
+			&i.ClientSecretCiphertext,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -423,6 +431,38 @@ func (q *Queries) ListEntraTenantsDueForSync(ctx context.Context) ([]uuid.UUID, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordEntraConnectionUnreadable = `-- name: RecordEntraConnectionUnreadable :execrows
+UPDATE entra_tenants
+SET last_sync_error = $1::text,
+    last_sync_error_at = now()
+WHERE tenant_id = $2::uuid
+  AND client_secret_key_version = $3::integer
+  AND client_secret_ciphertext = $4::bytea
+`
+
+type RecordEntraConnectionUnreadableParams struct {
+	Error      string
+	TenantID   uuid.UUID
+	KeyVersion int32
+	Ciphertext []byte
+}
+
+// Records, as the Entra tenant's sync error, that Lookout can't decrypt the
+// connection's client secret, unless it has changed since it was read.
+// Every sync fails the same way until it's fixed.
+func (q *Queries) RecordEntraConnectionUnreadable(ctx context.Context, arg RecordEntraConnectionUnreadableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordEntraConnectionUnreadable,
+		arg.Error,
+		arg.TenantID,
+		arg.KeyVersion,
+		arg.Ciphertext,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordPasswordLifetime = `-- name: RecordPasswordLifetime :exec

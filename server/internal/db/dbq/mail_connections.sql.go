@@ -125,13 +125,15 @@ func (q *Queries) ListClaimedAppRegistrationsWithClientID(ctx context.Context, a
 }
 
 const listMailConnectionsToReseal = `-- name: ListMailConnectionsToReseal :many
-SELECT organization_id, client_secret_key_version, client_secret_ciphertext
-FROM mail_connections
-WHERE client_secret_key_version <> $1::integer
+SELECT m.organization_id, o.slug AS organization_slug, m.client_secret_key_version, m.client_secret_ciphertext
+FROM mail_connections m
+JOIN organizations o ON o.id = m.organization_id
+WHERE m.client_secret_key_version <> $1::integer
 `
 
 type ListMailConnectionsToResealRow struct {
 	OrganizationID         uuid.UUID
+	OrganizationSlug       string
 	ClientSecretKeyVersion int32
 	ClientSecretCiphertext []byte
 }
@@ -147,7 +149,12 @@ func (q *Queries) ListMailConnectionsToReseal(ctx context.Context, currentVersio
 	var items []ListMailConnectionsToResealRow
 	for rows.Next() {
 		var i ListMailConnectionsToResealRow
-		if err := rows.Scan(&i.OrganizationID, &i.ClientSecretKeyVersion, &i.ClientSecretCiphertext); err != nil {
+		if err := rows.Scan(
+			&i.OrganizationID,
+			&i.OrganizationSlug,
+			&i.ClientSecretKeyVersion,
+			&i.ClientSecretCiphertext,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

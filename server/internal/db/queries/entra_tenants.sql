@@ -144,9 +144,20 @@ WHERE tenant_id = @tenant_id;
 -- name: ListEntraConnectionsToReseal :many
 -- Connection client secrets sealed with a master key version other than
 -- the current one.
-SELECT tenant_id, client_secret_key_version, client_secret_ciphertext
+SELECT tenant_id, organization_id, display_name, client_secret_key_version, client_secret_ciphertext
 FROM entra_tenants
 WHERE client_secret_key_version <> sqlc.arg(current_version)::integer;
+
+-- name: RecordEntraConnectionUnreadable :execrows
+-- Records, as the Entra tenant's sync error, that Lookout can't decrypt the
+-- connection's client secret, unless it has changed since it was read.
+-- Every sync fails the same way until it's fixed.
+UPDATE entra_tenants
+SET last_sync_error = sqlc.arg(error)::text,
+    last_sync_error_at = now()
+WHERE tenant_id = sqlc.arg(tenant_id)::uuid
+  AND client_secret_key_version = sqlc.arg(key_version)::integer
+  AND client_secret_ciphertext = sqlc.arg(ciphertext)::bytea;
 
 -- name: ResealEntraConnectionSecret :execrows
 -- Replaces a sealed client secret with the same value sealed under the

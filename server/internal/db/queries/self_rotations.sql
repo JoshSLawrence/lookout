@@ -199,6 +199,27 @@ WHERE id = sqlc.arg(id)::uuid
   AND pending_key_version = sqlc.arg(old_version)::integer
   AND pending_ciphertext = sqlc.arg(old_ciphertext)::bytea;
 
+-- name: RecordPendingClientSecretUnreadable :execrows
+-- Marks the self-rotation failing because Lookout can't decrypt its
+-- pending client secret, unless that has changed since it was read.
+UPDATE connection_self_rotations
+SET failing_since = coalesce(failing_since, now()), last_error = sqlc.arg(last_error)::text, updated_at = now()
+WHERE id = sqlc.arg(id)::uuid
+  AND pending_key_version = sqlc.arg(key_version)::integer
+  AND pending_ciphertext = sqlc.arg(ciphertext)::bytea;
+
+-- name: RecordMailConnectionUnreadable :execrows
+-- Marks the Mail connection's self-rotation failing because Lookout can't
+-- decrypt the Mail connection's client secret, unless that has changed
+-- since it was read. Entering the client secret again resets it.
+UPDATE connection_self_rotations s
+SET failing_since = coalesce(s.failing_since, now()), last_error = sqlc.arg(last_error)::text, updated_at = now()
+FROM mail_connections m
+WHERE s.connection = 'mail' AND s.mail_organization_id = m.organization_id
+  AND m.organization_id = sqlc.arg(organization_id)::uuid
+  AND m.client_secret_key_version = sqlc.arg(key_version)::integer
+  AND m.client_secret_ciphertext = sqlc.arg(ciphertext)::bytea;
+
 -- name: ClearPendingClientSecret :exec
 -- Forgets a new client secret that was removed from Entra again.
 UPDATE connection_self_rotations

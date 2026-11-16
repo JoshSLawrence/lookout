@@ -6,8 +6,6 @@ package reseal
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +21,12 @@ import (
 // client secrets of self-rotations. A value that changed meanwhile is left
 // for the next run. A test seeds every sealed column it finds in the schema
 // and fails if a migration adds one that Secrets doesn't reseal.
+//
+// A value that doesn't decrypt, sealed under a master key that's no longer
+// configured or tampered with, fails only its own connection: it's logged,
+// the connection is marked as needing attention, and the rest are still
+// resealed, so the worker starts. Secrets fails only on errors that aren't
+// any one connection's, such as the database being unreachable.
 func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) error {
 	for _, reseal := range []func(context.Context, *pgxpool.Pool, *secretbox.Keyring, *slog.Logger) (int, error){
 		entra.ResealSecrets,
@@ -30,9 +34,6 @@ func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, l
 		selfrotation.ResealPendingSecrets,
 	} {
 		if _, err := reseal(ctx, pool, keys, log); err != nil {
-			if errors.Is(err, secretbox.ErrOpen) {
-				return fmt.Errorf("%w: check that %s still lists every master key version in use", err, keys.Source())
-			}
 			return err
 		}
 	}
