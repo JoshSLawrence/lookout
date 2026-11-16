@@ -399,6 +399,13 @@ var isolationEndpoints = []isolationEndpoint{
 		},
 	},
 	{
+		// Only the Account's own Teams, in its own Organizations.
+		method: http.MethodGet, path: "/api/v1/me/teams",
+		attacks: func(_, _ *orgFixture) []attack {
+			return []attack{{path: "/api/v1/me/teams", want: []int{http.StatusOK}}}
+		},
+	},
+	{
 		method: http.MethodPost, path: "/api/v1/me/invitations/{invitationId}/accept",
 		attacks: func(_, to *orgFixture) []attack {
 			return []attack{{path: "/api/v1/me/invitations/" + to.invitationID.String() + "/accept", want: []int{http.StatusNotFound}}}
