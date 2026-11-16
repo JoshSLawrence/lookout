@@ -19,7 +19,7 @@ func TestDigestTemplates(t *testing.T) {
 		PeriodStart: end.Add(-7 * 24 * time.Hour), PeriodEnd: end, NextDigestAt: end.Add(7 * 24 * time.Hour),
 		Since: DigestSection{
 			Total: 27, More: 26, ListURL: list,
-			Counts: []DigestCount{{Label: "Rotations", Count: 27}},
+			Counts: []DigestCount{{Label: "Rotations", Count: 27}}, Skipped: 2,
 			Items: []DigestItem{{
 				What: "Rotated", At: end.Add(-time.Hour), AppRegistrationName: "Payroll <API>",
 				Detail: `Rotated into the Key Vault secret "payroll" & more.`, URL: "javascript:alert(1)",
@@ -41,7 +41,7 @@ func TestDigestTemplates(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Times are in America/New_York", "Mon 9 November 2026, 08:00 EST", "Mon 16 November 2026, 07:00 EST",
-		"Rotations", "Nothing.", "and 26 more", "Since the last digest", "Coming up before the next digest",
+		"Rotations", "Nothing.", "and 26 more", "read 2 more event(s)", "Since the last digest", "Coming up before the next digest",
 	} {
 		if !strings.Contains(msg.Text, want) || !strings.Contains(msg.HTML, want) {
 			t.Errorf("the digest doesn't say %q:\n%s", want, msg.Text)

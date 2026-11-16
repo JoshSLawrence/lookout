@@ -31,11 +31,16 @@
 // in the same transaction as the notification event that delivers it, and
 // the table's unique key on target and period refuses a second, from a
 // later run, a restarted worker or a concurrent one alike. Changes of
-// clocks are safe: see Schedule.
+// clocks are safe: see Schedule. A period closes only SettleDelay after its
+// send time, so an event whose transaction commits just after it still
+// lands in it.
 //
-// Team digests are scoped to a Team through the events' Team: each event
-// about a claimed app registration names the Team that claimed it when it
-// happened, as the Team whose members it goes to.
+// Team digests are scoped to a Team by each event's team_id: the Team that
+// claimed the app registration when the event was recorded. So an app
+// registration released and claimed by another Team counts for each Team
+// while it had it. Events are identified, deduplicated and linked by their
+// app_registration_id. An event a digest can't read is logged and left
+// out, rather than holding up every digest after it.
 package digest
 
 import (

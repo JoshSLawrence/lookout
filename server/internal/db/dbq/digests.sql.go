@@ -182,11 +182,11 @@ func (q *Queries) GetTeamDigestSettings(ctx context.Context, arg GetTeamDigestSe
 }
 
 const listDigestEvents = `-- name: ListDigestEvents :many
-SELECT id, kind, data, created_at FROM notification_events
+SELECT id, kind, data, created_at, app_registration_id, app_registration_name, team_id FROM notification_events
 WHERE organization_id = $1
   AND kind = ANY($2::text[])
   AND created_at >= $3::timestamptz AND created_at < $4::timestamptz
-  AND ($5::uuid IS NULL OR to_team_members_of = $5::uuid)
+  AND ($5::uuid IS NULL OR team_id = $5::uuid)
 ORDER BY created_at, id
 `
 
@@ -195,26 +195,30 @@ type ListDigestEventsParams struct {
 	Kinds          []string
 	Since          time.Time
 	Until          time.Time
-	TeamID         *uuid.UUID
+	ScopeTeamID    *uuid.UUID
 }
 
 type ListDigestEventsRow struct {
-	ID        uuid.UUID
-	Kind      string
-	Data      []byte
-	CreatedAt time.Time
+	ID                  uuid.UUID
+	Kind                string
+	Data                []byte
+	CreatedAt           time.Time
+	AppRegistrationID   *uuid.UUID
+	AppRegistrationName *string
+	TeamID              *uuid.UUID
 }
 
 // The Organization's notification events of the given kinds recorded in a
-// period, oldest first. With a team_id, only those about the Team's claimed
-// app registrations: the events whose Team members they go to.
+// period, oldest first, with the app registration each is about and the
+// Team that claimed it when it happened. With a scope_team_id, only those
+// about app registrations that Team claimed then.
 func (q *Queries) ListDigestEvents(ctx context.Context, arg ListDigestEventsParams) ([]ListDigestEventsRow, error) {
 	rows, err := q.db.Query(ctx, listDigestEvents,
 		arg.OrganizationID,
 		arg.Kinds,
 		arg.Since,
 		arg.Until,
-		arg.TeamID,
+		arg.ScopeTeamID,
 	)
 	if err != nil {
 		return nil, err
@@ -228,6 +232,9 @@ func (q *Queries) ListDigestEvents(ctx context.Context, arg ListDigestEventsPara
 			&i.Kind,
 			&i.Data,
 			&i.CreatedAt,
+			&i.AppRegistrationID,
+			&i.AppRegistrationName,
+			&i.TeamID,
 		); err != nil {
 			return nil, err
 		}
@@ -241,13 +248,14 @@ func (q *Queries) ListDigestEvents(ctx context.Context, arg ListDigestEventsPara
 
 const listOrganizationDigestTargets = `-- name: ListOrganizationDigestTargets :many
 SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS organization_slug,
-    coalesce(a.email, a.upn)::text AS address,
+    coalesce(a.email, a.upn)::text AS address, m.role,
     s.cadence, s.send_minute, s.weekday, s.time_zone,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
 FROM organization_digest_settings s
 JOIN organizations o ON o.id = s.organization_id
 JOIN accounts a ON a.id = s.account_id
+JOIN organization_members m ON m.organization_id = s.organization_id AND m.account_id = s.account_id
 WHERE s.cadence <> 'off' AND coalesce(a.email, a.upn) IS NOT NULL
 ORDER BY s.organization_id, s.account_id
 `
@@ -258,6 +266,7 @@ type ListOrganizationDigestTargetsRow struct {
 	OrganizationName string
 	OrganizationSlug string
 	Address          string
+	Role             string
 	Cadence          string
 	SendMinute       int32
 	Weekday          int32
@@ -267,7 +276,8 @@ type ListOrganizationDigestTargetsRow struct {
 
 // Every Organization member who has opted in to the Organization digest and
 // has an address to send it to: the Account's email, or its UPN. Its next
-// period starts as for ListTeamDigestTargets.
+// period starts as for ListTeamDigestTargets. role is the member's
+// Organization role, which decides where the digest's links can point.
 func (q *Queries) ListOrganizationDigestTargets(ctx context.Context) ([]ListOrganizationDigestTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listOrganizationDigestTargets)
 	if err != nil {
@@ -283,6 +293,7 @@ func (q *Queries) ListOrganizationDigestTargets(ctx context.Context) ([]ListOrga
 			&i.OrganizationName,
 			&i.OrganizationSlug,
 			&i.Address,
+			&i.Role,
 			&i.Cadence,
 			&i.SendMinute,
 			&i.Weekday,

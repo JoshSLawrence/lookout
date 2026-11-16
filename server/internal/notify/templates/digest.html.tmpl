@@ -18,6 +18,9 @@
 {{- else -}}
 <p style="color:#57534e;">Nothing.</p>
 {{- end}}
+{{if .Skipped -}}
+<p style="font-size:14px;color:#57534e;">Lookout couldn’t read {{.Skipped}} more event(s), so they’re left out. Check the audit log.</p>
+{{- end}}
 {{- end}}
 {{define "content" -}}
 <h1 style="margin:0 0 16px;font-size:20px;">{{if .TeamName}}Team digest for {{.TeamName}}{{else}}Organization digest for {{.OrganizationName}}{{end}}</h1>

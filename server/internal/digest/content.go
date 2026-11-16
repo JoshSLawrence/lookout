@@ -30,10 +30,13 @@ var sinceKinds = []sinceKind{
 	{notify.KindRotated, "Rotated", "Rotations"},
 	{notify.KindDeleted, "Cleaned up", "Cleanups"},
 	{notify.KindRotationFailed, "Rotation failed", "Rotation failures"},
-	{notify.KindExpired, "Expired", "Expired client secrets"},
+	{notify.KindExpired, "Expired", expiredCount},
 	{notify.KindBrokenBinding, "Broken binding", "Broken bindings"},
 	{notify.KindDeletedInEntra, "Deleted in Entra", "Deleted in Entra"},
 }
+
+// expiredCount counts the client secrets that expired.
+const expiredCount = "Expired client secrets"
 
 // The kinds of item "Coming up before the next digest" lists, and their
 // counts.
@@ -87,7 +90,7 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 		kinds[i] = string(k.kind)
 	}
 	rows, err := q.ListDigestEvents(ctx, dbq.ListDigestEventsParams{
-		OrganizationID: t.orgID, Kinds: kinds, Since: t.periodStart, Until: t.periodEnd, TeamID: t.teamID,
+		OrganizationID: t.orgID, Kinds: kinds, Since: t.periodStart, Until: t.periodEnd, ScopeTeamID: t.teamID,
 	})
 	if err != nil {
 		return notify.DigestSection{}, fmt.Errorf("list the period's events: %w", err)
@@ -96,15 +99,38 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 	// rotate again, are one item: the latest.
 	byKey := map[string]int{}
 	var items []notify.DigestItem
+	teams := map[uuid.UUID]bool{}
+	unclaimed, skipped := false, 0
 	for _, r := range rows {
-		key, item, err := sinceItem(notify.Kind(r.Kind), r.Data)
+		disc, item, err := sinceItem(notify.Kind(r.Kind), r.Data)
 		if err != nil {
-			return notify.DigestSection{}, fmt.Errorf("read notification event %s: %w", r.ID, err)
+			// One event Lookout can't read mustn't hold up every digest
+			// after it: leave it out, and say so.
+			s.log.WarnContext(ctx, "a digest leaves out a notification event it can't read",
+				"organization_id", t.orgID, "digest", t.describe, "event_id", r.ID, "kind", r.Kind, "error", err)
+			skipped++
+			continue
 		}
 		item.At = r.CreatedAt
+		// The event's own columns name the app registration exactly; the
+		// data's name and link are a fallback for events recorded before
+		// it had them.
+		appKey := cmp.Or(item.URL, item.AppRegistrationName)
+		if r.AppRegistrationID != nil {
+			appKey, item.URL = r.AppRegistrationID.String(), s.appURL(t, *r.AppRegistrationID)
+		}
+		if r.AppRegistrationName != nil && *r.AppRegistrationName != "" {
+			item.AppRegistrationName = *r.AppRegistrationName
+		}
 		if t.teamID != nil {
 			item.TeamName = ""
 		}
+		if r.TeamID != nil {
+			teams[*r.TeamID] = true
+		} else {
+			unclaimed = true
+		}
+		key := r.Kind + "|" + appKey + "|" + disc
 		if i, ok := byKey[key]; ok {
 			items[i] = item
 			continue
@@ -128,15 +154,59 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 	}
 	sec.Items = items[:min(len(items), notify.MaxDigestItems)]
 	sec.More = sec.Total - len(sec.Items)
+	sec.Skipped = skipped
 	if sec.Total > 0 {
-		sec.ListURL = s.masterListURL(t, nil)
+		sec.ListURL = s.sinceListURL(t, sec.Counts, teams, unclaimed)
 	}
 	return sec, nil
 }
 
+// sinceListURL is where "Since the last digest" links for the rest: the
+// master list filtered as closely as its filters fit the section. That's
+// by Team, for a Team digest or an Organization digest whose events are
+// all about one Team's app registrations, and by kind: managed app
+// registrations when every item is about a Rotation binding, and those with
+// expired client secrets when every item is one expiring. When neither
+// narrows an Organization digest at all, it links to the audit log for an
+// Organization admin, which records every one of these but expiries, and
+// otherwise to the Teams page.
+func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool) string {
+	if s.baseURL == "" {
+		return ""
+	}
+	expired := 0
+	for _, c := range counts {
+		if c.Label == expiredCount {
+			expired = c.Count
+		}
+	}
+	filters := url.Values{}
+	switch {
+	case expired > 0 && len(counts) == 1:
+		filters.Set("hasExpiredClientSecrets", "true")
+	case expired == 0:
+		filters.Set("managed", "true")
+	}
+	teamID := t.teamID
+	if teamID == nil && len(teams) == 1 && !unclaimed {
+		for id := range teams {
+			teamID = &id
+		}
+	}
+	if teamID == nil && len(filters) == 0 {
+		if t.admin {
+			return s.baseURL + "/o/" + t.orgSlug + "/audit"
+		}
+		return s.baseURL + "/o/" + t.orgSlug + "/teams"
+	}
+	filters.Set("sort", "nextExpiry")
+	return s.masterListURL(t.orgSlug, teamID, filters)
+}
+
 // sinceItem is the digest item an event of kind k, with data raw, makes,
-// and the key that identifies what it's about, so the digest lists it
-// once.
+// with the app registration as the event's data names it, and what
+// identifies what it's about within its app registration, so the digest
+// lists it once.
 func sinceItem(k notify.Kind, raw []byte) (string, notify.DigestItem, error) {
 	var what string
 	for _, sk := range sinceKinds {
@@ -147,7 +217,7 @@ func sinceItem(k notify.Kind, raw []byte) (string, notify.DigestItem, error) {
 	item := notify.DigestItem{What: what}
 	app := func(name, url string) string {
 		item.AppRegistrationName, item.URL = name, url
-		return string(k) + "|" + cmp.Or(url, name)
+		return ""
 	}
 	switch k {
 	case notify.KindRotated:
@@ -302,14 +372,14 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, loc 
 		// by then.
 		days := int(math.Ceil(latest.Sub(now).Hours() / 24))
 		days = max(1, min(days, 3650))
-		sec.ListURL = s.masterListURL(t, url.Values{"expiringWithinDays": {strconv.Itoa(days)}, "sort": {"nextExpiry"}})
+		sec.ListURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"expiringWithinDays": {strconv.Itoa(days)}, "sort": {"nextExpiry"}})
 	}
 	return sec, nil
 }
 
-// masterListURL is the master list, filtered to t's Team, if it has one,
-// and by filters.
-func (s *Scheduler) masterListURL(t target, filters url.Values) string {
+// masterListURL is the Organization's master list, filtered to a Team, if
+// teamID isn't nil, and by filters.
+func (s *Scheduler) masterListURL(orgSlug string, teamID *uuid.UUID, filters url.Values) string {
 	if s.baseURL == "" {
 		return ""
 	}
@@ -317,10 +387,10 @@ func (s *Scheduler) masterListURL(t target, filters url.Values) string {
 	for k, vs := range filters {
 		v[k] = vs
 	}
-	if t.teamID != nil {
-		v.Set("teamId", t.teamID.String())
+	if teamID != nil {
+		v.Set("teamId", teamID.String())
 	}
-	u := s.baseURL + "/o/" + t.orgSlug + "/app-registrations"
+	u := s.baseURL + "/o/" + orgSlug + "/app-registrations"
 	if len(v) > 0 {
 		u += "?" + v.Encode()
 	}

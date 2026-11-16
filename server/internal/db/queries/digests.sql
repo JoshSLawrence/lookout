@@ -70,15 +70,17 @@ ORDER BY t.id;
 -- name: ListOrganizationDigestTargets :many
 -- Every Organization member who has opted in to the Organization digest and
 -- has an address to send it to: the Account's email, or its UPN. Its next
--- period starts as for ListTeamDigestTargets.
+-- period starts as for ListTeamDigestTargets. role is the member's
+-- Organization role, which decides where the digest's links can point.
 SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS organization_slug,
-    coalesce(a.email, a.upn)::text AS address,
+    coalesce(a.email, a.upn)::text AS address, m.role,
     s.cadence, s.send_minute, s.weekday, s.time_zone,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
         WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
 FROM organization_digest_settings s
 JOIN organizations o ON o.id = s.organization_id
 JOIN accounts a ON a.id = s.account_id
+JOIN organization_members m ON m.organization_id = s.organization_id AND m.account_id = s.account_id
 WHERE s.cadence <> 'off' AND coalesce(a.email, a.upn) IS NOT NULL
 ORDER BY s.organization_id, s.account_id;
 
@@ -116,13 +118,14 @@ WHERE r.period_end < sqlc.arg(before)::timestamptz
 
 -- name: ListDigestEvents :many
 -- The Organization's notification events of the given kinds recorded in a
--- period, oldest first. With a team_id, only those about the Team's claimed
--- app registrations: the events whose Team members they go to.
-SELECT id, kind, data, created_at FROM notification_events
+-- period, oldest first, with the app registration each is about and the
+-- Team that claimed it when it happened. With a scope_team_id, only those
+-- about app registrations that Team claimed then.
+SELECT id, kind, data, created_at, app_registration_id, app_registration_name, team_id FROM notification_events
 WHERE organization_id = @organization_id
   AND kind = ANY(sqlc.arg(kinds)::text[])
   AND created_at >= sqlc.arg(since)::timestamptz AND created_at < sqlc.arg(until)::timestamptz
-  AND (sqlc.narg(team_id)::uuid IS NULL OR to_team_members_of = sqlc.narg(team_id)::uuid)
+  AND (sqlc.narg(scope_team_id)::uuid IS NULL OR team_id = sqlc.narg(scope_team_id)::uuid)
 ORDER BY created_at, id;
 
 -- name: ListUpcomingRotations :many

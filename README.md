@@ -188,10 +188,13 @@ last digest" section (rotations, cleanups, rotation failures, expired client
 secrets, Broken bindings and app registrations deleted in Entra) and a "coming
 up before the next digest" one (scheduled rotations, cleanups and expiries of
 unmanaged client secrets), each with counts, up to 25 items and a link to the
-filtered master list. Every 5 minutes the worker sends the digests that are
-due. Each period is sent once, even across restarts, several workers and
-changes of clocks; the first one after a digest is turned on covers from
-then; and an empty digest isn't sent.
+filtered master list. A Team digest counts an event for the Team that
+claimed its app registration when it happened. Every 5 minutes the worker
+sends the digests that are due, once their period has been over for 2
+minutes, so events that commit late still land in it. Each period is sent
+once, even across restarts, several workers and changes of clocks; a worker
+that was down sends one digest covering what it missed; the first one after a
+digest is turned on covers from then; and an empty digest isn't sent.
 
 Every Organization's API lives under `/api/v1/orgs/{orgSlug}/`. One
 authorization layer resolves the signed-in Account's membership for each of

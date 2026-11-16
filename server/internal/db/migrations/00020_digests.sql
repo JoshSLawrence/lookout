@@ -78,7 +78,13 @@ CREATE UNIQUE INDEX digest_runs_account_period_key ON digest_runs (organization_
     WHERE account_id IS NOT NULL;
 CREATE INDEX digest_runs_period_end_idx ON digest_runs (period_end);
 
+-- A Team digest reads the events about its Team's claimed app
+-- registrations in its period, by the Team that claimed them when each
+-- happened (team_id, from migration 00019).
+CREATE INDEX notification_events_team_created_at_idx ON notification_events (organization_id, team_id, created_at);
+
 -- +goose Down
+DROP INDEX notification_events_team_created_at_idx;
 DROP TABLE digest_runs;
 DROP TABLE organization_digest_settings;
 DROP TABLE team_digest_settings;

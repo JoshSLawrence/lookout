@@ -21,6 +21,13 @@ import (
 // at most this long after its send time.
 const Interval = 5 * time.Minute
 
+// SettleDelay is how long after a send time the Scheduler waits before it
+// closes the period. An event is timestamped when its transaction starts
+// but only visible once it commits, so one that commits just after the send
+// time still lands in the period it belongs to. Transactions that record
+// events take well under this.
+const SettleDelay = 2 * time.Minute
+
 // RunRetention is how long digest periods are kept, except each target's
 // last one, which the next period starts from.
 const RunRetention = notify.RetentionPeriod
@@ -56,12 +63,15 @@ func NewScheduler(pool *pgxpool.Pool, recorder Recorder, publicBaseURL string, l
 // target is one digest that may be due: a Team's Team digest or a member's
 // Organization digest.
 type target struct {
-	orgID             uuid.UUID
-	orgName, orgSlug  string
-	teamID            *uuid.UUID
-	teamName          string
-	accountID         *uuid.UUID
-	address           string
+	orgID            uuid.UUID
+	orgName, orgSlug string
+	teamID           *uuid.UUID
+	teamName         string
+	accountID        *uuid.UUID
+	address          string
+	// admin is whether an Organization digest's member is an Organization
+	// admin, so its links may point at the audit log.
+	admin             bool
 	settings          Settings
 	timeZone          string
 	periodStart       time.Time
@@ -103,8 +113,7 @@ func (s *Scheduler) Run(ctx context.Context) (int, error) {
 	return sent, errors.Join(errs...)
 }
 
-// due lists the digests whose latest send time, as of now, is after the
-// start of their next period.
+// due lists the digests that are due as of now (schedule).
 func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 	var out []target
 	teams, err := s.q.ListTeamDigestTargets(ctx)
@@ -129,7 +138,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 	for _, r := range members {
 		t := target{
 			orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
-			accountID: &r.AccountID, address: r.Address,
+			accountID: &r.AccountID, address: r.Address, admin: r.Role == "admin",
 			settings: settingsOf(r.Cadence, r.SendMinute, r.Weekday), timeZone: r.TimeZone, periodStart: r.PeriodStart,
 			describe: "the Organization digest of Account " + r.AccountID.String(),
 		}
@@ -141,7 +150,8 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 }
 
 // schedule sets t's period end and next send time, and reports whether
-// it's due.
+// it's due: whether its latest send time at least SettleDelay ago is after
+// the start of its next period.
 func (s *Scheduler) schedule(ctx context.Context, t *target, now time.Time) bool {
 	loc, err := LoadTimeZone(t.timeZone)
 	if err != nil {
@@ -152,7 +162,7 @@ func (s *Scheduler) schedule(ctx context.Context, t *target, now time.Time) bool
 		loc, t.timeZone = time.UTC, DefaultTimeZone
 	}
 	sched := Schedule{Settings: t.settings, Location: loc}
-	end, ok := sched.Last(now)
+	end, ok := sched.Last(now.Add(-SettleDelay))
 	if !ok || !end.After(t.periodStart) {
 		return false
 	}

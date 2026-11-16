@@ -41,6 +41,9 @@ type DigestSection struct {
 	Items  []DigestItem  `json:"items"`
 	// More is how many the section has beyond Items.
 	More int `json:"more"`
+	// Skipped is how many events the section leaves out because Lookout
+	// couldn't read them.
+	Skipped int `json:"skipped,omitempty"`
 	// ListURL is the master list, filtered to what the section covers, for
 	// the rest.
 	ListURL string `json:"listUrl,omitempty"`
