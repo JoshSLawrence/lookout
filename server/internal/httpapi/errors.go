@@ -115,3 +115,9 @@ func (e apiError) VisitListTeamMembersResponse(w http.ResponseWriter) error   { 
 func (e apiError) VisitAddTeamMemberResponse(w http.ResponseWriter) error     { return e.visit(w) }
 func (e apiError) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitRemoveTeamMemberResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}

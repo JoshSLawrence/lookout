@@ -91,9 +91,31 @@ export function describeAuditEntry(e: AuditEntry): string {
         : `Removed ${text(d, "displayName")} from ${text(d, "team")}`;
     case "team.ownership_transferred":
       return `Transferred Team ownership of ${text(d, "team")} from ${name(d, "from")} to ${name(d, "to")}`;
+    case "organization_defaults.changed":
+      return describeDefaultsChange(d);
     default:
       return e.action;
   }
+}
+
+const defaultNames: Record<string, string> = {
+  lifetime: "Lifetime",
+  rotationThreshold: "rotation threshold",
+  headsUpOffset: "heads-up offset",
+  deletionWarningOffset: "deletion-warning offset",
+  unmanagedExpiryWarningOffsets: "Expiry warning offsets",
+};
+
+/** Names the Organization defaults an audit entry's from and to differ in. */
+function describeDefaultsChange(d: Record<string, unknown>): string {
+  const from = d.from && typeof d.from === "object" ? (d.from as Record<string, unknown>) : {};
+  const to = d.to && typeof d.to === "object" ? (d.to as Record<string, unknown>) : {};
+  const changed = Object.keys(defaultNames)
+    .filter((k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]))
+    .map((k) => defaultNames[k]);
+  return changed.length > 0
+    ? `Changed the Organization defaults: ${changed.join(", ")}`
+    : "Changed the Organization defaults";
 }
 
 function roleName(role: string): string {

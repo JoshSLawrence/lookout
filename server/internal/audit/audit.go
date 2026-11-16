@@ -64,6 +64,9 @@ const (
 	// transfer. A transfer writes one per Team it changes, so each Team's
 	// history is complete on its own.
 	TeamOwnershipTransferred Action = "team.ownership_transferred"
+	// OrganizationDefaultsChanged records the old and new Organization
+	// defaults, in details.from and details.to.
+	OrganizationDefaultsChanged Action = "organization_defaults.changed"
 )
 
 // PlatformActions are the actions the platform audit view shows Platform

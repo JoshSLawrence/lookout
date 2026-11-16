@@ -20,6 +20,8 @@ export type Team = Schemas["Team"];
 export type TeamRole = Schemas["TeamRole"];
 export type TeamMember = Schemas["TeamMember"];
 export type OwnershipTransfer = Schemas["OwnershipTransfer"];
+export type OrganizationDefaults = Schemas["OrganizationDefaults"];
+export type Violation = Schemas["Violation"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,
@@ -33,6 +35,19 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+  }
+}
+
+/**
+ * Thrown when the API answers 422: the values break one or more rules. Each
+ * violation names its field and rule, and says how to fix it.
+ */
+export class ValidationFailedError extends ApiError {
+  readonly violations: Violation[];
+  constructor(code: string, message: string, violations: Violation[]) {
+    super(422, code, message);
+    this.name = "ValidationFailedError";
+    this.violations = violations;
   }
 }
 

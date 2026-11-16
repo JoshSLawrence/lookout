@@ -95,6 +95,13 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
+		// Valid and different from the target's, so a write would show.
+		d := builtinDefaults()
+		d.RotationThreshold = api.DaysDefault{Days: 21, Locked: true}
+		return d
+	}),
 	{
 		method: http.MethodPut, path: "/api/v1/me/default-organization",
 		attacks: func(_, to *orgFixture) []attack {
@@ -253,6 +260,14 @@ func TestOrganizationIsolation(t *testing.T) {
 	bravo.invitationID = h.invite(dana, "bravo", bravo.inviteEmail).Id
 	bravo.memberID = h.seedMember(t, "bravo", "Erin Member")
 
+	// Both have saved, Locked defaults, so there's something to read and
+	// change.
+	for _, f := range []*orgFixture{alpha, bravo} {
+		d := builtinDefaults()
+		d.HeadsUpOffset = api.DaysDefault{Days: 77, Locked: true}
+		wantStatus(t, h.setDefaults(f.admin, f.slug, d), http.StatusOK)
+	}
+
 	alpha.teamName, bravo.teamName = "Alpha Payments", "Bravo Billing"
 	for _, f := range []*orgFixture{alpha, bravo} {
 		if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = $1`, f.slug).Scan(&f.id); err != nil {
@@ -371,6 +386,7 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'teams', (SELECT jsonb_agg(t ORDER BY t.id) FROM teams t WHERE t.organization_id = $1),
 		'teamMembers', (SELECT jsonb_agg(tm ORDER BY tm.team_id, tm.account_id) FROM team_members tm WHERE tm.organization_id = $1),
 		'audit', (SELECT count(*) FROM audit_entries a WHERE a.organization_id = $1),
+		'rotationDefaults', (SELECT to_jsonb(d) FROM organization_defaults d WHERE d.organization_id = $1),
 		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {

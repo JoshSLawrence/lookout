@@ -69,3 +69,38 @@ test("the Organization switcher moves between Organizations", async ({ page }) =
   await expect(page).toHaveURL(new RegExp(`/o/${second.slug}$`));
   await expect(page.getByRole("heading", { name: second.name })).toBeVisible();
 });
+
+test("an Organization admin changes and locks the Organization defaults", async ({ page }) => {
+  const org = unique("E2E Defaults");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await orgTab(page, "Defaults").click();
+
+  const threshold = page.getByRole("textbox", { name: "Rotation threshold (days)" });
+  const headsUp = page.getByRole("textbox", { name: "Heads-up offset (days)" });
+  const save = page.getByRole("button", { name: "Save defaults" });
+  await expect(threshold).toHaveValue("30");
+
+  // The page checks the rules as you type.
+  await threshold.fill("40");
+  await expect(headsUp).toHaveAccessibleDescription(
+    /must be more than the rotation threshold \(40 days\)/,
+  );
+  await expect(save).toBeDisabled();
+
+  await headsUp.fill("45");
+  await page.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+  await save.click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+
+  await page.reload();
+  await expect(threshold).toHaveValue("40");
+  await expect(page.getByRole("checkbox", { name: "Lock the rotation threshold" })).toBeChecked();
+
+  await orgTab(page, "Audit log").click();
+  await expect(
+    page.getByRole("row", {
+      name: /Changed the Organization defaults: rotation threshold, heads-up offset/,
+    }),
+  ).toContainText("Avery Operator");
+});

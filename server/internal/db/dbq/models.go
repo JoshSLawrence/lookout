@@ -57,6 +57,21 @@ type Organization struct {
 	CreatedAt time.Time
 }
 
+type OrganizationDefault struct {
+	OrganizationID                   uuid.UUID
+	LifetimeDays                     int32
+	LifetimeLocked                   bool
+	AllowedLifetimeDays              []int32
+	RotationThresholdDays            int32
+	RotationThresholdLocked          bool
+	HeadsUpOffsetDays                int32
+	HeadsUpOffsetLocked              bool
+	DeletionWarningOffsetDays        int32
+	DeletionWarningOffsetLocked      bool
+	UnmanagedExpiryWarningOffsetDays []int32
+	UpdatedAt                        time.Time
+}
+
 type OrganizationMember struct {
 	OrganizationID uuid.UUID
 	AccountID      uuid.UUID
