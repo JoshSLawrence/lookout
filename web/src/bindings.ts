@@ -1,0 +1,80 @@
+// Helpers for Rotation binding forms. The API checks everything again and
+// is the authority: it alone knows the deployment's extra Key Vault DNS
+// suffixes, so the vault URI check here only catches what can't be right.
+
+import type { AppRegistration, EntraTenant } from "./api/client";
+
+/**
+ * Why Lookout can't rotate the app registration's client secrets now, or
+ * undefined if it can.
+ */
+export function whyNotRotatable(app: AppRegistration, tenant?: EntraTenant): string | undefined {
+  if (app.isEntraConnection || app.isMailConnection) {
+    return "Lookout rotates this connection’s client secret itself, so it can’t be bound to a Key Vault.";
+  }
+  if (!app.teamId) return "Claim it for a Team before binding its client secrets to a Key Vault.";
+  if (app.deletedInEntraAt) {
+    return "It was deleted in Entra, so Lookout can’t create client secrets on it.";
+  }
+  if (!app.writeAccess) {
+    return tenant?.writeMode.mode === "owned_only"
+      ? "This Entra tenant’s connection is Owned-only, and Lookout isn’t one of this app registration’s Entra owners. Add the Entra connection’s service principal as an owner in Entra, refresh it, and try again."
+      : "This Entra tenant’s connection can’t create client secrets: grant it Application.ReadWrite.All or Application.ReadWrite.OwnedBy.";
+  }
+  return undefined;
+}
+
+/** The longest a Key Vault secret name may be. */
+export const KEY_VAULT_SECRET_NAME_MAX = 127;
+
+const suffix = "-client-secret";
+
+/**
+ * The Key Vault secret name a new binding starts with:
+ * `<app-display-name>-client-secret`, lowercase, with each run of anything
+ * Key Vault doesn't allow in a name turned into one hyphen, and cut to fit.
+ */
+export function defaultKeyVaultSecretName(appDisplayName: string): string {
+  let base = appDisplayName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  base = base.slice(0, KEY_VAULT_SECRET_NAME_MAX - suffix.length).replace(/-+$/, "");
+  return (base || "app") + suffix;
+}
+
+/** Why a Key Vault secret name won't do, or undefined if it will. */
+export function keyVaultSecretNameProblem(name: string): string | undefined {
+  if (/^[0-9A-Za-z-]{1,127}$/.test(name.trim())) return undefined;
+  return "Use 1 to 127 letters, digits and hyphens: Key Vault allows nothing else in a secret’s name.";
+}
+
+/** Why a vault URI can't be right, or undefined if it may be. */
+export function vaultUriProblem(uri: string): string | undefined {
+  const u = uri.trim();
+  if (u === "") return "Enter the vault’s URI, such as https://contoso-prod.vault.azure.net/.";
+  if (!/^https:\/\//i.test(u)) return "The vault URI starts with https://.";
+  if (!/^https:\/\/[a-z][a-z0-9-]{1,22}[a-z0-9](\.[a-z0-9-]+)+\/?$/i.test(u)) {
+    return "Give only the vault’s address, such as https://contoso-prod.vault.azure.net/, with no port, path or query.";
+  }
+  return undefined;
+}
+
+/**
+ * Splits what people type as extra recipients, one per line or separated
+ * by commas, into addresses.
+ */
+export function parseRecipients(text: string): string[] {
+  return text
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+}
+
+/** Why the extra recipients won't do, or undefined if they will. */
+export function recipientsProblem(addresses: string[]): string | undefined {
+  const bad = addresses.find((a) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a));
+  if (bad !== undefined) return `“${bad}” isn’t an email address, such as someone@contoso.example.`;
+  if (addresses.length > 20) return "Name at most 20 extra recipients.";
+  return undefined;
+}

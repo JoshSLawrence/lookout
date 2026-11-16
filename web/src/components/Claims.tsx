@@ -16,9 +16,8 @@ import { Button, ErrorAlert, Notice, Time, inputStyles } from "./ui";
 export const JUSTIFICATION_MAX_LENGTH = 2000;
 
 /**
- * A Rotation binding that releasing an app registration deletes. Releasing
- * lists them first; until the Rotation bindings slice adds them, there are
- * none.
+ * A Rotation binding that releasing an app registration deletes, as the
+ * release form lists it before releasing.
  */
 export interface BindingToDelete {
   id: string;

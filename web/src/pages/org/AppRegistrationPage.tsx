@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { ApiError } from "../../api/client";
 import { appRegistrationQuery, entraTenantsQuery, refreshAppRegistration } from "../../api/queries";
+import { RotationBindings } from "../../components/Bindings";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import { NoteEditor } from "../../components/NoteEditor";
 import { Badge, Button, Cell, ErrorAlert, Loading, Notice, Table, Time } from "../../components/ui";
@@ -12,8 +13,9 @@ import { AppRegistrationBadges } from "../../components/AppRegistrationParts";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
- * One app registration: its details, Entra owners, client secrets,
- * certificates and Notes. Any member can refresh it from Entra.
+ * One app registration: its details, Rotation bindings, Entra owners,
+ * client secrets, certificates and Notes. Any member can refresh it from
+ * Entra.
  */
 export function AppRegistrationPage() {
   const orgSlug = useOrgSlug();
@@ -105,7 +107,14 @@ export function AppRegistrationPage() {
         </p>
       )}
       <div className="mt-4">
-        <ClaimActions orgSlug={orgSlug} app={app} />
+        <ClaimActions
+          orgSlug={orgSlug}
+          app={app}
+          bindings={detail.data.bindings.map((b) => ({
+            id: b.id,
+            name: `${b.keyVaultSecretName} in ${b.vaultUri}`,
+          }))}
+        />
       </div>
       {app.deletedInEntraAt && (
         <Notice>
@@ -185,6 +194,8 @@ export function AppRegistrationPage() {
           />
         </div>
       </section>
+
+      <RotationBindings orgSlug={orgSlug} detail={detail.data} tenant={tenant} />
 
       <section aria-labelledby="owners-heading" className="mt-8">
         <h3 id="owners-heading" className="text-base font-semibold text-stone-900">

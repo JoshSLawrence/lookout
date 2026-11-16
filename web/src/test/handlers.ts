@@ -380,6 +380,60 @@ export const handlers = {
       onRequest,
     ),
 
+  createRotationBinding: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings",
+      "post",
+      201
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings",
+      201,
+      body,
+      onRequest,
+    ),
+
+  createRotationBindingFails: (status: 502 | 409, code: string, message: string) =>
+    http.post(
+      apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings"),
+      () => HttpResponse.json({ code, message }, { status }),
+    ),
+
+  forceRotation: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate",
+      "post",
+      202
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate",
+      202,
+      body,
+      onRequest,
+    ),
+
+  setAppRegistrationDefault: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default",
+      200,
+      body,
+      onRequest,
+    ),
+
   /** Answers each PUT of the app registration's Note with it saved, or 409 if conflict. */
   setAppRegistrationNote: (
     onRequest: (body: unknown, request: Request) => void = () => undefined,
