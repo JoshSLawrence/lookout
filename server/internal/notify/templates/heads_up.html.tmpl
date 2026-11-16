@@ -1,0 +1,20 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">Heads-up: a client secret of {{.AppRegistrationName}} rotates soon</h1>
+<p>Lookout will rotate the current client secret of the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}, for the <strong>{{.TeamName}}</strong> Team, {{if .RotatesAt}}on {{date .RotatesAt}}{{else}}soon{{end}}.</p>
+<table style="border-collapse:collapse;margin:16px 0;font-size:14px;">
+  <tr><td style="padding:2px 12px 2px 0;color:#57534e;">Client secret</td><td>{{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}</td></tr>
+  <tr><td style="padding:2px 12px 2px 0;color:#57534e;">Key ID</td><td><code>{{.KeyID}}</code></td></tr>
+  {{- if .Hint}}
+  <tr><td style="padding:2px 12px 2px 0;color:#57534e;">Hint</td><td><code>{{.Hint}}</code></td></tr>
+  {{- end}}
+  <tr><td style="padding:2px 12px 2px 0;color:#57534e;">Expiry</td><td>{{date .ExpiresAt}}</td></tr>
+</table>
+<p><strong>What happens next:</strong> Lookout creates a new client secret, writes its value to the Key Vault secret <strong>{{.KeyVaultSecretName}}</strong> in <code>{{.VaultURI}}</code>, and marks this one superseded. This one stays valid until it expires, and Lookout then deletes it. Anything that reads the value from that Key Vault secret gets the new one; anything given this value directly should read it from the Key Vault secret instead before then.</p>
+{{if .AppRegistrationURL -}}
+<p style="margin:24px 0;">
+  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{- end}}
+{{- end}}
+{{template "layout" .}}

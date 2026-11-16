@@ -75,6 +75,23 @@ const (
 	// being deleted in Entra, which pauses them. It goes to the owning
 	// Team's members and the bindings' extra recipients.
 	KindDeletedInEntra Kind = "deleted_in_entra"
+	// KindHeadsUp is a Rotation binding's current client secret coming up
+	// to its rotation: the heads-up offset before it expires. It goes to
+	// the owning Team's members and the extra recipients of the binding and
+	// of the app registration default. Package lifecycle fires it.
+	KindHeadsUp Kind = "heads_up"
+	// KindDeletionWarning is a superseded client secret coming up to its
+	// cleanup: the deletion-warning offset before it expires. It goes to
+	// the same recipients as KindHeadsUp.
+	KindDeletionWarning Kind = "deletion_warning"
+	// KindExpiryWarning is an unmanaged client secret coming up to its
+	// expiry, at each of the Organization's Expiry warning offsets. Until
+	// Subscriptions exist, it goes to the claiming Team's members, and to
+	// nobody while the app registration is unclaimed.
+	KindExpiryWarning Kind = "expiry_warning"
+	// KindExpired is an unmanaged client secret having expired. It goes to
+	// the same recipients as KindExpiryWarning.
+	KindExpired Kind = "expired"
 )
 
 // MaxAttempts is how many times the worker tries to deliver an event

@@ -573,7 +573,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			data.SupersededKeyID = cur.CurrentKeyID.String()
 		}
 		_, err = r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
-			Kind: notify.KindRotated, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID, Data: data,
+			Kind: notify.KindRotated, Addresses: extraRecipients(cur), TeamMembersOf: cur.TeamID, Data: data,
 		})
 		return err
 	})
@@ -623,7 +623,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		// It's become failing: tell its recipients and every Organization
 		// admin, once.
 		_, err = r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
-			Kind: notify.KindRotationFailed, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID, OrganizationAdmins: true,
+			Kind: notify.KindRotationFailed, Addresses: extraRecipients(cur), TeamMembersOf: cur.TeamID, OrganizationAdmins: true,
 			Data: notify.RotationFailedData{
 				OrganizationName: cur.OrganizationName, TeamName: deref(cur.TeamName), AppRegistrationName: cur.AppRegistrationName,
 				VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, Failures: int(updated.ConsecutiveFailures),
@@ -703,6 +703,13 @@ func (r *Rotator) appRegistrationURL(row dbq.LockBindingForRotationRow) string {
 		return ""
 	}
 	return r.baseURL + "/o/" + row.OrganizationSlug + "/app-registrations/" + row.AppRegistrationID.String()
+}
+
+// extraRecipients are the addresses every notification event about a
+// binding goes to besides its Team's members: its own extra recipients and
+// those of its app registration's default.
+func extraRecipients(row dbq.LockBindingForRotationRow) []string {
+	return slices.Concat(row.ExtraRecipients, row.DefaultExtraRecipients)
 }
 
 // thresholdDays is a binding's rotation threshold: the Organization

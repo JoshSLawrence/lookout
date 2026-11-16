@@ -200,6 +200,17 @@ type Invitation struct {
 	RespondedBy    *uuid.UUID
 }
 
+type LifecycleOccurrence struct {
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	Kind              string
+	OffsetDays        int32
+	DueAt             time.Time
+	FiredAt           time.Time
+	EventID           *uuid.UUID
+}
+
 type MailConnection struct {
 	OrganizationID         uuid.UUID
 	TenantID               uuid.UUID

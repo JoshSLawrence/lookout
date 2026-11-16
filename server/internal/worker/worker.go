@@ -8,8 +8,9 @@
 //   - delivering notification events (package notify), which domain code
 //     queues in the transaction that records them;
 //   - notification maintenance, every hour: deliveries left claimed by an
-//     interrupted attempt become unknown, and events and deliveries older
-//     than 90 days are deleted;
+//     interrupted attempt become unknown, events and deliveries older than
+//     90 days are deleted, and so are the old scheduled-event occurrences of
+//     client secrets Lookout no longer mirrors;
 //   - every ScheduleEntraSyncsInterval, a job that queues a sync of each
 //     Entra tenant whose Organization's sync interval has passed, and the
 //     sync jobs themselves (entrasync.go);
@@ -26,7 +27,10 @@
 //     bindings' states with the mirror: Broken bindings, and pausing and
 //     resuming those whose app registration is deleted in Entra or
 //     restored (bindings.Rotator.Reconcile, wired as the syncer's
-//     OnSynced).
+//     OnSynced);
+//   - every lifecycle.Interval, firing the scheduled notification events
+//     that are due: Heads-up, Deletion warning, Expiry warning and Expired
+//     (package lifecycle).
 package worker
 
 import (
@@ -44,6 +48,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
@@ -74,9 +79,10 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 // notifications with deliverer. Start it with Start and stop it with Stop.
 // syncer syncs Entra tenants, and rotator rotates Rotation bindings and
 // cleans up their superseded client secrets; with nil, they don't. With
-// both, each sync reconciles the Entra tenant's bindings' states.
+// both, each sync reconciles the Entra tenant's bindings' states. scheduler
+// fires the scheduled notification events; with nil, it doesn't.
 func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer,
-	rotator *bindings.Rotator,
+	rotator *bindings.Rotator, scheduler *lifecycle.Scheduler,
 ) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
@@ -168,6 +174,17 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 				&river.PeriodicJobOpts{RunOnStart: true},
 			),
 		)
+	}
+
+	if scheduler != nil {
+		if err := river.AddWorkerSafely(workers, &lifecycle.Worker{Scheduler: scheduler}); err != nil {
+			return nil, fmt.Errorf("register scheduled notification worker: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(lifecycle.Interval),
+			func() (river.JobArgs, *river.InsertOpts) { return lifecycle.Args{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
 	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{

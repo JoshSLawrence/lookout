@@ -5023,6 +5023,10 @@ components:
             - deleted
             - broken_binding
             - deleted_in_entra
+            - heads_up
+            - deletion_warning
+            - expiry_warning
+            - expired
         recipient:
           type: string
           minLength: 1

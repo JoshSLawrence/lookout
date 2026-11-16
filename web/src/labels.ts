@@ -65,6 +65,10 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   deleted: "Deleted",
   broken_binding: "Broken binding",
   deleted_in_entra: "Deleted in Entra",
+  heads_up: "Heads-up",
+  deletion_warning: "Deletion warning",
+  expiry_warning: "Expiry warning",
+  expired: "Expired",
 };
 
 /** How the UI names each Rotation binding state. */

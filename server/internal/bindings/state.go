@@ -257,7 +257,7 @@ func (r *Rotator) recordPaused(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 			first = row
 		}
 		names = append(names, row.KeyVaultSecretName+" in "+row.VaultUri)
-		for _, a := range row.ExtraRecipients {
+		for _, a := range extraRecipients(row) {
 			if !slices.Contains(addresses, a) {
 				addresses = append(addresses, a)
 			}
@@ -301,7 +301,7 @@ func (r *Rotator) recordBroken(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 		return err
 	}
 	_, err = r.recorder.Record(ctx, tx, row.OrganizationID, notify.Event{
-		Kind: notify.KindBrokenBinding, Addresses: row.ExtraRecipients, TeamMembersOf: row.TeamID,
+		Kind: notify.KindBrokenBinding, Addresses: extraRecipients(row), TeamMembersOf: row.TeamID,
 		Data: notify.BrokenBindingData{
 			OrganizationName: row.OrganizationName, TeamName: deref(row.TeamName), AppRegistrationName: row.AppRegistrationName,
 			VaultURI: row.VaultUri, KeyVaultSecretName: row.KeyVaultSecretName, MissingKeyID: missing.String(),

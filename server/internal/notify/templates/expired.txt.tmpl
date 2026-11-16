@@ -1,0 +1,19 @@
+Expired: a client secret of {{.AppRegistrationName}}
+
+A client secret of the app registration {{.AppRegistrationName}} in
+{{.OrganizationName}}{{if .TeamName}}, claimed by the {{.TeamName}} Team,{{end}} expired on
+{{date .ExpiresAt}}.
+
+Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
+Key ID: {{.KeyID}}
+{{if .Hint}}Hint: {{.Hint}}
+{{end}}Expiry: {{date .ExpiresAt}}
+
+What happens next: anything still using it can no longer sign in with it.
+It's unmanaged, and Lookout never deletes unmanaged client secrets: once
+nothing uses it, remove it from the app registration in Entra.
+{{if .AppRegistrationURL}}
+Open the app registration:
+
+{{.AppRegistrationURL}}
+{{end}}
