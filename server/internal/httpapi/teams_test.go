@@ -160,6 +160,12 @@ func TestAnyMemberCreatesATeamAndOwnsIt(t *testing.T) {
 	if got := h.teamAudit(team.Id); !slices.Equal(got, []string{"team.created as organization_member"}) {
 		t.Errorf("audit = %v", got)
 	}
+
+	// An Organization admin creating a Team acts as one.
+	platform := h.createTeam(o.avery, "contoso", "Platform")
+	if got := h.teamAudit(platform.Id); !slices.Equal(got, []string{"team.created as organization_admin"}) {
+		t.Errorf("audit of an Organization admin's Team = %v", got)
+	}
 }
 
 func TestTeamNames(t *testing.T) {

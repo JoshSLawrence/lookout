@@ -342,7 +342,8 @@ func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membershi
 	}
 	var out OrganizationDigest
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
-		if _, err := tenancy.LockAsMember(ctx, q, m); err != nil {
+		role, err := tenancy.LockAsMember(ctx, q, m)
+		if err != nil {
 			return err
 		}
 		var from *organizationDigestAudit
@@ -381,7 +382,7 @@ func (s *Service) SetOrganizationDigest(ctx context.Context, m tenancy.Membershi
 		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
-			Actor:        audit.Account(m.AccountID, audit.RoleOrganizationMember),
+			Actor:        m.MemberActor(role),
 			Action:       audit.OrganizationDigestChanged,
 			TargetType:   audit.TargetAccount,
 			TargetID:     m.AccountID.String(),

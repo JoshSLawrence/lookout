@@ -221,7 +221,8 @@ func (s *Service) CreateTeam(ctx context.Context, m Membership, name string) (Te
 	}
 	var teamID uuid.UUID
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
-		if _, err := lockAsMember(ctx, q, m); err != nil {
+		role, err := lockAsMember(ctx, q, m)
+		if err != nil {
 			return err
 		}
 		team, err := q.CreateTeam(ctx, dbq.CreateTeamParams{OrganizationID: m.OrgID, Name: name, CreatedBy: m.AccountID})
@@ -237,7 +238,7 @@ func (s *Service) CreateTeam(ctx context.Context, m Membership, name string) (Te
 		}); err != nil {
 			return fmt.Errorf("make the creator the first Team owner: %w", err)
 		}
-		return recordTeam(ctx, q, m.OrgID, audit.Account(m.AccountID, audit.RoleOrganizationMember), audit.TeamCreated,
+		return recordTeam(ctx, q, m.OrgID, m.MemberActor(role), audit.TeamCreated,
 			team.ID, map[string]any{"team": team.Name})
 	})
 	if err != nil {

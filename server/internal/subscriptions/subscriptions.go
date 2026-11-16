@@ -223,11 +223,7 @@ func lockMe(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (subscrib
 	if err != nil {
 		return subscriber{}, err
 	}
-	actingRole := audit.RoleOrganizationMember
-	if role == tenancy.RoleAdmin {
-		actingRole = audit.RoleOrganizationAdmin
-	}
-	return subscriber{accountID: &m.AccountID, actor: audit.Account(m.AccountID, actingRole)}, nil
+	return subscriber{accountID: &m.AccountID, actor: m.MemberActor(role)}, nil
 }
 
 // lockTeam locks the Organization and checks the acting Account can manage
