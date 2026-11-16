@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { describeCleanup, describeExpiry } from "./labels";
+import type { AppRegistration } from "./api/client";
+import { clientSecretBadge, describeCleanup, describeExpiry } from "./labels";
+import { selfRotation } from "./test/handlers";
 
 const now = Date.parse("2026-11-16T12:00:00Z");
 const HOUR = 60 * 60 * 1000;
@@ -34,5 +36,34 @@ describe("describeCleanup", () => {
     expect(describeCleanup(at(12 * DAY), now)).toBe("Cleanup in 12 days");
     expect(describeCleanup(at(3 * HOUR), now)).toBe("Cleanup in 3 hours");
     expect(describeCleanup(at(-HOUR), now)).toBe("Cleanup due");
+  });
+});
+
+describe("clientSecretBadge", () => {
+  const secret = {
+    id: "5f5f5f5f-0000-4000-8000-000000000001",
+    keyId: "5e5e5e5e-0000-4000-8000-000000000001",
+    displayName: "connection",
+    hint: "abc",
+    startAt: null,
+    endAt: null,
+    managed: false,
+    superseded: false,
+  };
+  const app = (sr: AppRegistration["selfRotation"]) => ({ selfRotation: sr }) as AppRegistration;
+
+  it("says a connection's client secret is Lookout's, never unmanaged", () => {
+    expect(clientSecretBadge(secret, app(selfRotation()))).toBe("Self-rotated");
+    expect(clientSecretBadge(secret, app(selfRotation({ clientSecretKeyId: null })))).toBe(
+      "Lookout connection",
+    );
+    expect(clientSecretBadge({ ...secret, superseded: true }, app(selfRotation()))).toBe(
+      "Superseded",
+    );
+  });
+
+  it("says managed or unmanaged otherwise", () => {
+    expect(clientSecretBadge(secret, app(null))).toBe("Unmanaged");
+    expect(clientSecretBadge({ ...secret, managed: true }, app(null))).toBe("Managed");
   });
 });

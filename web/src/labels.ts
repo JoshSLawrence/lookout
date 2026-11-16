@@ -382,11 +382,15 @@ export function connectionKind(app: AppRegistration): string {
 /**
  * A client secret's badge: superseded; the one a connection's Self-rotation
  * keeps, which no Rotation binding manages but Lookout rotates all the same;
- * otherwise managed or unmanaged.
+ * otherwise managed or unmanaged. Until Self-rotation has matched the
+ * connection's client secret, a connection's are all Lookout's.
  */
 export function clientSecretBadge(secret: ClientSecret, app: AppRegistration): string {
   if (secret.superseded) return "Superseded";
-  if (app.selfRotation?.clientSecretKeyId === secret.keyId) return "Self-rotated";
+  if (app.selfRotation) {
+    if (app.selfRotation.clientSecretKeyId === secret.keyId) return "Self-rotated";
+    if (app.selfRotation.clientSecretKeyId === null) return "Lookout connection";
+  }
   return secret.managed ? "Managed" : "Unmanaged";
 }
 
