@@ -198,7 +198,10 @@ those requests, and answers 404 to anyone who isn't a member, so an
 Organization's existence never leaks.
 
 The audit log is append-only: a Postgres trigger rejects every UPDATE,
-DELETE and TRUNCATE on it.
+DELETE and TRUNCATE on it. The API and worker connect as a database role that
+may only insert into and read it, and owns no table, so it can't disable the
+trigger; only `lookout migrate` connects as the role that owns the schema
+(see [Database roles](docs/self-hosting.md#database-roles)).
 
 ### Teams
 
