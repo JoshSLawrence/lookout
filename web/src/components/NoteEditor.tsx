@@ -45,14 +45,16 @@ export function NoteMarkdown({ body }: { body: string }) {
 }
 
 /**
- * A Note on an app registration, or on one of its client secrets: shown
- * as Markdown, and editable by those who may. Saving sends the version the
- * edit started from, so someone else's newer save is never overwritten.
+ * A Note on an app registration, or on one of its client secrets or
+ * Rotation bindings: shown as Markdown, and editable by those who may.
+ * Saving sends the version the edit started from, so someone else's newer
+ * save is never overwritten.
  */
 export function NoteEditor({
   orgSlug,
   appRegistrationId,
   clientSecretId,
+  bindingId,
   note,
   canEdit,
   label,
@@ -60,6 +62,7 @@ export function NoteEditor({
   orgSlug: string;
   appRegistrationId: string;
   clientSecretId?: string;
+  bindingId?: string;
   note: Note;
   canEdit: boolean;
   /** Names the Note for screen readers, such as "Note on Payroll API". */
@@ -74,7 +77,7 @@ export function NoteEditor({
     });
   const save = useMutation({
     mutationFn: (body: string) =>
-      setNote(orgSlug, appRegistrationId, clientSecretId, body, startedFrom),
+      setNote(orgSlug, appRegistrationId, clientSecretId, body, startedFrom, bindingId),
     onSuccess: async () => {
       setDraft(null);
       await reload();

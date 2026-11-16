@@ -1,8 +1,8 @@
 // Package notes stores Notes: one shared piece of Markdown per app
-// registration and per client secret, which Lookout never writes back to
-// Entra. Any Organization member can read them; Organization admins, and
-// the Team members of the Team that claims the app registration, can edit
-// them, as decided in one place, authorizeEdit.
+// registration, per client secret and per Rotation binding, which Lookout
+// never writes back to Entra. Any Organization member can read them;
+// Organization admins, and the Team members of the Team that claims the
+// app registration, can edit them, as decided in one place, authorizeEdit.
 //
 // Edits use optimistic concurrency: each names the version it started
 // from, and fails with ErrConflict if someone saved another meanwhile.
@@ -42,17 +42,20 @@ var (
 )
 
 // Target is what a Note is on: an app registration, or one of its client
-// secrets.
+// secrets or Rotation bindings.
 type Target struct {
 	AppRegistrationID uuid.UUID
-	// ClientSecretID is nil for the app registration's own Note.
+	// ClientSecretID and BindingID are both nil for the app registration's
+	// own Note. At most one is set.
 	ClientSecretID *uuid.UUID
+	BindingID      *uuid.UUID
 }
 
 // Note is a Note as people see it. Version is 0, and Body empty, for one
 // nobody has written yet.
 type Note struct {
 	ClientSecretID *uuid.UUID
+	BindingID      *uuid.UUID
 	Body           string
 	Version        int
 	// UpdatedAt, UpdatedBy and UpdatedByName are nil until someone writes
@@ -132,7 +135,7 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, appRegistratio
 	out := make([]Note, len(rows))
 	for i, r := range rows {
 		out[i] = Note{
-			ClientSecretID: r.ClientSecretID, Body: r.Body, Version: int(r.Version),
+			ClientSecretID: r.ClientSecretID, BindingID: r.BindingID, Body: r.Body, Version: int(r.Version),
 			UpdatedAt: &r.UpdatedAt, UpdatedBy: r.UpdatedBy, UpdatedByName: r.UpdatedByName,
 		}
 	}
@@ -167,6 +170,9 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 	if version < 0 {
 		return Note{}, ErrConflict
 	}
+	if t.ClientSecretID != nil && t.BindingID != nil {
+		return Note{}, errors.New("a Note is on a client secret or a Rotation binding, not both")
+	}
 	var saved dbq.Note
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
 		actor, err := authorizeEdit(ctx, q, m, t.AppRegistrationID)
@@ -174,7 +180,7 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 			return err
 		}
 		target, err := q.GetNoteTarget(ctx, dbq.GetNoteTargetParams{
-			OrganizationID: m.OrgID, AppRegistrationID: t.AppRegistrationID, ClientSecretID: t.ClientSecretID,
+			OrganizationID: m.OrgID, AppRegistrationID: t.AppRegistrationID, ClientSecretID: t.ClientSecretID, BindingID: t.BindingID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return tenancy.ErrNotFound
@@ -184,7 +190,7 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 		}
 
 		old, err := q.GetNoteForUpdate(ctx, dbq.GetNoteForUpdateParams{
-			OrganizationID: m.OrgID, AppRegistrationID: t.AppRegistrationID, ClientSecretID: t.ClientSecretID,
+			OrganizationID: m.OrgID, AppRegistrationID: t.AppRegistrationID, ClientSecretID: t.ClientSecretID, BindingID: t.BindingID,
 		})
 		exists := err == nil
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -205,7 +211,7 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 			}
 		} else {
 			saved, err = q.InsertNote(ctx, dbq.InsertNoteParams{
-				OrganizationID: m.OrgID, AppRegistrationID: t.AppRegistrationID, ClientSecretID: t.ClientSecretID,
+				OrganizationID: m.OrgID, AppRegistrationID: t.AppRegistrationID, ClientSecretID: t.ClientSecretID, BindingID: t.BindingID,
 				Body: body, UpdatedBy: &m.AccountID,
 			})
 			if isUniqueViolation(err) {
@@ -241,6 +247,13 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 				entry.Details["clientSecret"] = *target.ClientSecretName
 			}
 		}
+		if t.BindingID != nil {
+			entry.TargetType, entry.TargetID = audit.TargetRotationBinding, t.BindingID.String()
+			entry.Details["bindingId"] = t.BindingID.String()
+			if target.BindingVaultUri != nil && target.BindingKeyVaultSecretName != nil {
+				entry.Details["vaultUri"], entry.Details["keyVaultSecretName"] = *target.BindingVaultUri, *target.BindingKeyVaultSecretName
+			}
+		}
 		return audit.Record(ctx, q, entry)
 	})
 	if err != nil {
@@ -248,10 +261,10 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 	}
 	if saved.Version == 0 {
 		// Nothing to save: nobody has written the Note, and this didn't.
-		return Note{ClientSecretID: t.ClientSecretID}, nil
+		return Note{ClientSecretID: t.ClientSecretID, BindingID: t.BindingID}, nil
 	}
 	note := Note{
-		ClientSecretID: saved.ClientSecretID, Body: saved.Body, Version: int(saved.Version),
+		ClientSecretID: saved.ClientSecretID, BindingID: saved.BindingID, Body: saved.Body, Version: int(saved.Version),
 		UpdatedAt: &saved.UpdatedAt, UpdatedBy: saved.UpdatedBy,
 	}
 	if saved.UpdatedBy != nil {

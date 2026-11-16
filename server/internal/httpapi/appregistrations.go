@@ -200,22 +200,35 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 	if err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
+	rotation, err := s.Bindings.ForApp(ctx, m, id)
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
 	out := api.AppRegistrationDetail{
-		AppRegistration:   appRegistrationJSON(a),
-		Note:              noteJSON(notes.Note{}),
-		ClientSecretNotes: []api.ClientSecretNote{},
-		CanEditNotes:      canEdit,
-		ClaimRequests:     make([]api.ClaimRequest, len(requests)),
+		AppRegistration:        appRegistrationJSON(a),
+		Note:                   noteJSON(notes.Note{}),
+		ClientSecretNotes:      []api.ClientSecretNote{},
+		CanEditNotes:           canEdit,
+		ClaimRequests:          make([]api.ClaimRequest, len(requests)),
+		Bindings:               make([]api.RotationBinding, len(rotation.Bindings)),
+		AppRegistrationDefault: appDefaultJSON(rotation.Default),
+		CanManageBindings:      rotation.CanManage,
 	}
 	for i, r := range requests {
 		out.ClaimRequests[i] = claimRequestJSON(r)
 	}
+	byBinding := bindingNotes(list)
+	for i, b := range rotation.Bindings {
+		out.Bindings[i] = bindingWithNote(b, byBinding)
+	}
 	for _, n := range list {
-		if n.ClientSecretID == nil {
+		switch {
+		case n.BindingID != nil:
+		case n.ClientSecretID == nil:
 			out.Note = noteJSON(n)
-			continue
+		default:
+			out.ClientSecretNotes = append(out.ClientSecretNotes, api.ClientSecretNote{ClientSecretId: *n.ClientSecretID, Note: noteJSON(n)})
 		}
-		out.ClientSecretNotes = append(out.ClientSecretNotes, api.ClientSecretNote{ClientSecretId: *n.ClientSecretID, Note: noteJSON(n)})
 	}
 	return out, nil
 }

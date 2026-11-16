@@ -26,7 +26,8 @@ import (
 //     checks the Team role (TeamRoutes); likewise routes that edit Notes,
 //     which package notes authorizes (NoteRoutes), and those that claim,
 //     release and request app registrations, which package claims
-//     authorizes (ClaimRoutes).
+//     authorizes (ClaimRoutes), and those that configure rotation, which
+//     package bindings authorizes (BindingRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -82,6 +83,20 @@ var TeamRoutes = map[string]bool{
 var NoteRoutes = map[string]bool{
 	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/note":                                 true,
 	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note": true,
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note":            true,
+}
+
+// BindingRoutes are the Organization-scoped routes, as ServeMux patterns,
+// that create and edit Rotation bindings and app registration defaults and
+// force rotations. Any Organization member may reach them, because Team
+// owners needn't be Organization admins: package bindings authorizes each
+// one, reading the Account's Organization role and Team role inside the
+// transaction that makes the change, under the Organization's lock.
+var BindingRoutes = map[string]bool{
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings":                    true,
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}":         true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": true,
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":             true,
 }
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,
@@ -137,7 +152,8 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			s.internalError(w, r, err)
 			return
 		}
-		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] && !m.IsAdmin() {
+		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
+			!BindingRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

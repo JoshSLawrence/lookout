@@ -1,0 +1,320 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// Rotation bindings and app registration defaults. Every member may reach
+// these routes; package bindings authorizes each change (BindingRoutes),
+// and package notes each Note edit.
+
+const bindingNotFound = "This app registration has no Rotation binding with this ID. It may have been deleted when the app registration was released; reload the app registration."
+
+// CreateRotationBinding implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings.
+func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotationBindingRequestObject) (api.CreateRotationBindingResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	n := bindings.NewBinding{
+		Settings:       settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting),
+		ClientSecretID: b.ClientSecretId,
+	}
+	if b.AdoptCurrentValue != nil {
+		n.AdoptCurrentValue = *b.AdoptCurrentValue
+	}
+	if b.Note != nil {
+		n.Note = *b.Note
+	}
+	created, err := s.Bindings.Create(ctx, m, req.AppRegistrationId, n)
+	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
+		return api.CreateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
+	}
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	out, err := s.bindingJSON(ctx, m, created)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateRotationBinding201JSONResponse(out), nil
+}
+
+// UpdateRotationBinding implements PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}.
+func (s *Server) UpdateRotationBinding(ctx context.Context, req api.UpdateRotationBindingRequestObject) (api.UpdateRotationBindingResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	updated, err := s.Bindings.Update(ctx, m, req.AppRegistrationId, req.BindingId,
+		settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting))
+	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
+		return api.UpdateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
+	}
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	out, err := s.bindingJSON(ctx, m, updated)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateRotationBinding200JSONResponse(out), nil
+}
+
+// ForceRotation implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate.
+func (s *Server) ForceRotation(ctx context.Context, req api.ForceRotationRequestObject) (api.ForceRotationResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Bindings.RequestRotation(ctx, m, req.AppRegistrationId, req.BindingId)
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	out, err := s.bindingJSON(ctx, m, b)
+	if err != nil {
+		return nil, err
+	}
+	return api.ForceRotation202JSONResponse(out), nil
+}
+
+// SetRotationBindingNote implements PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note.
+func (s *Server) SetRotationBindingNote(ctx context.Context, req api.SetRotationBindingNoteRequestObject) (api.SetRotationBindingNoteResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id := req.BindingId
+	n, err := s.Notes.Save(ctx, m, notes.Target{AppRegistrationID: req.AppRegistrationId, BindingID: &id}, req.Body.Body, req.Body.Version)
+	if err != nil {
+		return noteFailure(err, bindingNotFound)
+	}
+	return api.SetRotationBindingNote200JSONResponse(noteJSON(n)), nil
+}
+
+// SetAppRegistrationDefault implements PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default.
+func (s *Server) SetAppRegistrationDefault(ctx context.Context, req api.SetAppRegistrationDefaultRequestObject) (api.SetAppRegistrationDefaultResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	set := bindings.DefaultSettings{Overrides: overridesFromJSON(b.Overrides)}
+	if b.VaultUri != nil {
+		set.VaultURI = *b.VaultUri
+	}
+	if b.ExtraRecipients != nil {
+		set.ExtraRecipients = *b.ExtraRecipients
+	}
+	d, err := s.Bindings.SetDefault(ctx, m, req.AppRegistrationId, set)
+	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
+		return api.SetAppRegistrationDefault422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_app_registration_default", v)}, nil
+	}
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	return api.SetAppRegistrationDefault200JSONResponse(appDefaultJSON(d)), nil
+}
+
+func settingsFromJSON(vault, name string, o *api.BindingOverrides, recipients *api.ExtraRecipients, overwrite *bool) bindings.Settings {
+	s := bindings.Settings{VaultURI: vault, KeyVaultSecretName: name, Overrides: overridesFromJSON(o)}
+	if recipients != nil {
+		s.ExtraRecipients = *recipients
+	}
+	if overwrite != nil {
+		s.OverwriteExisting = *overwrite
+	}
+	return s
+}
+
+// unverifiedWarning is a binding's warning until a rotation has written to
+// its vault and Key Vault secret name.
+const unverifiedWarning = "Lookout hasn't written to this Key Vault secret yet. The pre-check proved it can reach the vault and read the secret's versions, but only a write proves it may write: that's verified at the first rotation."
+
+func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
+	if o == nil {
+		return rotationpolicy.Overrides{}
+	}
+	return rotationpolicy.Overrides{
+		LifetimeDays: o.LifetimeDays, RotationThresholdDays: o.RotationThresholdDays,
+		HeadsUpOffsetDays: o.HeadsUpOffsetDays, DeletionWarningOffsetDays: o.DeletionWarningOffsetDays,
+	}
+}
+
+func overridesJSON(o rotationpolicy.Overrides) api.BindingOverrides {
+	return api.BindingOverrides{
+		LifetimeDays: o.LifetimeDays, RotationThresholdDays: o.RotationThresholdDays,
+		HeadsUpOffsetDays: o.HeadsUpOffsetDays, DeletionWarningOffsetDays: o.DeletionWarningOffsetDays,
+	}
+}
+
+func appDefaultJSON(d bindings.AppDefault) api.AppRegistrationDefault {
+	recipients := d.ExtraRecipients
+	if recipients == nil {
+		recipients = []string{}
+	}
+	return api.AppRegistrationDefault{
+		VaultUri: d.VaultURI, Overrides: overridesJSON(d.Overrides), ExtraRecipients: recipients, UpdatedAt: d.UpdatedAt,
+	}
+}
+
+// bindingJSON is a binding with its Note.
+func (s *Server) bindingJSON(ctx context.Context, m tenancy.Membership, b bindings.Binding) (api.RotationBinding, error) {
+	list, err := s.Notes.List(ctx, m, b.AppRegistrationID)
+	if err != nil {
+		return api.RotationBinding{}, err
+	}
+	return bindingWithNote(b, bindingNotes(list)), nil
+}
+
+// bindingNotes are the Notes on Rotation bindings among list, by binding.
+func bindingNotes(list []notes.Note) map[uuid.UUID]notes.Note {
+	out := map[uuid.UUID]notes.Note{}
+	for _, n := range list {
+		if n.BindingID != nil {
+			out[*n.BindingID] = n
+		}
+	}
+	return out
+}
+
+func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note) api.RotationBinding {
+	out := api.RotationBinding{
+		Id:                      b.ID,
+		AppRegistrationId:       b.AppRegistrationID,
+		VaultUri:                b.VaultUri,
+		KeyVaultSecretName:      b.KeyVaultSecretName,
+		Overrides:               overridesJSON(b.Overrides()),
+		ExtraRecipients:         b.ExtraRecipients,
+		State:                   api.BindingState(b.State),
+		FailingSince:            b.FailingSince,
+		ConsecutiveFailures:     int(b.ConsecutiveFailures),
+		LastError:               b.LastError,
+		LastAttemptAt:           b.LastAttemptAt,
+		LastRotatedAt:           b.LastRotatedAt,
+		RotationQueued:          b.RotationRequestedAt != nil,
+		SupersededClientSecrets: make([]api.ManagedClientSecret, len(b.Superseded)),
+		Note:                    noteJSON(notesByBinding[b.ID]),
+		CreatedAt:               b.CreatedAt,
+		UpdatedAt:               b.UpdatedAt,
+	}
+	if out.ExtraRecipients == nil {
+		out.ExtraRecipients = []string{}
+	}
+	if b.VaultVerifiedAt == nil {
+		w := unverifiedWarning
+		out.Warning = &w
+	}
+	if b.Effective != nil {
+		out.Effective = &api.EffectiveValues{
+			LifetimeDays: b.Effective.LifetimeDays, RotationThresholdDays: b.Effective.RotationThresholdDays,
+			HeadsUpOffsetDays: b.Effective.HeadsUpOffsetDays, DeletionWarningOffsetDays: b.Effective.DeletionWarningOffsetDays,
+		}
+	}
+	if len(b.Invalid) > 0 {
+		reason := b.Invalid.Error()
+		out.InvalidReason = &reason
+	}
+	if b.Current != nil {
+		c := managedJSON(*b.Current)
+		out.CurrentClientSecret = &c
+	}
+	for i, cs := range b.Superseded {
+		out.SupersededClientSecrets[i] = managedJSON(cs)
+	}
+	return out
+}
+
+func managedJSON(cs bindings.ManagedClientSecret) api.ManagedClientSecret {
+	return api.ManagedClientSecret{
+		KeyId: cs.KeyID, ClientSecretId: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
+		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
+	}
+}
+
+// bindingFailure turns an error from package bindings into its error
+// response. notFound explains a tenancy.ErrNotFound.
+func bindingFailure(err error, notFound string) (apiError, error) {
+	if pre, ok := errors.AsType[*bindings.PrecheckError](err); ok {
+		code := map[azure.KeyVaultProblem]string{
+			azure.KeyVaultUnreachable:   "key_vault_unreachable",
+			azure.KeyVaultFirewall:      "key_vault_firewall",
+			azure.KeyVaultForbidden:     "key_vault_forbidden",
+			azure.KeyVaultConnection:    "key_vault_connection",
+			azure.KeyVaultWrongTenant:   "key_vault_wrong_tenant",
+			azure.KeyVaultDeletedSecret: "key_vault_deleted_secret",
+		}[pre.KeyVault.Problem]
+		if code == "" {
+			code = "key_vault_failed"
+		}
+		return apiError{status: http.StatusBadGateway, code: code,
+			message: "Lookout checked the vault before saving, and the check failed. " + pre.KeyVault.Advice()}, nil
+	}
+	if inUse, ok := errors.AsType[*bindings.SecretInUseError](err); ok {
+		return apiError{status: http.StatusConflict, code: "key_vault_secret_in_use", message: fmt.Sprintf(
+			"This Key Vault secret holds the client secret of another app registration (application ID %s), which Lookout rotates into it. Binding it here would overwrite that app's credential: choose another Key Vault secret name.",
+			inUse.AppID)}, nil
+	}
+	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
+		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.WriteModeAdvice(wm.Mode)}, nil
+	}
+	switch {
+	case errors.Is(err, bindings.ErrInvalidVaultURI):
+		return apiError{status: http.StatusBadRequest, code: "invalid_vault_uri", message: fmt.Sprintf(
+			"The vault URI can't be used: %v. Enter the vault's URI from its Overview page, such as https://contoso-prod.vault.azure.net/.", err)}, nil
+	case errors.Is(err, bindings.ErrInvalidSecretName):
+		return apiError{status: http.StatusBadRequest, code: "invalid_key_vault_secret_name",
+			message: "The Key Vault secret name can't be used: Key Vault allows 1 to 127 letters, digits and hyphens. Change the name, such as contoso-payroll-api-client-secret."}, nil
+	case errors.Is(err, bindings.ErrInvalidExtraRecipients):
+		return apiError{status: http.StatusBadRequest, code: "invalid_extra_recipients", message: fmt.Sprintf(
+			"The extra recipients can't be saved: %v. Enter one email address per recipient.", err)}, nil
+	case errors.Is(err, bindings.ErrInvalidNote):
+		return badRequest(fmt.Sprintf("The Note can't be saved: %v. Notes are Markdown of up to %d characters.", err, notes.MaxLength)), nil
+	case errors.Is(err, tenancy.ErrForbidden):
+		return apiError{status: http.StatusForbidden, code: "forbidden",
+			message: "Only the Team owners of the Team that claims this app registration, and Organization admins, can configure its rotation. Ask one of them."}, nil
+	}
+	for _, k := range []struct {
+		err     error
+		status  int
+		code    string
+		message string
+	}{
+		{bindings.ErrNotClaimed, http.StatusConflict, "not_claimed", "Claim this app registration for a Team before binding its client secrets to a Key Vault: only the claiming Team's owners and Organization admins configure rotation. If it was just released or claimed by another Team, reload it."},
+		{bindings.ErrConnectionApp, http.StatusConflict, "connection_app_registration", "This is the app registration of an Entra connection or of the Mail connection. Lookout rotates its client secret itself, so it can't be bound to a Key Vault."},
+		{bindings.ErrDeletedInEntra, http.StatusConflict, "deleted_in_entra", "This app registration was deleted in Entra, so Lookout can't create client secrets on it. Restore it in Entra within 30 days of its deletion, refresh it, then try again."},
+		{bindings.ErrBindingNotFound, http.StatusNotFound, "binding_not_found", bindingNotFound},
+		{bindings.ErrClientSecretNotFound, http.StatusNotFound, "client_secret_not_found", "This app registration has no client secret with this ID. It may have been removed in Entra since; reload the app registration and choose another."},
+		{bindings.ErrAlreadyManaged, http.StatusConflict, "client_secret_managed", "This client secret already belongs to a Rotation binding. Choose an unmanaged client secret, or edit that binding instead."},
+		{bindings.ErrVaultSecretTaken, http.StatusConflict, "key_vault_secret_taken", "Another Rotation binding in this Organization already writes this Key Vault secret in this vault. Choose another Key Vault secret name, or another vault."},
+		{bindings.ErrVaultSecretExists, http.StatusConflict, "key_vault_secret_exists", "This Key Vault secret already exists, and Lookout didn't write it. Its rotations will overwrite it: if whatever reads it should get this app registration's client secret, confirm that it may be overwritten and save again. Otherwise choose another Key Vault secret name."},
+		{bindings.ErrBindingChanged, http.StatusConflict, "binding_changed", "Someone changed this Rotation binding's vault or Key Vault secret name while you were editing it. Reload it, check it, and save again."},
+	} {
+		if errors.Is(err, k.err) {
+			return apiError{status: k.status, code: k.code, message: k.message}, nil
+		}
+	}
+	return failure(err, notFound)
+}
+
+func (e apiError) VisitCreateRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitForceRotationResponse(w http.ResponseWriter) error          { return e.visit(w) }
+func (e apiError) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}

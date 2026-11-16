@@ -1,0 +1,213 @@
+package azure
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+)
+
+// FakeKeyVault is an in-memory KeyVault for development and tests. Every
+// vault exists and every connection may write to it, except as its test
+// controls say: FailVault makes a vault fail each call with a problem,
+// FailWrites makes only its writes fail, and OnSet runs a hook inside each
+// write. It keeps every version written, values included, so tests can
+// check them: it stands in for the vault.
+//
+// In a running fake-mode deployment, which tests can't reach into, the
+// vaults named in FakeVaultProblems fail as those say, so the UI can show
+// each failure.
+type FakeKeyVault struct {
+	mu       sync.Mutex
+	secrets  map[string][]FakeSecretVersion
+	problems map[string]KeyVaultProblem
+	writes   map[string]KeyVaultProblem
+	checks   int
+	// attempted is every value a write was given, whether or not it
+	// failed, for tests that look for values where they mustn't be.
+	attempted []logging.Secret
+	// OnSet, if set, runs at the start of each SetSecret, without the
+	// fake's lock held; tests use it to hold a write while something else
+	// happens.
+	OnSet func(vault VaultURI, name string)
+}
+
+var _ KeyVault = (*FakeKeyVault)(nil)
+
+// FakeVaultProblems are the vault names that always fail in fake mode, and
+// how: lookout-fake-unreachable can't be reached, lookout-fake-firewall's
+// firewall refuses Lookout, lookout-fake-forbidden hasn't granted the
+// connection a role, and lookout-fake-write-fails passes the pre-check but
+// refuses every write.
+var FakeVaultProblems = map[string]KeyVaultProblem{
+	"lookout-fake-unreachable": KeyVaultUnreachable,
+	"lookout-fake-firewall":    KeyVaultFirewall,
+	"lookout-fake-forbidden":   KeyVaultForbidden,
+}
+
+// FakeVaultWriteFails is the vault name whose writes always fail in fake
+// mode.
+const FakeVaultWriteFails = "lookout-fake-write-fails"
+
+// FakeSecretVersion is one version of a Key Vault secret in the fake.
+type FakeSecretVersion struct {
+	Value       logging.Secret
+	ContentType string
+	Expires     time.Time
+	Tags        map[string]string
+}
+
+// NewFakeKeyVault returns an empty FakeKeyVault.
+func NewFakeKeyVault() *FakeKeyVault {
+	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}}
+	for name, p := range FakeVaultProblems {
+		k.problems[name] = p
+	}
+	k.writes[FakeVaultWriteFails] = KeyVaultFailed
+	return k
+}
+
+// Tenant implements KeyVault.
+func (k *FakeKeyVault) Tenant(c Credentials) TenantKeyVault {
+	return &fakeKeyVaultTenant{k: k, creds: c}
+}
+
+type fakeKeyVaultTenant struct {
+	k     *FakeKeyVault
+	creds Credentials
+}
+
+func secretKey(v VaultURI, name string) string { return v.Host() + "/" + strings.ToLower(name) }
+
+// failure is the error a vault's problem gives.
+func fakeFailure(p KeyVaultProblem) error {
+	err := &KeyVaultError{Problem: p, Err: fmt.Errorf("fake: the vault fails with %s", p)}
+	if p == KeyVaultConnection {
+		err.Connection = ProblemInvalidSecret
+	}
+	return err
+}
+
+// Check implements TenantKeyVault.
+func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (SecretState, error) {
+	if err := ctx.Err(); err != nil {
+		return SecretState{}, err
+	}
+	if f.creds.ClientSecret.Reveal() == "" {
+		return SecretState{}, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemInvalidSecret, Err: errors.New("fake: no client secret")}
+	}
+	f.k.mu.Lock()
+	defer f.k.mu.Unlock()
+	f.k.checks++
+	if p, ok := f.k.problems[v.Name]; ok {
+		return SecretState{}, fakeFailure(p)
+	}
+	versions := f.k.secrets[secretKey(v, name)]
+	if len(versions) == 0 {
+		return SecretState{}, nil
+	}
+	return SecretState{Exists: true, Tags: maps.Clone(versions[len(versions)-1].Tags)}, nil
+}
+
+// SeedSecret adds a version of a Key Vault secret, as something other than
+// Lookout would, with tags and no value Lookout knows.
+func (k *FakeKeyVault) SeedSecret(vault VaultURI, name string, tags map[string]string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	key := secretKey(vault, name)
+	k.secrets[key] = append(k.secrets[key], FakeSecretVersion{Value: "seeded", ContentType: "text/plain", Tags: maps.Clone(tags)})
+}
+
+// SetSecret implements TenantKeyVault.
+func (f *fakeKeyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name string, value logging.Secret, expires time.Time, tags map[string]string) error {
+	if hook := f.k.hook(); hook != nil {
+		hook(v, name)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !ValidKeyVaultSecretName(name) {
+		return fmt.Errorf("%q isn't a Key Vault secret name", name)
+	}
+	f.k.mu.Lock()
+	defer f.k.mu.Unlock()
+	f.k.attempted = append(f.k.attempted, value)
+	if p, ok := f.k.problems[v.Name]; ok {
+		return fakeFailure(p)
+	}
+	if p, ok := f.k.writes[v.Name]; ok {
+		return fakeFailure(p)
+	}
+	key := secretKey(v, name)
+	f.k.secrets[key] = append(f.k.secrets[key], FakeSecretVersion{
+		Value: value, ContentType: "text/plain", Expires: expires, Tags: maps.Clone(tags),
+	})
+	return nil
+}
+
+func (k *FakeKeyVault) hook() func(VaultURI, string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.OnSet
+}
+
+// --- Test controls -----------------------------------------------------------
+
+// FailVault makes every call to the vault with this name fail with p, or,
+// with p empty, work again.
+func (k *FakeKeyVault) FailVault(name string, p KeyVaultProblem) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if p == "" {
+		delete(k.problems, name)
+		return
+	}
+	k.problems[name] = p
+}
+
+// FailWrites makes writes to the vault with this name fail with p, while
+// its pre-check still passes, or, with p empty, work again.
+func (k *FakeKeyVault) FailWrites(name string, p KeyVaultProblem) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if p == "" {
+		delete(k.writes, name)
+		return
+	}
+	k.writes[name] = p
+}
+
+// SetOnSet sets OnSet safely while the fake is in use.
+func (k *FakeKeyVault) SetOnSet(hook func(VaultURI, string)) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.OnSet = hook
+}
+
+// Versions returns every version written to a Key Vault secret, oldest
+// first.
+func (k *FakeKeyVault) Versions(vault VaultURI, name string) []FakeSecretVersion {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]FakeSecretVersion(nil), k.secrets[secretKey(vault, name)]...)
+}
+
+// AllValues returns every value any write was given, including writes that
+// failed, oldest first.
+func (k *FakeKeyVault) AllValues() []logging.Secret {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]logging.Secret(nil), k.attempted...)
+}
+
+// Checks counts the pre-checks made so far.
+func (k *FakeKeyVault) Checks() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.checks
+}

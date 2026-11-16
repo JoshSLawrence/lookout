@@ -44,6 +44,13 @@ export type NotificationDelivery = Schemas["NotificationDelivery"];
 export type ClaimRequest = Schemas["ClaimRequest"];
 export type ClaimResult = Schemas["ClaimResult"];
 export type ReleaseResult = Schemas["ReleaseResult"];
+export type RotationBinding = Schemas["RotationBinding"];
+export type ManagedClientSecret = Schemas["ManagedClientSecret"];
+export type BindingOverrides = Schemas["BindingOverrides"];
+export type AppRegistrationDefault = Schemas["AppRegistrationDefault"];
+export type CreateRotationBindingRequest = Schemas["CreateRotationBindingRequest"];
+export type UpdateRotationBindingRequest = Schemas["UpdateRotationBindingRequest"];
+export type SetAppRegistrationDefaultRequest = Schemas["SetAppRegistrationDefaultRequest"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,

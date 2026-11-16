@@ -14,7 +14,10 @@
 //     Entra tenant whose Organization's sync interval has passed, and the
 //     sync jobs themselves (entrasync.go);
 //   - every hour, dropping app registrations deleted in Entra more than 30
-//     days ago (dropdeleted.go).
+//     days ago (dropdeleted.go);
+//   - every bindings.ScheduleRotationsInterval, a job that queues a
+//     rotation of each Rotation binding that's due one, and the rotation
+//     jobs themselves (package bindings), which the API also queues.
 package worker
 
 import (
@@ -29,6 +32,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -59,8 +63,11 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 
 // New returns a River client that runs every Lookout job, delivering
 // notifications with deliverer. Start it with Start and stop it with Stop.
-// syncer syncs Entra tenants; with nil, they aren't synced.
-func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer) (*river.Client[pgx.Tx], error) {
+// syncer syncs Entra tenants, and rotator rotates Rotation bindings; with
+// nil, they don't.
+func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer,
+	rotator *bindings.Rotator,
+) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
 		Help: "Heartbeat jobs the worker has run. It rises once a minute while the worker is healthy.",
@@ -121,6 +128,20 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 				&river.PeriodicJobOpts{RunOnStart: true},
 			),
 		)
+	}
+
+	if rotator != nil {
+		if err := river.AddWorkerSafely(workers, &bindings.RotateWorker{Rotator: rotator}); err != nil {
+			return nil, fmt.Errorf("register rotation worker: %w", err)
+		}
+		if err := river.AddWorkerSafely(workers, &bindings.ScheduleRotationsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
+			return nil, fmt.Errorf("register rotation scheduler: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(bindings.ScheduleRotationsInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return bindings.ScheduleRotationsArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
 	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{

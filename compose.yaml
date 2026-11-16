@@ -34,6 +34,8 @@ x-server: &server
     LOOKOUT_MASTER_KEY_FILE: ${LOOKOUT_MASTER_KEY_FILE:-}
     # Fake mode delivers notification email to Mailpit instead of Graph.
     LOOKOUT_FAKE_MAIL_SMTP_ADDR: mailpit:1025
+    # Key Vault DNS suffixes for sovereign clouds, besides vault.azure.net.
+    LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES: ${LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES:-}
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]

@@ -1,0 +1,15 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">Rotated: {{.AppRegistrationName}}</h1>
+<p>Lookout {{if .Forced}}rotated, as someone asked,{{else}}rotated{{end}} the client secret of the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}, for the <strong>{{.TeamName}}</strong> Team.</p>
+<p>The new client secret (key ID <code>{{.NewKeyID}}</code>) is in the Key Vault secret <strong>{{.KeyVaultSecretName}}</strong> in <code>{{.VaultURI}}</code>. It expires {{date .ExpiresAt}}.</p>
+{{if .SupersededKeyID -}}
+<p>The client secret it replaced (key ID <code>{{.SupersededKeyID}}</code>) is superseded: it stays valid until it expires, so anything still using it keeps working until then. Make sure everything reads the new value from Key Vault.</p>
+{{- end}}
+{{if .AppRegistrationURL -}}
+<p style="margin:24px 0;">
+  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{- end}}
+{{- end}}
+{{template "layout" .}}

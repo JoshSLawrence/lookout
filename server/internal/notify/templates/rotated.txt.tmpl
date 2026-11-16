@@ -1,0 +1,17 @@
+Rotated: {{.AppRegistrationName}}
+
+Lookout {{if .Forced}}rotated, as someone asked,{{else}}rotated{{end}} the client
+secret of the app registration {{.AppRegistrationName}} in {{.OrganizationName}},
+for the {{.TeamName}} Team.
+
+The new client secret (key ID {{.NewKeyID}}) is in the Key Vault secret
+{{.KeyVaultSecretName}} in {{.VaultURI}}. It expires {{date .ExpiresAt}}.
+{{if .SupersededKeyID}}
+The client secret it replaced (key ID {{.SupersededKeyID}}) is superseded: it
+stays valid until it expires, so anything still using it keeps working
+until then. Make sure everything reads the new value from Key Vault.
+{{end}}{{if .AppRegistrationURL}}
+Open the app registration:
+
+{{.AppRegistrationURL}}
+{{end}}

@@ -17,6 +17,10 @@ FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c
 # Where /api is proxied to. The nginx image substitutes it into the
 # templates under /etc/nginx/templates when the container starts.
 ENV LOOKOUT_API_UPSTREAM=http://api:8081
+# The DNS server nginx resolves the upstream's name with, again every 10
+# seconds, so a recreated API container is found at its new address.
+# 127.0.0.11 is Docker's embedded DNS; set it to the cluster's elsewhere.
+ENV LOOKOUT_DNS_RESOLVER=127.0.0.11
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /src/dist /usr/share/nginx/html

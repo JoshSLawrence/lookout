@@ -7,6 +7,7 @@ import type {
   NotificationDelivery,
   OwnershipTransfer,
   Role,
+  RotationBinding,
   TeamRole,
   WriteMode,
 } from "./api/client";
@@ -59,6 +60,14 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   mail_connection_test: "Test email",
   claim_request_submitted: "Claim request",
   claim_request_decided: "Claim request decided",
+  rotated: "Rotated",
+  rotation_failed: "Rotation failed",
+};
+
+/** How the UI names each Rotation binding state. */
+export const bindingStateLabel: Record<RotationBinding["state"], string> = {
+  active: "Active",
+  failing: "Failing",
 };
 
 export const actingRoleLabel: Record<AuditEntry["actingRole"], string> = {
@@ -132,6 +141,9 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "organization_defaults.changed":
       return describeDefaultsChange(d);
     case "note.edited":
+      if (text(d, "bindingId")) {
+        return `Edited the Note on the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
+      }
       return text(d, "clientSecret") || text(d, "clientSecretId")
         ? `Edited the Note on the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${text(d, "appRegistration")}`
         : `Edited the Note on ${text(d, "appRegistration")}`;
@@ -155,6 +167,24 @@ export function describeAuditEntry(e: AuditEntry): string {
         : `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
     case "app_registration.dropped":
       return `Dropped ${text(d, "displayName")}, 30 days after it was deleted in Entra`;
+    case "rotation_binding.created":
+      return d.adopted === true
+        ? `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}, adopting its current client secret`
+        : `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}`;
+    case "rotation_binding.updated":
+      return `Changed the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
+    case "rotation_binding.rotation_forced":
+      return `Forced a rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}`;
+    case "rotation_binding.rotated":
+      return `Rotated ${text(d, "appRegistration")}’s client secret into ${text(d, "keyVaultSecretName")}`;
+    case "rotation_binding.rotation_failed":
+      return d.failing === true
+        ? `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed; the binding is failing`
+        : `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed`;
+    case "app_registration.rotation_default_changed":
+      return d.cleared === true
+        ? `Cleared the app registration default of ${text(d, "appRegistration")}`
+        : `Changed the app registration default of ${text(d, "appRegistration")}`;
     default:
       return e.action;
   }

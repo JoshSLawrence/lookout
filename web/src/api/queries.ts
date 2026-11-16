@@ -9,7 +9,10 @@ import {
   type AppRegistrationFilters,
   type AppRegistrationPage,
   type AuditPage,
+  type CreateRotationBindingRequest,
   type Note,
+  type SetAppRegistrationDefaultRequest,
+  type UpdateRotationBindingRequest,
   type MailConnection,
   type RegisterEntraTenantRequest,
   type OrganizationDefaults,
@@ -508,8 +511,9 @@ export async function refreshAppRegistration(orgSlug: string, appRegistrationId:
 
 /**
  * Saves a Note on an app registration, or with clientSecretId on one of its
- * client secrets. version is the Note's version when editing started; if
- * someone saved since, it throws a 409 ApiError.
+ * client secrets, or with bindingId on one of its Rotation bindings.
+ * version is the Note's version when editing started; if someone saved
+ * since, it throws a 409 ApiError.
  */
 export async function setNote(
   orgSlug: string,
@@ -517,7 +521,20 @@ export async function setNote(
   clientSecretId: string | undefined,
   body: string,
   version: number,
+  bindingId?: string,
 ): Promise<Note> {
+  if (bindingId) {
+    return unwrap(
+      "Saving the Note",
+      await api.PUT(
+        "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note",
+        {
+          params: { path: { orgSlug, appRegistrationId, bindingId } },
+          body: { body, version },
+        },
+      ),
+    );
+  }
   if (clientSecretId) {
     return unwrap(
       "Saving the Note",
@@ -535,6 +552,68 @@ export async function setNote(
     await api.PUT("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note", {
       params: { path: { orgSlug, appRegistrationId } },
       body: { body, version },
+    }),
+  );
+}
+
+// --- Rotation bindings --------------------------------------------------------
+
+/**
+ * Creates a Rotation binding. Broken rules throw ValidationFailedError; a
+ * failed Key Vault pre-check throws a 502 ApiError saying what to fix.
+ */
+export async function createRotationBinding(
+  orgSlug: string,
+  appRegistrationId: string,
+  body: CreateRotationBindingRequest,
+) {
+  return unwrap(
+    "Creating the Rotation binding",
+    await api.POST("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", {
+      params: { path: { orgSlug, appRegistrationId } },
+      body,
+    }),
+  );
+}
+
+/** Saves a Rotation binding's settings, as createRotationBinding does. */
+export async function updateRotationBinding(
+  orgSlug: string,
+  appRegistrationId: string,
+  bindingId: string,
+  body: UpdateRotationBindingRequest,
+) {
+  return unwrap(
+    "Saving the Rotation binding",
+    await api.PUT(
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+      { params: { path: { orgSlug, appRegistrationId, bindingId } }, body },
+    ),
+  );
+}
+
+/** Queues a rotation of a Rotation binding now. */
+export async function forceRotation(orgSlug: string, appRegistrationId: string, bindingId: string) {
+  return unwrap(
+    "Forcing a rotation",
+    await api.POST(
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate",
+      { params: { path: { orgSlug, appRegistrationId, bindingId } } },
+    ),
+  );
+}
+
+/** Saves the app registration default, which pre-fills new Rotation bindings. */
+export async function setAppRegistrationDefault(
+  orgSlug: string,
+  appRegistrationId: string,
+  body: SetAppRegistrationDefaultRequest,
+) {
+  return unwrap(
+    "Saving the app registration default",
+    await api.PUT("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", {
+      params: { path: { orgSlug, appRegistrationId } },
+      body,
     }),
   );
 }

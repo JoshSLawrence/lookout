@@ -70,6 +70,24 @@ func (e AuditEntryActingRole) Valid() bool {
 	}
 }
 
+// Defines values for BindingState.
+const (
+	Active  BindingState = "active"
+	Failing BindingState = "failing"
+)
+
+// Valid indicates whether the value is a known member of the BindingState enum.
+func (e BindingState) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Failing:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ClaimMethod.
 const (
 	ClaimMethodClaimRequest      ClaimMethod = "claimRequest"
@@ -208,6 +226,8 @@ const (
 	NotificationDeliveryEventKindClaimRequestSubmitted NotificationDeliveryEventKind = "claim_request_submitted"
 	NotificationDeliveryEventKindInvitation            NotificationDeliveryEventKind = "invitation"
 	NotificationDeliveryEventKindMailConnectionTest    NotificationDeliveryEventKind = "mail_connection_test"
+	NotificationDeliveryEventKindRotated               NotificationDeliveryEventKind = "rotated"
+	NotificationDeliveryEventKindRotationFailed        NotificationDeliveryEventKind = "rotation_failed"
 )
 
 // Valid indicates whether the value is a known member of the NotificationDeliveryEventKind enum.
@@ -220,6 +240,10 @@ func (e NotificationDeliveryEventKind) Valid() bool {
 	case NotificationDeliveryEventKindInvitation:
 		return true
 	case NotificationDeliveryEventKindMailConnectionTest:
+		return true
+	case NotificationDeliveryEventKindRotated:
+		return true
+	case NotificationDeliveryEventKindRotationFailed:
 		return true
 	default:
 		return false
@@ -655,12 +679,41 @@ type AppRegistration struct {
 	WriteAccess bool `json:"writeAccess"`
 }
 
+// AppRegistrationDefault The app registration default: what pre-fills its new Rotation
+// bindings. It never names a Key Vault secret; new bindings are named
+// `<app registration name>-client-secret` until someone changes it.
+type AppRegistrationDefault struct {
+	ExtraRecipients []string `json:"extraRecipients"`
+
+	// Overrides The values a Rotation binding, or an app registration default, sets
+	// for itself, in days. Null or missing takes the Organization default;
+	// a Locked default can't be overridden.
+	Overrides BindingOverrides `json:"overrides"`
+
+	// UpdatedAt Null if nobody has set it.
+	UpdatedAt *time.Time `json:"updatedAt"`
+	VaultUri  *string    `json:"vaultUri"`
+}
+
 // AppRegistrationDetail defines model for AppRegistrationDetail.
 type AppRegistrationDetail struct {
 	AppRegistration AppRegistration `json:"appRegistration"`
 
+	// AppRegistrationDefault The app registration default: what pre-fills its new Rotation
+	// bindings. It never names a Key Vault secret; new bindings are named
+	// `<app registration name>-client-secret` until someone changes it.
+	AppRegistrationDefault AppRegistrationDefault `json:"appRegistrationDefault"`
+
+	// Bindings Its Rotation bindings, oldest first.
+	Bindings []RotationBinding `json:"bindings"`
+
 	// CanEditNotes Whether the signed-in Account may edit the Notes on it and its client secrets.
 	CanEditNotes bool `json:"canEditNotes"`
+
+	// CanManageBindings Whether the signed-in Account may create and edit its Rotation
+	// bindings and app registration default, and force rotations: a
+	// Team owner of the claiming Team, or an Organization admin.
+	CanManageBindings bool `json:"canManageBindings"`
 
 	// ClaimRequests Its pending claim requests that the signed-in Account may see:
 	// every one for an Organization admin, otherwise those of the
@@ -742,6 +795,23 @@ type AuditTarget struct {
 	// Type Example: invitation
 	Type string `json:"type"`
 }
+
+// BindingOverrides The values a Rotation binding, or an app registration default, sets
+// for itself, in days. Null or missing takes the Organization default;
+// a Locked default can't be overridden.
+type BindingOverrides struct {
+	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
+	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
+
+	// LifetimeDays The Lifetime, one of the Organization's allowed Lifetimes.
+	LifetimeDays          *int `json:"lifetimeDays,omitempty"`
+	RotationThresholdDays *int `json:"rotationThresholdDays,omitempty"`
+}
+
+// BindingState `active`: Lookout rotates it on schedule. `failing`: rotation has
+// failed repeatedly, or failed with the current client secret close to
+// expiry; Lookout keeps trying, and `lastError` says what to fix.
+type BindingState string
 
 // Certificate defines model for Certificate.
 type Certificate struct {
@@ -840,7 +910,7 @@ type ClientSecret struct {
 	Id    openapi_types.UUID `json:"id"`
 	KeyId openapi_types.UUID `json:"keyId"`
 
-	// Managed Whether a Rotation binding manages it.
+	// Managed Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding.
 	Managed bool       `json:"managed"`
 	StartAt *time.Time `json:"startAt"`
 }
@@ -919,6 +989,47 @@ type CreateOrganizationRequest struct {
 	Slug OrganizationSlug `json:"slug"`
 }
 
+// CreateRotationBindingRequest defines model for CreateRotationBindingRequest.
+type CreateRotationBindingRequest struct {
+	// AdoptCurrentValue The vault already holds the selected client secret's value: adopt
+	// it as current, and write nothing. Otherwise Lookout rotates at
+	// once.
+	AdoptCurrentValue *bool `json:"adoptCurrentValue,omitempty"`
+
+	// ClientSecretId Lookout's ID for the client secret to start from.
+	ClientSecretId openapi_types.UUID `json:"clientSecretId"`
+
+	// ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
+	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
+
+	// KeyVaultSecretName A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
+	//
+	// Example: contoso-payroll-api-client-secret
+	KeyVaultSecretName KeyVaultSecretName `json:"keyVaultSecretName"`
+
+	// Note Markdown. Lookout shows it with raw HTML removed.
+	Note *NoteBody `json:"note,omitempty"`
+
+	// Overrides The values a Rotation binding, or an app registration default, sets
+	// for itself, in days. Null or missing takes the Organization default;
+	// a Locked default can't be overridden.
+	Overrides *BindingOverrides `json:"overrides,omitempty"`
+
+	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
+	// Lookout didn't write, may be overwritten by this binding's rotations.
+	// Needed only when the request otherwise answers 409
+	// `key_vault_secret_exists`.
+	OverwriteExisting *OverwriteExisting `json:"overwriteExisting,omitempty"`
+
+	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
+	// a DNS suffix the deployment allows for sovereign clouds. Lookout
+	// stores it lowercase, with a trailing slash.
+	//
+	//
+	// Example: https://contoso-prod.vault.azure.net/
+	VaultUri VaultUri `json:"vaultUri"`
+}
+
 // CreateTeamRequest defines model for CreateTeamRequest.
 type CreateTeamRequest struct {
 	// Name Example: Payments
@@ -945,6 +1056,14 @@ type DefaultDays = int
 type DeleteTeamRequest struct {
 	// ConfirmName The Team's name, typed to confirm.
 	ConfirmName string `json:"confirmName"`
+}
+
+// EffectiveValues A Rotation binding's values once its overrides are resolved against the Organization defaults.
+type EffectiveValues struct {
+	DeletionWarningOffsetDays int `json:"deletionWarningOffsetDays"`
+	HeadsUpOffsetDays         int `json:"headsUpOffsetDays"`
+	LifetimeDays              int `json:"lifetimeDays"`
+	RotationThresholdDays     int `json:"rotationThresholdDays"`
 }
 
 // EntraConnection The app registration Lookout reaches the Entra tenant through. Its client secret is write-only.
@@ -1024,6 +1143,9 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
+type ExtraRecipients = []string
+
 // GrantPlatformOperatorRequest defines model for GrantPlatformOperatorRequest.
 type GrantPlatformOperatorRequest struct {
 	// Upn The UPN of the Account to grant the role to, ignoring case.
@@ -1057,6 +1179,11 @@ type InvitationList struct {
 
 // InvitationStatus A pending Invitation whose 14 days have passed is `expired`.
 type InvitationStatus string
+
+// KeyVaultSecretName A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
+//
+// Example: contoso-payroll-api-client-secret
+type KeyVaultSecretName = string
 
 // LifetimeDays A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
 type LifetimeDays int
@@ -1092,6 +1219,22 @@ type MailConnection struct {
 	TenantId  openapi_types.UUID `json:"tenantId"`
 	UpdatedAt time.Time          `json:"updatedAt"`
 	UpdatedBy AccountName        `json:"updatedBy"`
+}
+
+// ManagedClientSecret A client secret a Rotation binding manages, by key ID, with what
+// Lookout's mirror knows of it. `clientSecretId`, `displayName` and
+// `hint` are null while the mirror doesn't have it.
+type ManagedClientSecret struct {
+	// AddedAt When the binding began to manage it.
+	AddedAt        time.Time           `json:"addedAt"`
+	ClientSecretId *openapi_types.UUID `json:"clientSecretId"`
+	DisplayName    *string             `json:"displayName"`
+	EndAt          *time.Time          `json:"endAt"`
+	Hint           *string             `json:"hint"`
+	KeyId          openapi_types.UUID  `json:"keyId"`
+
+	// SupersededAt When it was superseded. Null for the current client secret.
+	SupersededAt *time.Time `json:"supersededAt"`
 }
 
 // Me defines model for Me.
@@ -1334,6 +1477,12 @@ type OrganizationName struct {
 // Example: contoso
 type OrganizationSlug = string
 
+// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
+// Lookout didn't write, may be overwritten by this binding's rotations.
+// Needed only when the request otherwise answers 409
+// `key_vault_secret_exists`.
+type OverwriteExisting = bool
+
 // OwnerCheck How Lookout checked that the Team owner claiming is one of the app registration's Entra owners.
 type OwnerCheck struct {
 	// Message Why the mirrored Entra owners were used, when they were.
@@ -1451,11 +1600,69 @@ type ReleaseResult struct {
 
 // ReleasedBinding defines model for ReleasedBinding.
 type ReleasedBinding struct {
-	Id openapi_types.UUID `json:"id"`
+	Id                 openapi_types.UUID `json:"id"`
+	KeyVaultSecretName string             `json:"keyVaultSecretName"`
+	VaultUri           string             `json:"vaultUri"`
 }
 
 // Role An Organization member's role.
 type Role string
+
+// RotationBinding A standing rotation arrangement on an app registration: which Key
+// Vault secret to write, when to rotate, and who to notify. It has
+// one current client secret, and tracks the superseded ones it
+// replaced, which stay valid until they expire.
+type RotationBinding struct {
+	AppRegistrationId   openapi_types.UUID `json:"appRegistrationId"`
+	ConsecutiveFailures int                `json:"consecutiveFailures"`
+	CreatedAt           time.Time          `json:"createdAt"`
+
+	// CurrentClientSecret Its current client secret, the one most recently written to its Key Vault secret.
+	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
+
+	// Effective The values it rotates with now. Null if they no longer resolve, as `invalidReason` explains.
+	Effective       *EffectiveValues   `json:"effective"`
+	ExtraRecipients []string           `json:"extraRecipients"`
+	FailingSince    *time.Time         `json:"failingSince"`
+	Id              openapi_types.UUID `json:"id"`
+
+	// InvalidReason Why its values no longer meet the Organization defaults or the Entra tenant's policy, if they don't.
+	InvalidReason      *string    `json:"invalidReason"`
+	KeyVaultSecretName string     `json:"keyVaultSecretName"`
+	LastAttemptAt      *time.Time `json:"lastAttemptAt"`
+
+	// LastError Why the last rotation failed, and what to do. Null once one succeeds.
+	LastError     *string    `json:"lastError"`
+	LastRotatedAt *time.Time `json:"lastRotatedAt"`
+
+	// Note A Note: shared Markdown text that Lookout keeps and never writes
+	// back to Entra. A Note nobody has written has version 0 and an empty
+	// body.
+	Note Note `json:"note"`
+
+	// Overrides The values a Rotation binding, or an app registration default, sets
+	// for itself, in days. Null or missing takes the Organization default;
+	// a Locked default can't be overridden.
+	Overrides BindingOverrides `json:"overrides"`
+
+	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
+	RotationQueued bool `json:"rotationQueued"`
+
+	// State `active`: Lookout rotates it on schedule. `failing`: rotation has
+	// failed repeatedly, or failed with the current client secret close to
+	// expiry; Lookout keeps trying, and `lastError` says what to fix.
+	State BindingState `json:"state"`
+
+	// SupersededClientSecrets Newest first.
+	SupersededClientSecrets []ManagedClientSecret `json:"supersededClientSecrets"`
+	UpdatedAt               time.Time             `json:"updatedAt"`
+	VaultUri                string                `json:"vaultUri"`
+
+	// Warning Set until a rotation has written to the binding's current vault
+	// and Key Vault secret name: the pre-check proves Lookout can reach
+	// and read the vault, but only a write proves it may write.
+	Warning *string `json:"warning"`
+}
 
 // SendTestEmailRequest defines model for SendTestEmailRequest.
 type SendTestEmailRequest struct {
@@ -1463,6 +1670,20 @@ type SendTestEmailRequest struct {
 	//
 	// Example: someone@contoso.example
 	To string `json:"to"`
+}
+
+// SetAppRegistrationDefaultRequest defines model for SetAppRegistrationDefaultRequest.
+type SetAppRegistrationDefaultRequest struct {
+	// ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
+	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
+
+	// Overrides The values a Rotation binding, or an app registration default, sets
+	// for itself, in days. Null or missing takes the Organization default;
+	// a Locked default can't be overridden.
+	Overrides *BindingOverrides `json:"overrides,omitempty"`
+
+	// VaultUri Empty or null for none.
+	VaultUri *string `json:"vaultUri,omitempty"`
 }
 
 // SetDefaultOrganizationRequest defines model for SetDefaultOrganizationRequest.
@@ -1590,6 +1811,36 @@ type UpdateEntraTenantRequest struct {
 	UsersMaySignIn *bool                   `json:"usersMaySignIn,omitempty"`
 }
 
+// UpdateRotationBindingRequest defines model for UpdateRotationBindingRequest.
+type UpdateRotationBindingRequest struct {
+	// ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
+	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
+
+	// KeyVaultSecretName A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
+	//
+	// Example: contoso-payroll-api-client-secret
+	KeyVaultSecretName KeyVaultSecretName `json:"keyVaultSecretName"`
+
+	// Overrides The values a Rotation binding, or an app registration default, sets
+	// for itself, in days. Null or missing takes the Organization default;
+	// a Locked default can't be overridden.
+	Overrides *BindingOverrides `json:"overrides,omitempty"`
+
+	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
+	// Lookout didn't write, may be overwritten by this binding's rotations.
+	// Needed only when the request otherwise answers 409
+	// `key_vault_secret_exists`.
+	OverwriteExisting *OverwriteExisting `json:"overwriteExisting,omitempty"`
+
+	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
+	// a DNS suffix the deployment allows for sovereign clouds. Lookout
+	// stores it lowercase, with a trailing slash.
+	//
+	//
+	// Example: https://contoso-prod.vault.azure.net/
+	VaultUri VaultUri `json:"vaultUri"`
+}
+
 // ValidationError defines model for ValidationError.
 type ValidationError struct {
 	// Code Example: invalid_organization_defaults
@@ -1599,6 +1850,13 @@ type ValidationError struct {
 	Message    string      `json:"message"`
 	Violations []Violation `json:"violations"`
 }
+
+// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
+// a DNS suffix the deployment allows for sovereign clouds. Lookout
+// stores it lowercase, with a trailing slash.
+//
+// Example: https://contoso-prod.vault.azure.net/
+type VaultUri = string
 
 // Violation defines model for Violation.
 type Violation struct {
@@ -1679,6 +1937,9 @@ type AuditCursor = string
 // AuditLimit defines model for AuditLimit.
 type AuditLimit = int
 
+// BindingId defines model for BindingId.
+type BindingId = openapi_types.UUID
+
 // ClaimRequestId defines model for ClaimRequestId.
 type ClaimRequestId = openapi_types.UUID
 
@@ -1713,6 +1974,9 @@ type Forbidden = Error
 
 // GraphFailed defines model for GraphFailed.
 type GraphFailed = Error
+
+// KeyVaultFailed defines model for KeyVaultFailed.
+type KeyVaultFailed = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
@@ -1774,7 +2038,7 @@ type ListAppRegistrationsParams struct {
 	// Managed Only managed app registrations (true), or only unmanaged ones (false).
 	Managed *bool `form:"managed,omitempty" json:"managed,omitempty"`
 
-	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), a client secret that no Rotation binding manages.
+	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages.
 	HasUnmanagedClientSecrets *bool `form:"hasUnmanagedClientSecrets,omitempty" json:"hasUnmanagedClientSecrets,omitempty"`
 
 	// MinClientSecrets Only app registrations with at least this many client secrets.
@@ -1887,6 +2151,15 @@ type ListPlatformAuditParams struct {
 // SetDefaultOrganizationJSONRequestBody defines body for SetDefaultOrganization for application/json ContentType.
 type SetDefaultOrganizationJSONRequestBody = SetDefaultOrganizationRequest
 
+// CreateRotationBindingJSONRequestBody defines body for CreateRotationBinding for application/json ContentType.
+type CreateRotationBindingJSONRequestBody = CreateRotationBindingRequest
+
+// UpdateRotationBindingJSONRequestBody defines body for UpdateRotationBinding for application/json ContentType.
+type UpdateRotationBindingJSONRequestBody = UpdateRotationBindingRequest
+
+// SetRotationBindingNoteJSONRequestBody defines body for SetRotationBindingNote for application/json ContentType.
+type SetRotationBindingNoteJSONRequestBody = SetNoteRequest
+
 // ClaimAppRegistrationJSONRequestBody defines body for ClaimAppRegistration for application/json ContentType.
 type ClaimAppRegistrationJSONRequestBody = ClaimAppRegistrationRequest
 
@@ -1898,6 +2171,9 @@ type SetClientSecretNoteJSONRequestBody = SetNoteRequest
 
 // SetAppRegistrationNoteJSONRequestBody defines body for SetAppRegistrationNote for application/json ContentType.
 type SetAppRegistrationNoteJSONRequestBody = SetNoteRequest
+
+// SetAppRegistrationDefaultJSONRequestBody defines body for SetAppRegistrationDefault for application/json ContentType.
+type SetAppRegistrationDefaultJSONRequestBody = SetAppRegistrationDefaultRequest
 
 // ApproveClaimRequestJSONRequestBody defines body for ApproveClaimRequest for application/json ContentType.
 type ApproveClaimRequestJSONRequestBody = DecideClaimRequestRequest
@@ -1988,6 +2264,18 @@ type ServerInterface interface {
 	// GetAppRegistration Get an app registration
 	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId})
 	GetAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// CreateRotationBinding Create a Rotation binding
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings)
+	CreateRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// UpdateRotationBinding Edit a Rotation binding
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId})
+	UpdateRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
+	// SetRotationBindingNote Edit a Rotation binding's Note
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note)
+	SetRotationBindingNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
+	// ForceRotation Force a rotation
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate)
+	ForceRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
 	// ClaimAppRegistration Claim an app registration for a Team
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim)
 	ClaimAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
@@ -2006,6 +2294,9 @@ type ServerInterface interface {
 	// ReleaseAppRegistration Release an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
 	ReleaseAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// SetAppRegistrationDefault Set the app registration default
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default)
+	SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
@@ -2720,6 +3011,173 @@ func (siw *ServerInterfaceWrapper) GetAppRegistration(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// CreateRotationBinding operation middleware
+func (siw *ServerInterfaceWrapper) CreateRotationBinding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateRotationBinding(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateRotationBinding operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRotationBinding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bindingId" -------------
+	var bindingId BindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bindingId", r.PathValue("bindingId"), &bindingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRotationBinding(w, r, orgSlug, appRegistrationId, bindingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetRotationBindingNote operation middleware
+func (siw *ServerInterfaceWrapper) SetRotationBindingNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bindingId" -------------
+	var bindingId BindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bindingId", r.PathValue("bindingId"), &bindingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetRotationBindingNote(w, r, orgSlug, appRegistrationId, bindingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ForceRotation operation middleware
+func (siw *ServerInterfaceWrapper) ForceRotation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bindingId" -------------
+	var bindingId BindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bindingId", r.PathValue("bindingId"), &bindingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ForceRotation(w, r, orgSlug, appRegistrationId, bindingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ClaimAppRegistration operation middleware
 func (siw *ServerInterfaceWrapper) ClaimAppRegistration(w http.ResponseWriter, r *http.Request) {
 
@@ -2930,6 +3388,41 @@ func (siw *ServerInterfaceWrapper) ReleaseAppRegistration(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReleaseAppRegistration(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAppRegistrationDefault operation middleware
+func (siw *ServerInterfaceWrapper) SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAppRegistrationDefault(w, r, orgSlug, appRegistrationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4489,6 +4982,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", wrapper.ClaimAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", wrapper.ReleaseAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", wrapper.CreateClaimRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", wrapper.CreateRotationBinding)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", wrapper.UpdateRotationBinding)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", wrapper.ForceRotation)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", wrapper.SetRotationBindingNote)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", wrapper.SetAppRegistrationDefault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests", wrapper.ListClaimRequests)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", wrapper.ApproveClaimRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", wrapper.DenyClaimRequest)
@@ -4514,6 +5012,8 @@ type ConflictJSONResponse Error
 type ForbiddenJSONResponse Error
 
 type GraphFailedJSONResponse Error
+
+type KeyVaultFailedJSONResponse Error
 
 type NotFoundJSONResponse Error
 
@@ -5215,6 +5715,440 @@ func (response GetAppRegistration404JSONResponse) VisitGetAppRegistrationRespons
 	return err
 }
 
+type CreateRotationBindingRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Body              *CreateRotationBindingJSONRequestBody
+}
+
+type CreateRotationBindingResponseObject interface {
+	VisitCreateRotationBindingResponse(w http.ResponseWriter) error
+}
+
+type CreateRotationBinding201JSONResponse RotationBinding
+
+func (response CreateRotationBinding201JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRotationBinding400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateRotationBinding400JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRotationBinding401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateRotationBinding401JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRotationBinding403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CreateRotationBinding403JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRotationBinding404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CreateRotationBinding404JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRotationBinding409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateRotationBinding409JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRotationBinding422JSONResponse struct{ ValidationFailedJSONResponse }
+
+func (response CreateRotationBinding422JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRotationBinding502JSONResponse struct{ KeyVaultFailedJSONResponse }
+
+func (response CreateRotationBinding502JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBindingRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	BindingId         BindingId         `json:"bindingId"`
+	Body              *UpdateRotationBindingJSONRequestBody
+}
+
+type UpdateRotationBindingResponseObject interface {
+	VisitUpdateRotationBindingResponse(w http.ResponseWriter) error
+}
+
+type UpdateRotationBinding200JSONResponse RotationBinding
+
+func (response UpdateRotationBinding200JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateRotationBinding400JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateRotationBinding401JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateRotationBinding403JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateRotationBinding404JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateRotationBinding409JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding422JSONResponse struct{ ValidationFailedJSONResponse }
+
+func (response UpdateRotationBinding422JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding502JSONResponse struct{ KeyVaultFailedJSONResponse }
+
+func (response UpdateRotationBinding502JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRotationBindingNoteRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	BindingId         BindingId         `json:"bindingId"`
+	Body              *SetRotationBindingNoteJSONRequestBody
+}
+
+type SetRotationBindingNoteResponseObject interface {
+	VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error
+}
+
+type SetRotationBindingNote200JSONResponse Note
+
+func (response SetRotationBindingNote200JSONResponse) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRotationBindingNote400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetRotationBindingNote400JSONResponse) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRotationBindingNote401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetRotationBindingNote401JSONResponse) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRotationBindingNote403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetRotationBindingNote403JSONResponse) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRotationBindingNote404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetRotationBindingNote404JSONResponse) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRotationBindingNote409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetRotationBindingNote409JSONResponse) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceRotationRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	BindingId         BindingId         `json:"bindingId"`
+}
+
+type ForceRotationResponseObject interface {
+	VisitForceRotationResponse(w http.ResponseWriter) error
+}
+
+type ForceRotation202JSONResponse RotationBinding
+
+func (response ForceRotation202JSONResponse) VisitForceRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceRotation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ForceRotation400JSONResponse) VisitForceRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceRotation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ForceRotation401JSONResponse) VisitForceRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceRotation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ForceRotation403JSONResponse) VisitForceRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceRotation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ForceRotation404JSONResponse) VisitForceRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceRotation409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ForceRotation409JSONResponse) VisitForceRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ClaimAppRegistrationRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
@@ -5844,6 +6778,114 @@ func (response ReleaseAppRegistration409JSONResponse) VisitReleaseAppRegistratio
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationDefaultRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Body              *SetAppRegistrationDefaultJSONRequestBody
+}
+
+type SetAppRegistrationDefaultResponseObject interface {
+	VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error
+}
+
+type SetAppRegistrationDefault200JSONResponse AppRegistrationDefault
+
+func (response SetAppRegistrationDefault200JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationDefault400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetAppRegistrationDefault400JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationDefault401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetAppRegistrationDefault401JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationDefault403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetAppRegistrationDefault403JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationDefault404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetAppRegistrationDefault404JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationDefault409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetAppRegistrationDefault409JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationDefault422JSONResponse struct{ ValidationFailedJSONResponse }
+
+func (response SetAppRegistrationDefault422JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8413,6 +9455,20 @@ func (response DeleteTeam404JSONResponse) VisitDeleteTeamResponse(w http.Respons
 	return err
 }
 
+type DeleteTeam409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DeleteTeam409JSONResponse) VisitDeleteTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTeamMembersRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	TeamId  TeamId  `json:"teamId"`
@@ -9215,6 +10271,18 @@ type StrictServerInterface interface {
 	// GetAppRegistration Get an app registration
 	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId})
 	GetAppRegistration(ctx context.Context, request GetAppRegistrationRequestObject) (GetAppRegistrationResponseObject, error)
+	// CreateRotationBinding Create a Rotation binding
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings)
+	CreateRotationBinding(ctx context.Context, request CreateRotationBindingRequestObject) (CreateRotationBindingResponseObject, error)
+	// UpdateRotationBinding Edit a Rotation binding
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId})
+	UpdateRotationBinding(ctx context.Context, request UpdateRotationBindingRequestObject) (UpdateRotationBindingResponseObject, error)
+	// SetRotationBindingNote Edit a Rotation binding's Note
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note)
+	SetRotationBindingNote(ctx context.Context, request SetRotationBindingNoteRequestObject) (SetRotationBindingNoteResponseObject, error)
+	// ForceRotation Force a rotation
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate)
+	ForceRotation(ctx context.Context, request ForceRotationRequestObject) (ForceRotationResponseObject, error)
 	// ClaimAppRegistration Claim an app registration for a Team
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim)
 	ClaimAppRegistration(ctx context.Context, request ClaimAppRegistrationRequestObject) (ClaimAppRegistrationResponseObject, error)
@@ -9233,6 +10301,9 @@ type StrictServerInterface interface {
 	// ReleaseAppRegistration Release an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release)
 	ReleaseAppRegistration(ctx context.Context, request ReleaseAppRegistrationRequestObject) (ReleaseAppRegistrationResponseObject, error)
+	// SetAppRegistrationDefault Set the app registration default
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default)
+	SetAppRegistrationDefault(ctx context.Context, request SetAppRegistrationDefaultRequestObject) (SetAppRegistrationDefaultResponseObject, error)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
@@ -9732,6 +10803,138 @@ func (sh *strictHandler) GetAppRegistration(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// CreateRotationBinding operation middleware
+func (sh *strictHandler) CreateRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request CreateRotationBindingRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	var body CreateRotationBindingJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateRotationBinding(ctx, request.(CreateRotationBindingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRotationBinding")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateRotationBindingResponseObject); ok {
+		if err := validResponse.VisitCreateRotationBindingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateRotationBinding operation middleware
+func (sh *strictHandler) UpdateRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId) {
+	var request UpdateRotationBindingRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.BindingId = bindingId
+
+	var body UpdateRotationBindingJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateRotationBinding(ctx, request.(UpdateRotationBindingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRotationBinding")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateRotationBindingResponseObject); ok {
+		if err := validResponse.VisitUpdateRotationBindingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetRotationBindingNote operation middleware
+func (sh *strictHandler) SetRotationBindingNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId) {
+	var request SetRotationBindingNoteRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.BindingId = bindingId
+
+	var body SetRotationBindingNoteJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetRotationBindingNote(ctx, request.(SetRotationBindingNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetRotationBindingNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetRotationBindingNoteResponseObject); ok {
+		if err := validResponse.VisitSetRotationBindingNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ForceRotation operation middleware
+func (sh *strictHandler) ForceRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId) {
+	var request ForceRotationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.BindingId = bindingId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ForceRotation(ctx, request.(ForceRotationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ForceRotation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ForceRotationResponseObject); ok {
+		if err := validResponse.VisitForceRotationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ClaimAppRegistration operation middleware
 func (sh *strictHandler) ClaimAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
 	var request ClaimAppRegistrationRequestObject
@@ -9916,6 +11119,40 @@ func (sh *strictHandler) ReleaseAppRegistration(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReleaseAppRegistrationResponseObject); ok {
 		if err := validResponse.VisitReleaseAppRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetAppRegistrationDefault operation middleware
+func (sh *strictHandler) SetAppRegistrationDefault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request SetAppRegistrationDefaultRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	var body SetAppRegistrationDefaultJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetAppRegistrationDefault(ctx, request.(SetAppRegistrationDefaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetAppRegistrationDefault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetAppRegistrationDefaultResponseObject); ok {
+		if err := validResponse.VisitSetAppRegistrationDefaultResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

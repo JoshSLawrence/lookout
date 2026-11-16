@@ -1,0 +1,17 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">Rotation failed: {{.AppRegistrationName}}</h1>
+<p>Lookout couldn’t rotate the client secret of the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}} into the Key Vault secret <strong>{{.KeyVaultSecretName}}</strong> in <code>{{.VaultURI}}</code>, for the <strong>{{.TeamName}}</strong> Team. It has failed {{.Failures}} time{{if ne .Failures 1}}s{{end}} in a row, so the Rotation binding is now failing.</p>
+{{if .CurrentExpiresAt -}}
+<p>The current client secret expires <strong>{{date .CurrentExpiresAt}}</strong>. Nothing using it breaks before then, but fix this before it does.</p>
+{{- end}}
+<p style="margin:16px 0 4px;font-weight:600;">What went wrong, and what to do</p>
+<p style="margin:0;white-space:pre-wrap;border-left:3px solid #e7e5e4;padding-left:12px;">{{.Error}}</p>
+<p>Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.</p>
+{{if .AppRegistrationURL -}}
+<p style="margin:24px 0;">
+  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{- end}}
+{{- end}}
+{{template "layout" .}}

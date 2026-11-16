@@ -78,12 +78,13 @@ a message saying what to fix, if any are wrong.
 | `LOOKOUT_API_LISTEN_ADDR`    | `:8081`                | Where `lookout api` listens                                |
 | `LOOKOUT_WORKER_LISTEN_ADDR` | `:8082`                | Where `lookout worker` serves health and metrics           |
 | `LOOKOUT_LOG_LEVEL`          | `info`                 | `debug`, `info`, `warn` or `error`                         |
-| `LOOKOUT_PUBLIC_BASE_URL`    | none (`http://localhost:8080` in fake mode) | The URL people open Lookout on, such as `https://lookout.contoso.example`. Plain http works only for localhost |
+| `LOOKOUT_PUBLIC_BASE_URL`    | none (`http://localhost:8080` in fake mode) | The URL people open Lookout on, such as `https://lookout.contoso.example`. Plain http works only for localhost. `api` requires it; `worker` uses it, if set, to link its emails back to Lookout |
 | `LOOKOUT_SIGNIN_CLIENT_ID`   | none (a fake ID in fake mode) | Client ID of the sign-in app registration          |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`, `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | none (unused in fake mode) | Its client secret, or a file holding it. Set one, not both |
 | `LOOKOUT_PLATFORM_OPERATORS` | none (the seeded fake operator in fake mode) | Comma-separated `<tenant ID>:<object ID>` pairs that are Platform operators |
 | `LOOKOUT_MASTER_KEY`, `LOOKOUT_MASTER_KEY_FILE` | none (a well-known key in fake mode) | The master key that encrypts connection client secrets, of Entra connections and Mail connections: a base64-encoded 32-byte key (`openssl rand -base64 32`), or a file holding it. `api` and `worker` need the same one. To rotate it, list `2:<new key>,1:<old key>`; the worker reseals stored values with the new key as it starts, and the old one can then be dropped. Set one, not both |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR` | `localhost:1025` (`mailpit:1025` in Compose) | Fake mode only: the SMTP server, Mailpit, that notification email goes to instead of Graph |
+| `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | none | Comma-separated Key Vault DNS suffixes, besides `vault.azure.net`, that Rotation bindings may use, for sovereign clouds, such as `vault.azure.cn` |
 
 ### Sign-in
 
@@ -213,6 +214,42 @@ with the filters in the URL so a filtered list can be shared. Each app
 registration has a page with its Entra owners, client secrets, certificates
 and Notes, and any member can refresh it from Entra, once every 10 seconds.
 App registrations deleted in Entra are flagged, and dropped 30 days later.
+
+### Rotation bindings
+
+A Team owner of the claiming Team, or an Organization admin, binds one of a
+claimed app registration's client secrets to a **Key Vault secret**: a
+**Rotation binding** ([ADR-0002](docs/adr/0002-client-secret-values-only-in-memory.md),
+[ADR-0006](docs/adr/0006-rotate-on-binding-creation.md)). Lookout checks it
+can reach and write to the vault first, through the Entra tenant's Entra
+connection, and by default rotates at once: Graph `addPassword` creates a new
+client secret, its value goes straight into the Key Vault secret, expiring
+with it and tagged with the app, tenant and key IDs, and the selected client
+secret is superseded. The value is only ever in the worker's memory. A
+scheduler queues a rotation when a current client secret comes within its
+rotation threshold; a River job, unique per binding and holding a lease,
+rotates it. If the Key Vault write fails, Lookout removes the new client
+secret from Entra and retries with backoff; if Graph's answer to
+`addPassword` is lost, Lookout finds what it created by name and expiry and
+removes it. After 5 failures in a row, or the first once the current client
+secret expires within 3 days, the binding is **failing**, tried once an
+hour, and Rotation failed goes to the Team, its extra recipients and every
+Organization admin. A Key Vault secret that holds another app
+registration's client secret can't be bound, and one Lookout didn't write
+needs confirming. Releasing waits for a rotation in progress. Vault URIs are
+limited to `https://<name>.vault.azure.net/`, plus
+`LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES`.
+[`docs/setup/key-vault.md`](docs/setup/key-vault.md) explains the role and
+network access Lookout needs on each vault.
+
+In fake mode, an in-memory Key Vault stands in, and vaults named
+`lookout-fake-unreachable`, `lookout-fake-firewall`, `lookout-fake-forbidden`
+and `lookout-fake-write-fails` fail as their names say.
+
+`LOOKOUT_TEST_LIVE_GRAPH=1 LOOKOUT_TEST_LIVE_ROTATION=1 mise run test:go ./internal/httpapi`
+also binds `lookout-test-03` to the vault in `LOOKOUT_DEV_KEY_VAULT_URI` and
+rotates for real, checks the result in Entra and Key Vault, and removes what
+it created.
 
 `.env.example` lists the settings for local development. Each process serves
 `/healthz`, `/readyz` and Prometheus `/metrics` on its listen address; the web

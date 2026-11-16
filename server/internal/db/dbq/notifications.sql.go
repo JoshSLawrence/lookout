@@ -140,7 +140,7 @@ func (q *Queries) GetEventDelivery(ctx context.Context, arg GetEventDeliveryPara
 }
 
 const getNotificationEvent = `-- name: GetNotificationEvent :one
-SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of FROM notification_events WHERE id = $1
+SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of FROM notification_events WHERE id = $1
 `
 
 func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (NotificationEvent, error) {
@@ -155,6 +155,7 @@ func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (Notif
 		&i.CreatedAt,
 		&i.ToOrganizationAdmins,
 		&i.ToTeamOwnersOf,
+		&i.ToTeamMembersOf,
 	)
 	return i, err
 }
@@ -185,9 +186,10 @@ func (q *Queries) InsertNotificationDelivery(ctx context.Context, arg InsertNoti
 }
 
 const insertNotificationEvent = `-- name: InsertNotificationEvent :one
-INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of)
-VALUES ($1, $2, $4::text[], $3, $5::boolean, $6::uuid)
-RETURNING id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of
+INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of, to_team_members_of)
+VALUES ($1, $2, $4::text[], $3, $5::boolean, $6::uuid,
+    $7::uuid)
+RETURNING id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of
 `
 
 type InsertNotificationEventParams struct {
@@ -197,6 +199,7 @@ type InsertNotificationEventParams struct {
 	Addresses            []string
 	ToOrganizationAdmins bool
 	ToTeamOwnersOf       *uuid.UUID
+	ToTeamMembersOf      *uuid.UUID
 }
 
 func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotificationEventParams) (NotificationEvent, error) {
@@ -207,6 +210,7 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 		arg.Addresses,
 		arg.ToOrganizationAdmins,
 		arg.ToTeamOwnersOf,
+		arg.ToTeamMembersOf,
 	)
 	var i NotificationEvent
 	err := row.Scan(
@@ -218,6 +222,7 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 		&i.CreatedAt,
 		&i.ToOrganizationAdmins,
 		&i.ToTeamOwnersOf,
+		&i.ToTeamMembersOf,
 	)
 	return i, err
 }

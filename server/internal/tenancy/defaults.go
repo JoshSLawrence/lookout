@@ -154,6 +154,13 @@ func tenantPolicies(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) ([]rot
 	return policies, nil
 }
 
+// LoadDefaults reads the Organization's defaults through q, which may be
+// the caller's transaction: package bindings resolves a Rotation binding's
+// values against them under the Organization's lock.
+func LoadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (OrganizationDefaults, error) {
+	return loadDefaults(ctx, q, orgID)
+}
+
 // loadDefaults reads the Organization's defaults, its saved ones or the
 // built-in ones if it has never saved any, and its sync interval.
 func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (OrganizationDefaults, error) {
