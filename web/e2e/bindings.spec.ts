@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
@@ -12,13 +12,15 @@ const fakeContoso = {
   clientSecret: "fake-contoso-connection-secret",
 };
 
-test("bind a client secret to Key Vault, see it rotated, and force a rotation", async ({
-  page,
-}) => {
-  // A forced rotation that lands while the previous one is finishing waits
-  // for the rotation scheduler, which runs every minute.
-  test.setTimeout(150_000);
-  const org = unique("E2E Bindings");
+/**
+ * Signs Avery in, creates an Organization with a fake Contoso Entra tenant
+ * and a Team, claims HR Portal for it, and binds its one client secret,
+ * hr-portal, to a Key Vault secret. It waits until the worker has rotated
+ * it, so hr-portal is superseded, and returns the binding's card and its
+ * list of superseded client secrets.
+ */
+async function bindHrPortal(page: Page, prefix: string) {
+  const org = unique(prefix);
   const team = `Payroll ${org.suffix.slice(-6)}`;
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
@@ -74,6 +76,16 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation", 
     await page.reload();
     await expect(superseded).toContainText("hr-portal", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
+  return { card, superseded };
+}
+
+test("bind a client secret to Key Vault, see it rotated, and force a rotation", async ({
+  page,
+}) => {
+  // A forced rotation that lands while the previous one is finishing waits
+  // for the rotation scheduler, which runs every minute.
+  test.setTimeout(150_000);
+  const { card, superseded } = await bindHrPortal(page, "E2E Bindings");
   await expect(card).toContainText(/Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/);
   await expect(card).not.toContainText("Rotation queued");
   await expect(card).toContainText("Active");
@@ -101,4 +113,54 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation", 
   await expect(
     page.getByRole("row", { name: /Rotated Contoso HR Portal’s client secret/ }),
   ).toHaveCount(2);
+});
+
+test("force the cleanup of a superseded client secret, typing the app registration's name", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { card, superseded } = await bindHrPortal(page, "E2E Cleanup");
+
+  // Only the superseded client secret offers it, never the current one.
+  await expect(card.getByRole("button", { name: /^Clean up/ })).toHaveCount(1);
+  await card.getByRole("button", { name: "Clean up hr-portal" }).click();
+  const dialog = card.getByRole("form", {
+    name: "Delete the superseded client secret hr-portal",
+  });
+  // It shows what it deletes: display name, key ID, hint and expiry.
+  await expect(dialog).toContainText("Display namehr-portal");
+  await expect(dialog).toContainText(/Key ID[0-9a-f-]{36}/);
+  await expect(dialog).toContainText(/Hint\w+…/);
+  await expect(dialog).toContainText(/Expiry.*Expires in/);
+
+  // Deleting needs the app registration's name, exactly.
+  const confirm = dialog.getByLabel("App registration name");
+  const remove = dialog.getByRole("button", { name: "Delete from Entra" });
+  await expect(remove).toBeDisabled();
+  await confirm.fill("contoso hr portal");
+  await expect(remove).toBeDisabled();
+  await confirm.fill("Contoso HR Portal");
+  await expect(remove).toBeEnabled();
+  await remove.click();
+  await expect(card.getByRole("status")).toContainText(
+    "Cleanup queued. Lookout deletes hr-portal from Entra within a minute",
+  );
+
+  // The worker deletes it from Entra: the binding no longer tracks it, and
+  // the app registration no longer has it.
+  await expect(async () => {
+    await page.reload();
+    await expect(superseded).toHaveCount(0, { timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+  await expect(card).toContainText("Active");
+  await expect(card).toContainText(/Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/);
+
+  // Both steps are audited.
+  await orgTab(page, "Audit log").click();
+  for (const entry of [
+    /Forced the cleanup of the superseded client secret hr-portal of Contoso HR Portal/,
+    /Deleted the superseded client secret hr-portal of Contoso HR Portal from Entra, as forced/,
+  ]) {
+    await expect(page.getByRole("row", { name: entry })).toBeVisible();
+  }
 });

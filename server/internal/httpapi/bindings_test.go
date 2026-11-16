@@ -578,7 +578,8 @@ func TestRotationRecoversInterruptedRotation(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 	orphan := uuid.New()
-	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, key_id, end_at) VALUES ($1, $2, now() + interval '1 day')`, b.Id, orphan)
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at) VALUES ($1, $2, $3, now() + interval '1 day')`,
+		b.Id, o.hr.Id, orphan)
 
 	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
 	o.mustRotate()
@@ -1007,6 +1008,11 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 		"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": {http.MethodPut, bindingPath(o.hr.Id, b.Id),
 			api.UpdateRotationBindingRequest{VaultUri: "https://attacker.vault.azure.net/", KeyVaultSecretName: "hijacked"}},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/rotate", nil},
+		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": {http.MethodPost,
+			bindingPath(o.hr.Id, b.Id) + "/client-secrets/" + b.CurrentClientSecret.KeyId.String() + "/cleanup",
+			api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}},
+		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/repair",
+			api.RepairRotationBindingRequest{ClientSecretId: secretID(t, o.hr, "hr-portal")}},
 		"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default": {http.MethodPut, appPath(o.hr.Id) + "/rotation-default",
 			api.SetAppRegistrationDefaultRequest{VaultUri: new("https://attacker.vault.azure.net/")}},
 	}

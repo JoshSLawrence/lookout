@@ -63,6 +63,18 @@ const (
 	// the owning Team's members, the binding's extra recipients and every
 	// Organization admin.
 	KindRotationFailed Kind = "rotation_failed"
+	// KindDeleted is a superseded client secret being deleted from Entra
+	// by cleanup, on schedule or forced. It goes to the owning Team's
+	// members and the binding's extra recipients.
+	KindDeleted Kind = "deleted"
+	// KindBrokenBinding is a Rotation binding's current client secret
+	// having gone from Entra. It goes to the owning Team's members and the
+	// binding's extra recipients.
+	KindBrokenBinding Kind = "broken_binding"
+	// KindDeletedInEntra is an app registration with Rotation bindings
+	// being deleted in Entra, which pauses them. It goes to the owning
+	// Team's members and the bindings' extra recipients.
+	KindDeletedInEntra Kind = "deleted_in_entra"
 )
 
 // MaxAttempts is how many times the worker tries to deliver an event

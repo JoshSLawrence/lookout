@@ -92,6 +92,40 @@ func (s *Server) ForceRotation(ctx context.Context, req api.ForceRotationRequest
 	return api.ForceRotation202JSONResponse(out), nil
 }
 
+// ForceCleanup implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup.
+func (s *Server) ForceCleanup(ctx context.Context, req api.ForceCleanupRequestObject) (api.ForceCleanupResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Bindings.ForceCleanup(ctx, m, req.AppRegistrationId, req.BindingId, req.KeyId, req.Body.ConfirmAppRegistrationName)
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	out, err := s.bindingJSON(ctx, m, b)
+	if err != nil {
+		return nil, err
+	}
+	return api.ForceCleanup202JSONResponse(out), nil
+}
+
+// RepairRotationBinding implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair.
+func (s *Server) RepairRotationBinding(ctx context.Context, req api.RepairRotationBindingRequestObject) (api.RepairRotationBindingResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Bindings.Repair(ctx, m, req.AppRegistrationId, req.BindingId, req.Body.ClientSecretId)
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	out, err := s.bindingJSON(ctx, m, b)
+	if err != nil {
+		return nil, err
+	}
+	return api.RepairRotationBinding200JSONResponse(out), nil
+}
+
 // SetRotationBindingNote implements PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note.
 func (s *Server) SetRotationBindingNote(ctx context.Context, req api.SetRotationBindingNoteRequestObject) (api.SetRotationBindingNoteResponseObject, error) {
 	m, err := membershipFrom(ctx)
@@ -202,6 +236,8 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 		ExtraRecipients:         b.ExtraRecipients,
 		State:                   api.BindingState(b.State),
 		FailingSince:            b.FailingSince,
+		BrokenAt:                b.BrokenAt,
+		PausedAt:                b.PausedAt,
 		ConsecutiveFailures:     int(b.ConsecutiveFailures),
 		LastError:               b.LastError,
 		LastAttemptAt:           b.LastAttemptAt,
@@ -243,6 +279,7 @@ func managedJSON(cs bindings.ManagedClientSecret) api.ManagedClientSecret {
 	return api.ManagedClientSecret{
 		KeyId: cs.KeyID, ClientSecretId: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
 		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
+		CleanupQueued: cs.CleanupRequestedAt != nil, CleanupError: cs.CleanupError,
 	}
 }
 
@@ -302,6 +339,13 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 		{bindings.ErrAlreadyManaged, http.StatusConflict, "client_secret_managed", "This client secret already belongs to a Rotation binding. Choose an unmanaged client secret, or edit that binding instead."},
 		{bindings.ErrVaultSecretTaken, http.StatusConflict, "key_vault_secret_taken", "Another Rotation binding in this Organization already writes this Key Vault secret in this vault. Choose another Key Vault secret name, or another vault."},
 		{bindings.ErrVaultSecretExists, http.StatusConflict, "key_vault_secret_exists", "This Key Vault secret already exists, and Lookout didn't write it. Its rotations will overwrite it: if whatever reads it should get this app registration's client secret, confirm that it may be overwritten and save again. Otherwise choose another Key Vault secret name."},
+		{bindings.ErrCleanupCurrent, http.StatusConflict, "client_secret_current", "This is the Rotation binding's current client secret, the one in its Key Vault secret, so it can't be cleaned up. Force a rotation first: it becomes superseded, and can be cleaned up then."},
+		{bindings.ErrCleanupPending, http.StatusConflict, "client_secret_pending", "A rotation of this Rotation binding created this client secret and hasn't finished recording it, so it can't be cleaned up. Reload the app registration in a minute and try again."},
+		{bindings.ErrNotSuperseded, http.StatusNotFound, "client_secret_not_found", "This Rotation binding has no superseded client secret with this key ID. It may have been cleaned up already; reload the app registration."},
+		{bindings.ErrAppNameMismatch, http.StatusBadRequest, "app_registration_name_mismatch", "Type the app registration's name exactly as it's shown to confirm deleting the client secret."},
+		{bindings.ErrBindingPaused, http.StatusConflict, "binding_paused", "This Rotation binding is paused because its app registration was deleted in Entra. Restore the app registration in Entra within 30 days of its deletion; the binding resumes at the next sync."},
+		{bindings.ErrNotBroken, http.StatusConflict, "binding_not_broken", "This Rotation binding isn't broken: its current client secret is still in Entra, so there's nothing to repair. Reload the app registration."},
+		{bindings.ErrBindingBusy, http.StatusConflict, "rotation_in_progress", "Lookout is rotating this Rotation binding's client secret, or cleaning up its superseded ones, right now. Try again in a minute."},
 		{bindings.ErrBindingChanged, http.StatusConflict, "binding_changed", "Someone changed this Rotation binding's vault or Key Vault secret name while you were editing it. Reload it, check it, and save again."},
 	} {
 		if errors.Is(err, k.err) {
@@ -315,6 +359,8 @@ func (e apiError) VisitCreateRotationBindingResponse(w http.ResponseWriter) erro
 func (e apiError) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitForceRotationResponse(w http.ResponseWriter) error          { return e.visit(w) }
 func (e apiError) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitForceCleanupResponse(w http.ResponseWriter) error           { return e.visit(w) }
+func (e apiError) VisitRepairRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }

@@ -99,6 +99,59 @@ type RotationFailedData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// DeletedData is what the email about a superseded client secret deleted
+// from Entra says. It names the client secret by display name, key ID and
+// hint; its value never reaches an event.
+type DeletedData struct {
+	OrganizationName    string `json:"organizationName"`
+	TeamName            string `json:"teamName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	VaultURI            string `json:"vaultUri"`
+	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	KeyID               string `json:"keyId"`
+	DisplayName         string `json:"displayName,omitempty"`
+	Hint                string `json:"hint,omitempty"`
+	// ExpiresAt is when it expired, or would have, if Entra set an expiry.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	// Forced is whether someone asked for it, before it expired.
+	Forced bool `json:"forced"`
+	// AlreadyGone is whether something outside Lookout had already removed
+	// it from Entra.
+	AlreadyGone bool `json:"alreadyGone"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
+// BrokenBindingData is what the email about a Broken binding says.
+type BrokenBindingData struct {
+	OrganizationName    string `json:"organizationName"`
+	TeamName            string `json:"teamName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	VaultURI            string `json:"vaultUri"`
+	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// MissingKeyID is the current client secret's, which has gone from
+	// Entra.
+	MissingKeyID string `json:"missingKeyId"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
+// DeletedInEntraData is what the email about an app registration deleted
+// in Entra, whose Rotation bindings are paused, says.
+type DeletedInEntraData struct {
+	OrganizationName    string `json:"organizationName"`
+	TeamName            string `json:"teamName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	// Bindings are the paused bindings, each as "<Key Vault secret name>
+	// in <vault URI>".
+	Bindings []string `json:"bindings"`
+	// RestoreBy is when Lookout drops the app registration, with its
+	// bindings, unless it's restored in Entra first.
+	RestoreBy time.Time `json:"restoreBy"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -134,6 +187,9 @@ var kinds = map[Kind]kind{
 	KindClaimRequestDecided:   parse("claim_request_decided", func() any { return &ClaimRequestDecidedData{} }),
 	KindRotated:               parse("rotated", func() any { return &RotatedData{} }),
 	KindRotationFailed:        parse("rotation_failed", func() any { return &RotationFailedData{} }),
+	KindDeleted:               parse("deleted", func() any { return &DeletedData{} }),
+	KindBrokenBinding:         parse("broken_binding", func() any { return &BrokenBindingData{} }),
+	KindDeletedInEntra:        parse("deleted_in_entra", func() any { return &DeletedInEntraData{} }),
 }
 
 // render renders an event of kind k, whose data is raw, for one recipient.

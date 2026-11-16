@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import type {
   AppRegistration,
   AppRegistrationDetail,
+  ClientSecret,
   EntraTenant,
+  ManagedClientSecret,
   OrganizationDefaults,
   RotationBinding,
 } from "../../api/client";
@@ -43,6 +45,16 @@ const tenant: EntraTenant = {
 };
 
 const secretId = "5c5c5c5c-0000-4000-8000-000000000001";
+const payrollProd: ClientSecret = {
+  id: secretId,
+  keyId: "6d6d6d6d-0000-4000-8000-000000000001",
+  displayName: "payroll-prod",
+  hint: "abc",
+  startAt: null,
+  endAt: "2027-01-01T00:00:00Z",
+  managed: false,
+};
+
 const app: AppRegistration = {
   id: "c1c1c1c1-0000-4000-8000-000000000001",
   entraTenantId: tenant.tenantId,
@@ -64,21 +76,23 @@ const app: AppRegistration = {
   refreshedAt: null,
   clientSecretCount: 1,
   nextExpiryAt: "2027-01-01T00:00:00Z",
-  clientSecrets: [
-    {
-      id: secretId,
-      keyId: "6d6d6d6d-0000-4000-8000-000000000001",
-      displayName: "payroll-prod",
-      hint: "abc",
-      startAt: null,
-      endAt: "2027-01-01T00:00:00Z",
-      managed: false,
-    },
-  ],
+  clientSecrets: [payrollProd],
   certificates: [],
 };
 
 const emptyNote = { body: "", version: 0, updatedAt: null, updatedBy: null };
+
+const superseded: ManagedClientSecret = {
+  keyId: "6d6d6d6d-0000-4000-8000-000000000001",
+  clientSecretId: secretId,
+  displayName: "payroll-prod",
+  hint: "abc",
+  endAt: "2027-01-01T00:00:00Z",
+  addedAt: "2026-11-16T09:59:00Z",
+  supersededAt: "2026-11-16T10:00:00Z",
+  cleanupQueued: false,
+  cleanupError: null,
+};
 
 const binding: RotationBinding = {
   id: "b1b1b1b1-0000-4000-8000-000000000001",
@@ -96,6 +110,8 @@ const binding: RotationBinding = {
   extraRecipients: [],
   state: "active",
   failingSince: null,
+  brokenAt: null,
+  pausedAt: null,
   consecutiveFailures: 0,
   lastError: null,
   lastAttemptAt: null,
@@ -109,18 +125,10 @@ const binding: RotationBinding = {
     endAt: "2027-05-15T10:00:00Z",
     addedAt: "2026-11-16T10:00:00Z",
     supersededAt: null,
+    cleanupQueued: false,
+    cleanupError: null,
   },
-  supersededClientSecrets: [
-    {
-      keyId: "6d6d6d6d-0000-4000-8000-000000000001",
-      clientSecretId: secretId,
-      displayName: "payroll-prod",
-      hint: "abc",
-      endAt: "2027-01-01T00:00:00Z",
-      addedAt: "2026-11-16T09:59:00Z",
-      supersededAt: "2026-11-16T10:00:00Z",
-    },
-  ],
+  supersededClientSecrets: [superseded],
   note: emptyNote,
   warning: null,
   createdAt: "2026-11-16T09:59:00Z",
@@ -360,6 +368,207 @@ describe("a Rotation binding", () => {
       within(card).queryByRole("button", { name: /^(Force rotation of|Edit) contoso/ }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit the app registration default" })).toBeNull();
+  });
+});
+
+describe("forced cleanup", () => {
+  it("shows what it deletes, and asks for the app registration's name, exactly", async () => {
+    const sent: { body: unknown; keyId: string | undefined }[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail({ bindings: [binding] })),
+      handlers.forceCleanup(
+        {
+          ...binding,
+          supersededClientSecrets: [{ ...superseded, cleanupQueued: true }],
+        },
+        (r, p) => {
+          void r
+            .clone()
+            .json()
+            .then((body: unknown) => sent.push({ body, keyId: p.keyId }));
+        },
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const card = await screen.findByRole("listitem", {
+      name: "Rotation binding contoso-payroll-api-client-secret",
+    });
+    // Never the current client secret: only superseded ones offer it.
+    expect(within(card).getAllByRole("button", { name: /^Clean up/ })).toHaveLength(1);
+    await userEvent.click(within(card).getByRole("button", { name: "Clean up payroll-prod" }));
+    const form = within(card).getByRole("form", {
+      name: "Delete the superseded client secret payroll-prod",
+    });
+    expect(form).toHaveTextContent("payroll-prod");
+    expect(form).toHaveTextContent(superseded.keyId);
+    expect(form).toHaveTextContent("abc…");
+    expect(form).toHaveTextContent(/Expiry.*Expires in/);
+
+    const name = within(form).getByLabelText("App registration name");
+    const submit = within(form).getByRole("button", { name: "Delete from Entra" });
+    expect(submit).toBeDisabled();
+    await userEvent.type(name, "contoso payroll api");
+    expect(submit).toBeDisabled();
+    await userEvent.clear(name);
+    await userEvent.type(name, "Contoso Payroll API");
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+
+    expect(await within(card).findByRole("status")).toHaveTextContent(
+      "Cleanup queued. Lookout deletes payroll-prod from Entra within a minute",
+    );
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { body: { confirmAppRegistrationName: "Contoso Payroll API" }, keyId: superseded.keyId },
+      ]);
+    });
+  });
+
+  it("shows a queued cleanup, and why the last one failed", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          bindings: [
+            {
+              ...binding,
+              supersededClientSecrets: [
+                {
+                  ...superseded,
+                  cleanupQueued: true,
+                  cleanupError: "Microsoft Graph didn't delete the client secret.",
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const list = await screen.findByRole("list", {
+      name: "Superseded client secrets of contoso-payroll-api-client-secret",
+    });
+    expect(list).toHaveTextContent("Cleanup queued");
+    expect(list).toHaveTextContent(
+      "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
+    );
+  });
+});
+
+describe("a Broken binding", () => {
+  const broken: RotationBinding = {
+    ...binding,
+    state: "broken",
+    brokenAt: "2026-11-16T11:00:00Z",
+    currentClientSecret: binding.currentClientSecret && {
+      ...binding.currentClientSecret,
+      clientSecretId: null,
+      displayName: null,
+      hint: null,
+    },
+  };
+  const handMade = {
+    id: "5c5c5c5c-0000-4000-8000-000000000009",
+    keyId: "6d6d6d6d-0000-4000-8000-000000000009",
+    displayName: "set-by-hand",
+    hint: "def",
+    startAt: null,
+    endAt: "2027-02-01T00:00:00Z",
+    managed: false,
+  };
+
+  it("says so, and repairs it by adopting another client secret", async () => {
+    const sent: unknown[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: {
+            ...app,
+            clientSecrets: [{ ...payrollProd, managed: true }, handMade],
+          },
+          bindings: [broken],
+        }),
+      ),
+      handlers.repairRotationBinding({ ...binding }, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const card = await screen.findByRole("listitem", {
+      name: "Rotation binding contoso-payroll-api-client-secret",
+    });
+    expect(card).toHaveTextContent("Broken");
+    expect(card).toHaveTextContent("its current client secret no longer exists in Entra");
+    await userEvent.click(
+      within(card).getByRole("button", { name: "Repair contoso-payroll-api-client-secret" }),
+    );
+    const form = within(card).getByRole("form", {
+      name: "Repair contoso-payroll-api-client-secret",
+    });
+    const select = within(form).getByLabelText("Or adopt an existing client secret");
+    // Only unmanaged ones: not the binding's own superseded one.
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([expect.stringContaining("set-by-hand")]);
+    await userEvent.selectOptions(select, handMade.id);
+    await userEvent.click(within(form).getByRole("button", { name: "Adopt as current" }));
+    expect(await within(card).findByRole("status")).toHaveTextContent(
+      "Repaired contoso-payroll-api-client-secret.",
+    );
+    expect(sent).toEqual([{ clientSecretId: handMade.id }]);
+  });
+
+  it("repairs it by rotating now", async () => {
+    const forced: string[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail({ bindings: [broken] })),
+      handlers.forceRotation({ ...broken, rotationQueued: true }, (_, p) =>
+        forced.push(p.bindingId ?? ""),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const card = await screen.findByRole("listitem", {
+      name: "Rotation binding contoso-payroll-api-client-secret",
+    });
+    await userEvent.click(
+      within(card).getByRole("button", { name: "Repair contoso-payroll-api-client-secret" }),
+    );
+    await userEvent.click(within(card).getByRole("button", { name: "Rotate now" }));
+    expect(await within(card).findByRole("status")).toHaveTextContent(
+      "the binding is no longer broken",
+    );
+    expect(forced).toEqual([binding.id]);
+  });
+});
+
+describe("a paused binding", () => {
+  it("says its app registration was deleted in Entra, and offers nothing to change", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: { ...app, deletedInEntraAt: "2026-11-16T11:00:00Z" },
+          bindings: [{ ...binding, state: "paused", pausedAt: "2026-11-16T11:01:00Z" }],
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const card = await screen.findByRole("listitem", {
+      name: "Rotation binding contoso-payroll-api-client-secret",
+    });
+    expect(card).toHaveTextContent("Paused");
+    expect(card).toHaveTextContent("Restore it in Entra within 30 days");
+    expect(
+      within(card).queryByRole("button", { name: /^(Clean up|Force rotation|Repair)/ }),
+    ).toBeNull();
   });
 });
 

@@ -12,11 +12,49 @@
 //   - Rotator is what the worker uses: one rotation of one binding, run by
 //     the RotateArgs job, which is unique per binding, and scheduled by
 //     the ScheduleRotationsArgs job when a current client secret comes
-//     within its rotation threshold.
+//     within its rotation threshold; the cleanup of a binding's superseded
+//     client secrets (cleanup.go), run by the CleanupArgs job and
+//     scheduled by ScheduleCleanupsArgs; and, after each sync of an Entra
+//     tenant, reconciling its bindings' states with the mirror (state.go).
 //
 // A client secret's value exists only in the Rotator's memory, between
 // Graph's addPassword and the Key Vault write. It never reaches Postgres,
 // a job's arguments, a log, an error or an HTTP response.
+//
+// # Binding states
+//
+// A binding's state is derived from three independent conditions, each
+// with its own timestamp; the first that's set wins:
+//
+//	paused   the app registration is deleted in Entra (paused_at)
+//	broken   its current client secret has gone from Entra (broken_at)
+//	failing  its rotations keep failing (failing_since)
+//	active   none of these
+//
+// The transitions:
+//
+//	active  → failing  MaxFailures rotations fail in a row, or one does with
+//	                   the current client secret within FailingWithin of expiry
+//	failing → active   a rotation succeeds
+//	any     → broken   a sync no longer finds the current client secret in
+//	                   Entra (Reconcile), unless paused
+//	broken  → active   a Team owner repairs it: by rotating now, once the
+//	                   rotation succeeds, or by adopting another client secret
+//	                   as current (Repair)
+//	any     → paused   a sync finds the app registration deleted in Entra
+//	paused  → (before) a sync finds it restored; after 30 days deleted, it's
+//	                   dropped, with its bindings
+//
+// What each state allows:
+//
+//	          scheduled rotation  forced rotation  scheduled cleanup  forced cleanup
+//	active    yes                 yes              yes                yes
+//	failing   retried hourly      yes              yes                yes
+//	broken    no                  yes (repairs)    no                 yes
+//	paused    no                  no               no                 no
+//
+// A rotation and a cleanup of the same binding never run at once: each
+// holds the binding's lease (rotation_lease) while it calls Entra.
 package bindings
 
 import (
@@ -119,6 +157,11 @@ type ManagedClientSecret struct {
 	EndAt          *time.Time
 	AddedAt        time.Time
 	SupersededAt   *time.Time
+	// CleanupRequestedAt is when someone forced its cleanup, if it's
+	// still queued.
+	CleanupRequestedAt *time.Time
+	// CleanupError is why its last cleanup failed, if it did.
+	CleanupError *string
 }
 
 // Binding is a Rotation binding as people see it.
@@ -243,6 +286,7 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 			mcs := ManagedClientSecret{
 				KeyID: cs.KeyID, ClientSecretID: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
 				EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
+				CleanupRequestedAt: cs.CleanupRequestedAt, CleanupError: cs.CleanupError,
 			}
 			if cs.Role == roleCurrent {
 				b.Current = &mcs
@@ -470,7 +514,8 @@ var ErrBindingChanged = errors.New("the Rotation binding changed meanwhile")
 
 // RequestRotation forces a rotation of a Rotation binding now, through the
 // same job as a scheduled one. Team owners of the claiming Team and
-// Organization admins can.
+// Organization admins can, unless it's paused. On a Broken binding it's the
+// repair that rotates: once the rotation succeeds, it's no longer broken.
 func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Binding, error) {
 	app, err := s.checkManageable(ctx, m, appRegistrationID)
 	if err != nil {
@@ -481,11 +526,15 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		if err != nil {
 			return err
 		}
-		if _, err := q.GetBindingForUpdate(ctx, dbq.GetBindingForUpdateParams{OrganizationID: m.OrgID, AppRegistrationID: app.ID, ID: bindingID}); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrBindingNotFound
-			}
+		cur, err := q.GetBindingForUpdate(ctx, dbq.GetBindingForUpdateParams{OrganizationID: m.OrgID, AppRegistrationID: app.ID, ID: bindingID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBindingNotFound
+		}
+		if err != nil {
 			return fmt.Errorf("read the Rotation binding: %w", err)
+		}
+		if cur.PausedAt != nil {
+			return ErrBindingPaused
 		}
 		b, err := q.RequestRotation(ctx, bindingID)
 		if err != nil {

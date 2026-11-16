@@ -62,12 +62,17 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   claim_request_decided: "Claim request decided",
   rotated: "Rotated",
   rotation_failed: "Rotation failed",
+  deleted: "Deleted",
+  broken_binding: "Broken binding",
+  deleted_in_entra: "Deleted in Entra",
 };
 
 /** How the UI names each Rotation binding state. */
 export const bindingStateLabel: Record<RotationBinding["state"], string> = {
   active: "Active",
   failing: "Failing",
+  broken: "Broken",
+  paused: "Paused",
 };
 
 export const actingRoleLabel: Record<AuditEntry["actingRole"], string> = {
@@ -176,7 +181,27 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "rotation_binding.rotation_forced":
       return `Forced a rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}`;
     case "rotation_binding.rotated":
-      return `Rotated ${text(d, "appRegistration")}’s client secret into ${text(d, "keyVaultSecretName")}`;
+      return d.repaired === true
+        ? `Rotated ${text(d, "appRegistration")}’s client secret into ${text(d, "keyVaultSecretName")}, repairing the Broken binding`
+        : `Rotated ${text(d, "appRegistration")}’s client secret into ${text(d, "keyVaultSecretName")}`;
+    case "rotation_binding.cleanup_forced":
+      return `Forced the cleanup of ${clientSecretName(d)} of ${text(d, "appRegistration")}`;
+    case "rotation_binding.cleaned_up":
+      return d.alreadyGone === true
+        ? `Stopped tracking ${clientSecretName(d)} of ${text(d, "appRegistration")}, already gone from Entra`
+        : `Deleted ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra${d.forced === true ? ", as forced" : ""}`;
+    case "rotation_binding.cleanup_failed":
+      return `Couldn’t delete ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra`;
+    case "rotation_binding.recovered":
+      return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is no longer broken: its current client secret is in Entra`;
+    case "rotation_binding.broken":
+      return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is broken: its current client secret is gone from Entra`;
+    case "rotation_binding.repaired":
+      return `Repaired the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}, adopting ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} as current`;
+    case "rotation_binding.paused":
+      return `Paused the Rotation binding ${text(d, "keyVaultSecretName")}: ${text(d, "appRegistration")} was deleted in Entra`;
+    case "rotation_binding.resumed":
+      return `Resumed the Rotation binding ${text(d, "keyVaultSecretName")}: ${text(d, "appRegistration")} was restored in Entra`;
     case "rotation_binding.rotation_failed":
       return d.failing === true
         ? `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed; the binding is failing`
@@ -188,6 +213,14 @@ export function describeAuditEntry(e: AuditEntry): string {
     default:
       return e.action;
   }
+}
+
+/** A client secret in an audit entry: its display name, or its key ID. */
+function clientSecretName(d: Record<string, unknown>): string {
+  const name = text(d, "clientSecret");
+  return name
+    ? `the superseded client secret ${name}`
+    : `the superseded client secret ${text(d, "keyId")}`;
 }
 
 /** How an app_registration.claimed entry's method reads. */

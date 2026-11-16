@@ -204,6 +204,37 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}}
 	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", func(*orgFixture) any {
+		return api.ForceCleanupRequest{ConfirmAppRegistrationName: "Hijacked"}
+	}).with(func(from, to *orgFixture) []attack {
+		// Your own app registration doesn't reach another Organization's
+		// binding or its superseded client secret.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String() +
+				"/client-secrets/" + to.clientSecretKeyID.String() + "/cleanup",
+			body: api.ForceCleanupRequest{ConfirmAppRegistrationName: from.appName},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}, {
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + from.bindingID.String() +
+				"/client-secrets/" + to.clientSecretKeyID.String() + "/cleanup",
+			body: api.ForceCleanupRequest{ConfirmAppRegistrationName: from.appName},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", func(to *orgFixture) any {
+		return api.RepairRotationBindingRequest{ClientSecretId: to.clientSecretID}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor can a repair adopt another Organization's client secret.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String() + "/repair",
+			body: api.RepairRotationBindingRequest{ClientSecretId: from.clientSecretID},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}, {
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + from.bindingID.String() + "/repair",
+			body: api.RepairRotationBindingRequest{ClientSecretId: to.clientSecretID},
+			want: []int{http.StatusNotFound, http.StatusForbidden, http.StatusConflict},
+		}}
+	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", func(*orgFixture) any {
 		return api.SetNoteRequest{Body: "Hijacked", Version: 1}
 	}).with(func(from, to *orgFixture) []attack {
@@ -377,12 +408,13 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{clientSecretId}", to.clientSecretID.String(),
 			"{claimRequestId}", to.claimRequestID.String(),
 			"{bindingId}", to.bindingID.String(),
+			"{keyId}", to.clientSecretKeyID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
 		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}") ||
 		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
-		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{bindingId}")
+		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -410,9 +442,12 @@ type orgFixture struct {
 	admin, member                      *browser
 	// An Entra tenant, synced from the fake Graph, one of its app
 	// registrations, and one of that app registration's client secrets.
-	tenantID            uuid.UUID
-	appRegistrationID   uuid.UUID
-	clientSecretID      uuid.UUID
+	tenantID          uuid.UUID
+	appRegistrationID uuid.UUID
+	clientSecretID    uuid.UUID
+	// clientSecretKeyID is that client secret's key ID: superseded once
+	// the binding below has rotated.
+	clientSecretKeyID   uuid.UUID
 	tenantName, appName string
 	connectionClientID  uuid.UUID
 	connectionSecret    string
@@ -438,7 +473,7 @@ func (f *orgFixture) secrets() []string {
 		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
 		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
-		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID,
+		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
 	}
 }
 
@@ -527,7 +562,7 @@ func TestOrganizationIsolation(t *testing.T) {
 		if app == nil || len(app.ClientSecrets) == 0 {
 			t.Fatalf("%s's Entra tenant didn't sync %q with its client secrets", f.slug, f.appName)
 		}
-		f.appRegistrationID, f.clientSecretID = app.Id, app.ClientSecrets[0].Id
+		f.appRegistrationID, f.clientSecretID, f.clientSecretKeyID = app.Id, app.ClientSecrets[0].Id, app.ClientSecrets[0].KeyId
 		// Each has Notes to read and change, at version 1.
 		wantStatus(t, h.setNote(f.admin, f.slug, app.Id, nil, f.noteText(), 0), http.StatusOK)
 		wantStatus(t, h.setNote(f.admin, f.slug, app.Id, &f.clientSecretID, f.noteText(), 0), http.StatusOK)

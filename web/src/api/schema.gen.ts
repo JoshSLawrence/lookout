@@ -1079,9 +1079,84 @@ export interface paths {
          * @description Queues a rotation of the Rotation binding now, through the same job
          *     as a scheduled one, and answers with the binding, `rotationQueued`
          *     true until it's done. Team owners of the claiming Team, and
-         *     Organization admins, can.
+         *     Organization admins, can. On a `broken` binding it's one of the two
+         *     repairs: once the rotation succeeds, the binding is no longer
+         *     broken. While the binding is `paused` it answers 409
+         *     `deleted_in_entra`, or `binding_paused` if the app registration is
+         *     back in Entra and the next sync hasn't resumed it yet.
          */
         post: operations["forceRotation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Force a cleanup
+         * @description Queues the deletion from Entra of one of the Rotation binding's
+         *     superseded client secrets, named by key ID, now rather than once it
+         *     expires, through the same job as a scheduled cleanup, and answers
+         *     with the binding: the client secret's `cleanupQueued` is true until
+         *     it's done, and `cleanupError` says why if it fails. When it's done,
+         *     Deleted goes to the binding's recipients. Team owners of the
+         *     claiming Team, and Organization admins, can.
+         *
+         *     Only a superseded client secret can be cleaned up: the binding's
+         *     current one answers 409 `client_secret_current`, and one a rotation
+         *     has created and not yet recorded answers 409
+         *     `client_secret_pending`. `confirmAppRegistrationName` must be the
+         *     app registration's display name, exactly, or it answers 400
+         *     `app_registration_name_mismatch`. While the binding is `paused` it
+         *     answers 409 `deleted_in_entra`, or `binding_paused` if the app
+         *     registration is back in Entra and the next sync hasn't resumed it
+         *     yet.
+         */
+        post: operations["forceCleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Repair a Broken binding
+         * @description Repairs a `broken` Rotation binding, whose current client secret has
+         *     gone from Entra, by adopting another of the app registration's
+         *     client secrets as current: an unmanaged one, whose value the
+         *     binding's Key Vault secret already holds. Lookout can't check that
+         *     it does. The missing client
+         *     secret is forgotten, and the binding is no longer broken. The other
+         *     repair is to force a rotation, which writes a new client secret to
+         *     the vault. Team owners of the claiming Team, and Organization
+         *     admins, can.
+         *
+         *     A binding that isn't broken answers 409 `binding_not_broken`; a
+         *     `paused` one 409 `deleted_in_entra` or `binding_paused`, as for
+         *     forcing a rotation; a managed client secret, which any binding
+         *     tracks as current, superseded or pending, 409
+         *     `client_secret_managed`; and while a rotation or cleanup
+         *     of the binding is in progress, 409 `rotation_in_progress`.
+         */
+        post: operations["repairRotationBinding"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2018,7 +2093,7 @@ export interface components {
             startAt: string | null;
             /** Format: date-time */
             endAt: string | null;
-            /** @description Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding. */
+            /** @description Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded. */
             managed: boolean;
         };
         Certificate: {
@@ -2250,9 +2325,16 @@ export interface components {
          * @description `active`: Lookout rotates it on schedule. `failing`: rotation has
          *     failed repeatedly, or failed with the current client secret close to
          *     expiry; Lookout keeps trying, and `lastError` says what to fix.
+         *     `broken`: its current client secret has gone from Entra, removed by
+         *     something outside Lookout; scheduled rotation and cleanup stop until
+         *     a Team owner repairs it, by forcing a rotation or by adopting
+         *     another client secret. `paused`: its app registration is deleted in
+         *     Entra; nothing rotates or is cleaned up, and it resumes if the app
+         *     registration is restored within 30 days. When several apply, the
+         *     first of paused, broken and failing wins.
          * @enum {string}
          */
-        BindingState: "active" | "failing";
+        BindingState: "active" | "failing" | "broken" | "paused";
         /**
          * @description A client secret a Rotation binding manages, by key ID, with what
          *     Lookout's mirror knows of it. `clientSecretId`, `displayName` and
@@ -2277,6 +2359,10 @@ export interface components {
              * @description When it was superseded. Null for the current client secret.
              */
             supersededAt: string | null;
+            /** @description Whether someone forced its cleanup, which hasn't happened yet. */
+            cleanupQueued: boolean;
+            /** @description Why its last cleanup failed, and what to do, if it did. */
+            cleanupError: string | null;
         };
         /**
          * @description A standing rotation arrangement on an app registration: which Key
@@ -2300,6 +2386,16 @@ export interface components {
             state: components["schemas"]["BindingState"];
             /** Format: date-time */
             failingSince: string | null;
+            /**
+             * Format: date-time
+             * @description When a sync found its current client secret gone from Entra, while it's broken.
+             */
+            brokenAt: string | null;
+            /**
+             * Format: date-time
+             * @description When it was paused because its app registration was deleted in Entra, while it's paused.
+             */
+            pausedAt: string | null;
             consecutiveFailures: number;
             /** @description Why the last rotation failed, and what to do. Null once one succeeds. */
             lastError: string | null;
@@ -2344,6 +2440,17 @@ export interface components {
              */
             adoptCurrentValue: boolean;
             overwriteExisting?: components["schemas"]["OverwriteExisting"];
+        };
+        ForceCleanupRequest: {
+            /** @description The app registration's display name, typed to confirm. */
+            confirmAppRegistrationName: string;
+        };
+        RepairRotationBindingRequest: {
+            /**
+             * Format: uuid
+             * @description Lookout's ID for the client secret to adopt as current.
+             */
+            clientSecretId: string;
         };
         UpdateRotationBindingRequest: {
             vaultUri: components["schemas"]["VaultUri"];
@@ -2499,7 +2606,7 @@ export interface components {
              * @description What the email is about.
              * @enum {string}
              */
-            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "rotated" | "rotation_failed";
+            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "rotated" | "rotation_failed" | "deleted" | "broken_binding" | "deleted_in_entra";
             recipient: string;
             /** @description Empty if Lookout couldn't render the email. */
             subject: string;
@@ -2639,6 +2746,8 @@ export interface components {
         ClientSecretId: string;
         /** @description Lookout's ID for the Rotation binding. */
         BindingId: string;
+        /** @description The key ID Entra gave the client secret. */
+        KeyId: string;
         ClaimRequestId: string;
         TeamId: string;
         /**
@@ -4153,6 +4262,80 @@ export interface operations {
         responses: {
             /** @description The rotation is queued. */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationBinding"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    forceCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the Rotation binding. */
+                bindingId: components["parameters"]["BindingId"];
+                /** @description The key ID Entra gave the client secret. */
+                keyId: components["parameters"]["KeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForceCleanupRequest"];
+            };
+        };
+        responses: {
+            /** @description The cleanup is queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationBinding"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    repairRotationBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the Rotation binding. */
+                bindingId: components["parameters"]["BindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepairRotationBindingRequest"];
+            };
+        };
+        responses: {
+            /** @description The repaired Rotation binding. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
