@@ -34,6 +34,15 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/mail-connection", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/mail-connection", func(*orgFixture) any {
+		secret := "attacker-client-secret"
+		return api.SetMailConnectionRequest{TenantId: uuid.New(), ClientId: uuid.New(), SenderMailbox: "attacker@contoso.example", ClientSecret: &secret}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/mail-connection/test", func(*orgFixture) any {
+		return api.SendTestEmailRequest{To: "attacker@contoso.example"}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/notification-deliveries", nil),
 	{
 		method: http.MethodPut, path: "/api/v1/me/default-organization",
 		attacks: func(_, to *orgFixture) []attack {
@@ -132,17 +141,34 @@ func orgScoped(method, path string, body func(to *orgFixture) any) isolationEndp
 }
 
 // orgFixture is one Organization in the isolation test, with an Organization
-// admin, a member who isn't, and a pending Invitation.
+// admin, a member who isn't, a pending Invitation, and a Mail connection
+// that has sent a test email.
 type orgFixture struct {
 	id, memberID, invitationID uuid.UUID
 	slug, name, inviteEmail    string
 	admin, member              *browser
+	mail                       api.SetMailConnectionRequest
+	testRecipient              string
 }
 
 // secrets are the things that no response to anyone outside the
 // Organization may contain.
 func (f *orgFixture) secrets() []string {
-	return []string{f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name}
+	return []string{
+		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name,
+		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
+	}
+}
+
+// setUpMail gives the fixture's Organization a Mail connection and sends a
+// test email through it.
+func (h *harness) setUpMail(f *orgFixture) {
+	h.t.Helper()
+	secret := "client-secret-of-" + f.slug
+	f.mail = api.SetMailConnectionRequest{TenantId: uuid.New(), ClientId: uuid.New(), SenderMailbox: "lookout-" + f.slug + "@contoso.example", ClientSecret: &secret}
+	wantStatus(h.t, h.call(f.admin, http.MethodPut, "/api/v1/orgs/"+f.slug+"/mail-connection", f.mail), http.StatusOK)
+	f.testRecipient = "test-" + f.slug + "@contoso.example"
+	wantStatus(h.t, h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/mail-connection/test", api.SendTestEmailRequest{To: f.testRecipient}), http.StatusOK)
 }
 
 // TestOrganizationIsolation proves that an Account in one Organization can't
@@ -174,7 +200,9 @@ func TestOrganizationIsolation(t *testing.T) {
 		if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = $1`, f.slug).Scan(&f.id); err != nil {
 			t.Fatal(err)
 		}
+		h.setUpMail(f)
 	}
+	h.deliverAll()
 
 	for _, tc := range []struct {
 		name     string
@@ -281,7 +309,10 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM organization_members m WHERE m.organization_id = $1),
 		'invitations', (SELECT jsonb_agg(i ORDER BY i.id) FROM invitations i WHERE i.organization_id = $1),
 		'audit', (SELECT count(*) FROM audit_entries a WHERE a.organization_id = $1),
-		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1)
+		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1),
+		'mailConnection', (SELECT to_jsonb(c) FROM mail_connections c WHERE c.organization_id = $1),
+		'notificationEvents', (SELECT jsonb_agg(e ORDER BY e.id) FROM notification_events e WHERE e.organization_id = $1),
+		'notificationDeliveries', (SELECT jsonb_agg(d ORDER BY d.id) FROM notification_deliveries d WHERE d.organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {
 		t.Fatal(err)

@@ -101,12 +101,18 @@ func New(pool *pgxpool.Pool, mailer InvitationMailer, log *slog.Logger) *Service
 
 // inTx runs fn in a transaction, committing if it returns nil.
 func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	return s.inTxWith(ctx, func(_ pgx.Tx, q *dbq.Queries) error { return fn(q) })
+}
+
+// inTxWith is inTx for changes that also hand the transaction itself to
+// something else, such as the InvitationMailer.
+func (s *Service) inTxWith(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := fn(s.q.WithTx(tx)); err != nil {
+	if err := fn(tx, s.q.WithTx(tx)); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

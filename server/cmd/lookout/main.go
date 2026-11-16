@@ -20,11 +20,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -63,6 +67,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		load = config.LoadAPI
 	case "worker":
 		cmd = runWorker
+		load = config.LoadWorker
 	case "migrate":
 		cmd = runMigrate
 	case "-h", "--help", "help":
@@ -140,23 +145,32 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := signIn.RevokeDelistedOperators(ctx); err != nil {
 		return err
 	}
+	// The API only queues jobs, for the worker to run.
+	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: log})
+	if err != nil {
+		return fmt.Errorf("create River client: %w", err)
+	}
+	conns := mailconn.New(pool, cfg.MasterKey)
+	invitationMail := notify.InvitationMailer{Recorder: notify.NewRecorder(jobs), PublicBaseURL: cfg.PublicBaseURL}
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
-		Version:       version.Version,
-		Log:           log,
-		PublicBaseURL: cfg.PublicBaseURL,
-		Identity:      set.Identity,
-		Sessions:      sessions,
-		SignIn:        signIn,
-		// Invitations aren't emailed until Mail connections exist (#8).
-		Tenancy: tenancy.New(pool, tenancy.NoInvitationMail{Log: log}, log),
+		Version:         version.Version,
+		Log:             log,
+		PublicBaseURL:   cfg.PublicBaseURL,
+		Identity:        set.Identity,
+		Sessions:        sessions,
+		SignIn:          signIn,
+		Tenancy:         tenancy.New(pool, invitationMail, log),
+		MailConnections: conns,
+		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log), conns),
 	})
 	ops.Register(mux, ops.NewRegistry("api"), readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
 }
 
 func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	if _, err := providers.New(cfg); err != nil {
+	set, err := providers.New(cfg)
+	if err != nil {
 		return err
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
@@ -166,7 +180,8 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	defer pool.Close()
 
 	reg := ops.NewRegistry("worker")
-	client, err := worker.New(pool, log, reg)
+	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log)
+	client, err := worker.New(pool, log, reg, deliverer)
 	if err != nil {
 		return err
 	}

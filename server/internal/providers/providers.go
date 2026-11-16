@@ -15,7 +15,7 @@ import (
 // Set is every external service a process uses.
 type Set struct {
 	Azure    azure.Clients
-	Mail     mail.Sender
+	Mail     mail.Mailer
 	Identity auth.IdentityProvider
 }
 
@@ -23,7 +23,7 @@ type Set struct {
 // build.
 func New(cfg config.Config) (Set, error) {
 	az, azErr := azure.New(cfg.Azure)
-	m, mailErr := mail.New(cfg.Azure)
+	m, mailErr := mail.New(cfg)
 	id, idErr := auth.New(cfg)
 	if err := errors.Join(azErr, mailErr, idErr); err != nil {
 		return Set{}, err

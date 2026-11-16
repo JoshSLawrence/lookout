@@ -164,6 +164,13 @@ func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid
 // then mustn't still get their in-flight request through. Every change an
 // Organization admin makes calls this first.
 func lockAsAdmin(ctx context.Context, q *dbq.Queries, m Membership) error {
+	return LockAsAdmin(ctx, q, m)
+}
+
+// LockAsAdmin is lockAsAdmin, for packages outside tenancy that change an
+// Organization's data as an Organization admin, such as its Mail
+// connection. Call it first in the transaction.
+func LockAsAdmin(ctx context.Context, q *dbq.Queries, m Membership) error {
 	if _, err := q.LockOrganization(ctx, m.OrgID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound

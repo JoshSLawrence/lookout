@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
@@ -42,6 +43,10 @@ const (
 	EnvSignInSecret      = "LOOKOUT_SIGNIN_CLIENT_SECRET"
 	EnvSignInSecretFile  = "LOOKOUT_SIGNIN_CLIENT_SECRET_FILE"
 	EnvPlatformOperators = "LOOKOUT_PLATFORM_OPERATORS"
+	EnvMasterKey         = secretbox.EnvKey
+	EnvMasterKeyFile     = secretbox.EnvKeyFile
+	EnvFakeMailSMTPAddr  = "LOOKOUT_FAKE_MAIL_SMTP_ADDR"
+	defaultFakeSMTPAddr  = "localhost:1025"
 	defaultAPIListen     = ":8081"
 	defaultWorkerListen  = ":8082"
 	defaultLogLevel      = "info"
@@ -96,6 +101,16 @@ type Config struct {
 	// PlatformOperators are the Accounts that deployment config makes
 	// Platform operators.
 	PlatformOperators []EntraIdentity
+
+	// The mail settings below are read only by LoadAPI and LoadWorker; Load
+	// leaves them empty.
+
+	// MasterKey encrypts the client secrets of Mail connections and Entra
+	// connections. In fake mode it defaults to secretbox.Fake.
+	MasterKey *secretbox.Box
+	// FakeMailSMTPAddr is the SMTP server, normally Mailpit, that fake mode
+	// delivers email to instead of sending it through Graph.
+	FakeMailSMTPAddr string
 }
 
 // SignInRedirectURI is the redirect URI to register on the sign-in app
@@ -104,18 +119,28 @@ func (c Config) SignInRedirectURI() string {
 	return c.PublicBaseURL + "/api/v1/auth/callback"
 }
 
+// The optional parts of the configuration, which only some commands need.
+type parts struct{ signIn, mail bool }
+
 // Load reads the configuration every command needs through getenv, normally
 // os.Getenv. It returns every problem it finds, joined into one error.
 func Load(getenv func(string) string) (Config, error) {
-	return load(getenv, false)
+	return load(getenv, parts{})
 }
 
-// LoadAPI is Load plus the sign-in settings, which only `lookout api` needs.
+// LoadAPI is Load plus the sign-in and mail settings, which `lookout api`
+// needs.
 func LoadAPI(getenv func(string) string) (Config, error) {
-	return load(getenv, true)
+	return load(getenv, parts{signIn: true, mail: true})
 }
 
-func load(getenv func(string) string, signIn bool) (Config, error) {
+// LoadWorker is Load plus the mail settings, which `lookout worker` needs
+// to send notifications.
+func LoadWorker(getenv func(string) string) (Config, error) {
+	return load(getenv, parts{mail: true})
+}
+
+func load(getenv func(string) string, want parts) (Config, error) {
 	var errs []error
 	get := func(name, fallback string) string {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
@@ -155,8 +180,11 @@ func load(getenv func(string) string, signIn bool) (Config, error) {
 		errs = append(errs, fmt.Errorf("%s is %q: set it to debug, info, warn or error", EnvLogLevel, level))
 	}
 
-	if signIn {
+	if want.signIn {
 		errs = append(errs, loadSignIn(&cfg, get)...)
+	}
+	if want.mail {
+		errs = append(errs, loadMail(&cfg, getenv, get)...)
 	}
 
 	if len(errs) > 0 {
@@ -219,6 +247,33 @@ func loadSignIn(cfg *Config, get func(name, fallback string) string) []error {
 		errs = append(errs, err)
 	}
 	cfg.PlatformOperators = ops
+	return errs
+}
+
+// loadMail reads the master key and, in fake mode, the SMTP server that
+// stands in for Graph. Real mode requires the master key; fake mode falls
+// back to secretbox.Fake.
+func loadMail(cfg *Config, getenv func(string) string, get func(name, fallback string) string) []error {
+	var errs []error
+	fake := cfg.Azure == AzureFake
+	box, err := secretbox.Load(getenv)
+	switch {
+	case err != nil:
+		errs = append(errs, err)
+	case box == nil && fake:
+		box = secretbox.Fake()
+	case box == nil:
+		errs = append(errs, fmt.Errorf("neither %s nor %s is set: set one to a base64 master key of %d random bytes, such as the output of `openssl rand -base64 32`. It encrypts connection client secrets, so keep it safe and never change it without rotating",
+			EnvMasterKeyFile, EnvMasterKey, secretbox.KeySize))
+	}
+	cfg.MasterKey = box
+
+	if fake {
+		cfg.FakeMailSMTPAddr = get(EnvFakeMailSMTPAddr, defaultFakeSMTPAddr)
+		if _, _, err := net.SplitHostPort(cfg.FakeMailSMTPAddr); err != nil {
+			errs = append(errs, fmt.Errorf("%s is %q, which is not a host:port: set it to the SMTP address of Mailpit, such as %q", EnvFakeMailSMTPAddr, cfg.FakeMailSMTPAddr, "mailpit:1025"))
+		}
+	}
 	return errs
 }
 

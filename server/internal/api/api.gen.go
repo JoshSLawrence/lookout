@@ -69,25 +69,64 @@ func (e AuditEntryActingRole) Valid() bool {
 
 // Defines values for InvitationStatus.
 const (
-	Accepted InvitationStatus = "accepted"
-	Declined InvitationStatus = "declined"
-	Expired  InvitationStatus = "expired"
-	Pending  InvitationStatus = "pending"
-	Revoked  InvitationStatus = "revoked"
+	InvitationStatusAccepted InvitationStatus = "accepted"
+	InvitationStatusDeclined InvitationStatus = "declined"
+	InvitationStatusExpired  InvitationStatus = "expired"
+	InvitationStatusPending  InvitationStatus = "pending"
+	InvitationStatusRevoked  InvitationStatus = "revoked"
 )
 
 // Valid indicates whether the value is a known member of the InvitationStatus enum.
 func (e InvitationStatus) Valid() bool {
 	switch e {
-	case Accepted:
+	case InvitationStatusAccepted:
 		return true
-	case Declined:
+	case InvitationStatusDeclined:
 		return true
-	case Expired:
+	case InvitationStatusExpired:
 		return true
-	case Pending:
+	case InvitationStatusPending:
 		return true
-	case Revoked:
+	case InvitationStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationDeliveryEventKind.
+const (
+	NotificationDeliveryEventKindInvitation         NotificationDeliveryEventKind = "invitation"
+	NotificationDeliveryEventKindMailConnectionTest NotificationDeliveryEventKind = "mail_connection_test"
+)
+
+// Valid indicates whether the value is a known member of the NotificationDeliveryEventKind enum.
+func (e NotificationDeliveryEventKind) Valid() bool {
+	switch e {
+	case NotificationDeliveryEventKindInvitation:
+		return true
+	case NotificationDeliveryEventKindMailConnectionTest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationDeliveryStatus.
+const (
+	NotificationDeliveryStatusFailed  NotificationDeliveryStatus = "failed"
+	NotificationDeliveryStatusPending NotificationDeliveryStatus = "pending"
+	NotificationDeliveryStatusSent    NotificationDeliveryStatus = "sent"
+)
+
+// Valid indicates whether the value is a known member of the NotificationDeliveryStatus enum.
+func (e NotificationDeliveryStatus) Valid() bool {
+	switch e {
+	case NotificationDeliveryStatusFailed:
+		return true
+	case NotificationDeliveryStatusPending:
+		return true
+	case NotificationDeliveryStatusSent:
 		return true
 	default:
 		return false
@@ -288,6 +327,25 @@ type InvitationList struct {
 // InvitationStatus A pending Invitation whose 14 days have passed is `expired`.
 type InvitationStatus string
 
+// MailConnection defines model for MailConnection.
+type MailConnection struct {
+	// ClientId The app registration's client ID.
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecretSetAt When the client secret was last entered. The client secret itself is never returned.
+	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
+
+	// SenderMailbox The shared mailbox Lookout sends as.
+	//
+	// Example: lookout@contoso.example
+	SenderMailbox string `json:"senderMailbox"`
+
+	// TenantId The Entra tenant ID of the Mail connection's app registration.
+	TenantId  openapi_types.UUID `json:"tenantId"`
+	UpdatedAt time.Time          `json:"updatedAt"`
+	UpdatedBy AccountName        `json:"updatedBy"`
+}
+
 // Me defines model for Me.
 type Me struct {
 	// Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
@@ -362,6 +420,41 @@ type MyOrganization struct {
 	Slug OrganizationSlug `json:"slug"`
 }
 
+// NotificationDelivery One notification email to one person.
+type NotificationDelivery struct {
+	Attempts  int       `json:"attempts"`
+	CreatedAt time.Time `json:"createdAt"`
+
+	// EventKind What the email is about.
+	EventKind NotificationDeliveryEventKind `json:"eventKind"`
+	Id        openapi_types.UUID            `json:"id"`
+
+	// LastError Why the last attempt failed, and what to do about it.
+	LastError *string    `json:"lastError"`
+	Recipient string     `json:"recipient"`
+	SentAt    *time.Time `json:"sentAt"`
+
+	// Status `pending` until it's sent, including while a retry is scheduled;
+	// `sent` once Graph accepted it; `failed` once Lookout gave up.
+	Status NotificationDeliveryStatus `json:"status"`
+
+	// Subject Empty if Lookout couldn't render the email.
+	Subject   string    `json:"subject"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// NotificationDeliveryEventKind What the email is about.
+type NotificationDeliveryEventKind string
+
+// NotificationDeliveryStatus `pending` until it's sent, including while a retry is scheduled;
+// `sent` once Graph accepted it; `failed` once Lookout gave up.
+type NotificationDeliveryStatus string
+
+// NotificationDeliveryList defines model for NotificationDeliveryList.
+type NotificationDeliveryList struct {
+	Deliveries []NotificationDelivery `json:"deliveries"`
+}
+
 // Organization defines model for Organization.
 type Organization struct {
 	CreatedAt time.Time          `json:"createdAt"`
@@ -420,12 +513,34 @@ type PlatformOperatorList struct {
 // Role An Organization member's role.
 type Role string
 
+// SendTestEmailRequest defines model for SendTestEmailRequest.
+type SendTestEmailRequest struct {
+	// To The address to send the test email to.
+	//
+	// Example: someone@contoso.example
+	To string `json:"to"`
+}
+
 // SetDefaultOrganizationRequest defines model for SetDefaultOrganizationRequest.
 type SetDefaultOrganizationRequest struct {
 	// Slug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
 	//
 	// Example: contoso
 	Slug OrganizationSlug `json:"slug"`
+}
+
+// SetMailConnectionRequest defines model for SetMailConnectionRequest.
+type SetMailConnectionRequest struct {
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecret A client secret of the app registration. Required when creating the Mail connection; leave it out to keep the stored one.
+	ClientSecret *string `json:"clientSecret,omitempty"`
+
+	// SenderMailbox The shared mailbox to send as, which Exchange RBAC for Applications limits the app registration to.
+	//
+	// Example: lookout@contoso.example
+	SenderMailbox string             `json:"senderMailbox"`
+	TenantId      openapi_types.UUID `json:"tenantId"`
 }
 
 // SetMemberRoleRequest defines model for SetMemberRoleRequest.
@@ -521,6 +636,12 @@ type SetDefaultOrganizationJSONRequestBody = SetDefaultOrganizationRequest
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
 
+// SetMailConnectionJSONRequestBody defines body for SetMailConnection for application/json ContentType.
+type SetMailConnectionJSONRequestBody = SetMailConnectionRequest
+
+// SendTestEmailJSONRequestBody defines body for SendTestEmail for application/json ContentType.
+type SendTestEmailJSONRequestBody = SendTestEmailRequest
+
 // SetMemberRoleJSONRequestBody defines body for SetMemberRole for application/json ContentType.
 type SetMemberRoleJSONRequestBody = SetMemberRoleRequest
 
@@ -580,6 +701,15 @@ type ServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
+	// GetMailConnection Get the Organization's Mail connection
+	// (GET /api/v1/orgs/{orgSlug}/mail-connection)
+	GetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetMailConnection Set up or change the Organization's Mail connection
+	// (PUT /api/v1/orgs/{orgSlug}/mail-connection)
+	SetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SendTestEmail Send a test email through the Mail connection
+	// (POST /api/v1/orgs/{orgSlug}/mail-connection/test)
+	SendTestEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListMembers List Organization members
 	// (GET /api/v1/orgs/{orgSlug}/members)
 	ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -589,6 +719,9 @@ type ServerInterface interface {
 	// SetMemberRole Promote or demote an Organization member
 	// (PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role)
 	SetMemberRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId)
+	// ListNotificationDeliveries List recent notification emails
+	// (GET /api/v1/orgs/{orgSlug}/notification-deliveries)
+	ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(w http.ResponseWriter, r *http.Request, params ListPlatformAuditParams)
@@ -1116,6 +1249,84 @@ func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetMailConnection operation middleware
+func (siw *ServerInterfaceWrapper) GetMailConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMailConnection(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMailConnection operation middleware
+func (siw *ServerInterfaceWrapper) SetMailConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMailConnection(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SendTestEmail operation middleware
+func (siw *ServerInterfaceWrapper) SendTestEmail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendTestEmail(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMembers operation middleware
 func (siw *ServerInterfaceWrapper) ListMembers(w http.ResponseWriter, r *http.Request) {
 
@@ -1203,6 +1414,32 @@ func (siw *ServerInterfaceWrapper) SetMemberRole(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetMemberRole(w, r, orgSlug, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNotificationDeliveries operation middleware
+func (siw *ServerInterfaceWrapper) ListNotificationDeliveries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNotificationDeliveries(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1479,6 +1716,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", wrapper.RevokeInvitation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit", wrapper.ListOrganizationAudit)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.GetMailConnection)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.SetMailConnection)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection/test", wrapper.SendTestEmail)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/notification-deliveries", wrapper.ListNotificationDeliveries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.ListAllOrganizations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.CreateOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/operators", wrapper.ListPlatformOperators)
@@ -2490,6 +2731,256 @@ func (response RevokeInvitation409JSONResponse) VisitRevokeInvitationResponse(w 
 	return err
 }
 
+type GetMailConnectionRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetMailConnectionResponseObject interface {
+	VisitGetMailConnectionResponse(w http.ResponseWriter) error
+}
+
+type GetMailConnection200JSONResponse MailConnection
+
+func (response GetMailConnection200JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetMailConnection400JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMailConnection401JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetMailConnection403JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetMailConnection404JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnectionRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetMailConnectionJSONRequestBody
+}
+
+type SetMailConnectionResponseObject interface {
+	VisitSetMailConnectionResponse(w http.ResponseWriter) error
+}
+
+type SetMailConnection200JSONResponse MailConnection
+
+func (response SetMailConnection200JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetMailConnection400JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetMailConnection401JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetMailConnection403JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetMailConnection404JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetMailConnection409JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmailRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SendTestEmailJSONRequestBody
+}
+
+type SendTestEmailResponseObject interface {
+	VisitSendTestEmailResponse(w http.ResponseWriter) error
+}
+
+type SendTestEmail200JSONResponse NotificationDelivery
+
+func (response SendTestEmail200JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SendTestEmail400JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SendTestEmail401JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SendTestEmail403JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SendTestEmail404JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMembersRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -2731,6 +3222,84 @@ func (response SetMemberRole409JSONResponse) VisitSetMemberRoleResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveriesRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListNotificationDeliveriesResponseObject interface {
+	VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error
+}
+
+type ListNotificationDeliveries200JSONResponse NotificationDeliveryList
+
+func (response ListNotificationDeliveries200JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListNotificationDeliveries400JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListNotificationDeliveries401JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListNotificationDeliveries403JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListNotificationDeliveries404JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3203,6 +3772,15 @@ type StrictServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
+	// GetMailConnection Get the Organization's Mail connection
+	// (GET /api/v1/orgs/{orgSlug}/mail-connection)
+	GetMailConnection(ctx context.Context, request GetMailConnectionRequestObject) (GetMailConnectionResponseObject, error)
+	// SetMailConnection Set up or change the Organization's Mail connection
+	// (PUT /api/v1/orgs/{orgSlug}/mail-connection)
+	SetMailConnection(ctx context.Context, request SetMailConnectionRequestObject) (SetMailConnectionResponseObject, error)
+	// SendTestEmail Send a test email through the Mail connection
+	// (POST /api/v1/orgs/{orgSlug}/mail-connection/test)
+	SendTestEmail(ctx context.Context, request SendTestEmailRequestObject) (SendTestEmailResponseObject, error)
 	// ListMembers List Organization members
 	// (GET /api/v1/orgs/{orgSlug}/members)
 	ListMembers(ctx context.Context, request ListMembersRequestObject) (ListMembersResponseObject, error)
@@ -3212,6 +3790,9 @@ type StrictServerInterface interface {
 	// SetMemberRole Promote or demote an Organization member
 	// (PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role)
 	SetMemberRole(ctx context.Context, request SetMemberRoleRequestObject) (SetMemberRoleResponseObject, error)
+	// ListNotificationDeliveries List recent notification emails
+	// (GET /api/v1/orgs/{orgSlug}/notification-deliveries)
+	ListNotificationDeliveries(ctx context.Context, request ListNotificationDeliveriesRequestObject) (ListNotificationDeliveriesResponseObject, error)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(ctx context.Context, request ListPlatformAuditRequestObject) (ListPlatformAuditResponseObject, error)
@@ -3692,6 +4273,98 @@ func (sh *strictHandler) RevokeInvitation(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// GetMailConnection operation middleware
+func (sh *strictHandler) GetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetMailConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMailConnection(ctx, request.(GetMailConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMailConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMailConnectionResponseObject); ok {
+		if err := validResponse.VisitGetMailConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMailConnection operation middleware
+func (sh *strictHandler) SetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetMailConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetMailConnectionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetMailConnection(ctx, request.(SetMailConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMailConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMailConnectionResponseObject); ok {
+		if err := validResponse.VisitSetMailConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SendTestEmail operation middleware
+func (sh *strictHandler) SendTestEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SendTestEmailRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SendTestEmailJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SendTestEmail(ctx, request.(SendTestEmailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SendTestEmail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SendTestEmailResponseObject); ok {
+		if err := validResponse.VisitSendTestEmailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMembers operation middleware
 func (sh *strictHandler) ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
 	var request ListMembersRequestObject
@@ -3772,6 +4445,32 @@ func (sh *strictHandler) SetMemberRole(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetMemberRoleResponseObject); ok {
 		if err := validResponse.VisitSetMemberRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNotificationDeliveries operation middleware
+func (sh *strictHandler) ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListNotificationDeliveriesRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNotificationDeliveries(ctx, request.(ListNotificationDeliveriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNotificationDeliveries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNotificationDeliveriesResponseObject); ok {
+		if err := validResponse.VisitListNotificationDeliveriesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -3946,114 +4645,133 @@ func (sh *strictHandler) CreateOrganization(w http.ResponseWriter, r *http.Reque
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"K80STWpGvXt/938DAA==",
+	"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",
+	"7w74cSWRlaZzBzVh3L27+68BAA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

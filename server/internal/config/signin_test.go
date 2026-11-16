@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,15 +13,19 @@ import (
 )
 
 // realSignIn is the sign-in config that LoadAPI requires in real mode, plus
-// the database URL.
+// the database URL and the master key.
 func realSignIn() map[string]string {
 	return map[string]string{
 		config.EnvDatabaseURL:    validDB,
 		config.EnvPublicBaseURL:  "https://lookout.contoso.example",
 		config.EnvSignInClientID: "11111111-2222-3333-4444-555555555555",
 		config.EnvSignInSecret:   "not-a-real-secret",
+		config.EnvMasterKey:      testMasterKey,
 	}
 }
+
+// testMasterKey is a valid, obviously fake master key: 32 zero bytes.
+var testMasterKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
 
 func with(base map[string]string, kv ...string) map[string]string {
 	out := map[string]string{}

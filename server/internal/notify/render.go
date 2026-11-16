@@ -1,0 +1,91 @@
+package notify
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"fmt"
+	htmltemplate "html/template"
+	"strings"
+	texttemplate "text/template"
+	"time"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+)
+
+// InvitationData is what an Invitation email says.
+type InvitationData struct {
+	OrganizationName string    `json:"organizationName"`
+	InvitedBy        string    `json:"invitedBy"`
+	ExpiresAt        time.Time `json:"expiresAt"`
+	// AccountURL is the Account page, where the invitee accepts it:
+	// LOOKOUT_PUBLIC_BASE_URL + "/account".
+	AccountURL string `json:"accountUrl"`
+}
+
+// TestData is what a Mail connection's test email says.
+type TestData struct {
+	OrganizationName string `json:"organizationName"`
+	SentBy           string `json:"sentBy"`
+}
+
+//go:embed templates/*.tmpl
+var templateFS embed.FS
+
+// kind is how one Kind of event is rendered. Each has three templates in
+// templates/: <kind>.subject.tmpl and <kind>.txt.tmpl (text/template) and
+// <kind>.html.tmpl (html/template, inside layout.html.tmpl).
+type kind struct {
+	// data returns a pointer to a new value of the Kind's data type.
+	data    func() any
+	subject *texttemplate.Template
+	text    *texttemplate.Template
+	html    *htmltemplate.Template
+}
+
+var funcs = map[string]any{
+	"date": func(t time.Time) string { return t.UTC().Format("2 January 2006 at 15:04 UTC") },
+}
+
+func parse(name string, data func() any) kind {
+	return kind{
+		data:    data,
+		subject: texttemplate.Must(texttemplate.New(name+".subject.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/"+name+".subject.tmpl")),
+		text:    texttemplate.Must(texttemplate.New(name+".txt.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/"+name+".txt.tmpl")),
+		html: htmltemplate.Must(htmltemplate.New(name+".html.tmpl").Funcs(funcs).
+			ParseFS(templateFS, "templates/layout.html.tmpl", "templates/"+name+".html.tmpl")),
+	}
+}
+
+var kinds = map[Kind]kind{
+	KindInvitation:         parse("invitation", func() any { return &InvitationData{} }),
+	KindMailConnectionTest: parse("mail_connection_test", func() any { return &TestData{} }),
+}
+
+// render renders an event of kind k, whose data is raw, for one recipient.
+func render(k Kind, raw []byte, to string) (mail.Message, error) {
+	spec, ok := kinds[k]
+	if !ok {
+		return mail.Message{}, fmt.Errorf("notification kind %q has no templates", k)
+	}
+	data := spec.data()
+	if err := json.Unmarshal(raw, data); err != nil {
+		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
+	}
+	var subject, text, html bytes.Buffer
+	if err := spec.subject.Execute(&subject, data); err != nil {
+		return mail.Message{}, fmt.Errorf("render the %s subject: %w", k, err)
+	}
+	if err := spec.text.Execute(&text, data); err != nil {
+		return mail.Message{}, fmt.Errorf("render the %s text: %w", k, err)
+	}
+	if err := spec.html.Execute(&html, data); err != nil {
+		return mail.Message{}, fmt.Errorf("render the %s HTML: %w", k, err)
+	}
+	return mail.Message{
+		To:      to,
+		Subject: strings.Join(strings.Fields(subject.String()), " "),
+		Text:    text.String(),
+		HTML:    html.String(),
+	}, nil
+}

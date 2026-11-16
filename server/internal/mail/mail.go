@@ -1,30 +1,86 @@
-// Package mail holds the interface Lookout sends notification email through,
-// and selects a real or fake implementation from config.
+// Package mail sends notification email through an Organization's Mail
+// connection (ADR-0003), and selects a real or fake Mailer from config.
 //
-// The interface is empty for now. A later slice adds sending through each
-// Organization's Mail connection.
+// The real Mailer, Graph, signs in as the Mail connection's app
+// registration with the client-credentials flow and calls Graph's
+// sendMail as the sender mailbox. The fake one, Fake, keeps every message
+// in memory for tests and, in fake mode and Compose, relays it over SMTP
+// to Mailpit.
 package mail
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
-// Sender sends notification email.
-type Sender interface{}
+// Connection is what a Mailer needs from a Mail connection to send as its
+// sender mailbox.
+type Connection struct {
+	TenantID     string
+	ClientID     string
+	ClientSecret logging.Secret
+	// Sender is the shared mailbox's address.
+	Sender string
+}
 
-// FakeSender is an in-memory Sender for development and tests.
-type FakeSender struct{}
+// LogValue implements slog.LogValuer. The client secret is never logged.
+func (c Connection) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("tenant_id", c.TenantID),
+		slog.String("client_id", c.ClientID),
+		slog.String("sender", c.Sender),
+	)
+}
 
-// New returns the Sender for mode.
-func New(mode config.AzureMode) (Sender, error) {
-	switch mode {
+// Message is one email to one recipient, with plain-text and HTML bodies.
+type Message struct {
+	To      string
+	Subject string
+	Text    string
+	HTML    string
+}
+
+// Mailer sends email through a Mail connection.
+type Mailer interface {
+	// Send sends msg as conn.Sender. An error that retrying won't fix,
+	// such as a refused client secret or a missing permission, is
+	// Permanent.
+	Send(ctx context.Context, conn Connection, msg Message) error
+}
+
+type permanentError struct{ err error }
+
+func (e permanentError) Error() string { return e.err.Error() }
+func (e permanentError) Unwrap() error { return e.err }
+
+// Permanent marks err as one that retrying won't fix.
+func Permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+	return permanentError{err}
+}
+
+// IsPermanent reports whether err, or an error it wraps, was marked
+// Permanent.
+func IsPermanent(err error) bool {
+	var p permanentError
+	return errors.As(err, &p)
+}
+
+// New returns the Mailer that cfg selects.
+func New(cfg config.Config) (Mailer, error) {
+	switch cfg.Azure {
 	case config.AzureFake:
-		return &FakeSender{}, nil
+		return &Fake{SMTPAddr: cfg.FakeMailSMTPAddr}, nil
 	case config.AzureReal:
-		return nil, fmt.Errorf("%s=%s isn't implemented yet for mail: set %s=%s", config.EnvAzure, mode, config.EnvAzure, config.AzureFake)
+		return &Graph{}, nil
 	default:
-		return nil, fmt.Errorf("unknown %s mode %q: set it to %q or %q", config.EnvAzure, mode, config.AzureReal, config.AzureFake)
+		return nil, fmt.Errorf("unknown %s mode %q: set it to %q or %q", config.EnvAzure, cfg.Azure, config.AzureReal, config.AzureFake)
 	}
 }

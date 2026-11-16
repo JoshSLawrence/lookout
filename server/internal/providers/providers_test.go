@@ -22,8 +22,8 @@ func TestFakeModeSelectsFakes(t *testing.T) {
 	if _, ok := set.Azure.KeyVault.(*azure.FakeKeyVault); !ok {
 		t.Errorf("KeyVault is %T, want *azure.FakeKeyVault", set.Azure.KeyVault)
 	}
-	if _, ok := set.Mail.(*mail.FakeSender); !ok {
-		t.Errorf("Mail is %T, want *mail.FakeSender", set.Mail)
+	if _, ok := set.Mail.(*mail.Fake); !ok {
+		t.Errorf("Mail is %T, want *mail.Fake", set.Mail)
 	}
 	if _, ok := set.Identity.(*auth.FakeIdentityProvider); !ok {
 		t.Errorf("Identity is %T, want *auth.FakeIdentityProvider", set.Identity)

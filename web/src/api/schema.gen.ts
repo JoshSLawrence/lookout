@@ -330,9 +330,11 @@ export interface paths {
         /**
          * Invite someone by email
          * @description Organization admins only. The Invitation expires after 14 days.
-         *     Until the Organization has a Mail connection it isn't emailed: the
-         *     invitee finds it on their Account page after signing in with an
-         *     Entra account whose UPN is the address.
+         *     It's emailed to the address through the Organization's Mail
+         *     connection, with a link to the Account page. Without a Mail
+         *     connection the email fails, as the delivery log shows. Either way,
+         *     the invitee finds the Invitation on their Account page after
+         *     signing in with an Entra account whose UPN is the address.
          */
         post: operations["createInvitation"];
         delete?: never;
@@ -352,7 +354,7 @@ export interface paths {
         put?: never;
         /**
          * Resend an Invitation
-         * @description Organization admins only. A pending or expired Invitation gets a new 14 days.
+         * @description Organization admins only. A pending or expired Invitation gets a new 14 days, and is emailed again.
          */
         post: operations["resendInvitation"];
         delete?: never;
@@ -393,6 +395,82 @@ export interface paths {
          * @description Organization admins only. Newest first, one page at a time.
          */
         get: operations["listOrganizationAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/mail-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the Organization's Mail connection
+         * @description Organization admins only. The Mail connection is the app registration
+         *     and shared mailbox the Organization sends notification email
+         *     through. Its client secret is never returned: the response only says
+         *     when it was set. 404 with `mail_connection_not_configured` means the
+         *     Organization doesn't have one yet.
+         */
+        get: operations["getMailConnection"];
+        /**
+         * Set up or change the Organization's Mail connection
+         * @description Organization admins only. Creating the Mail connection needs a
+         *     client secret. When changing it, leave `clientSecret` out to keep
+         *     the stored one. The client secret is encrypted with the deployment's
+         *     master key before it's stored, and no response ever includes it.
+         */
+        put: operations["setMailConnection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/mail-connection/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test email through the Mail connection
+         * @description Organization admins only. Sends a test email to `to` straight away
+         *     and answers with how it went. A failure is a 200 whose delivery has
+         *     status `failed` and a `lastError` saying what to fix. The attempt
+         *     also appears in the delivery log.
+         */
+        post: operations["sendTestEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/notification-deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List recent notification emails
+         * @description Organization admins only. The 100 most recent notification emails,
+         *     newest first, whether sent, failed or waiting to be retried, for
+         *     troubleshooting.
+         */
+        get: operations["listNotificationDeliveries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -754,6 +832,82 @@ export interface components {
             entries: components["schemas"]["AuditEntry"][];
             /** @description Pass it as `cursor` to get the next, older page. Null on the last page. */
             nextCursor: string | null;
+        };
+        MailConnection: {
+            /**
+             * Format: uuid
+             * @description The Entra tenant ID of the Mail connection's app registration.
+             */
+            tenantId: string;
+            /**
+             * Format: uuid
+             * @description The app registration's client ID.
+             */
+            clientId: string;
+            /**
+             * @description The shared mailbox Lookout sends as.
+             * @example lookout@contoso.example
+             */
+            senderMailbox: string;
+            /**
+             * Format: date-time
+             * @description When the client secret was last entered. The client secret itself is never returned.
+             */
+            clientSecretSetAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            updatedBy: components["schemas"]["AccountName"];
+        };
+        SetMailConnectionRequest: {
+            /** Format: uuid */
+            tenantId: string;
+            /** Format: uuid */
+            clientId: string;
+            /**
+             * @description The shared mailbox to send as, which Exchange RBAC for Applications limits the app registration to.
+             * @example lookout@contoso.example
+             */
+            senderMailbox: string;
+            /** @description A client secret of the app registration. Required when creating the Mail connection; leave it out to keep the stored one. */
+            clientSecret?: string;
+        };
+        SendTestEmailRequest: {
+            /**
+             * @description The address to send the test email to.
+             * @example someone@contoso.example
+             */
+            to: string;
+        };
+        /** @description One notification email to one person. */
+        NotificationDelivery: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description What the email is about.
+             * @enum {string}
+             */
+            eventKind: "invitation" | "mail_connection_test";
+            recipient: string;
+            /** @description Empty if Lookout couldn't render the email. */
+            subject: string;
+            /**
+             * @description `pending` until it's sent, including while a retry is scheduled;
+             *     `sent` once Graph accepted it; `failed` once Lookout gave up.
+             * @enum {string}
+             */
+            status: "pending" | "sent" | "failed";
+            attempts: number;
+            /** @description Why the last attempt failed, and what to do about it. */
+            lastError: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            sentAt: string | null;
+        };
+        NotificationDeliveryList: {
+            deliveries: components["schemas"]["NotificationDelivery"][];
         };
     };
     responses: {
@@ -1320,6 +1474,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMailConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Mail connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailConnection"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setMailConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMailConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description The Mail connection as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailConnection"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    sendTestEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendTestEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description The test email's delivery, sent or failed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDelivery"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listNotificationDeliveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deliveries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDeliveryList"];
                 };
             };
             400: components["responses"]["BadRequest"];

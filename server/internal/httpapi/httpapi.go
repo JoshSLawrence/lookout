@@ -15,6 +15,8 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -38,6 +40,10 @@ type Server struct {
 	// Tenancy manages Organizations, their members and Invitations, and the
 	// Platform operator role.
 	Tenancy *tenancy.Service
+	// MailConnections manages each Organization's Mail connection.
+	MailConnections *mailconn.Service
+	// Notifications sends test emails and lists deliveries.
+	Notifications *notify.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)

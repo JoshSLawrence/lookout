@@ -48,28 +48,30 @@ type InvitationEmail struct {
 
 // InvitationMailer emails Invitations when they're sent or resent.
 //
-// The Mail connection slice (#8) implements it by sending through the
-// Organization's Mail connection. Until then NoInvitationMail is used, and
-// invitees find their Invitations on their Account page.
+// SendInvitation runs inside tx, the transaction that sends or resends the
+// Invitation, so it records the email in that transaction, to be sent once
+// it commits (package notify, through the Organization's Mail connection).
+// An error rolls the Invitation back. Sending happens later: if it fails,
+// the Invitation stands, and the invitee still finds it on their Account
+// page.
 type InvitationMailer interface {
-	SendInvitation(ctx context.Context, email InvitationEmail) error
+	SendInvitation(ctx context.Context, tx pgx.Tx, email InvitationEmail) error
 }
 
-// NoInvitationMail is the InvitationMailer until Organizations have Mail
-// connections: it sends nothing, and logs that it didn't.
+// NoInvitationMail is an InvitationMailer that sends nothing, and logs that
+// it didn't. Tests use it when they don't care about email.
 type NoInvitationMail struct{ Log *slog.Logger }
 
 // SendInvitation implements InvitationMailer.
-func (n NoInvitationMail) SendInvitation(ctx context.Context, e InvitationEmail) error {
-	n.Log.InfoContext(ctx, "not emailing the Invitation: Organizations can't send email until Mail connections exist; the invitee sees it on their Account page",
+func (n NoInvitationMail) SendInvitation(ctx context.Context, _ pgx.Tx, e InvitationEmail) error {
+	n.Log.InfoContext(ctx, "not emailing the Invitation: no InvitationMailer is configured; the invitee sees it on their Account page",
 		"invitation_id", e.InvitationID, "organization_id", e.OrganizationID)
 	return nil
 }
 
-// mail emails an Invitation after its transaction commits. A failure
-// doesn't undo the Invitation, which the invitee can still find in the app.
-func (s *Service) mail(ctx context.Context, m Membership, inv dbq.Invitation, invitedBy string) {
-	err := s.mailer.SendInvitation(ctx, InvitationEmail{
+// mail records an Invitation email in tx, to be sent once it commits.
+func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Invitation, invitedBy string) error {
+	err := s.mailer.SendInvitation(ctx, tx, InvitationEmail{
 		InvitationID:     inv.ID,
 		OrganizationID:   m.OrgID,
 		OrganizationName: m.Name,
@@ -78,9 +80,9 @@ func (s *Service) mail(ctx context.Context, m Membership, inv dbq.Invitation, in
 		ExpiresAt:        inv.ExpiresAt,
 	})
 	if err != nil {
-		s.log.WarnContext(ctx, "couldn't email an Invitation; the invitee can still accept it from their Account page",
-			"invitation_id", inv.ID, "organization_id", m.OrgID, "error", err)
+		return fmt.Errorf("record the Invitation email: %w", err)
 	}
+	return nil
 }
 
 // Invitations lists the Organization's Invitations, newest first. Only
@@ -107,7 +109,7 @@ func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email s
 		return dbq.GetInvitationRow{}, err
 	}
 	var inv dbq.Invitation
-	err = s.inTx(ctx, func(q *dbq.Queries) error {
+	err = s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := lockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
@@ -137,19 +139,21 @@ func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email s
 		if err != nil {
 			return fmt.Errorf("create Invitation: %w", err)
 		}
-		return audit.Record(ctx, q, audit.Entry{
+		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
 			Actor:        m.actor(),
 			Action:       audit.InvitationSent,
 			TargetType:   audit.TargetInvitation,
 			TargetID:     inv.ID.String(),
 			Details:      map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt},
-		})
+		}); err != nil {
+			return err
+		}
+		return s.mail(ctx, tx, m, inv, inviterName)
 	})
 	if err != nil {
 		return dbq.GetInvitationRow{}, err
 	}
-	s.mail(ctx, m, inv, inviterName)
 	return withInviter(inv, inviterName), nil
 }
 
@@ -160,7 +164,7 @@ func (s *Service) ResendInvitation(ctx context.Context, m Membership, inviterNam
 		return dbq.GetInvitationRow{}, ErrForbidden
 	}
 	var inv dbq.Invitation
-	err := s.inTx(ctx, func(q *dbq.Queries) error {
+	err := s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := lockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
@@ -176,19 +180,21 @@ func (s *Service) ResendInvitation(ctx context.Context, m Membership, inviterNam
 		if err != nil {
 			return fmt.Errorf("resend Invitation: %w", err)
 		}
-		return audit.Record(ctx, q, audit.Entry{
+		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
 			Actor:        m.actor(),
 			Action:       audit.InvitationResent,
 			TargetType:   audit.TargetInvitation,
 			TargetID:     inv.ID.String(),
 			Details:      map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt},
-		})
+		}); err != nil {
+			return err
+		}
+		return s.mail(ctx, tx, m, inv, inviterName)
 	})
 	if err != nil {
 		return dbq.GetInvitationRow{}, err
 	}
-	s.mail(ctx, m, inv, inviterName)
 	return s.invitation(ctx, m.OrgID, inv.ID)
 }
 

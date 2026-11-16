@@ -4,7 +4,9 @@
 //   - a no-op heartbeat that proves the worker is running: it runs on start
 //     and then every minute, and counts itself in
 //     lookout_worker_heartbeats_total;
-//   - a purge of expired sign-in attempts, every 15 minutes.
+//   - a purge of expired sign-in attempts, every 15 minutes;
+//   - delivering notification events (package notify), which domain code
+//     queues in the transaction that records them.
 package worker
 
 import (
@@ -20,6 +22,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 // HeartbeatInterval is how often the heartbeat job runs.
@@ -45,9 +48,9 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 	return nil
 }
 
-// New returns a River client that runs every Lookout job. Start it with
-// Start and stop it with Stop.
-func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) (*river.Client[pgx.Tx], error) {
+// New returns a River client that runs every Lookout job, delivering
+// notifications with deliverer. Start it with Start and stop it with Stop.
+func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
 		Help: "Heartbeat jobs the worker has run. It rises once a minute while the worker is healthy.",
@@ -62,6 +65,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) (*rive
 	}
 	if err := river.AddWorkerSafely(workers, &PurgeSignInAttemptsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
 		return nil, fmt.Errorf("register sign-in attempt purge worker: %w", err)
+	}
+	if err := river.AddWorkerSafely(workers, &notify.Worker{Deliverer: deliverer}); err != nil {
+		return nil, fmt.Errorf("register notification worker: %w", err)
 	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{

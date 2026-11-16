@@ -48,6 +48,8 @@ const (
 	InvitationRevoked             Action = "invitation.revoked"
 	InvitationAccepted            Action = "invitation.accepted"
 	InvitationDeclined            Action = "invitation.declined"
+	MailConnectionCreated         Action = "mail_connection.created"
+	MailConnectionUpdated         Action = "mail_connection.updated"
 )
 
 // PlatformActions are the actions the platform audit view shows Platform
@@ -64,6 +66,9 @@ const (
 	TargetOrganization = "organization"
 	TargetAccount      = "account"
 	TargetInvitation   = "invitation"
+	// TargetMailConnection's ID is the Organization's, since each
+	// Organization has at most one.
+	TargetMailConnection = "mail_connection"
 )
 
 // Actor is who acted, and in what role.

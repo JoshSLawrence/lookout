@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -30,7 +32,8 @@ func unauthorized() apiError {
 	return apiError{http.StatusUnauthorized, notSignedIn.Code, notSignedIn.Message}
 }
 
-// failure turns an error from package tenancy into its error response.
+// failure turns an error from package tenancy, mailconn or notify into its
+// error response.
 // notFound explains a tenancy.ErrNotFound. Any other error is returned for
 // the generic 500.
 func failure(err error, notFound string) (apiError, error) {
@@ -56,6 +59,12 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrOperatorFromConfig, http.StatusConflict, "platform_operator_from_config", "This Platform operator is listed in " + config.EnvPlatformOperators + ", so only deployment config can take the role away. Remove them there and restart Lookout."},
 		{tenancy.ErrRevokeSelf, http.StatusConflict, "cannot_revoke_self", "You can't revoke your own Platform operator role. Ask another Platform operator to."},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
+		{mailconn.ErrNotConfigured, http.StatusNotFound, "mail_connection_not_configured", "This Organization has no Mail connection yet. Set one up on the Mail connection page first."},
+		{mailconn.ErrClientSecretRequired, http.StatusBadRequest, "client_secret_required", "Enter a client secret of the app registration: a new Mail connection needs one."},
+		{mailconn.ErrInvalidClientSecret, http.StatusBadRequest, "invalid_client_secret", "Paste the client secret's value, on one line, as Entra showed it when you created it."},
+		{mailconn.ErrInvalidSender, http.StatusBadRequest, "invalid_sender_mailbox", "Enter the shared mailbox's address, such as lookout@contoso.example."},
+		{mailconn.ErrConflict, http.StatusConflict, "mail_connection_conflict", "Another Organization admin saved the Mail connection at the same time. Reload the page and try again."},
+		{notify.ErrInvalidAddress, http.StatusBadRequest, "invalid_email", "Enter one email address, such as someone@contoso.example."},
 	} {
 		if errors.Is(err, k.err) {
 			return apiError{k.status, k.code, k.message}, nil
@@ -85,3 +94,9 @@ func (e apiError) VisitListPlatformOperatorsResponse(w http.ResponseWriter) erro
 func (e apiError) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitListPlatformAuditResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitGetMailConnectionResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitSetMailConnectionResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitSendTestEmailResponse(w http.ResponseWriter) error          { return e.visit(w) }
+func (e apiError) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
