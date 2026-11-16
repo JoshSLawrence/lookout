@@ -14,6 +14,13 @@ describe("SignInPage", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("shows the Lookout mark", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in");
+    await screen.findByRole("heading", { name: "Sign in to Lookout" });
+    expect(screen.getByRole("presentation")).toHaveAttribute("src", "/icon-192.png");
+  });
+
   it("tells someone from an unregistered Entra tenant what to do", async () => {
     server.use(handlers.getMeta());
     renderApp("/sign-in?error=tenant_not_registered");
