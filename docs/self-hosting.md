@@ -157,7 +157,8 @@ private range such as `192.168.0.0/16`. Lookout refuses `0.0.0.0/0` and
 
 - **The network `web` reaches `api` from.** `compose.yaml` gives its
   network a fixed subnet, `LOOKOUT_COMPOSE_SUBNET` (default
-  `172.16.123.0/24`), and trusts only that. It also covers a proxy on the
+  `172.16.123.0/24`; give each stack on a host its own), and by default
+  trusts only that, so the two can't disagree. It also covers a proxy on the
   host, which reaches `web`'s published port from the network's gateway;
   Compose publishes that port on `127.0.0.1` only, so nothing else can. On
   Kubernetes, use the cluster's pod CIDR, and keep `api` unreachable from
@@ -828,6 +829,15 @@ setting that's wrong and how to fix it. Common ones:
 | `LOOKOUT_PLATFORM_OPERATORS has entries that aren't <tenant ID>:<object ID> pairs of GUIDs` | Check the format in [step 3](#3-name-the-first-platform-operator). |
 | `LOOKOUT_TRUSTED_PROXIES has entries that aren't CIDRs`                        | Use CIDRs such as `172.16.123.0/24`, or single IP addresses, separated by commas. |
 | `LOOKOUT_TRUSTED_PROXIES has "0.0.0.0/0", which trusts every address`          | List only your proxies' networks; see [Client IPs](#client-ips). |
+
+**`docker compose up` fails with `Pool overlaps with other one on this
+address space`.** Another Docker network, often a second Lookout stack on
+the same host, already uses this stack's subnet: every stack started from a
+main checkout uses `172.16.123.0/24` unless told otherwise. Give each stack
+its own `LOOKOUT_COMPOSE_SUBNET`, such as `172.16.124.0/24`, in its `.env`,
+then run `docker compose up` again. `LOOKOUT_TRUSTED_PROXIES` follows it by
+default; if you set `LOOKOUT_TRUSTED_PROXIES` yourself, change the subnet in
+it too.
 
 **`can't reach Postgres`.** Check Postgres is running, and the host, port,
 credentials and `sslmode` in `LOOKOUT_DATABASE_URL`.
