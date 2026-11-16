@@ -295,12 +295,30 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	return r.succeed(ctx, log, row, lease, newSecret)
 }
 
+// removeAttempts is how often a failed rotation tries to remove the client
+// secret it created, removeWait apart: Graph may not have seen a client
+// secret it created moments ago.
+const (
+	removeAttempts = 4
+	removeWait     = 3 * time.Second
+)
+
 // remove deletes a client secret a failed rotation created, and forgets it
 // was pending. It reports whether Entra removed it.
 func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow, keyID uuid.UUID) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if err := tg.RemovePassword(ctx, row.ObjectID, keyID); err != nil {
+	var err error
+	for attempt := 1; ; attempt++ {
+		if err = tg.RemovePassword(ctx, row.ObjectID, keyID); err == nil || attempt == removeAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(removeWait):
+		}
+	}
+	if err != nil {
 		log.WarnContext(ctx, "couldn't remove the client secret a failed rotation created; the next successful rotation tracks it as superseded",
 			"key_id", keyID, "error", err)
 		return false

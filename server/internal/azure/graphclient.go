@@ -271,10 +271,24 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 	}
 }
 
+// didntAct reports whether Graph's answer to a POST means it changed
+// nothing and asks to retry: throttling (429), or a directory concurrency
+// violation (409 Directory_ConcurrencyViolation).
+func didntAct(status int, body []byte) bool {
+	if status == http.StatusTooManyRequests {
+		return true
+	}
+	if status != http.StatusConflict {
+		return false
+	}
+	var ge *GraphError
+	return errors.As(graphError(status, body), &ge) && ge.Code == "Directory_ConcurrencyViolation"
+}
+
 // post sends body to a Graph path, relative to GraphURL, and decodes the
 // answer into out, if out isn't nil. A POST may change something, so it's
-// retried only when Graph says it was throttled (429), which means it
-// didn't act; any other failure is returned, and the caller decides.
+// retried only when Graph says it didn't act (didntAct); any other failure
+// is returned, and the caller decides.
 func (t *graphTenant) post(ctx context.Context, path string, body, out any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -301,9 +315,11 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 		}
 		resBody, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		_ = res.Body.Close()
-		if res.StatusCode == http.StatusTooManyRequests && attempt < t.g.opts.MaxRetries {
+		if didntAct(res.StatusCode, resBody) && attempt < t.g.opts.MaxRetries {
 			wait := retryAfter(res.Header.Get("Retry-After"), attempt, t.g.opts.MaxRetryWait)
-			t.g.opts.Metrics.throttled(t.creds.TenantID, wait)
+			if res.StatusCode == http.StatusTooManyRequests {
+				t.g.opts.Metrics.throttled(t.creds.TenantID, wait)
+			}
 			if err := t.g.opts.sleep(ctx, wait); err != nil {
 				return err
 			}
@@ -701,9 +717,10 @@ func (t *graphTenant) RemovePassword(ctx context.Context, objectID, keyID uuid.U
 	err := t.post(ctx, "/applications/"+objectID.String()+"/removePassword", struct {
 		KeyID uuid.UUID `json:"keyId"`
 	}{keyID}, nil)
-	var ge *GraphError
-	if errors.As(err, &ge) && (ge.Status == http.StatusNotFound ||
-		(ge.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(ge.Message), "no password credential"))) {
+	// The app registration being gone is fine. A key ID Graph doesn't know
+	// isn't: just after addPassword, it may only not have seen it yet, so
+	// the caller should try again.
+	if isStatus(err, http.StatusNotFound) {
 		return nil
 	}
 	return err

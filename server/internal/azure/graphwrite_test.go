@@ -85,8 +85,9 @@ func TestAddPasswordIsntRetriedAfterGraphMayHaveActed(t *testing.T) {
 	}
 }
 
-// TestRemovePassword covers deleting a client secret, one already gone
-// included.
+// TestRemovePassword covers deleting a client secret: an app registration
+// that's gone is fine, but a key ID Graph doesn't know isn't, since Graph
+// may not have seen a new one yet.
 func TestRemovePassword(t *testing.T) {
 	f := newFakeMicrosoft(t)
 	keyID := uuid.New()
@@ -105,8 +106,27 @@ func TestRemovePassword(t *testing.T) {
 	}
 	f.json("/applications/"+testApp.String()+"/removePassword", http.StatusBadRequest,
 		`{"error":{"code":"Request_BadRequest","message":"No password credential found with keyId."}}`)
+	if err := tg.RemovePassword(t.Context(), testApp, keyID); err == nil {
+		t.Error("removing a key ID Graph doesn't know succeeded")
+	}
+	f.json("/applications/"+testApp.String()+"/removePassword", http.StatusNotFound,
+		`{"error":{"code":"Request_ResourceNotFound","message":"gone"}}`)
 	if err := tg.RemovePassword(t.Context(), testApp, keyID); err != nil {
-		t.Errorf("removing one already gone = %v", err)
+		t.Errorf("removing from an app registration that's gone = %v", err)
+	}
+	// A directory concurrency violation changed nothing, so it's retried.
+	conflicts := 0
+	f.route("/applications/"+testApp.String()+"/removePassword", func(w http.ResponseWriter, _ *http.Request) {
+		if conflicts++; conflicts == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"Directory_ConcurrencyViolation","message":"Please wait briefly and retry."}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := tg.RemovePassword(t.Context(), testApp, keyID); err != nil || conflicts != 2 {
+		t.Errorf("RemovePassword after a concurrency violation = %v, after %d calls", err, conflicts)
 	}
 	f.json("/applications/"+testApp.String()+"/removePassword", http.StatusForbidden,
 		`{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges"}}`)

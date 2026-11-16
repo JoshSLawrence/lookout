@@ -69,8 +69,9 @@ type TenantGraph interface {
 	// It's never retried after Graph may have acted, so a failure never
 	// leaves two new client secrets behind.
 	AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (NewClientSecret, error)
-	// RemovePassword deletes a client secret from an app registration. One
-	// that's already gone is fine.
+	// RemovePassword deletes a client secret from an app registration. An
+	// app registration that's gone is fine; a key ID Graph doesn't know
+	// fails, since just after AddPassword Graph may not have seen it yet.
 	RemovePassword(ctx context.Context, objectID, keyID uuid.UUID) error
 }
 

@@ -1,0 +1,370 @@
+package httpapi_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+)
+
+// Opting in to the live rotation test, which, unlike the other live tests,
+// writes: it adds client secrets to lookout-test-03 and Key Vault secrets
+// named lookout-e2e-* to the vault, and removes them again when it's done.
+const (
+	envLiveRotation = "LOOKOUT_TEST_LIVE_ROTATION"
+	envLiveVault    = "LOOKOUT_DEV_KEY_VAULT_URI"
+	liveRotationApp = "lookout-test-03"
+)
+
+// recordingGraph is a Graph that records every client secret it creates,
+// so the test can remove each one again whatever happens.
+type recordingGraph struct {
+	azure.Graph
+	mu      sync.Mutex
+	created map[uuid.UUID]uuid.UUID // key ID to app registration object ID
+}
+
+func (g *recordingGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return &recordingTenant{TenantGraph: g.Graph.Tenant(c), g: g}
+}
+
+func (g *recordingGraph) keys() []uuid.UUID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []uuid.UUID
+	for k := range g.created {
+		out = append(out, k)
+	}
+	return out
+}
+
+type recordingTenant struct {
+	azure.TenantGraph
+	g *recordingGraph
+}
+
+func (t *recordingTenant) AddPassword(ctx context.Context, objectID uuid.UUID, name string, end time.Time) (azure.NewClientSecret, error) {
+	s, err := t.TenantGraph.AddPassword(ctx, objectID, name, end)
+	if err == nil {
+		t.g.mu.Lock()
+		t.g.created[s.KeyID] = objectID
+		t.g.mu.Unlock()
+	}
+	return s, err
+}
+
+// liveVaultSecret is a Key Vault secret as the data plane returns it. The
+// value is a logging.Secret, so it never prints.
+type liveVaultSecret struct {
+	Value       logging.Secret `json:"value"`
+	ContentType string         `json:"contentType"`
+	Attributes  struct {
+		Exp int64 `json:"exp"`
+	} `json:"attributes"`
+	Tags map[string]string `json:"tags"`
+}
+
+// liveVault reads and deletes Key Vault secrets with the Entra connection,
+// for checking and cleaning up after the test.
+type liveVault struct {
+	uri    azure.VaultURI
+	tokens oauth2.TokenSource
+}
+
+func (v liveVault) do(ctx context.Context, method, name string) (*http.Response, error) {
+	tok, err := v.tokens.Token()
+	if err != nil {
+		return nil, fmt.Errorf("get a Key Vault token: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, v.uri.String()+"secrets/"+url.PathEscape(name)+"?api-version=7.5", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	return http.DefaultClient.Do(req)
+}
+
+func (v liveVault) get(ctx context.Context, name string) (liveVaultSecret, error) {
+	res, err := v.do(ctx, http.MethodGet, name)
+	if err != nil {
+		return liveVaultSecret{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK {
+		return liveVaultSecret{}, fmt.Errorf("reading the Key Vault secret answered %d", res.StatusCode)
+	}
+	var s liveVaultSecret
+	err = json.Unmarshal(body, &s)
+	clear(body)
+	return s, err
+}
+
+func (v liveVault) delete(ctx context.Context, name string) error {
+	res, err := v.do(ctx, http.MethodDelete, name)
+	if err != nil {
+		return err
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("deleting the Key Vault secret answered %d", res.StatusCode)
+	}
+	return nil
+}
+
+// TestLiveRotation rotates a real client secret into a real Key Vault: it
+// binds lookout-test-03 to a new Key Vault secret, rotates, and checks
+// that Entra has the new client secret, named and expiring as it should,
+// beside the old one; that the vault holds a value that gets a token for
+// lookout-test-03, with the right expiry and tags; and that a rotation
+// into a vault that doesn't exist removes the client secret it created.
+// It removes every client secret it created and soft-deletes its Key
+// Vault secrets afterwards. It never prints a value.
+func TestLiveRotation(t *testing.T) {
+	if os.Getenv(envLiveRotation) == "" || os.Getenv(envLiveGraph) == "" {
+		t.Skip(envLiveRotation + " and " + envLiveGraph + " aren't both set: set them to 1, with " + envLiveTenantID + ", " + envLiveClientID +
+			", LOOKOUT_DEV_CONN_CLIENT_SECRET and " + envLiveVault + ", to rotate a real client secret of " + liveRotationApp + " into a real Key Vault")
+	}
+	tenantID, err1 := uuid.Parse(os.Getenv(envLiveTenantID))
+	clientID, err2 := uuid.Parse(os.Getenv(envLiveClientID))
+	secret := os.Getenv("LOOKOUT_DEV_CONN_CLIENT_SECRET")
+	vaultURI, err3 := azure.ParseVaultURI(os.Getenv(envLiveVault), nil)
+	if err1 != nil || err2 != nil || err3 != nil || secret == "" {
+		t.Fatalf("set %s and %s to GUIDs, LOOKOUT_DEV_CONN_CLIENT_SECRET to the connection's client secret, and %s to the vault's URI",
+			envLiveTenantID, envLiveClientID, envLiveVault)
+	}
+	conn := azure.Credentials{TenantID: tenantID, ClientID: clientID, ClientSecret: logging.Secret(secret)}
+	var liveGraph azure.Graph = azure.NewGraphClient(azure.GraphOptions{})
+	graph := &recordingGraph{Graph: liveGraph, created: map[uuid.UUID]uuid.UUID{}}
+	vault := liveVault{uri: vaultURI, tokens: (&clientcredentials.Config{
+		ClientID: clientID.String(), ClientSecret: secret, Scopes: []string{"https://vault.azure.net/.default"},
+		TokenURL: "https://login.microsoftonline.com/" + tenantID.String() + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams,
+	}).TokenSource(context.Background())}
+	suffix := make([]byte, 4)
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatal(err)
+	}
+	name := "lookout-e2e-test-03-" + hex.EncodeToString(suffix)
+
+	h := newHarness(t, harnessOptions{liveGraph: graph, liveKeyVault: azure.NewKeyVaultClient(azure.KeyVaultOptions{})})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Live", "live")
+	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/entra-tenants", api.RegisterEntraTenantRequest{
+		TenantId: tenantID, DisplayName: "Live test tenant", ClientId: clientID, ClientSecret: &secret,
+	}), http.StatusCreated)
+	h.sync(tenantID)
+	app := findApp(h.appRegistrations(avery, "live", "name="+liveRotationApp), liveRotationApp)
+	if app == nil || len(app.ClientSecrets) == 0 || !app.WriteAccess {
+		t.Fatalf("the live tenant has no writable %s with a client secret: %+v", liveRotationApp, app)
+	}
+
+	// Clean up whatever happens: remove every client secret this test
+	// created, by key ID or by its lookout-e2e- name, so an earlier run's
+	// leftovers go too, and soft-delete the Key Vault secret.
+	cleanUp := func(ctx context.Context) int {
+		tg := liveGraph.Tenant(conn)
+		graph.mu.Lock()
+		created := maps.Clone(graph.created)
+		graph.mu.Unlock()
+		a, err := tg.Application(ctx, app.ObjectId)
+		if err != nil {
+			t.Errorf("cleanup: couldn't read %s: %v", liveRotationApp, err)
+			return 0
+		}
+		removed := 0
+		for _, s := range a.ClientSecrets {
+			_, ours := created[s.KeyID]
+			if !ours && (s.DisplayName == nil || !strings.HasPrefix(*s.DisplayName, "Lookout: lookout-e2e-")) {
+				continue
+			}
+			err := tg.RemovePassword(ctx, app.ObjectId, s.KeyID)
+			if err != nil && strings.Contains(err.Error(), "No password credential found") {
+				// Removed already; Graph's read lagged behind.
+				continue
+			}
+			if err != nil {
+				t.Errorf("cleanup: couldn't remove client secret %s from %s: %v", s.KeyID, liveRotationApp, err)
+				continue
+			}
+			removed++
+		}
+		return removed
+	}
+	if n := cleanUp(t.Context()); n > 0 {
+		t.Logf("removed %d client secrets an earlier run left on %s", n, liveRotationApp)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		n := cleanUp(ctx)
+		if err := vault.delete(ctx, name); err != nil {
+			t.Errorf("cleanup: couldn't delete the Key Vault secret %s: %v", name, err)
+		}
+		t.Logf("cleanup: removed %d client secrets from %s, deleted the Key Vault secret %s (soft-delete)", n, liveRotationApp, name)
+	})
+	team := h.createTeam(avery, "live", "Platform")
+	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/app-registrations/"+app.Id.String()+"/claim",
+		api.ClaimAppRegistrationRequest{TeamId: team.Id}), http.StatusOK)
+	old := app.ClientSecrets[0]
+
+	// Bind it, with a real Key Vault pre-check, and rotate.
+	res := h.call(avery, http.MethodPost, "/api/v1/orgs/live/app-registrations/"+app.Id.String()+"/bindings", api.CreateRotationBindingRequest{
+		ClientSecretId: old.Id, VaultUri: vaultURI.String(), KeyVaultSecretName: name,
+	})
+	wantStatus(t, res, http.StatusCreated)
+	binding := decode[api.RotationBinding](t, res)
+	start := time.Now().UTC()
+	out, err := h.rotator.Rotate(t.Context(), binding.Id)
+	if out != bindings.OutcomeRotated || err != nil {
+		t.Fatalf("rotation: %s, %v", out, err)
+	}
+	created := graph.keys()
+	if len(created) != 1 {
+		t.Fatalf("the rotation created %d client secrets, want 1", len(created))
+	}
+	newKey := created[0]
+
+	// Entra has the new client secret, named and expiring as it should,
+	// and still the old one. Graph's reads can lag its writes by a few
+	// seconds.
+	var fresh *azure.ClientSecret
+	oldThere := false
+	waitForEntra(t, liveGraph.Tenant(conn), app.ObjectId, func(a azure.Application) bool {
+		fresh, oldThere = nil, false
+		for _, s := range a.ClientSecrets {
+			if s.KeyID == newKey {
+				fresh = &s
+			}
+			oldThere = oldThere || s.KeyID == old.KeyId
+		}
+		return fresh != nil
+	})
+	wantName := "Lookout: " + name + " " + start.Format(time.DateOnly)
+	switch {
+	case fresh == nil:
+		t.Fatal("Entra doesn't have the new client secret")
+	case fresh.DisplayName == nil || *fresh.DisplayName != wantName:
+		t.Errorf("new client secret's displayName = %v, want %q", fresh.DisplayName, wantName)
+	case fresh.End == nil || fresh.End.Sub(start.AddDate(0, 0, 180)).Abs() > 5*time.Minute:
+		t.Errorf("new client secret ends %v, want about %s", fresh.End, start.AddDate(0, 0, 180))
+	}
+	if !oldThere {
+		t.Error("the old client secret is gone from Entra; it should stay valid until it expires")
+	}
+	t.Logf("Entra: new client secret %s %q, ends %s; the old one, %s, is still there", newKey, wantName, fresh.End.Format(time.RFC3339), old.KeyId)
+
+	// The vault holds its value, as text, expiring with it, tagged.
+	kv, err := vault.get(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTags := map[string]string{"lookout-app-id": app.AppId.String(), "lookout-tenant-id": tenantID.String(), "lookout-key-id": newKey.String()}
+	if kv.ContentType != "text/plain" || kv.Attributes.Exp != fresh.End.Unix() || fmt.Sprint(kv.Tags) != fmt.Sprint(wantTags) {
+		t.Errorf("Key Vault secret: contentType %q, exp %d (want %d), tags %v (want %v)", kv.ContentType, kv.Attributes.Exp, fresh.End.Unix(), kv.Tags, wantTags)
+	}
+	t.Logf("Key Vault: %s holds a %d-character value, contentType %s, exp %s, tags %v", name, len(kv.Value.Reveal()), kv.ContentType,
+		time.Unix(kv.Attributes.Exp, 0).UTC().Format(time.RFC3339), kv.Tags)
+
+	// The value works: it gets lookout-test-03 a token. A new client secret
+	// can take a little while to work everywhere in Entra.
+	cc := clientcredentials.Config{
+		ClientID: app.AppId.String(), ClientSecret: kv.Value.Reveal(), Scopes: []string{"https://graph.microsoft.com/.default"},
+		TokenURL: "https://login.microsoftonline.com/" + tenantID.String() + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams,
+	}
+	var tokenErr error
+	for deadline := time.Now().Add(2 * time.Minute); ; {
+		var tok *oauth2.Token
+		tok, tokenErr = cc.Token(t.Context())
+		if tokenErr == nil && tok.AccessToken != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Second)
+	}
+	if tokenErr != nil {
+		// The error is Entra's; it never holds the value.
+		t.Errorf("the value in Key Vault doesn't get %s a token: %v", liveRotationApp, tokenErr)
+	} else {
+		t.Logf("the value in Key Vault gets %s a client-credentials token", liveRotationApp)
+	}
+	if strings.Contains(h.logs.String(), kv.Value.Reveal()) {
+		t.Error("the value appears in Lookout's logs")
+	}
+
+	// A rotation into a vault that doesn't exist removes the client secret
+	// it created, and the binding records why.
+	missing := "https://lookout-e2e-" + hex.EncodeToString(suffix) + "x.vault.azure.net/"
+	var brokenID uuid.UUID
+	if err := h.pool.QueryRow(t.Context(), `INSERT INTO rotation_bindings
+		(organization_id, app_registration_id, vault_uri, key_vault_secret_name, rotation_requested_at)
+		SELECT organization_id, id, $2, $3, now() FROM app_registrations WHERE id = $1 RETURNING id`,
+		app.Id, missing, name).Scan(&brokenID); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := h.rotator.Rotate(t.Context(), brokenID); out != bindings.OutcomeFailed || err == nil {
+		t.Fatalf("rotating into a vault that doesn't exist: %s, %v", out, err)
+	}
+	created = graph.keys()
+	if len(created) != 2 {
+		t.Fatalf("%d client secrets created in all, want 2", len(created))
+	}
+	rolledBack := created[0]
+	if rolledBack == newKey {
+		rolledBack = created[1]
+	}
+	gone := waitForEntra(t, liveGraph.Tenant(conn), app.ObjectId, func(a azure.Application) bool {
+		return !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == rolledBack })
+	})
+	if !gone {
+		t.Errorf("the client secret %s, created for a vault that doesn't exist, is still in Entra", rolledBack)
+	}
+	var lastError string
+	if err := h.pool.QueryRow(t.Context(), `SELECT last_error FROM rotation_bindings WHERE id = $1`, brokenID).Scan(&lastError); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lastError, "can't reach this vault") || !strings.Contains(lastError, "removed the client secret it had just created") {
+		t.Errorf("last error = %q", lastError)
+	}
+	t.Logf("rollback: the client secret %s was removed after the Key Vault write failed: %s", rolledBack, lastError)
+}
+
+// waitForEntra reads the app registration from Graph until ok says it's as
+// expected, for up to two minutes: Graph's reads can lag its writes. It
+// reports whether it got there.
+func waitForEntra(t *testing.T, tg azure.TenantGraph, objectID uuid.UUID, ok func(azure.Application) bool) bool {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(3 * time.Second) {
+		a, err := tg.Application(t.Context(), objectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok(a) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+}
