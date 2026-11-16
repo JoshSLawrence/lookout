@@ -102,6 +102,8 @@ CREATE TABLE notes (
 
 CREATE UNIQUE INDEX notes_app_registration_key ON notes (app_registration_id) WHERE client_secret_id IS NULL;
 CREATE UNIQUE INDEX notes_client_secret_key ON notes (client_secret_id) WHERE client_secret_id IS NOT NULL;
+-- Reads an app registration's Notes together, and deletes them with it.
+CREATE INDEX notes_app_registration_idx ON notes (app_registration_id, client_secret_id);
 
 -- Finds app registrations deleted in Entra long enough ago to drop.
 CREATE INDEX app_registrations_deleted_in_entra_idx ON app_registrations (deleted_in_entra_at)

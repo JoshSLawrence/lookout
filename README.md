@@ -177,10 +177,19 @@ In fake mode, an in-memory Graph stands in for Entra, seeded with three Entra
 tenants: Contoso (Tenant-wide), Fabrikam (Owned-only) and Tailspin Toys
 (read-only). The setup page lists their connections.
 
-`LOOKOUT_TEST_LIVE_GRAPH=1 mise run test:go ./internal/entra` syncs a real
-Entra tenant through a real connection, read from `LOOKOUT_DEV_TENANT_ID`,
-`LOOKOUT_DEV_CONN_CLIENT_ID` and `LOOKOUT_DEV_CONN_CLIENT_SECRET`. It changes
-nothing in Entra.
+`LOOKOUT_TEST_LIVE_GRAPH=1 mise run test:go ./internal/entra ./internal/httpapi`
+syncs a real Entra tenant through a real connection, read from
+`LOOKOUT_DEV_TENANT_ID`, `LOOKOUT_DEV_CONN_CLIENT_ID` and
+`LOOKOUT_DEV_CONN_CLIENT_SECRET`, then checks the master list's expiry filters
+and refresh against it, the second time through the API. It changes nothing in
+Entra.
+
+The **master list** shows every app registration in the Organization's Entra
+tenants to every Organization member, filtered, sorted and paged in Postgres,
+with the filters in the URL so a filtered list can be shared. Each app
+registration has a page with its Entra owners, client secrets, certificates
+and Notes, and any member can refresh it from Entra, once every 10 seconds.
+App registrations deleted in Entra are flagged, and dropped 30 days later.
 
 `.env.example` lists the settings for local development. Each process serves
 `/healthz`, `/readyz` and Prometheus `/metrics` on its listen address; the web
