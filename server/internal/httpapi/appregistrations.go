@@ -78,8 +78,13 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 		return failure(err, orgNotFoundMessage)
 	}
 	out := api.AppRegistrationPage{AppRegistrations: make([]api.AppRegistration, len(page.Items)), Total: page.Total}
+	apps := make([]*api.AppRegistration, len(page.Items))
 	for i, a := range page.Items {
 		out.AppRegistrations[i] = appRegistrationJSON(a)
+		apps[i] = &out.AppRegistrations[i]
+	}
+	if err := s.withSelfRotation(ctx, m.OrgID, apps...); err != nil {
+		return nil, err
 	}
 	if page.Next != "" {
 		out.NextCursor = &page.Next
@@ -213,6 +218,9 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		Bindings:               make([]api.RotationBinding, len(rotation.Bindings)),
 		AppRegistrationDefault: appDefaultJSON(rotation.Default),
 		CanManageBindings:      rotation.CanManage,
+	}
+	if err := s.withSelfRotation(ctx, m.OrgID, &out.AppRegistration); err != nil {
+		return api.AppRegistrationDetail{}, err
 	}
 	for i, r := range requests {
 		out.ClaimRequests[i] = claimRequestJSON(r)

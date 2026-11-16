@@ -1,0 +1,14 @@
+{{if .Expired}}Expired{{else}}Expiry warning{{end}}: {{.Connection}}
+
+The client secret of {{.Connection}} in {{.OrganizationName}}{{if .AppRegistrationName}}, on the app
+registration {{.AppRegistrationName}},{{end}} {{if .Expired}}expired{{else}}expires{{end}} {{date .ExpiresAt}}.
+{{if .Expired}}Lookout can't use the connection until an Organization admin enters a
+new client secret.{{else}}Once it expires, Lookout can't use the connection until an
+Organization admin enters a new client secret.{{end}}
+
+Why Lookout isn't rotating it:
+{{.Reason}}{{if .SettingsURL}}
+
+Open the connection's settings:
+
+{{.SettingsURL}}{{end}}

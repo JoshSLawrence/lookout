@@ -533,6 +533,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 			if err != nil {
 				return fmt.Errorf("update the Entra connection: %w", err)
 			}
+			// What self-rotation knew about the old client secret no longer
+			// holds.
+			if err := q.ResetEntraSelfRotation(ctx, tenantID); err != nil {
+				return fmt.Errorf("reset the Entra connection's self-rotation: %w", err)
+			}
 			if clientID != before.ClientID {
 				changes["clientId"] = map[string]any{"from": before.ClientID.String(), "to": clientID.String()}
 			}
@@ -707,9 +712,19 @@ func recordWriteMode(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, co
 	return nil
 }
 
+// SealClientSecret seals a client secret of the Entra tenant's Entra
+// connection, as it's stored on its entra_tenants row, for package
+// selfrotation, which seals the client secrets it creates.
+func SealClientSecret(keys *secretbox.Keyring, tenantID uuid.UUID, secret logging.Secret) (version int32, ciphertext []byte, err error) {
+	s := &Service{keys: keys}
+	sealed, err := s.seal(tenantID, secret)
+	return sealed.version, sealed.ciphertext, err
+}
+
 // OpenCredentials opens an Entra connection's sealed client secret, as
 // stored on its entra_tenants row, for the packages that reach Azure
-// through the connection: package bindings, for Graph and Key Vault.
+// through the connection: package bindings, for Graph and Key Vault, and
+// package selfrotation.
 func OpenCredentials(keys *secretbox.Keyring, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
 	return credentials(keys, tenantID, clientID, version, ciphertext)
 }

@@ -1,0 +1,491 @@
+// Package selfrotation rotates Lookout's own connection client secrets
+// (ADR-0002, ADR-0003): each Entra connection's through that connection,
+// and each Mail connection's through the Entra connection of the same Entra
+// tenant. It's separate from Rotation bindings: a connection's app
+// registration can never have one, and the new client secret goes into
+// Lookout's own credential store, sealed with the master key, rather than
+// into Key Vault.
+//
+//   - Service is what the API uses: each connection's self-rotation status,
+//     and turning self-rotation on or off, which Organization admins can.
+//   - Rotator is what the worker uses: one look at one connection, run by
+//     the CheckArgs job, which the ScheduleArgs job queues. A look works
+//     out which of the app registration's client secrets is the stored
+//     one, removes superseded client secrets that have expired, rotates
+//     the stored one once it's within the Organization default rotation
+//     threshold, and, when Lookout won't rotate it, sends Organization
+//     admins Expiry warnings instead.
+//
+// A rotation creates the client secret with Graph's addPassword, seals it
+// into the database at once, checks that Entra issues a token for it, and
+// only then switches the connection to it. The value never reaches a log,
+// a job's arguments, an error, an event or an HTTP response; in the
+// database it's only ever sealed.
+package selfrotation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// Connection is which kind of connection a self-rotation rotates.
+type Connection string
+
+// Connections.
+const (
+	ConnectionEntra Connection = "entra"
+	ConnectionMail  Connection = "mail"
+)
+
+// Status is what Lookout is doing about a connection's client secret, as
+// the API shows it.
+type Status string
+
+// Statuses, in the order Lookout decides them.
+const (
+	// StatusDisabled means an Organization admin turned self-rotation off.
+	// Lookout sends Expiry warnings instead.
+	StatusDisabled Status = "disabled"
+	// StatusBlocked means Lookout can't create client secrets on the
+	// connection's app registration. Lookout sends Expiry warnings instead.
+	StatusBlocked Status = "blocked"
+	// StatusRotationFailing means rotations have failed repeatedly. The stored
+	// client secret still works until it expires.
+	StatusRotationFailing Status = "rotation_failing"
+	// StatusExpiryUnknown means Lookout can't tell which client secret is
+	// the stored one, so it doesn't rotate it.
+	StatusExpiryUnknown Status = "expiry_unknown"
+	// StatusPending means the worker hasn't looked at it yet.
+	StatusPending Status = "pending"
+	// StatusScheduled means Lookout rotates it when it's due.
+	StatusScheduled Status = "scheduled"
+)
+
+// Expiry statuses: how Lookout knows which client secret is the stored one.
+const (
+	ExpiryUnchecked = "unchecked"
+	ExpiryKnown     = "known"
+	ExpiryAmbiguous = "ambiguous"
+	ExpiryNotFound  = "not_found"
+)
+
+// Blocked is why Lookout can't create client secrets on a connection's app
+// registration.
+type Blocked string
+
+// Reasons Lookout can't rotate.
+const (
+	// BlockedNoEntraConnection means no Entra connection of the
+	// Organization is in the Mail connection's Entra tenant.
+	BlockedNoEntraConnection Blocked = "no_entra_connection"
+	// BlockedNotMirrored means Lookout doesn't mirror the app registration.
+	BlockedNotMirrored Blocked = "not_mirrored"
+	// BlockedDeletedInEntra means the app registration is deleted in Entra.
+	BlockedDeletedInEntra Blocked = "deleted_in_entra"
+	// BlockedNotOwner means the Entra connection is Owned-only and isn't an
+	// Entra owner of the app registration.
+	BlockedNotOwner Blocked = "not_owner"
+	// BlockedReadOnly means the Entra connection is Read-only.
+	BlockedReadOnly Blocked = "read_only"
+	// BlockedInsufficient means the Entra connection lacks permissions.
+	BlockedInsufficient Blocked = "insufficient"
+	// BlockedWriteModeUnknown means Lookout hasn't detected the write mode.
+	BlockedWriteModeUnknown Blocked = "write_mode_unknown"
+)
+
+// adviceContext is what advice needs to name things.
+type adviceContext struct {
+	connection Connection
+	// tenantID is the connection's Entra tenant, and clientID its app
+	// registration's client ID.
+	tenantID, clientID uuid.UUID
+	// servicePrincipalID is the writing Entra connection's, if known.
+	servicePrincipalID *uuid.UUID
+}
+
+func (c adviceContext) app() string {
+	if c.connection == ConnectionMail {
+		return "the Mail connection's app registration"
+	}
+	return "the Entra connection's own app registration"
+}
+
+// Advice says why Lookout can't rotate, and what to do.
+func (b Blocked) advice(c adviceContext) string {
+	fallback := " Until then, Lookout sends Organization admins Expiry warnings before the client secret expires."
+	switch b {
+	case BlockedNoEntraConnection:
+		return fmt.Sprintf("Lookout rotates the Mail connection's client secret through the Entra connection of the same Entra tenant, and this Organization has no Entra tenant %s registered. "+
+			"Register it, with an Entra connection that may write to the Mail connection's app registration (Tenant-wide, or Owned-only and one of its Entra owners), to let Lookout rotate it.", c.tenantID) + fallback
+	case BlockedNotMirrored:
+		return fmt.Sprintf("Lookout doesn't see %s (client ID %s) in the Entra tenant yet. Wait for the next sync, and check that the client ID is right.", c.app(), c.clientID) + fallback
+	case BlockedDeletedInEntra:
+		return fmt.Sprintf("%s (client ID %s) was deleted in Entra. Restore it, or set up the connection with another app registration.", upper(c.app()), c.clientID) + fallback
+	case BlockedNotOwner:
+		sp := "the Entra connection's service principal"
+		cmd := ""
+		if c.servicePrincipalID != nil {
+			sp = fmt.Sprintf("the Entra connection's service principal (object ID %s)", *c.servicePrincipalID)
+			cmd = fmt.Sprintf(" For example: az ad app owner add --id %s --owner-object-id %s.", c.clientID, *c.servicePrincipalID)
+		}
+		return fmt.Sprintf("The Entra connection is Owned-only, and isn't an Entra owner of %s (client ID %s), so Lookout can't create a client secret on it. "+
+			"Add %s as an owner of that app registration in Entra, then refresh the app registration in Lookout.%s", c.app(), c.clientID, sp, cmd) + fallback
+	case BlockedReadOnly:
+		return "The Entra connection only has Application.Read.All, so Lookout can't create client secrets. Grant Application.ReadWrite.All (Tenant-wide), " +
+			"or Application.ReadWrite.OwnedBy (Owned-only) and make the connection an Entra owner of " + c.app() + ", with admin consent, then test the Entra connection." + fallback
+	case BlockedInsufficient:
+		return "The Entra connection lacks the Microsoft Graph permissions Lookout needs. " + azure.ProblemConsentMissing.Advice() + fallback
+	case BlockedWriteModeUnknown:
+		return "Lookout hasn't detected the Entra connection's write mode yet. Test the Entra connection, then wait for the next check." + fallback
+	}
+	return string(b)
+}
+
+func upper(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// expiryAdvice says why Lookout doesn't know when the stored client secret
+// expires, and what to do.
+func expiryAdvice(status string, c adviceContext) string {
+	switch status {
+	case ExpiryAmbiguous:
+		return fmt.Sprintf("Several client secrets of %s (client ID %s) start with the same characters as the stored one, so Lookout can't tell which it is, nor when it expires. "+
+			"Enter a new client secret for the connection in Lookout, or remove the client secrets it no longer uses in Entra, and Lookout looks again.", c.app(), c.clientID)
+	case ExpiryNotFound:
+		return fmt.Sprintf("None of the client secrets of %s (client ID %s) matches the stored one, so Lookout can't tell when it expires. "+
+			"Check that the connection's client ID is right, and enter a current client secret for the connection in Lookout.", c.app(), c.clientID)
+	}
+	return ""
+}
+
+// View is a connection's self-rotation, as the API shows it.
+type View struct {
+	Connection Connection
+	Enabled    bool
+	Status     Status
+	// ExpiryStatus is how Lookout knows which client secret is the stored
+	// one, and so when it expires.
+	ExpiryStatus string
+	// KeyID and ExpiresAt are the stored client secret's, once known.
+	KeyID               *uuid.UUID
+	ExpiresAt           *time.Time
+	LastRotatedAt       *time.Time
+	LastAttemptAt       *time.Time
+	ConsecutiveFailures int
+	FailingSince        *time.Time
+	// Problem says what stops Lookout rotating it and what to do, if
+	// anything does.
+	Problem *string
+	// LastError says why the last rotation failed, until one succeeds.
+	LastError *string
+	// Superseded are the client secrets self-rotation replaced, which it
+	// removes once they expire.
+	Superseded []Superseded
+}
+
+// Superseded is a client secret a self-rotation replaced.
+type Superseded struct {
+	KeyID     uuid.UUID
+	ExpiresAt *time.Time
+}
+
+// pendingView is a connection's self-rotation before the worker has
+// created its row.
+func pendingView(c Connection) View {
+	return View{Connection: c, Enabled: true, Status: StatusPending, ExpiryStatus: ExpiryUnchecked, Superseded: []Superseded{}}
+}
+
+func viewOf(row dbq.ConnectionSelfRotation, superseded []dbq.ConnectionSupersededClientSecret, c adviceContext) View {
+	v := View{
+		Connection: Connection(row.Connection), Enabled: row.Enabled, ExpiryStatus: row.ExpiryStatus,
+		KeyID: row.KeyID, ExpiresAt: row.EndAt, LastRotatedAt: row.LastRotatedAt, LastAttemptAt: row.LastAttemptAt,
+		ConsecutiveFailures: int(row.ConsecutiveFailures), FailingSince: row.FailingSince, LastError: row.LastError,
+		Superseded: []Superseded{},
+	}
+	for _, s := range superseded {
+		if s.SelfRotationID == row.ID {
+			v.Superseded = append(v.Superseded, Superseded{KeyID: s.KeyID, ExpiresAt: s.EndAt})
+		}
+	}
+	problem := ""
+	switch {
+	case !row.Enabled:
+		v.Status = StatusDisabled
+	case row.Blocked != nil:
+		v.Status = StatusBlocked
+	case row.FailingSince != nil:
+		v.Status = StatusRotationFailing
+	case row.ExpiryStatus == ExpiryAmbiguous || row.ExpiryStatus == ExpiryNotFound:
+		v.Status = StatusExpiryUnknown
+	case row.ExpiryStatus == ExpiryUnchecked:
+		v.Status = StatusPending
+	default:
+		v.Status = StatusScheduled
+	}
+	switch {
+	case row.Blocked != nil:
+		problem = Blocked(*row.Blocked).advice(c)
+	case row.ExpiryStatus == ExpiryAmbiguous || row.ExpiryStatus == ExpiryNotFound:
+		problem = expiryAdvice(row.ExpiryStatus, c)
+	}
+	if problem != "" {
+		v.Problem = &problem
+	}
+	return v
+}
+
+// AppKey identifies a connection's app registration: its Entra tenant and
+// client ID.
+type AppKey struct {
+	TenantID, ClientID uuid.UUID
+}
+
+// Service is the part of self-rotation the API uses.
+type Service struct {
+	pool *pgxpool.Pool
+	q    *dbq.Queries
+}
+
+// New returns a Service.
+func New(pool *pgxpool.Pool) *Service {
+	return &Service{pool: pool, q: dbq.New(pool)}
+}
+
+// ForOrganization returns the self-rotation of every connection of the
+// Organization, by its app registration, for the master list. Any
+// Organization member can read it.
+func (s *Service) ForOrganization(ctx context.Context, orgID uuid.UUID) (map[AppKey]View, error) {
+	tenants, err := s.q.ListEntraTenants(ctx, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list Entra tenants: %w", err)
+	}
+	rows, err := s.q.ListSelfRotationsOfOrganization(ctx, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list self-rotations: %w", err)
+	}
+	superseded, err := s.q.ListSupersededConnectionSecrets(ctx, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list superseded connection client secrets: %w", err)
+	}
+	spOf := map[uuid.UUID]*uuid.UUID{}
+	out := map[AppKey]View{}
+	for _, t := range tenants {
+		spOf[t.TenantID] = t.ServicePrincipalID
+		out[AppKey{t.TenantID, t.ClientID}] = pendingView(ConnectionEntra)
+	}
+	mail, err := s.q.GetMailConnectionByOrganization(ctx, orgID)
+	hasMail := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("read the Mail connection: %w", err)
+	}
+	if hasMail {
+		out[AppKey{mail.TenantID, mail.ClientID}] = pendingView(ConnectionMail)
+	}
+	for _, t := range tenants {
+		for _, r := range rows {
+			if r.Connection == string(ConnectionEntra) && r.EntraTenantID != nil && *r.EntraTenantID == t.TenantID {
+				out[AppKey{t.TenantID, t.ClientID}] = viewOf(r, superseded, adviceContext{
+					connection: ConnectionEntra, tenantID: t.TenantID, clientID: t.ClientID, servicePrincipalID: t.ServicePrincipalID,
+				})
+			}
+		}
+	}
+	if hasMail {
+		for _, r := range rows {
+			if r.Connection == string(ConnectionMail) {
+				out[AppKey{mail.TenantID, mail.ClientID}] = viewOf(r, superseded, adviceContext{
+					connection: ConnectionMail, tenantID: mail.TenantID, clientID: mail.ClientID, servicePrincipalID: spOf[mail.TenantID],
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+// ForEntraTenant returns the Entra tenant's connection's self-rotation.
+// Any Organization member can read it.
+func (s *Service) ForEntraTenant(ctx context.Context, m tenancy.Membership, tenantID uuid.UUID) (View, error) {
+	t, err := s.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return View{}, tenancy.ErrNotFound
+	}
+	if err != nil {
+		return View{}, fmt.Errorf("read Entra tenant: %w", err)
+	}
+	return s.entraView(ctx, s.q, t)
+}
+
+func (s *Service) entraView(ctx context.Context, q *dbq.Queries, t dbq.EntraTenant) (View, error) {
+	row, err := q.GetEntraSelfRotation(ctx, dbq.GetEntraSelfRotationParams{OrganizationID: t.OrganizationID, TenantID: &t.TenantID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pendingView(ConnectionEntra), nil
+	}
+	if err != nil {
+		return View{}, fmt.Errorf("read the Entra connection's self-rotation: %w", err)
+	}
+	superseded, err := q.ListSupersededConnectionSecretsOf(ctx, row.ID)
+	if err != nil {
+		return View{}, fmt.Errorf("list superseded connection client secrets: %w", err)
+	}
+	return viewOf(row, superseded, adviceContext{
+		connection: ConnectionEntra, tenantID: t.TenantID, clientID: t.ClientID, servicePrincipalID: t.ServicePrincipalID,
+	}), nil
+}
+
+// ForMail returns the Mail connection's self-rotation, or
+// mailconn.ErrNotConfigured. Only Organization admins can read it.
+func (s *Service) ForMail(ctx context.Context, m tenancy.Membership) (View, error) {
+	if !m.IsAdmin() {
+		return View{}, tenancy.ErrForbidden
+	}
+	return s.mailView(ctx, s.q, m.OrgID)
+}
+
+func (s *Service) mailView(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (View, error) {
+	mail, err := q.GetMailConnectionByOrganization(ctx, orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return View{}, mailconn.ErrNotConfigured
+	}
+	if err != nil {
+		return View{}, fmt.Errorf("read the Mail connection: %w", err)
+	}
+	row, err := q.GetMailSelfRotation(ctx, orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pendingView(ConnectionMail), nil
+	}
+	if err != nil {
+		return View{}, fmt.Errorf("read the Mail connection's self-rotation: %w", err)
+	}
+	superseded, err := q.ListSupersededConnectionSecretsOf(ctx, row.ID)
+	if err != nil {
+		return View{}, fmt.Errorf("list superseded connection client secrets: %w", err)
+	}
+	c := adviceContext{connection: ConnectionMail, tenantID: mail.TenantID, clientID: mail.ClientID}
+	if t, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: orgID, TenantID: mail.TenantID}); err == nil {
+		c.servicePrincipalID = t.ServicePrincipalID
+	}
+	return viewOf(row, superseded, c), nil
+}
+
+// SetEntraEnabled turns the Entra connection's self-rotation on or off.
+// Only Organization admins can, and a change is audited.
+func (s *Service) SetEntraEnabled(ctx context.Context, m tenancy.Membership, tenantID uuid.UUID, enabled bool) (View, error) {
+	if !m.IsAdmin() {
+		return View{}, tenancy.ErrForbidden
+	}
+	var view View
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		t, err := q.GetEntraTenantForUpdate(ctx, dbq.GetEntraTenantForUpdateParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenancy.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read Entra tenant: %w", err)
+		}
+		id, err := q.EnsureEntraSelfRotation(ctx, dbq.EnsureEntraSelfRotationParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		if err != nil {
+			return fmt.Errorf("create the Entra connection's self-rotation: %w", err)
+		}
+		if err := s.setEnabled(ctx, q, m, id, enabled, audit.TargetEntraTenant, tenantID.String(), map[string]any{
+			"connection": string(ConnectionEntra), "displayName": t.DisplayName,
+		}); err != nil {
+			return err
+		}
+		view, err = s.entraView(ctx, q, t)
+		return err
+	})
+	return view, err
+}
+
+// SetMailEnabled turns the Mail connection's self-rotation on or off, or
+// fails with mailconn.ErrNotConfigured. Only Organization admins can, and a
+// change is audited.
+func (s *Service) SetMailEnabled(ctx context.Context, m tenancy.Membership, enabled bool) (View, error) {
+	if !m.IsAdmin() {
+		return View{}, tenancy.ErrForbidden
+	}
+	var view View
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		mail, err := q.LockMailConnection(ctx, m.OrgID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return mailconn.ErrNotConfigured
+		}
+		if err != nil {
+			return fmt.Errorf("read the Mail connection: %w", err)
+		}
+		id, err := q.EnsureMailSelfRotation(ctx, m.OrgID)
+		if err != nil {
+			return fmt.Errorf("create the Mail connection's self-rotation: %w", err)
+		}
+		if err := s.setEnabled(ctx, q, m, id, enabled, audit.TargetMailConnection, m.OrgID.String(), map[string]any{
+			"connection": string(ConnectionMail), "senderMailbox": mail.SenderMailbox,
+		}); err != nil {
+			return err
+		}
+		view, err = s.mailView(ctx, q, m.OrgID)
+		return err
+	})
+	return view, err
+}
+
+func (s *Service) setEnabled(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id uuid.UUID, enabled bool,
+	target, targetID string, details map[string]any,
+) error {
+	before, err := q.GetSelfRotation(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read the self-rotation: %w", err)
+	}
+	if before.Enabled == enabled {
+		return nil
+	}
+	if _, err := q.SetSelfRotationEnabled(ctx, dbq.SetSelfRotationEnabledParams{ID: id, Enabled: enabled}); err != nil {
+		return fmt.Errorf("turn self-rotation on or off: %w", err)
+	}
+	details["enabled"] = enabled
+	return audit.Record(ctx, q, audit.Entry{
+		Organization: &m.OrgID, Actor: m.Actor(), Action: audit.SelfRotationChanged,
+		TargetType: target, TargetID: targetID, Details: details,
+	})
+}
+
+func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	return inTx(ctx, s.pool, s.q, func(_ pgx.Tx, q *dbq.Queries) error { return fn(q) })
+}
+
+func inTx(ctx context.Context, pool *pgxpool.Pool, q *dbq.Queries, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := fn(tx, q.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}

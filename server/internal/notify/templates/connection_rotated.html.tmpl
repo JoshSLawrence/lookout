@@ -1,0 +1,15 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">Rotated: {{.Connection}}</h1>
+<p>Lookout rotated the client secret of {{.Connection}} in {{.OrganizationName}}{{if .AppRegistrationName}}, on the app registration <strong>{{.AppRegistrationName}}</strong>{{end}}.</p>
+<p>Lookout now uses the new client secret (key ID <code>{{.NewKeyID}}</code>), which it keeps encrypted. It expires {{date .ExpiresAt}}.</p>
+{{if .SupersededKeyID -}}
+<p>The client secret it replaced (key ID <code>{{.SupersededKeyID}}</code>) is superseded: it stays valid until it expires, and then Lookout removes it from the app registration.</p>
+{{- end}}
+{{if .SettingsURL -}}
+<p style="margin:24px 0;">
+  <a href="{{.SettingsURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the connection’s settings</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.SettingsURL}}">{{.SettingsURL}}</a></p>
+{{- end}}
+{{- end}}
+{{template "layout" .}}

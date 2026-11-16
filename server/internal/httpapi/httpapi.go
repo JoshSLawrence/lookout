@@ -21,6 +21,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -57,6 +58,9 @@ type Server struct {
 	Claims *claims.Service
 	// Bindings manages Rotation bindings and app registration defaults.
 	Bindings *bindings.Service
+	// SelfRotation reads and turns on or off the self-rotation of
+	// connection client secrets.
+	SelfRotation *selfrotation.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)

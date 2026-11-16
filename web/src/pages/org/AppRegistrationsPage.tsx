@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { AppRegistration, AppRegistrationFilters, EntraTenant } from "../../api/client";
 import { appRegistrationsQuery, entraTenantsQuery, teamsQuery } from "../../api/queries";
 import { AppRegistrationBadges, Credentials } from "../../components/AppRegistrationParts";
+import { SelfRotationSummary } from "../../components/SelfRotation";
 import { ClaimActions } from "../../components/Claims";
 import { Button, Cell, ErrorAlert, Loading, Table, inputStyles } from "../../components/ui";
 import { describeExpiry, expiresWithin, writeAccessLabel } from "../../labels";
@@ -436,6 +437,7 @@ function Row({
             </Link>
             <AppRegistrationBadges app={app} />
           </div>
+          {app.selfRotation && <SelfRotationSummary selfRotation={app.selfRotation} />}
         </Cell>
         <Cell>{tenant?.displayName ?? "—"}</Cell>
         <Cell>

@@ -103,7 +103,19 @@ one of its owners. In Tenant-wide mode none of this is needed, but it does no
 harm.
 
 Lookout recognises the connection's own app registration by its client ID and
-marks it with a badge. Teams can't claim it.
+marks it with a badge. Teams can't claim it, and it can't be bound to a Key
+Vault.
+
+Self-rotation is on by default: Lookout matches the client secret you enter to
+its password credential by its hint, and once it's within the Organization
+default rotation threshold, creates a new one named
+`Lookout: self-rotation <date>` with the Organization default Lifetime. It
+keeps the new value encrypted, checks for up to two minutes that Entra issues
+a token for it, and only then switches to it; otherwise it removes it again
+and keeps the old one. The old client secret stays valid until it expires, and
+Lookout then removes it. The Entra tenants page shows each connection's
+self-rotation and anything stopping it, and an Organization admin can turn it
+off there, after which Lookout emails Expiry warnings instead.
 
 ## 4. Register the Entra tenant in Lookout
 

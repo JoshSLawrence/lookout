@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -39,6 +40,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -77,6 +79,9 @@ type harness struct {
 	// rotator the worker's rotations, which rotateAll runs.
 	keyVault *azure.FakeKeyVault
 	rotator  *bindings.Rotator
+	// selfRotator looks after connection client secrets, as the worker
+	// does; checkSelfRotations runs it.
+	selfRotator *selfrotation.Rotator
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -188,6 +193,14 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		t.Fatal(err)
 	}
 
+	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
+		Keys: keys, Graph: reach, Recorder: recorder, PublicBaseURL: base, Log: log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 10*time.Millisecond
+
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:         "1.2.3",
 		Log:             log,
@@ -201,6 +214,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, keys, vault, jobs, nil, log),
+		SelfRotation:    selfrotation.New(pool),
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -223,7 +237,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: entra.NewSyncer(pool, keys, reach, nil, log),
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
-		keyVault: fakeVault, rotator: rotator,
+		keyVault: fakeVault, rotator: rotator, selfRotator: selfRotator,
 	}
 }
 

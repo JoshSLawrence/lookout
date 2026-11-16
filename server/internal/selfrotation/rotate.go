@@ -1,0 +1,1030 @@
+package selfrotation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"slices"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// Timing. Failures follow the same rules as Rotation bindings'.
+const (
+	// MaxFailures is how many rotations may fail in a row before
+	// Organization admins hear about it (bindings.MaxFailures).
+	MaxFailures = bindings.MaxFailures
+	// FailingWithin makes the first failure count as repeated once the
+	// stored client secret expires within it (bindings.FailingWithin).
+	FailingWithin = bindings.FailingWithin
+	// RetryFailingEvery is how often Lookout tries again once rotations
+	// keep failing (bindings.RetryFailingEvery).
+	RetryFailingEvery = bindings.RetryFailingEvery
+	// RotateTimeout bounds one rotation, including waiting for Entra to
+	// accept the new client secret.
+	RotateTimeout = 5 * time.Minute
+	// LeaseTimeout is how long a rotation's lease lasts.
+	LeaseTimeout = 2 * RotateTimeout
+	// VerifyFor is how long a rotation keeps asking Entra for a token with
+	// the new client secret: a new client secret can take a while to work
+	// everywhere in Entra.
+	VerifyFor = 2 * time.Minute
+	// VerifyEvery is how long it waits between asks.
+	VerifyEvery = 10 * time.Second
+	// CheckEvery is how often the worker looks at each connection.
+	CheckEvery = 15 * time.Minute
+	// ScheduleInterval is how often the scheduler looks for connections
+	// due a look.
+	ScheduleInterval = time.Minute
+	// startSkew is how long after its client secret was saved a client
+	// secret may start and still be the one saved: clocks differ.
+	startSkew = 5 * time.Minute
+	// orphanWindow is how far a client secret's expiry may be from the one
+	// asked for and still count as that attempt's: Graph may round it.
+	orphanWindow = time.Hour
+	// orphanReads is how often a rotation whose addPassword answer was lost
+	// reads the app registration looking for the client secret.
+	orphanReads = 3
+	// removeAttempts is how often a failed rotation tries to remove the
+	// client secret it created: Graph may not have seen it yet.
+	removeAttempts = 4
+	maxErrorLength = 2000
+)
+
+// Outcome is what a look at a connection did.
+type Outcome string
+
+// Outcomes.
+const (
+	// OutcomeChecked means no rotation was due, or Lookout can't or may not
+	// rotate it now.
+	OutcomeChecked Outcome = "checked"
+	// OutcomeSkipped means another rotation was in progress, or the
+	// connection changed or is gone.
+	OutcomeSkipped Outcome = "skipped"
+	OutcomeRotated Outcome = "rotated"
+	OutcomeFailed  Outcome = "failed"
+)
+
+// RotationError is a failed rotation. Message says what failed and what to
+// do; it's what the self-rotation records and the Rotation failed email
+// says. It never holds a value.
+type RotationError struct {
+	Message string
+	Err     error
+	// Failing is whether rotations have now failed repeatedly.
+	Failing bool
+}
+
+func (e *RotationError) Error() string { return e.Message + " (" + e.Err.Error() + ")" }
+
+func (e *RotationError) Unwrap() error { return e.Err }
+
+// Recorder records notification events in a transaction. *notify.Recorder
+// implements it.
+type Recorder interface {
+	Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, e notify.Event) (uuid.UUID, error)
+}
+
+var _ Recorder = (*notify.Recorder)(nil)
+
+// Rotator looks after connections' client secrets, for the worker.
+type Rotator struct {
+	pool     *pgxpool.Pool
+	q        *dbq.Queries
+	keys     *secretbox.Keyring
+	graph    azure.Graph
+	recorder Recorder
+	baseURL  string
+	log      *slog.Logger
+	outcomes *prometheus.CounterVec
+	// Now is the clock; tests replace it.
+	Now func() time.Time
+	// VerifyFor, VerifyEvery and RemoveWait are how long a rotation waits
+	// for Entra; tests shorten them.
+	VerifyFor, VerifyEvery, RemoveWait time.Duration
+}
+
+// RotatorOptions configure a Rotator.
+type RotatorOptions struct {
+	Keys  *secretbox.Keyring
+	Graph azure.Graph
+	// Recorder records Rotated, Rotation failed, Expiry warning and expiry
+	// unknown events.
+	Recorder Recorder
+	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL, which emails link under.
+	PublicBaseURL string
+	// Metrics, if set, receives lookout_self_rotations_total.
+	Metrics prometheus.Registerer
+	Log     *slog.Logger
+}
+
+// NewRotator returns a Rotator.
+func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	r := &Rotator{
+		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, recorder: o.Recorder, baseURL: o.PublicBaseURL, log: o.Log,
+		Now: time.Now, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery, RemoveWait: 3 * time.Second,
+	}
+	if o.Metrics != nil {
+		r.outcomes = prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "lookout_self_rotations_total",
+			Help: "Rotations of connection client secrets (self-rotation), by connection (entra or mail) and outcome (rotated or failed).",
+		}, []string{"connection", "outcome"})
+		if err := o.Metrics.Register(r.outcomes); err != nil {
+			return nil, fmt.Errorf("register self-rotation metrics: %w", err)
+		}
+	}
+	return r, nil
+}
+
+// target is everything a look at one connection needs.
+type target struct {
+	row              dbq.ConnectionSelfRotation
+	orgName, orgSlug string
+	connection       Connection
+	// tenantID and clientID are the connection's; version and ciphertext
+	// its sealed client secret; savedAt when an Organization admin last
+	// saved one.
+	tenantID, clientID  uuid.UUID
+	version             int32
+	ciphertext          []byte
+	savedAt             time.Time
+	entraTenantName     string
+	writer              *dbq.EntraTenant
+	app                 *dbq.AppRegistrationView
+	secrets             []dbq.ClientSecretView
+	settingsPath, label string
+}
+
+func (t target) advice() adviceContext {
+	c := adviceContext{connection: t.connection, tenantID: t.tenantID, clientID: t.clientID}
+	if t.writer != nil {
+		c.servicePrincipalID = t.writer.ServicePrincipalID
+	}
+	return c
+}
+
+// load reads the connection behind a self-rotation, the Entra connection
+// that writes to its app registration, and that app registration as
+// Lookout mirrors it. It returns pgx.ErrNoRows if it's gone.
+func (r *Rotator) load(ctx context.Context, id uuid.UUID) (target, error) {
+	row, err := r.q.GetSelfRotation(ctx, id)
+	if err != nil {
+		return target{}, err
+	}
+	org, err := r.q.GetOrganizationName(ctx, row.OrganizationID)
+	if err != nil {
+		return target{}, err
+	}
+	t := target{row: row, orgName: org.Name, orgSlug: org.Slug, connection: Connection(row.Connection)}
+	switch t.connection {
+	case ConnectionEntra:
+		e, err := r.q.GetEntraConnection(ctx, *row.EntraTenantID)
+		if err != nil {
+			return target{}, err
+		}
+		t.tenantID, t.clientID, t.version, t.ciphertext, t.savedAt = e.TenantID, e.ClientID, e.ClientSecretKeyVersion, e.ClientSecretCiphertext, e.ClientSecretSetAt
+		t.writer, t.entraTenantName = &e, e.DisplayName
+		t.label = "the Entra connection of " + e.DisplayName
+		t.settingsPath = "/entra-tenants"
+	case ConnectionMail:
+		m, err := r.q.GetMailConnectionByOrganization(ctx, row.OrganizationID)
+		if err != nil {
+			return target{}, err
+		}
+		t.tenantID, t.clientID, t.version, t.ciphertext, t.savedAt = m.TenantID, m.ClientID, m.ClientSecretKeyVersion, m.ClientSecretCiphertext, m.ClientSecretSetAt
+		t.label = "the Mail connection"
+		t.settingsPath = "/mail"
+		e, err := r.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: row.OrganizationID, TenantID: m.TenantID})
+		switch {
+		case err == nil:
+			t.writer, t.entraTenantName = &e, e.DisplayName
+		case !errors.Is(err, pgx.ErrNoRows):
+			return target{}, err
+		}
+	default:
+		return target{}, fmt.Errorf("unknown connection %q", row.Connection)
+	}
+	if t.writer == nil {
+		return t, nil
+	}
+	app, err := r.q.FindConnectionAppRegistration(ctx, dbq.FindConnectionAppRegistrationParams{
+		OrganizationID: row.OrganizationID, TenantID: t.tenantID, ClientID: t.clientID,
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return t, nil
+	case err != nil:
+		return target{}, err
+	}
+	t.app = &app
+	if t.secrets, err = r.q.ListClientSecretsOf(ctx, []uuid.UUID{app.ID}); err != nil {
+		return target{}, err
+	}
+	return t, nil
+}
+
+// open opens a client secret sealed for the connection.
+func (t target) open(keys *secretbox.Keyring, version int32, ciphertext []byte) (logging.Secret, error) {
+	if t.connection == ConnectionMail {
+		return mailconn.OpenClientSecret(keys, t.row.OrganizationID, version, ciphertext)
+	}
+	c, err := entra.OpenCredentials(keys, t.tenantID, t.clientID, version, ciphertext)
+	return c.ClientSecret, err
+}
+
+// seal seals a client secret for the connection.
+func (t target) seal(keys *secretbox.Keyring, secret logging.Secret) (int32, []byte, error) {
+	if t.connection == ConnectionMail {
+		return mailconn.SealClientSecret(keys, t.row.OrganizationID, secret)
+	}
+	return entra.SealClientSecret(keys, t.tenantID, secret)
+}
+
+// blocked says why Lookout can't create client secrets on the connection's
+// app registration now, or nil if it can.
+func (t target) blocked() *Blocked {
+	b := func(x Blocked) *Blocked { return &x }
+	switch {
+	case t.writer == nil:
+		return b(BlockedNoEntraConnection)
+	case t.app == nil:
+		return b(BlockedNotMirrored)
+	case t.app.DeletedInEntraAt != nil:
+		return b(BlockedDeletedInEntra)
+	}
+	mode := ""
+	if t.writer.WriteMode != nil {
+		mode = *t.writer.WriteMode
+	}
+	switch azure.WriteMode(mode) {
+	case azure.WriteModeTenantWide:
+		return nil
+	case azure.WriteModeOwnedOnly:
+		if t.app.LookoutIsOwner {
+			return nil
+		}
+		return b(BlockedNotOwner)
+	case azure.WriteModeReadOnly:
+		return b(BlockedReadOnly)
+	case azure.WriteModeInsufficient:
+		return b(BlockedInsufficient)
+	}
+	return b(BlockedWriteModeUnknown)
+}
+
+// match works out which of the app registration's client secrets is the
+// stored one, whose value is value: the one whose hint, the first three
+// characters Entra shows, is the value's, leaving out those Lookout tracks
+// as superseded and those that started after the value was saved. It
+// returns ExpiryAmbiguous if several match, and ExpiryNotFound if none
+// does.
+func match(value string, secrets []dbq.ClientSecretView, savedAt time.Time, superseded []uuid.UUID) (*dbq.ClientSecretView, string) {
+	if utf8.RuneCountInString(value) < 3 {
+		return nil, ExpiryNotFound
+	}
+	hint := string([]rune(value)[:3])
+	var found []dbq.ClientSecretView
+	for _, s := range secrets {
+		if s.Hint == nil || *s.Hint != hint || slices.Contains(superseded, s.KeyID) {
+			continue
+		}
+		if s.StartAt != nil && s.StartAt.After(savedAt.Add(startSkew)) {
+			continue
+		}
+		found = append(found, s)
+	}
+	switch len(found) {
+	case 0:
+		return nil, ExpiryNotFound
+	case 1:
+		return &found[0], ExpiryKnown
+	}
+	return nil, ExpiryAmbiguous
+}
+
+// Check looks at one connection's client secret, as the CheckArgs job
+// does:
+//
+//  1. It works out which of the app registration's client secrets is the
+//     stored one, if it doesn't know, and so when it expires. If it can't
+//     tell, it tells Organization admins once.
+//  2. It removes the client secrets self-rotation superseded that have
+//     expired.
+//  3. If self-rotation is on, Lookout can write to the app registration,
+//     and the stored client secret expires within the Organization default
+//     rotation threshold, or force is set, it rotates it (rotate).
+//     Otherwise it sends Organization admins Expiry warnings at the
+//     Organization-default offsets.
+//
+// It returns a *RotationError if a rotation failed, so the job retries.
+func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome, error) {
+	t, err := r.load(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OutcomeSkipped, nil
+	}
+	if err != nil {
+		return OutcomeSkipped, fmt.Errorf("read the connection: %w", err)
+	}
+	log := r.log.With("organization_id", t.row.OrganizationID, "connection", t.connection, "tenant_id", t.tenantID, "self_rotation_id", t.row.ID)
+	now := r.Now().UTC()
+	d, err := tenancy.LoadDefaults(ctx, r.q, t.row.OrganizationID)
+	if err != nil {
+		return OutcomeSkipped, err
+	}
+	superseded, err := r.q.ListSupersededConnectionSecretsOf(ctx, t.row.ID)
+	if err != nil {
+		return OutcomeSkipped, fmt.Errorf("list superseded client secrets: %w", err)
+	}
+
+	// 1. Which client secret is the stored one?
+	keyID, endAt, status := t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus
+	if t.app != nil {
+		if status == ExpiryKnown && keyID != nil && !slices.ContainsFunc(t.secrets, func(s dbq.ClientSecretView) bool { return s.KeyID == *keyID }) {
+			// It's gone from Entra: look again.
+			status = ExpiryUnchecked
+		}
+		if status != ExpiryKnown {
+			value, err := t.open(r.keys, t.version, t.ciphertext)
+			if err != nil {
+				log.WarnContext(ctx, "couldn't open the connection's client secret to match it", "error", err)
+			} else {
+				since := t.savedAt
+				if t.row.LastRotatedAt != nil && t.row.LastRotatedAt.After(since) {
+					since = *t.row.LastRotatedAt
+				}
+				keys := make([]uuid.UUID, len(superseded))
+				for i, s := range superseded {
+					keys[i] = s.KeyID
+				}
+				found, st := match(value.Reveal(), t.secrets, since, keys)
+				keyID, endAt, status = nil, nil, st
+				if found != nil {
+					keyID, endAt = &found.KeyID, found.EndAt
+				}
+			}
+		}
+	}
+	blocked := t.blocked()
+	n, err := r.q.RecordSelfRotationCheck(ctx, dbq.RecordSelfRotationCheckParams{
+		ID: t.row.ID, Generation: t.row.Generation, KeyID: keyID, EndAt: endAt, ExpiryStatus: status, Blocked: (*string)(blocked),
+	})
+	if err != nil {
+		return OutcomeSkipped, fmt.Errorf("record the check: %w", err)
+	}
+	if n == 0 {
+		// The client secret changed meanwhile; the next look starts afresh.
+		return OutcomeSkipped, nil
+	}
+	t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus, t.row.Blocked = keyID, endAt, status, (*string)(blocked)
+	if err := r.noticeExpiryUnknown(ctx, t); err != nil {
+		return OutcomeSkipped, err
+	}
+
+	// 2. Clean up.
+	r.cleanUp(ctx, log, t, superseded, now)
+
+	// 3. Rotate, or warn.
+	switch {
+	case blocked != nil && t.row.PendingKeyID == nil:
+		return OutcomeChecked, r.warn(ctx, t, d.Defaults, now, blocked.advice(t.advice()))
+	case !t.row.Enabled && t.row.PendingKeyID == nil:
+		return OutcomeChecked, r.warn(ctx, t, d.Defaults, now,
+			"An Organization admin turned self-rotation off for this connection. Turn it back on, or enter a new client secret before this one expires.")
+	}
+	threshold := d.RotationThreshold.Days
+	due := force || t.row.PendingKeyID != nil ||
+		(status == ExpiryKnown && endAt != nil && !endAt.After(now.AddDate(0, 0, threshold)))
+	if !due {
+		return OutcomeChecked, nil
+	}
+	if blocked != nil {
+		// A rotation left a client secret pending, but Lookout can't write
+		// to the app registration any more to finish it.
+		return OutcomeChecked, nil
+	}
+	if !force && t.row.FailingSince != nil && t.row.LastAttemptAt != nil && t.row.LastAttemptAt.After(now.Add(-RetryFailingEvery)) {
+		return OutcomeChecked, nil
+	}
+	return r.rotate(ctx, log, t, d.Defaults, now)
+}
+
+// noticeExpiryUnknown tells Organization admins, once, when Lookout can't
+// tell which client secret is the stored one; and forgets it told them
+// once it can.
+func (r *Rotator) noticeExpiryUnknown(ctx context.Context, t target) error {
+	unknown := t.row.ExpiryStatus == ExpiryAmbiguous || t.row.ExpiryStatus == ExpiryNotFound
+	if !unknown {
+		if t.row.ExpiryUnknownNotifiedAt != nil {
+			if err := r.q.ClearExpiryUnknownNotified(ctx, dbq.ClearExpiryUnknownNotifiedParams{ID: t.row.ID, Generation: t.row.Generation}); err != nil {
+				return fmt.Errorf("record the expiry is known: %w", err)
+			}
+		}
+		return nil
+	}
+	if t.row.ExpiryUnknownNotifiedAt != nil {
+		return nil
+	}
+	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		n, err := q.RecordExpiryUnknownNotified(ctx, dbq.RecordExpiryUnknownNotifiedParams{ID: t.row.ID, Generation: t.row.Generation})
+		if err != nil || n == 0 {
+			return err
+		}
+		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{
+			Kind: notify.KindConnectionExpiryUnknown, OrganizationAdmins: true,
+			Data: notify.ConnectionExpiryUnknownData{ConnectionData: r.connectionData(t), Reason: expiryAdvice(t.row.ExpiryStatus, t.advice())},
+		})
+		return err
+	})
+}
+
+// warn sends Organization admins an Expiry warning about the stored client
+// secret, which Lookout won't rotate for reason, at the smallest
+// Organization-default offset it's within that hasn't had one yet, or once
+// it has expired.
+func (r *Rotator) warn(ctx context.Context, t target, d rotationpolicy.Defaults, now time.Time, reason string) error {
+	if t.row.ExpiryStatus != ExpiryKnown || t.row.EndAt == nil {
+		return nil
+	}
+	end := *t.row.EndAt
+	offset := -1
+	if !end.After(now) {
+		offset = 0
+	} else {
+		for _, o := range d.UnmanagedExpiryWarningOffsets.Days {
+			if !end.After(now.AddDate(0, 0, o)) && (offset < 0 || o < offset) {
+				offset = o
+			}
+		}
+	}
+	if offset < 0 || (t.row.ExpiryWarnedOffset != nil && int(*t.row.ExpiryWarnedOffset) <= offset) {
+		return nil
+	}
+	if offset > math.MaxInt32 {
+		return fmt.Errorf("expiry warning offset %d is out of range", offset)
+	}
+	days := int32(offset)
+	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		n, err := q.RecordExpiryWarned(ctx, dbq.RecordExpiryWarnedParams{ID: t.row.ID, Generation: t.row.Generation, OffsetDays: days})
+		if err != nil || n == 0 {
+			return err
+		}
+		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{
+			Kind: notify.KindConnectionExpiryWarning, OrganizationAdmins: true,
+			Data: notify.ConnectionExpiryWarningData{ConnectionData: r.connectionData(t), ExpiresAt: end, Expired: offset == 0, Reason: reason},
+		})
+		return err
+	})
+}
+
+// cleanUp removes each client secret self-rotation superseded that has
+// expired from its app registration, through the Entra connection of its
+// Entra tenant, and stops tracking it. One that's already gone from Entra
+// is only forgotten. A failure is logged and tried again next time.
+func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, superseded []dbq.ConnectionSupersededClientSecret, now time.Time) {
+	for _, s := range superseded {
+		if s.EndAt == nil || s.EndAt.After(now) {
+			continue
+		}
+		log := log.With("key_id", s.KeyID)
+		writer, err := r.q.GetEntraConnection(ctx, s.EntraTenantID)
+		if err != nil {
+			log.WarnContext(ctx, "couldn't read the Entra connection to clean up a superseded connection client secret", "error", err)
+			continue
+		}
+		creds, err := entra.OpenCredentials(r.keys, writer.TenantID, writer.ClientID, writer.ClientSecretKeyVersion, writer.ClientSecretCiphertext)
+		if err != nil {
+			log.WarnContext(ctx, "couldn't open the Entra connection to clean up a superseded connection client secret", "error", err)
+			continue
+		}
+		tg := r.graph.Tenant(creds)
+		err = tg.RemovePassword(ctx, s.ObjectID, s.KeyID)
+		if err != nil {
+			// It may be gone already.
+			app, appErr := tg.Application(ctx, s.ObjectID)
+			gone := errors.Is(appErr, azure.ErrNotFound) ||
+				(appErr == nil && !slices.ContainsFunc(app.ClientSecrets, func(c azure.ClientSecret) bool { return c.KeyID == s.KeyID }))
+			if !gone {
+				log.WarnContext(ctx, "couldn't remove a superseded connection client secret; trying again later", "error", err)
+				continue
+			}
+		}
+		err = inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+			n, err := q.ForgetSupersededConnectionSecret(ctx, dbq.ForgetSupersededConnectionSecretParams{SelfRotationID: s.SelfRotationID, KeyID: s.KeyID})
+			if err != nil || n == 0 {
+				return err
+			}
+			if err := q.DeleteMirroredClientSecret(ctx, dbq.DeleteMirroredClientSecretParams{TenantID: s.EntraTenantID, ObjectID: s.ObjectID, KeyID: s.KeyID}); err != nil {
+				return fmt.Errorf("remove the client secret from the mirror: %w", err)
+			}
+			targetType, targetID := r.auditTarget(t)
+			return audit.Record(ctx, q, audit.Entry{
+				Organization: &t.row.OrganizationID, Actor: audit.System(), Action: audit.ConnectionCleanedUp,
+				TargetType: targetType, TargetID: targetID,
+				Details: auditDetails(t, map[string]any{"keyId": s.KeyID.String(), "expiredAt": s.EndAt}),
+			})
+		})
+		if err != nil {
+			log.WarnContext(ctx, "couldn't record a superseded connection client secret's cleanup", "error", err)
+			continue
+		}
+		log.InfoContext(ctx, "removed a superseded connection client secret")
+	}
+}
+
+// attempt is how a rotation's client secret is found again in Entra
+// without its key ID: the display name and expiry it asked Graph for.
+type attempt struct {
+	name string
+	end  time.Time
+}
+
+// rotate rotates the connection's client secret:
+//
+//  1. Under the self-rotation's row lock, it takes its lease.
+//  2. It creates a client secret on the connection's app registration with
+//     Graph's addPassword, through the writing Entra connection, named
+//     "Lookout: self-rotation <date>" and expiring after the Organization
+//     default Lifetime. The value stays in memory.
+//  3. It seals the value with the master key and stores it as pending.
+//  4. It asks Entra for a token with the new client secret, for up to
+//     VerifyFor, since a new one can take a while to work.
+//  5. In one transaction it switches the connection to the new client
+//     secret, tracks the old one as superseded, mirrors the new one, and
+//     emits Rotated.
+//
+// If the token never comes, it removes the new client secret from Entra,
+// keeps the old one, and fails; the job tries again later. A rotation that
+// was interrupted after step 3 is finished from step 4 by the next one.
+func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rotationpolicy.Defaults, now time.Time) (Outcome, error) {
+	lease := uuid.New()
+	var row dbq.ConnectionSelfRotation
+	var try, interrupted *attempt
+	var policyErr error
+	taken := false
+	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock the self-rotation: %w", err)
+		}
+		row = locked.ConnectionSelfRotation
+		if locked.LeaseActive || row.Generation != t.row.Generation {
+			return nil
+		}
+		if row.StartedAt != nil && row.AttemptName != nil && row.AttemptEnd != nil {
+			interrupted = &attempt{name: *row.AttemptName, end: *row.AttemptEnd}
+		}
+		eff, err := rotationpolicy.Resolve(d, rotationpolicy.Overrides{}, tenantPolicy(*t.writer))
+		params := dbq.TakeSelfRotationLeaseParams{ID: row.ID, Lease: &lease}
+		if err != nil {
+			policyErr = err
+		} else {
+			try = &attempt{
+				name: "Lookout: self-rotation " + now.Format(time.DateOnly),
+				end:  now.AddDate(0, 0, eff.LifetimeDays).Truncate(time.Second),
+			}
+			params.AttemptName, params.AttemptEnd = &try.name, &try.end
+		}
+		if err := q.TakeSelfRotationLease(ctx, params); err != nil {
+			return fmt.Errorf("take the self-rotation lease: %w", err)
+		}
+		taken = true
+		return nil
+	})
+	if err != nil || !taken {
+		return OutcomeSkipped, err
+	}
+	t.row = row
+
+	// The lease is ours: everything from here records its outcome.
+	if policyErr != nil {
+		return r.fail(ctx, log, t, lease, "The Organization default Lifetime doesn't fit the Entra tenant's policy, so Lookout can't choose when the new client secret expires: "+
+			policyErr.Error()+" Change the Organization defaults so it does.", policyErr)
+	}
+	writerCreds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
+	if err != nil {
+		return r.fail(ctx, log, t, lease, "Lookout can't open the Entra connection's client secret with its master key. Check that LOOKOUT_MASTER_KEY lists every key version in use.", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, RotateTimeout)
+	defer cancel()
+	tg := r.graph.Tenant(writerCreds)
+
+	var created azure.ClientSecret
+	var value logging.Secret
+	if t.row.PendingKeyID != nil {
+		// An interrupted rotation stored this one: finish it.
+		value, err = t.open(r.keys, *t.row.PendingKeyVersion, t.row.PendingCiphertext)
+		if err != nil {
+			return r.fail(ctx, log, t, lease, "Lookout can't open the client secret an interrupted rotation stored. Check that LOOKOUT_MASTER_KEY lists every key version in use.", err)
+		}
+		created = azure.ClientSecret{KeyID: *t.row.PendingKeyID, End: t.row.PendingEndAt}
+		if i := slices.IndexFunc(t.secrets, func(s dbq.ClientSecretView) bool { return s.KeyID == created.KeyID }); i >= 0 {
+			created.DisplayName, created.Hint, created.Start = t.secrets[i].DisplayName, t.secrets[i].Hint, t.secrets[i].StartAt
+		}
+	} else {
+		if interrupted != nil {
+			// Its value is lost: remove it.
+			r.findOrphans(ctx, log, tg, t, *interrupted, 1)
+		}
+		n, err := tg.AddPassword(ctx, t.app.ObjectID, try.name, try.end)
+		if err != nil {
+			message := describeGraph(err, t)
+			if azure.AddPasswordMayHaveActed(err) {
+				if n := r.findOrphans(ctx, log, tg, t, *try, orphanReads); n > 0 {
+					message += fmt.Sprintf(" Graph had created %d client secret(s) anyway, without saying so; Lookout found and removed them.", n)
+				}
+			}
+			return r.fail(ctx, log, t, lease, message, err)
+		}
+		created, value = n.ClientSecret, n.Value
+		version, ciphertext, err := t.seal(r.keys, value)
+		if err == nil {
+			var stored int64
+			stored, err = r.q.StorePendingClientSecret(ctx, dbq.StorePendingClientSecretParams{
+				ID: t.row.ID, Lease: &lease, Generation: t.row.Generation,
+				KeyID: &created.KeyID, EndAt: created.End, KeyVersion: &version, Ciphertext: ciphertext,
+			})
+			if err == nil && stored == 0 {
+				r.remove(ctx, log, tg, t, created.KeyID)
+				r.endLease(ctx, log, t, lease)
+				log.InfoContext(ctx, "the connection changed while it rotated; removed the client secret it had just created")
+				return OutcomeSkipped, nil
+			}
+		}
+		if err != nil {
+			message := "Lookout couldn't store the new client secret, so it removed it again. It tries again later."
+			if !r.remove(ctx, log, tg, t, created.KeyID) {
+				message = fmt.Sprintf("Lookout couldn't store the new client secret, nor remove it again (key ID %s): it stays valid until it expires. Lookout tries again later.", created.KeyID)
+			}
+			return r.fail(ctx, log, t, lease, message, err)
+		}
+	}
+
+	// Entra must issue a token for it before Lookout depends on it.
+	err = r.verify(ctx, azure.Credentials{TenantID: t.tenantID, ClientID: t.clientID, ClientSecret: value})
+	if err != nil {
+		message := fmt.Sprintf("Entra didn't issue a token with the new client secret within %s, so Lookout kept the old one and removed the new one. It tries again later. %s",
+			r.VerifyFor, azure.ProblemOf(err).Advice())
+		if !r.remove(ctx, log, tg, t, created.KeyID) {
+			message = fmt.Sprintf("Entra didn't issue a token with the new client secret within %s, so Lookout kept the old one. It couldn't remove the new one (key ID %s) either: "+
+				"it stays valid until it expires. Lookout tries again later.", r.VerifyFor, created.KeyID)
+		}
+		return r.fail(ctx, log, t, lease, message, err)
+	}
+	return r.succeed(ctx, log, t, lease, tg, created)
+}
+
+// tenantPolicy is the Entra tenant's passwordLifetime policy, as
+// rotationpolicy.Resolve takes it, if Lookout knows one.
+func tenantPolicy(t dbq.EntraTenant) rotationpolicy.TenantPolicy {
+	p := rotationpolicy.TenantPolicy{EntraTenant: t.DisplayName}
+	if t.PasswordLifetimeStatus == string(azure.PasswordLifetimeSet) && t.PasswordLifetimeDays != nil {
+		d := int(*t.PasswordLifetimeDays)
+		p.MaxPasswordLifetimeDays = &d
+	}
+	return p
+}
+
+// verify asks Entra for a token with c until it gets one or VerifyFor has
+// passed.
+func (r *Rotator) verify(ctx context.Context, c azure.Credentials) error {
+	ctx, cancel := context.WithTimeout(ctx, r.VerifyFor)
+	defer cancel()
+	tg := r.graph.Tenant(c)
+	for {
+		err := tg.CheckToken(ctx)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(r.VerifyEvery):
+		}
+	}
+}
+
+// findOrphans looks, up to reads times, for client secrets on the
+// connection's app registration that match a, by display name and expiry,
+// and that aren't the stored, pending or a superseded client secret, and
+// removes each. It returns how many it removed.
+func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, a attempt, reads int) int {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	known := []uuid.UUID{}
+	for _, k := range []*uuid.UUID{t.row.KeyID, t.row.PendingKeyID} {
+		if k != nil {
+			known = append(known, *k)
+		}
+	}
+	superseded, err := r.q.ListSupersededConnectionSecretsOf(ctx, t.row.ID)
+	if err != nil {
+		log.WarnContext(ctx, "couldn't list superseded client secrets", "error", err)
+		return 0
+	}
+	for _, s := range superseded {
+		known = append(known, s.KeyID)
+	}
+	var found []uuid.UUID
+	for read := 1; read <= reads; read++ {
+		app, err := tg.Application(ctx, t.app.ObjectID)
+		if err != nil {
+			log.WarnContext(ctx, "couldn't read the app registration to look for a rotation's client secret", "error", err)
+			return 0
+		}
+		for _, s := range app.ClientSecrets {
+			if s.DisplayName != nil && *s.DisplayName == a.name && s.End != nil && s.End.Sub(a.end).Abs() <= orphanWindow && !slices.Contains(known, s.KeyID) {
+				found = append(found, s.KeyID)
+			}
+		}
+		if len(found) > 0 || read == reads {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(r.RemoveWait):
+		}
+	}
+	removed := 0
+	for _, k := range found {
+		log.WarnContext(ctx, "found a client secret a self-rotation created without hearing of it; removing it", "key_id", k)
+		if r.remove(ctx, log, tg, t, k) {
+			removed++
+		}
+	}
+	return removed
+}
+
+// remove deletes a client secret a failed rotation created, and forgets it
+// was pending. It reports whether Entra removed it.
+func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	var err error
+	for try := 1; ; try++ {
+		if err = tg.RemovePassword(ctx, t.app.ObjectID, keyID); err == nil || try == removeAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(r.RemoveWait):
+		}
+	}
+	if err != nil {
+		log.WarnContext(ctx, "couldn't remove the client secret a failed self-rotation created; it stays valid until it expires", "key_id", keyID, "error", err)
+		return false
+	}
+	if err := r.q.ClearPendingClientSecret(ctx, dbq.ClearPendingClientSecretParams{ID: t.row.ID, KeyID: &keyID}); err != nil {
+		log.WarnContext(ctx, "couldn't forget a removed client secret", "key_id", keyID, "error", err)
+	}
+	return true
+}
+
+func (r *Rotator) endLease(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if err := r.q.EndSelfRotationLease(ctx, dbq.EndSelfRotationLeaseParams{ID: t.row.ID, Lease: &lease}); err != nil {
+		log.WarnContext(ctx, "couldn't end the self-rotation lease; it expires on its own", "error", err)
+	}
+}
+
+// errChanged means the connection changed while it rotated.
+var errChanged = errors.New("the connection changed while it rotated")
+
+// succeed switches the connection to the pending client secret, tracks the
+// old one as superseded, mirrors the new one, and emits Rotated, in one
+// transaction. If the connection changed meanwhile, it removes the new
+// client secret from Entra again instead.
+func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, tg azure.TenantGraph, secret azure.ClientSecret) (Outcome, error) {
+	// Record it even if the job's context ends now: Entra accepts the new
+	// client secret.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	var old dbq.ConnectionSelfRotation
+	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		// The connection's row first, as an Organization admin's change
+		// locks it, then the self-rotation's.
+		switch t.connection {
+		case ConnectionEntra:
+			e, err := q.LockEntraConnection(ctx, t.tenantID)
+			if err != nil || e.ClientID != t.clientID {
+				return errors.Join(errChanged, err)
+			}
+		case ConnectionMail:
+			m, err := q.LockMailConnection(ctx, t.row.OrganizationID)
+			if err != nil || m.TenantID != t.tenantID || m.ClientID != t.clientID {
+				return errors.Join(errChanged, err)
+			}
+		}
+		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
+		if err != nil {
+			return errors.Join(errChanged, err)
+		}
+		row := locked.ConnectionSelfRotation
+		if row.Lease == nil || *row.Lease != lease || row.Generation != t.row.Generation || row.PendingKeyID == nil || *row.PendingKeyID != secret.KeyID {
+			return errChanged
+		}
+		old = row
+		var n int64
+		if t.connection == ConnectionEntra {
+			n, err = q.SwitchEntraConnectionSecret(ctx, dbq.SwitchEntraConnectionSecretParams{
+				TenantID: t.tenantID, ClientID: t.clientID, KeyVersion: *row.PendingKeyVersion, Ciphertext: row.PendingCiphertext,
+			})
+		} else {
+			n, err = q.SwitchMailConnectionSecret(ctx, dbq.SwitchMailConnectionSecretParams{
+				OrganizationID: t.row.OrganizationID, TenantID: t.tenantID, ClientID: t.clientID,
+				KeyVersion: *row.PendingKeyVersion, Ciphertext: row.PendingCiphertext,
+			})
+		}
+		if err != nil {
+			return fmt.Errorf("switch the connection to the new client secret: %w", err)
+		}
+		if n != 1 {
+			return errChanged
+		}
+		if row.KeyID != nil {
+			if err := q.TrackSupersededConnectionSecret(ctx, dbq.TrackSupersededConnectionSecretParams{
+				SelfRotationID: row.ID, EntraTenantID: t.writer.TenantID, ObjectID: t.app.ObjectID, KeyID: *row.KeyID, EndAt: row.EndAt,
+			}); err != nil {
+				return fmt.Errorf("track the superseded client secret: %w", err)
+			}
+		}
+		if err := q.RecordSelfRotationSucceeded(ctx, dbq.RecordSelfRotationSucceededParams{ID: row.ID, Lease: &lease}); err != nil {
+			return fmt.Errorf("record the rotation: %w", err)
+		}
+		// Anything Lookout writes to Entra goes into the mirror at once.
+		if err := q.UpsertClientSecret(ctx, dbq.UpsertClientSecretParams{
+			AppRegistrationID: t.app.ID, KeyID: secret.KeyID, DisplayName: secret.DisplayName, Hint: secret.Hint,
+			StartAt: secret.Start, EndAt: secret.End,
+		}); err != nil {
+			return fmt.Errorf("mirror the new client secret: %w", err)
+		}
+		d := auditDetails(t, map[string]any{
+			"appRegistration": t.app.DisplayName, "newKeyId": secret.KeyID.String(), "expiresAt": secret.End,
+		})
+		if row.KeyID != nil {
+			d["supersededKeyId"] = row.KeyID.String()
+		}
+		targetType, targetID := r.auditTarget(t)
+		if err := audit.Record(ctx, q, audit.Entry{
+			Organization: &t.row.OrganizationID, Actor: audit.System(), Action: audit.ConnectionRotated,
+			TargetType: targetType, TargetID: targetID, Details: d,
+		}); err != nil {
+			return err
+		}
+		data := notify.ConnectionRotatedData{ConnectionData: r.connectionData(t), NewKeyID: secret.KeyID.String()}
+		if secret.End != nil {
+			data.ExpiresAt = *secret.End
+		}
+		if row.KeyID != nil {
+			data.SupersededKeyID = row.KeyID.String()
+		}
+		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{Kind: notify.KindConnectionRotated, OrganizationAdmins: true, Data: data})
+		return err
+	})
+	if errors.Is(err, errChanged) {
+		log.InfoContext(ctx, "the connection changed while it rotated; removing the client secret it had just created", "key_id", secret.KeyID, "error", err)
+		r.remove(ctx, log, tg, t, secret.KeyID)
+		r.endLease(ctx, log, t, lease)
+		return OutcomeSkipped, nil
+	}
+	if err != nil {
+		return OutcomeFailed, err
+	}
+	r.count(t.connection, OutcomeRotated)
+	log.InfoContext(ctx, "rotated a connection's client secret", "key_id", secret.KeyID, "superseded_key_id", old.KeyID)
+	return OutcomeRotated, nil
+}
+
+// fail records a failed rotation, ending its lease, and returns the
+// *RotationError the job retries on. message must never hold a value.
+func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, message string, cause error) (Outcome, error) {
+	if utf8.RuneCountInString(message) > maxErrorLength {
+		message = string([]rune(message)[:maxErrorLength])
+	}
+	failure := &RotationError{Message: message, Err: cause}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock the self-rotation: %w", err)
+		}
+		cur := locked.ConnectionSelfRotation
+		if cur.Lease == nil || *cur.Lease != lease {
+			return nil
+		}
+		failing := cur.ConsecutiveFailures+1 >= MaxFailures || (cur.EndAt != nil && cur.EndAt.Before(r.Now().Add(FailingWithin)))
+		failure.Failing = failing || cur.FailingSince != nil
+		updated, err := q.RecordSelfRotationFailed(ctx, dbq.RecordSelfRotationFailedParams{ID: cur.ID, Lease: &lease, LastError: &message, Failing: failing})
+		if err != nil {
+			return fmt.Errorf("record the failed rotation: %w", err)
+		}
+		targetType, targetID := r.auditTarget(t)
+		if err := audit.Record(ctx, q, audit.Entry{
+			Organization: &t.row.OrganizationID, Actor: audit.System(), Action: audit.ConnectionRotationFailed,
+			TargetType: targetType, TargetID: targetID,
+			Details: auditDetails(t, map[string]any{"error": message, "failures": updated.ConsecutiveFailures, "failing": failure.Failing}),
+		}); err != nil {
+			return err
+		}
+		if !failing || cur.FailingSince != nil {
+			return nil
+		}
+		// Rotations have now failed repeatedly: tell every Organization
+		// admin, once.
+		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{
+			Kind: notify.KindConnectionRotationFailed, OrganizationAdmins: true,
+			Data: notify.ConnectionRotationFailedData{
+				ConnectionData: r.connectionData(t), Failures: int(updated.ConsecutiveFailures), Error: message, CurrentExpiresAt: cur.EndAt,
+			},
+		})
+		return err
+	})
+	if err != nil {
+		return OutcomeFailed, errors.Join(failure, err)
+	}
+	r.count(t.connection, OutcomeFailed)
+	log.WarnContext(ctx, "a connection's self-rotation failed", "error", failure)
+	return OutcomeFailed, failure
+}
+
+func (r *Rotator) count(c Connection, o Outcome) {
+	if r.outcomes != nil {
+		r.outcomes.WithLabelValues(string(c), string(o)).Inc()
+	}
+}
+
+// auditTarget is what an audit entry about the connection targets.
+func (r *Rotator) auditTarget(t target) (string, string) {
+	if t.connection == ConnectionMail {
+		return audit.TargetMailConnection, t.row.OrganizationID.String()
+	}
+	return audit.TargetEntraTenant, t.tenantID.String()
+}
+
+// auditDetails is d with what names the connection in an audit entry: its
+// kind and, for an Entra connection, its Entra tenant's display name.
+func auditDetails(t target, d map[string]any) map[string]any {
+	d["connection"] = string(t.connection)
+	if t.connection == ConnectionEntra {
+		d["displayName"] = t.entraTenantName
+	}
+	return d
+}
+
+// connectionData names the connection in an email.
+func (r *Rotator) connectionData(t target) notify.ConnectionData {
+	d := notify.ConnectionData{OrganizationName: t.orgName, Connection: t.label}
+	if t.app != nil {
+		d.AppRegistrationName = t.app.DisplayName
+	}
+	if r.baseURL != "" {
+		d.SettingsURL = r.baseURL + "/o/" + t.orgSlug + t.settingsPath
+	}
+	return d
+}
+
+// describeGraph says why Graph wouldn't create the client secret.
+func describeGraph(err error, t target) string {
+	if errors.Is(err, azure.ErrNotFound) {
+		return "Microsoft Graph says the connection's app registration is gone from Entra, so Lookout couldn't create a client secret on it."
+	}
+	var ce *azure.ConnectionError
+	if errors.As(err, &ce) {
+		if ce.Problem == azure.ProblemConsentMissing {
+			return "Microsoft Graph refused to create a client secret on the connection's app registration: the Entra connection may not write to it. " +
+				"Check the Entra connection's write mode; in Owned-only mode, " + BlockedNotOwner.advice(t.advice())
+		}
+		return "Microsoft Graph didn't create the client secret. " + ce.Problem.Advice()
+	}
+	return "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs."
+}

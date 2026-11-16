@@ -99,6 +99,63 @@ type RotationFailedData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// ConnectionData names the connection an email about self-rotation is
+// about. The connection's own client secrets are named by key ID; their
+// values never reach an event.
+type ConnectionData struct {
+	OrganizationName string `json:"organizationName"`
+	// Connection is how the email names the connection, such as "the Entra
+	// connection of Contoso" or "the Mail connection".
+	Connection string `json:"connection"`
+	// AppRegistrationName is the connection's app registration's display
+	// name, if Lookout mirrors it.
+	AppRegistrationName string `json:"appRegistrationName,omitempty"`
+	// SettingsURL is the page where Organization admins manage the
+	// connection.
+	SettingsURL string `json:"settingsUrl"`
+}
+
+// ConnectionRotatedData is what the email about a self-rotated connection
+// client secret says.
+type ConnectionRotatedData struct {
+	ConnectionData
+	NewKeyID  string    `json:"newKeyId"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	// SupersededKeyID is the client secret it replaced, which stays valid
+	// until it expires, if Lookout knew it.
+	SupersededKeyID string `json:"supersededKeyId,omitempty"`
+}
+
+// ConnectionRotationFailedData is what the email about a connection whose
+// self-rotation keeps failing says.
+type ConnectionRotationFailedData struct {
+	ConnectionData
+	Failures int    `json:"failures"`
+	Error    string `json:"error"`
+	// CurrentExpiresAt is when the stored client secret expires, if Lookout
+	// knows.
+	CurrentExpiresAt *time.Time `json:"currentExpiresAt,omitempty"`
+}
+
+// ConnectionExpiryWarningData is what an Expiry warning about a connection
+// client secret Lookout won't rotate says.
+type ConnectionExpiryWarningData struct {
+	ConnectionData
+	ExpiresAt time.Time `json:"expiresAt"`
+	// Expired is whether it has expired already.
+	Expired bool `json:"expired"`
+	// Reason says why Lookout isn't rotating it, and what to do.
+	Reason string `json:"reason"`
+}
+
+// ConnectionExpiryUnknownData is what the email telling Organization admins
+// that Lookout can't tell when a connection's client secret expires says.
+type ConnectionExpiryUnknownData struct {
+	ConnectionData
+	// Reason says why, and what to do.
+	Reason string `json:"reason"`
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -134,6 +191,12 @@ var kinds = map[Kind]kind{
 	KindClaimRequestDecided:   parse("claim_request_decided", func() any { return &ClaimRequestDecidedData{} }),
 	KindRotated:               parse("rotated", func() any { return &RotatedData{} }),
 	KindRotationFailed:        parse("rotation_failed", func() any { return &RotationFailedData{} }),
+	KindConnectionRotated:     parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
+	KindConnectionRotationFailed: parse("connection_rotation_failed", func() any {
+		return &ConnectionRotationFailedData{}
+	}),
+	KindConnectionExpiryWarning: parse("connection_expiry_warning", func() any { return &ConnectionExpiryWarningData{} }),
+	KindConnectionExpiryUnknown: parse("connection_expiry_unknown", func() any { return &ConnectionExpiryUnknownData{} }),
 }
 
 // render renders an event of kind k, whose data is raw, for one recipient.

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { CSRF_HEADER } from "../../api/client";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -14,6 +14,7 @@ const saved = {
   clientSecretSetAt: "2026-11-15T12:00:00Z",
   updatedAt: "2026-11-15T12:00:00Z",
   updatedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
+  selfRotation: selfRotation(),
 };
 
 const sentDelivery = {

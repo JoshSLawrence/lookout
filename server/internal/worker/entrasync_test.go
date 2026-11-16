@@ -70,7 +70,7 @@ func TestWorkerSyncsRegisteredEntraTenants(t *testing.T) {
 		t.Fatal(err)
 	}
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, keys), &mail.Fake{}, log)
-	client, err := worker.New(pool, log, reg, deliverer, entra.NewSyncer(pool, keys, graph, metrics, log), nil)
+	client, err := worker.New(pool, log, reg, deliverer, entra.NewSyncer(pool, keys, graph, metrics, log), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

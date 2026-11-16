@@ -1,0 +1,15 @@
+Rotation failed: {{.Connection}}
+
+Lookout couldn't rotate the client secret of {{.Connection}} in
+{{.OrganizationName}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}}{{end}}. It has
+failed {{.Failures}} time{{if ne .Failures 1}}s{{end}} in a row.
+
+Lookout still uses the client secret it has, which keeps working until it
+expires.{{if .CurrentExpiresAt}} It expires {{date .CurrentExpiresAt}}: fix this before then.{{end}}
+
+What went wrong, and what to do:
+{{.Error}}
+
+Lookout keeps trying.{{if .SettingsURL}}
+
+{{.SettingsURL}}{{end}}

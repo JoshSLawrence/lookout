@@ -449,6 +449,17 @@ export async function removeEntraTenant(orgSlug: string, tenantId: string, confi
   );
 }
 
+/** Turns self-rotation of an Entra tenant's Entra connection on or off. */
+export async function setEntraSelfRotation(orgSlug: string, tenantId: string, enabled: boolean) {
+  return unwrap(
+    enabled ? "Turning self-rotation on" : "Turning self-rotation off",
+    await api.PUT("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", {
+      params: { path: { orgSlug, tenantId } },
+      body: { enabled },
+    }),
+  );
+}
+
 export async function testEntraConnection(orgSlug: string, tenantId: string) {
   return unwrap(
     "Testing the connection",
@@ -771,6 +782,17 @@ export async function setMailConnection(orgSlug: string, body: SetMailConnection
     await api.PUT("/api/v1/orgs/{orgSlug}/mail-connection", {
       params: { path: { orgSlug } },
       body,
+    }),
+  );
+}
+
+/** Turns self-rotation of the Mail connection on or off. */
+export async function setMailSelfRotation(orgSlug: string, enabled: boolean) {
+  return unwrap(
+    enabled ? "Turning self-rotation on" : "Turning self-rotation off",
+    await api.PUT("/api/v1/orgs/{orgSlug}/mail-connection/self-rotation", {
+      params: { path: { orgSlug } },
+      body: { enabled },
     }),
   );
 }

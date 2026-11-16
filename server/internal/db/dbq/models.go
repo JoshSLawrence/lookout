@@ -155,6 +155,46 @@ type ClientSecretView struct {
 	Managed           bool
 }
 
+type ConnectionSelfRotation struct {
+	ID                      uuid.UUID
+	OrganizationID          uuid.UUID
+	Connection              string
+	EntraTenantID           *uuid.UUID
+	MailOrganizationID      *uuid.UUID
+	Enabled                 bool
+	Generation              int32
+	KeyID                   *uuid.UUID
+	EndAt                   *time.Time
+	ExpiryStatus            string
+	ExpiryUnknownNotifiedAt *time.Time
+	ExpiryWarnedOffset      *int32
+	Blocked                 *string
+	PendingKeyID            *uuid.UUID
+	PendingEndAt            *time.Time
+	PendingKeyVersion       *int32
+	PendingCiphertext       []byte
+	Lease                   *uuid.UUID
+	StartedAt               *time.Time
+	AttemptName             *string
+	AttemptEnd              *time.Time
+	ConsecutiveFailures     int32
+	FailingSince            *time.Time
+	LastError               *string
+	LastAttemptAt           *time.Time
+	LastRotatedAt           *time.Time
+	LastCheckedAt           *time.Time
+	UpdatedAt               time.Time
+}
+
+type ConnectionSupersededClientSecret struct {
+	SelfRotationID uuid.UUID
+	EntraTenantID  uuid.UUID
+	ObjectID       uuid.UUID
+	KeyID          uuid.UUID
+	EndAt          *time.Time
+	SupersededAt   time.Time
+}
+
 type EntraTenant struct {
 	TenantID               uuid.UUID
 	OrganizationID         uuid.UUID

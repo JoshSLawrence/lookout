@@ -63,6 +63,22 @@ const (
 	// the owning Team's members, the binding's extra recipients and every
 	// Organization admin.
 	KindRotationFailed Kind = "rotation_failed"
+	// KindConnectionRotated is Lookout rotating an Entra connection's or
+	// Mail connection's own client secret (self-rotation). It goes to every
+	// Organization admin.
+	KindConnectionRotated Kind = "connection_rotated"
+	// KindConnectionRotationFailed is a connection's self-rotation failing
+	// repeatedly. It goes to every Organization admin.
+	KindConnectionRotationFailed Kind = "connection_rotation_failed"
+	// KindConnectionExpiryWarning is a connection's client secret nearing
+	// its expiry, or expiring, while Lookout can't or may not rotate it. It
+	// goes to every Organization admin, at each Organization-default
+	// Expiry warning offset.
+	KindConnectionExpiryWarning Kind = "connection_expiry_warning"
+	// KindConnectionExpiryUnknown is Lookout being unable to tell which of
+	// the connection's app registration's client secrets is the stored
+	// one, so when it expires. It goes to every Organization admin.
+	KindConnectionExpiryUnknown Kind = "connection_expiry_unknown"
 )
 
 // MaxAttempts is how many times the worker tries to deliver an event

@@ -222,12 +222,16 @@ func (e LifetimeDays) Valid() bool {
 
 // Defines values for NotificationDeliveryEventKind.
 const (
-	NotificationDeliveryEventKindClaimRequestDecided   NotificationDeliveryEventKind = "claim_request_decided"
-	NotificationDeliveryEventKindClaimRequestSubmitted NotificationDeliveryEventKind = "claim_request_submitted"
-	NotificationDeliveryEventKindInvitation            NotificationDeliveryEventKind = "invitation"
-	NotificationDeliveryEventKindMailConnectionTest    NotificationDeliveryEventKind = "mail_connection_test"
-	NotificationDeliveryEventKindRotated               NotificationDeliveryEventKind = "rotated"
-	NotificationDeliveryEventKindRotationFailed        NotificationDeliveryEventKind = "rotation_failed"
+	NotificationDeliveryEventKindClaimRequestDecided      NotificationDeliveryEventKind = "claim_request_decided"
+	NotificationDeliveryEventKindClaimRequestSubmitted    NotificationDeliveryEventKind = "claim_request_submitted"
+	NotificationDeliveryEventKindConnectionExpiryUnknown  NotificationDeliveryEventKind = "connection_expiry_unknown"
+	NotificationDeliveryEventKindConnectionExpiryWarning  NotificationDeliveryEventKind = "connection_expiry_warning"
+	NotificationDeliveryEventKindConnectionRotated        NotificationDeliveryEventKind = "connection_rotated"
+	NotificationDeliveryEventKindConnectionRotationFailed NotificationDeliveryEventKind = "connection_rotation_failed"
+	NotificationDeliveryEventKindInvitation               NotificationDeliveryEventKind = "invitation"
+	NotificationDeliveryEventKindMailConnectionTest       NotificationDeliveryEventKind = "mail_connection_test"
+	NotificationDeliveryEventKindRotated                  NotificationDeliveryEventKind = "rotated"
+	NotificationDeliveryEventKindRotationFailed           NotificationDeliveryEventKind = "rotation_failed"
 )
 
 // Valid indicates whether the value is a known member of the NotificationDeliveryEventKind enum.
@@ -236,6 +240,14 @@ func (e NotificationDeliveryEventKind) Valid() bool {
 	case NotificationDeliveryEventKindClaimRequestDecided:
 		return true
 	case NotificationDeliveryEventKindClaimRequestSubmitted:
+		return true
+	case NotificationDeliveryEventKindConnectionExpiryUnknown:
+		return true
+	case NotificationDeliveryEventKindConnectionExpiryWarning:
+		return true
+	case NotificationDeliveryEventKindConnectionRotated:
+		return true
+	case NotificationDeliveryEventKindConnectionRotationFailed:
 		return true
 	case NotificationDeliveryEventKindInvitation:
 		return true
@@ -373,6 +385,60 @@ func (e Role) Valid() bool {
 	case RoleAdmin:
 		return true
 	case RoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SelfRotationExpiryStatus.
+const (
+	SelfRotationExpiryStatusAmbiguous SelfRotationExpiryStatus = "ambiguous"
+	SelfRotationExpiryStatusKnown     SelfRotationExpiryStatus = "known"
+	SelfRotationExpiryStatusNotFound  SelfRotationExpiryStatus = "not_found"
+	SelfRotationExpiryStatusUnchecked SelfRotationExpiryStatus = "unchecked"
+)
+
+// Valid indicates whether the value is a known member of the SelfRotationExpiryStatus enum.
+func (e SelfRotationExpiryStatus) Valid() bool {
+	switch e {
+	case SelfRotationExpiryStatusAmbiguous:
+		return true
+	case SelfRotationExpiryStatusKnown:
+		return true
+	case SelfRotationExpiryStatusNotFound:
+		return true
+	case SelfRotationExpiryStatusUnchecked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SelfRotationStatus.
+const (
+	SelfRotationStatusBlocked         SelfRotationStatus = "blocked"
+	SelfRotationStatusDisabled        SelfRotationStatus = "disabled"
+	SelfRotationStatusExpiryUnknown   SelfRotationStatus = "expiry_unknown"
+	SelfRotationStatusPending         SelfRotationStatus = "pending"
+	SelfRotationStatusRotationFailing SelfRotationStatus = "rotation_failing"
+	SelfRotationStatusScheduled       SelfRotationStatus = "scheduled"
+)
+
+// Valid indicates whether the value is a known member of the SelfRotationStatus enum.
+func (e SelfRotationStatus) Valid() bool {
+	switch e {
+	case SelfRotationStatusBlocked:
+		return true
+	case SelfRotationStatusDisabled:
+		return true
+	case SelfRotationStatusExpiryUnknown:
+		return true
+	case SelfRotationStatusPending:
+		return true
+	case SelfRotationStatusRotationFailing:
+		return true
+	case SelfRotationStatusScheduled:
 		return true
 	default:
 		return false
@@ -666,6 +732,10 @@ type AppRegistration struct {
 
 	// RefreshedAt When someone last refreshed it from Entra. Null if nobody has.
 	RefreshedAt *time.Time `json:"refreshedAt"`
+
+	// SelfRotation For a connection's app registration, how Lookout rotates its
+	// client secret itself. Null for every other app registration.
+	SelfRotation *SelfRotation `json:"selfRotation"`
 
 	// TeamId The Team that claims it. Null while it's unclaimed.
 	TeamId *openapi_types.UUID `json:"teamId"`
@@ -1093,9 +1163,15 @@ type EntraTenant struct {
 	// management policy, which caps how long client secrets can live.
 	// `unreadable` means the connection may not read the policy: grant it
 	// `Policy.Read.ApplicationConfiguration` to let it.
-	PasswordLifetime PasswordLifetime   `json:"passwordLifetime"`
-	Sync             EntraTenantSync    `json:"sync"`
-	TenantId         openapi_types.UUID `json:"tenantId"`
+	PasswordLifetime PasswordLifetime `json:"passwordLifetime"`
+
+	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
+	// an Entra connection's through the connection itself, and the Mail
+	// connection's through the Entra connection of the same Entra tenant.
+	// Never the client secret's value.
+	SelfRotation SelfRotation       `json:"selfRotation"`
+	Sync         EntraTenantSync    `json:"sync"`
+	TenantId     openapi_types.UUID `json:"tenantId"`
 
 	// UsersMaySignIn Whether people whose home Entra tenant this is may sign in to Lookout.
 	UsersMaySignIn bool            `json:"usersMaySignIn"`
@@ -1209,6 +1285,12 @@ type MailConnection struct {
 
 	// ClientSecretSetAt When the client secret was last entered. The client secret itself is never returned.
 	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
+
+	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
+	// an Entra connection's through the connection itself, and the Mail
+	// connection's through the Entra connection of the same Entra tenant.
+	// Never the client secret's value.
+	SelfRotation SelfRotation `json:"selfRotation"`
 
 	// SenderMailbox The shared mailbox Lookout sends as.
 	//
@@ -1664,6 +1746,79 @@ type RotationBinding struct {
 	Warning *string `json:"warning"`
 }
 
+// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
+// an Entra connection's through the connection itself, and the Mail
+// connection's through the Entra connection of the same Entra tenant.
+// Never the client secret's value.
+type SelfRotation struct {
+	// ClientSecretKeyId The key ID of the stored client secret, once known.
+	ClientSecretKeyId   *openapi_types.UUID `json:"clientSecretKeyId"`
+	ConsecutiveFailures int                 `json:"consecutiveFailures"`
+
+	// Enabled Whether self-rotation is on. It's on unless an Organization admin turns it off.
+	Enabled bool `json:"enabled"`
+
+	// ExpiresAt When the stored client secret expires, once known.
+	ExpiresAt *time.Time `json:"expiresAt"`
+
+	// ExpiryStatus How Lookout knows which of the app registration's client secrets
+	// is the stored one: `known` once Lookout created it or matched it
+	// by its hint, `unchecked` until it has looked, `ambiguous` when
+	// several match, and `not_found` when none does.
+	ExpiryStatus  SelfRotationExpiryStatus `json:"expiryStatus"`
+	FailingSince  *time.Time               `json:"failingSince"`
+	LastAttemptAt *time.Time               `json:"lastAttemptAt"`
+
+	// LastError Why the last rotation failed, and what to do. Null once one succeeds.
+	LastError     *string    `json:"lastError"`
+	LastRotatedAt *time.Time `json:"lastRotatedAt"`
+
+	// Problem What stops Lookout rotating it, and what to do, if anything does.
+	Problem *string `json:"problem"`
+
+	// Status What Lookout is doing about the client secret:
+	//
+	// - `scheduled`: it rotates it once it's within the Organization
+	//   default rotation threshold.
+	// - `pending`: the worker hasn't looked at it yet.
+	// - `disabled`: self-rotation is off, so Lookout sends Organization
+	//   admins Expiry warnings instead.
+	// - `blocked`: Lookout can't create client secrets on the app
+	//   registration; `problem` says why and what to do. Lookout sends
+	//   Expiry warnings instead.
+	// - `expiry_unknown`: Lookout can't tell which client secret is the
+	//   stored one, so when it expires; `problem` says what to do.
+	// - `rotation_failing`: rotations have failed repeatedly; `lastError` says
+	//   why. The stored client secret works until it expires.
+	Status SelfRotationStatus `json:"status"`
+
+	// SupersededClientSecrets The client secrets self-rotation replaced. Each stays valid until
+	// it expires, and Lookout then removes it.
+	SupersededClientSecrets []SupersededConnectionClientSecret `json:"supersededClientSecrets"`
+}
+
+// SelfRotationExpiryStatus How Lookout knows which of the app registration's client secrets
+// is the stored one: `known` once Lookout created it or matched it
+// by its hint, `unchecked` until it has looked, `ambiguous` when
+// several match, and `not_found` when none does.
+type SelfRotationExpiryStatus string
+
+// SelfRotationStatus What Lookout is doing about the client secret:
+//
+//   - `scheduled`: it rotates it once it's within the Organization
+//     default rotation threshold.
+//   - `pending`: the worker hasn't looked at it yet.
+//   - `disabled`: self-rotation is off, so Lookout sends Organization
+//     admins Expiry warnings instead.
+//   - `blocked`: Lookout can't create client secrets on the app
+//     registration; `problem` says why and what to do. Lookout sends
+//     Expiry warnings instead.
+//   - `expiry_unknown`: Lookout can't tell which client secret is the
+//     stored one, so when it expires; `problem` says what to do.
+//   - `rotation_failing`: rotations have failed repeatedly; `lastError` says
+//     why. The stored client secret works until it expires.
+type SelfRotationStatus string
+
 // SendTestEmailRequest defines model for SendTestEmailRequest.
 type SendTestEmailRequest struct {
 	// To The address to send the test email to.
@@ -1723,6 +1878,11 @@ type SetNoteRequest struct {
 	Version int `json:"version"`
 }
 
+// SetSelfRotationRequest defines model for SetSelfRotationRequest.
+type SetSelfRotationRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
 // SetTeamMemberRoleRequest defines model for SetTeamMemberRoleRequest.
 type SetTeamMemberRoleRequest struct {
 	// ReplacementOwnerId When demoting a Team owner: who becomes a Team owner in their
@@ -1732,6 +1892,12 @@ type SetTeamMemberRoleRequest struct {
 
 	// Role A Team member's role in the Team. Team owners manage the Team.
 	Role TeamRole `json:"role"`
+}
+
+// SupersededConnectionClientSecret defines model for SupersededConnectionClientSecret.
+type SupersededConnectionClientSecret struct {
+	ExpiresAt *time.Time         `json:"expiresAt"`
+	KeyId     openapi_types.UUID `json:"keyId"`
 }
 
 // Team defines model for Team.
@@ -2190,11 +2356,17 @@ type RegisterEntraTenantJSONRequestBody = RegisterEntraTenantRequest
 // UpdateEntraTenantJSONRequestBody defines body for UpdateEntraTenant for application/json ContentType.
 type UpdateEntraTenantJSONRequestBody = UpdateEntraTenantRequest
 
+// SetEntraSelfRotationJSONRequestBody defines body for SetEntraSelfRotation for application/json ContentType.
+type SetEntraSelfRotationJSONRequestBody = SetSelfRotationRequest
+
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
 
 // SetMailConnectionJSONRequestBody defines body for SetMailConnection for application/json ContentType.
 type SetMailConnectionJSONRequestBody = SetMailConnectionRequest
+
+// SetMailSelfRotationJSONRequestBody defines body for SetMailSelfRotation for application/json ContentType.
+type SetMailSelfRotationJSONRequestBody = SetSelfRotationRequest
 
 // SendTestEmailJSONRequestBody defines body for SendTestEmail for application/json ContentType.
 type SendTestEmailJSONRequestBody = SendTestEmailRequest
@@ -2333,6 +2505,9 @@ type ServerInterface interface {
 	// UpdateEntraTenant Change an Entra tenant or its Entra connection
 	// (PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
 	UpdateEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
+	// SetEntraSelfRotation Turn self-rotation of an Entra connection on or off
+	// (PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation)
+	SetEntraSelfRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
 	// TestEntraConnection Test an Entra connection
 	// (POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test)
 	TestEntraConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
@@ -2354,6 +2529,9 @@ type ServerInterface interface {
 	// SetMailConnection Set up or change the Organization's Mail connection
 	// (PUT /api/v1/orgs/{orgSlug}/mail-connection)
 	SetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetMailSelfRotation Turn self-rotation of the Mail connection on or off
+	// (PUT /api/v1/orgs/{orgSlug}/mail-connection/self-rotation)
+	SetMailSelfRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// SendTestEmail Send a test email through the Mail connection
 	// (POST /api/v1/orgs/{orgSlug}/mail-connection/test)
 	SendTestEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -3885,6 +4063,41 @@ func (siw *ServerInterfaceWrapper) UpdateEntraTenant(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// SetEntraSelfRotation operation middleware
+func (siw *ServerInterfaceWrapper) SetEntraSelfRotation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetEntraSelfRotation(w, r, orgSlug, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // TestEntraConnection operation middleware
 func (siw *ServerInterfaceWrapper) TestEntraConnection(w http.ResponseWriter, r *http.Request) {
 
@@ -4085,6 +4298,32 @@ func (siw *ServerInterfaceWrapper) SetMailConnection(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetMailConnection(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMailSelfRotation operation middleware
+func (siw *ServerInterfaceWrapper) SetMailSelfRotation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMailSelfRotation(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4974,6 +5213,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.GetEntraTenant)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.UpdateEntraTenant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", wrapper.TestEntraConnection)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", wrapper.SetEntraSelfRotation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", wrapper.GetAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", wrapper.RefreshAppRegistration)
@@ -4993,6 +5233,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", wrapper.CancelClaimRequest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.GetMailConnection)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.SetMailConnection)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection/self-rotation", wrapper.SetMailSelfRotation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection/test", wrapper.SendTestEmail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/notification-deliveries", wrapper.ListNotificationDeliveries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.ListAllOrganizations)
@@ -7862,6 +8103,86 @@ func (response UpdateEntraTenant409JSONResponse) VisitUpdateEntraTenantResponse(
 	return err
 }
 
+type SetEntraSelfRotationRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+	Body     *SetEntraSelfRotationJSONRequestBody
+}
+
+type SetEntraSelfRotationResponseObject interface {
+	VisitSetEntraSelfRotationResponse(w http.ResponseWriter) error
+}
+
+type SetEntraSelfRotation200JSONResponse SelfRotation
+
+func (response SetEntraSelfRotation200JSONResponse) VisitSetEntraSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetEntraSelfRotation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetEntraSelfRotation400JSONResponse) VisitSetEntraSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetEntraSelfRotation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetEntraSelfRotation401JSONResponse) VisitSetEntraSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetEntraSelfRotation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetEntraSelfRotation403JSONResponse) VisitSetEntraSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetEntraSelfRotation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetEntraSelfRotation404JSONResponse) VisitSetEntraSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type TestEntraConnectionRequestObject struct {
 	OrgSlug  OrgSlug       `json:"orgSlug"`
 	TenantId EntraTenantId `json:"tenantId"`
@@ -8482,6 +8803,85 @@ func (response SetMailConnection409JSONResponse) VisitSetMailConnectionResponse(
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailSelfRotationRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetMailSelfRotationJSONRequestBody
+}
+
+type SetMailSelfRotationResponseObject interface {
+	VisitSetMailSelfRotationResponse(w http.ResponseWriter) error
+}
+
+type SetMailSelfRotation200JSONResponse SelfRotation
+
+func (response SetMailSelfRotation200JSONResponse) VisitSetMailSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailSelfRotation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetMailSelfRotation400JSONResponse) VisitSetMailSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailSelfRotation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetMailSelfRotation401JSONResponse) VisitSetMailSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailSelfRotation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetMailSelfRotation403JSONResponse) VisitSetMailSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailSelfRotation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetMailSelfRotation404JSONResponse) VisitSetMailSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10340,6 +10740,9 @@ type StrictServerInterface interface {
 	// UpdateEntraTenant Change an Entra tenant or its Entra connection
 	// (PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
 	UpdateEntraTenant(ctx context.Context, request UpdateEntraTenantRequestObject) (UpdateEntraTenantResponseObject, error)
+	// SetEntraSelfRotation Turn self-rotation of an Entra connection on or off
+	// (PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation)
+	SetEntraSelfRotation(ctx context.Context, request SetEntraSelfRotationRequestObject) (SetEntraSelfRotationResponseObject, error)
 	// TestEntraConnection Test an Entra connection
 	// (POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test)
 	TestEntraConnection(ctx context.Context, request TestEntraConnectionRequestObject) (TestEntraConnectionResponseObject, error)
@@ -10361,6 +10764,9 @@ type StrictServerInterface interface {
 	// SetMailConnection Set up or change the Organization's Mail connection
 	// (PUT /api/v1/orgs/{orgSlug}/mail-connection)
 	SetMailConnection(ctx context.Context, request SetMailConnectionRequestObject) (SetMailConnectionResponseObject, error)
+	// SetMailSelfRotation Turn self-rotation of the Mail connection on or off
+	// (PUT /api/v1/orgs/{orgSlug}/mail-connection/self-rotation)
+	SetMailSelfRotation(ctx context.Context, request SetMailSelfRotationRequestObject) (SetMailSelfRotationResponseObject, error)
 	// SendTestEmail Send a test email through the Mail connection
 	// (POST /api/v1/orgs/{orgSlug}/mail-connection/test)
 	SendTestEmail(ctx context.Context, request SendTestEmailRequestObject) (SendTestEmailResponseObject, error)
@@ -11516,6 +11922,40 @@ func (sh *strictHandler) UpdateEntraTenant(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// SetEntraSelfRotation operation middleware
+func (sh *strictHandler) SetEntraSelfRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId) {
+	var request SetEntraSelfRotationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+
+	var body SetEntraSelfRotationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetEntraSelfRotation(ctx, request.(SetEntraSelfRotationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetEntraSelfRotation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetEntraSelfRotationResponseObject); ok {
+		if err := validResponse.VisitSetEntraSelfRotationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // TestEntraConnection operation middleware
 func (sh *strictHandler) TestEntraConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId) {
 	var request TestEntraConnectionRequestObject
@@ -11708,6 +12148,39 @@ func (sh *strictHandler) SetMailConnection(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetMailConnectionResponseObject); ok {
 		if err := validResponse.VisitSetMailConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMailSelfRotation operation middleware
+func (sh *strictHandler) SetMailSelfRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetMailSelfRotationRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetMailSelfRotationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetMailSelfRotation(ctx, request.(SetMailSelfRotationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMailSelfRotation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMailSelfRotationResponseObject); ok {
+		if err := validResponse.VisitSetMailSelfRotationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

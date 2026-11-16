@@ -1,0 +1,257 @@
+-- Self-rotation of connection client secrets (package selfrotation). The
+-- worker's queries take a row's ID; the API's take the Organization's.
+
+-- name: EnsureSelfRotations :execrows
+-- Creates the self-rotation row of every connection that has none.
+WITH entra AS (
+    INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id)
+    SELECT t.organization_id, 'entra', t.tenant_id
+    FROM entra_tenants t
+    WHERE NOT EXISTS (
+        SELECT 1 FROM connection_self_rotations s WHERE s.connection = 'entra' AND s.entra_tenant_id = t.tenant_id
+    )
+    ON CONFLICT DO NOTHING
+    RETURNING id
+)
+INSERT INTO connection_self_rotations (organization_id, connection, mail_organization_id)
+SELECT m.organization_id, 'mail', m.organization_id
+FROM mail_connections m
+WHERE NOT EXISTS (
+    SELECT 1 FROM connection_self_rotations s WHERE s.connection = 'mail' AND s.mail_organization_id = m.organization_id
+)
+ON CONFLICT DO NOTHING;
+
+-- name: EnsureEntraSelfRotation :one
+-- The Entra connection's self-rotation row, created if it has none.
+WITH created AS (
+    INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id)
+    SELECT t.organization_id, 'entra', t.tenant_id
+    FROM entra_tenants t
+    WHERE t.organization_id = @organization_id AND t.tenant_id = @tenant_id
+    ON CONFLICT DO NOTHING
+    RETURNING id
+)
+SELECT id FROM created
+UNION ALL
+SELECT s.id FROM connection_self_rotations s
+WHERE s.connection = 'entra' AND s.entra_tenant_id = @tenant_id AND s.organization_id = @organization_id
+LIMIT 1;
+
+-- name: EnsureMailSelfRotation :one
+-- The Mail connection's self-rotation row, created if it has none.
+WITH created AS (
+    INSERT INTO connection_self_rotations (organization_id, connection, mail_organization_id)
+    SELECT m.organization_id, 'mail', m.organization_id
+    FROM mail_connections m
+    WHERE m.organization_id = @organization_id
+    ON CONFLICT DO NOTHING
+    RETURNING id
+)
+SELECT id FROM created
+UNION ALL
+SELECT s.id FROM connection_self_rotations s
+WHERE s.connection = 'mail' AND s.mail_organization_id = @organization_id
+LIMIT 1;
+
+-- name: ListSelfRotationsDue :many
+-- The self-rotations the worker should look at now: never looked at, not
+-- for check_every_secs, or with a rotation left pending.
+SELECT id FROM connection_self_rotations
+WHERE last_checked_at IS NULL
+   OR last_checked_at <= now() - make_interval(secs => @check_every_secs::integer)
+   OR (pending_key_id IS NOT NULL AND (started_at IS NULL OR started_at <= now() - make_interval(secs => @lease_secs::integer)))
+ORDER BY last_checked_at NULLS FIRST, id;
+
+-- name: GetSelfRotation :one
+SELECT * FROM connection_self_rotations WHERE id = @id;
+
+-- name: LockSelfRotation :one
+-- A self-rotation, locked, and whether a rotation holds an unexpired lease
+-- on it.
+SELECT sqlc.embed(s),
+    (s.lease IS NOT NULL AND s.started_at > now() - make_interval(secs => @lease_secs::integer))::boolean AS lease_active
+FROM connection_self_rotations s
+WHERE s.id = @id
+FOR UPDATE OF s;
+
+-- name: GetEntraSelfRotation :one
+SELECT * FROM connection_self_rotations
+WHERE connection = 'entra' AND organization_id = @organization_id AND entra_tenant_id = @tenant_id;
+
+-- name: GetMailSelfRotation :one
+SELECT * FROM connection_self_rotations
+WHERE connection = 'mail' AND organization_id = @organization_id;
+
+-- name: ListSelfRotationsOfOrganization :many
+SELECT * FROM connection_self_rotations WHERE organization_id = @organization_id;
+
+-- name: ListSupersededConnectionSecrets :many
+-- The client secrets self-rotations replaced, for the Organization's
+-- self-rotations, soonest to expire first.
+SELECT c.* FROM connection_superseded_client_secrets c
+JOIN connection_self_rotations s ON s.id = c.self_rotation_id
+WHERE s.organization_id = @organization_id
+ORDER BY c.end_at NULLS LAST, c.key_id;
+
+-- name: ListSupersededConnectionSecretsOf :many
+SELECT * FROM connection_superseded_client_secrets
+WHERE self_rotation_id = @self_rotation_id
+ORDER BY end_at NULLS LAST, key_id;
+
+-- name: SetSelfRotationEnabled :one
+-- Turns self-rotation on or off. The worker looks at it again at once.
+UPDATE connection_self_rotations
+SET enabled = @enabled, last_checked_at = NULL, updated_at = now()
+WHERE id = @id
+RETURNING *;
+
+-- name: ResetEntraSelfRotation :exec
+-- An Organization admin entered a new client secret for the Entra
+-- connection: what Lookout knew about the old one no longer holds.
+UPDATE connection_self_rotations
+SET generation = generation + 1,
+    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL,
+    expiry_warned_offset = NULL, blocked = NULL,
+    pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
+    consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
+WHERE connection = 'entra' AND entra_tenant_id = @tenant_id::uuid;
+
+-- name: ResetMailSelfRotation :exec
+-- An Organization admin changed the Mail connection's app registration or
+-- entered a new client secret: what Lookout knew about the old one no
+-- longer holds.
+UPDATE connection_self_rotations
+SET generation = generation + 1,
+    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL,
+    expiry_warned_offset = NULL, blocked = NULL,
+    pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
+    consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
+WHERE connection = 'mail' AND mail_organization_id = @organization_id::uuid;
+
+-- name: RecordSelfRotationCheck :execrows
+-- Records what a look at the connection found, unless its client secret
+-- changed meanwhile.
+UPDATE connection_self_rotations
+SET key_id = @key_id, end_at = @end_at, expiry_status = @expiry_status, blocked = @blocked,
+    last_checked_at = now(), updated_at = now()
+WHERE id = @id AND generation = @generation;
+
+-- name: RecordExpiryUnknownNotified :execrows
+UPDATE connection_self_rotations
+SET expiry_unknown_notified_at = now()
+WHERE id = @id AND generation = @generation AND expiry_unknown_notified_at IS NULL;
+
+-- name: ClearExpiryUnknownNotified :exec
+UPDATE connection_self_rotations
+SET expiry_unknown_notified_at = NULL
+WHERE id = @id AND generation = @generation;
+
+-- name: RecordExpiryWarned :execrows
+-- Records an Expiry warning at offset days, unless one at that offset or
+-- closer was already sent for the stored client secret.
+UPDATE connection_self_rotations
+SET expiry_warned_offset = @offset_days::integer
+WHERE id = @id AND generation = @generation
+  AND (expiry_warned_offset IS NULL OR expiry_warned_offset > @offset_days::integer);
+
+-- name: TakeSelfRotationLease :exec
+UPDATE connection_self_rotations
+SET lease = @lease, started_at = now(), attempt_name = @attempt_name, attempt_end = @attempt_end,
+    last_attempt_at = now(), updated_at = now()
+WHERE id = @id;
+
+-- name: StorePendingClientSecret :execrows
+-- Keeps a new client secret, sealed, while its rotation checks it works.
+UPDATE connection_self_rotations
+SET pending_key_id = @key_id, pending_end_at = @end_at,
+    pending_key_version = @key_version, pending_ciphertext = @ciphertext, updated_at = now()
+WHERE id = @id AND lease = @lease AND generation = @generation;
+
+-- name: ClearPendingClientSecret :exec
+-- Forgets a new client secret that was removed from Entra again.
+UPDATE connection_self_rotations
+SET pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
+    updated_at = now()
+WHERE id = @id AND pending_key_id = @key_id;
+
+-- name: RecordSelfRotationFailed :one
+-- Records a failed rotation and ends its lease.
+UPDATE connection_self_rotations
+SET consecutive_failures = consecutive_failures + 1,
+    failing_since = CASE WHEN sqlc.arg(failing)::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
+    last_error = @last_error, lease = NULL, started_at = NULL, attempt_name = NULL, attempt_end = NULL,
+    updated_at = now()
+WHERE id = @id AND lease = @lease
+RETURNING *;
+
+-- name: EndSelfRotationLease :exec
+-- Ends a lease without recording an outcome: the rotation found the
+-- connection had changed under it.
+UPDATE connection_self_rotations
+SET lease = NULL, started_at = NULL, attempt_name = NULL, attempt_end = NULL, updated_at = now()
+WHERE id = @id AND lease = @lease;
+
+-- name: RecordSelfRotationSucceeded :exec
+-- Switches the self-rotation to the pending client secret, which is now
+-- the stored one, and ends the lease.
+UPDATE connection_self_rotations
+SET generation = generation + 1,
+    key_id = pending_key_id, end_at = pending_end_at, expiry_status = 'known',
+    expiry_unknown_notified_at = NULL, expiry_warned_offset = NULL,
+    pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
+    lease = NULL, started_at = NULL, attempt_name = NULL, attempt_end = NULL,
+    consecutive_failures = 0, failing_since = NULL, last_error = NULL,
+    last_rotated_at = now(), updated_at = now()
+WHERE id = @id AND lease = @lease;
+
+-- name: SwitchEntraConnectionSecret :execrows
+-- Replaces the Entra connection's sealed client secret with the one a
+-- self-rotation created. It leaves client_secret_set_at alone: that marks
+-- the connection Lookout detected the write mode of, and the app
+-- registration and its permissions are unchanged.
+UPDATE entra_tenants
+SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext, updated_at = now()
+WHERE tenant_id = @tenant_id AND client_id = @client_id;
+
+-- name: SwitchMailConnectionSecret :execrows
+-- Replaces the Mail connection's sealed client secret with the one a
+-- self-rotation created.
+UPDATE mail_connections
+SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND client_id = @client_id;
+
+-- name: LockEntraConnection :one
+SELECT * FROM entra_tenants WHERE tenant_id = @tenant_id FOR UPDATE;
+
+-- name: GetEntraConnection :one
+SELECT * FROM entra_tenants WHERE tenant_id = @tenant_id;
+
+-- name: GetMailConnectionByOrganization :one
+SELECT * FROM mail_connections WHERE organization_id = @organization_id;
+
+-- name: GetOrganizationName :one
+SELECT name, slug FROM organizations WHERE id = @id;
+
+-- name: FindConnectionAppRegistration :one
+-- The mirrored app registration with a client ID in one Entra tenant: a
+-- connection's own.
+SELECT * FROM app_registration_view
+WHERE organization_id = @organization_id AND entra_tenant_id = @tenant_id AND app_id = @client_id
+ORDER BY deleted_in_entra_at NULLS FIRST, last_synced_at DESC
+LIMIT 1;
+
+-- name: TrackSupersededConnectionSecret :exec
+INSERT INTO connection_superseded_client_secrets (self_rotation_id, entra_tenant_id, object_id, key_id, end_at)
+VALUES (@self_rotation_id, @entra_tenant_id, @object_id, @key_id, @end_at)
+ON CONFLICT (self_rotation_id, key_id) DO NOTHING;
+
+-- name: ForgetSupersededConnectionSecret :execrows
+DELETE FROM connection_superseded_client_secrets
+WHERE self_rotation_id = @self_rotation_id AND key_id = @key_id;
+
+-- name: DeleteMirroredClientSecret :exec
+-- Removes a client secret Lookout deleted in Entra from the mirror at once.
+DELETE FROM client_secrets c
+USING app_registrations a
+WHERE c.app_registration_id = a.id AND a.entra_tenant_id = @tenant_id AND a.object_id = @object_id
+  AND c.key_id = @key_id;

@@ -189,11 +189,30 @@ client secret or a missing permission.
 
 ## Client secret expiry
 
-The client secret expires on the date you chose in step 2. Before then,
-create a new client secret on the app registration, enter it on the Mail
-connection tab, send a test email, and then delete the old client secret in
-Entra.
+Lookout rotates the Mail connection's client secret itself (self-rotation),
+through the Entra connection of the same Entra tenant, so the mail app
+registration never needs permission to change app credentials. For that,
+register the mail app registration's Entra tenant in the same Organization,
+with an Entra connection that may write to the mail app registration: one
+that's Tenant-wide, or Owned-only and an Entra owner of the mail app
+registration:
 
-Lookout doesn't rotate the Mail connection's client secret yet. When it does,
-it will rotate it through the Entra connection of the same tenant, so the mail
-app registration itself never needs permission to change app credentials.
+```sh
+sp=$(az ad sp show --id <entra-connection-client-id> --query id -o tsv)
+az ad app owner add --id <mail-client-id> --owner-object-id "$sp"
+```
+
+Lookout finds out which of the mail app registration's client secrets you
+entered by its hint, the first three characters Entra shows. Once it's within
+the Organization default rotation threshold, Lookout creates a new client
+secret with the Organization default Lifetime, checks that Entra issues a
+token for it, and only then switches to it. It removes the old one once that
+expires. Organization admins are emailed when it rotates, and if it keeps
+failing.
+
+If no Entra connection can write to the mail app registration, or an
+Organization admin turns self-rotation off on the Mail connection page,
+Lookout emails Organization admins Expiry warnings at the Organization
+default offsets instead. Then, before the client secret expires, create a new
+one on the app registration, enter it here, send a test email, and delete the
+old one in Entra.

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import { appRegistrationQuery, entraTenantsQuery, refreshAppRegistration } from "../../api/queries";
 import { RotationBindings } from "../../components/Bindings";
+import { SelfRotationStatus } from "../../components/SelfRotation";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import { NoteEditor } from "../../components/NoteEditor";
 import { Badge, Button, Cell, ErrorAlert, Loading, Notice, Table, Time } from "../../components/ui";
@@ -195,7 +196,28 @@ export function AppRegistrationPage() {
         </div>
       </section>
 
-      <RotationBindings orgSlug={orgSlug} detail={detail.data} tenant={tenant} />
+      {app.isEntraConnection || app.isMailConnection ? (
+        // A connection's app registration is never bound to a Key Vault:
+        // Lookout rotates its client secret itself.
+        <section aria-labelledby="self-rotation-heading" className="mt-8 text-sm">
+          <h3 id="self-rotation-heading" className="text-base font-semibold text-stone-900">
+            Client secret rotation
+          </h3>
+          <p className="mt-1 text-stone-600">
+            Lookout rotates this connection’s client secret itself and keeps it encrypted, so it
+            can’t be bound to a Key Vault. Organization admins manage it on the{" "}
+            {app.isMailConnection ? "Mail connection" : "Entra tenants"} page.
+          </p>
+          {app.selfRotation && (
+            <SelfRotationStatus
+              selfRotation={app.selfRotation}
+              label={app.isMailConnection ? "the Mail connection" : "the Entra connection"}
+            />
+          )}
+        </section>
+      ) : (
+        <RotationBindings orgSlug={orgSlug} detail={detail.data} tenant={tenant} />
+      )}
 
       <section aria-labelledby="owners-heading" className="mt-8">
         <h3 id="owners-heading" className="text-base font-semibold text-stone-900">

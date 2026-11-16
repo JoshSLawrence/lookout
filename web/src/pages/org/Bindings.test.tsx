@@ -10,7 +10,7 @@ import type {
   RotationBinding,
 } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -38,6 +38,7 @@ const tenant: EntraTenant = {
     lastErrorAt: null,
     lagSeconds: null,
   },
+  selfRotation: selfRotation(),
   appRegistrationCount: 1,
   createdAt: "2026-11-01T00:00:00Z",
 };
@@ -53,6 +54,7 @@ const app: AppRegistration = {
   ownerObjectIds: [],
   isEntraConnection: false,
   isMailConnection: false,
+  selfRotation: null,
   lookoutIsOwner: false,
   writeAccess: true,
   teamId: "7e7e7e7e-0000-4000-8000-000000000001",

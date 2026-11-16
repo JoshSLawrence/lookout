@@ -1,0 +1,14 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">{{if .Expired}}Expired{{else}}Expiry warning{{end}}: {{.Connection}}</h1>
+<p>The client secret of {{.Connection}} in {{.OrganizationName}}{{if .AppRegistrationName}}, on the app registration <strong>{{.AppRegistrationName}}</strong>,{{end}} {{if .Expired}}expired{{else}}expires{{end}} <strong>{{date .ExpiresAt}}</strong>.
+{{if .Expired}}Lookout can’t use the connection until an Organization admin enters a new client secret.{{else}}Once it expires, Lookout can’t use the connection until an Organization admin enters a new client secret.{{end}}</p>
+<p style="margin:16px 0 4px;font-weight:600;">Why Lookout isn’t rotating it</p>
+<p style="margin:0;white-space:pre-wrap;border-left:3px solid #e7e5e4;padding-left:12px;">{{.Reason}}</p>
+{{if .SettingsURL -}}
+<p style="margin:24px 0;">
+  <a href="{{.SettingsURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the connection’s settings</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.SettingsURL}}">{{.SettingsURL}}</a></p>
+{{- end}}
+{{- end}}
+{{template "layout" .}}

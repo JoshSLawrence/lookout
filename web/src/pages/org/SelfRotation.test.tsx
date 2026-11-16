@@ -1,0 +1,207 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
+import { CSRF_HEADER } from "../../api/client";
+import { builtinDefaults } from "../../rotationPolicy";
+import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const tenant: EntraTenant = {
+  tenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+  displayName: "Contoso",
+  usersMaySignIn: false,
+  connection: {
+    clientId: "bbbbbbbb-2222-4222-8222-222222222222",
+    clientSecretSetAt: "2026-11-01T00:00:00Z",
+  },
+  writeMode: {
+    mode: "owned_only",
+    grantedPermissions: ["Application.Read.All", "Application.ReadWrite.OwnedBy"],
+    checkedAt: "2026-11-15T12:00:00Z",
+  },
+  passwordLifetime: { status: "not_set", maxLifetime: null, days: null },
+  sync: {
+    inProgress: false,
+    lastStartedAt: "2026-11-15T12:00:00Z",
+    lastFinishedAt: "2026-11-15T12:00:02Z",
+    lastSucceededAt: "2026-11-15T12:00:02Z",
+    lastFullSyncAt: "2026-11-15T02:00:05Z",
+    lastError: null,
+    lastErrorAt: null,
+    lagSeconds: 5,
+  },
+  selfRotation: selfRotation({
+    lastRotatedAt: "2026-11-10T00:00:00Z",
+    supersededClientSecrets: [
+      { keyId: "6d6d6d6d-0000-4000-8000-000000000001", expiresAt: "2026-12-01T00:00:00Z" },
+    ],
+  }),
+  appRegistrationCount: 3,
+  createdAt: "2026-11-01T00:00:00Z",
+};
+
+const notOwner =
+  "The Entra connection is Owned-only, and isn't an Entra owner of the Entra connection's own app registration. Add it as an owner.";
+
+const connectionApp: AppRegistration = {
+  id: "c1c1c1c1-0000-4000-8000-000000000001",
+  entraTenantId: tenant.tenantId,
+  objectId: "d1d1d1d1-0000-4000-8000-000000000001",
+  appId: tenant.connection.clientId,
+  displayName: "Lookout Entra connection",
+  createdInEntraAt: null,
+  ownerObjectIds: [],
+  isEntraConnection: true,
+  isMailConnection: false,
+  selfRotation: selfRotation({ status: "blocked", problem: notOwner }),
+  lookoutIsOwner: false,
+  writeAccess: false,
+  teamId: null,
+  teamName: null,
+  claimedAt: null,
+  managed: false,
+  deletedInEntraAt: null,
+  lastSyncedAt: "2026-11-15T12:00:00Z",
+  refreshedAt: null,
+  clientSecretCount: 1,
+  nextExpiryAt: "2027-05-01T00:00:00Z",
+  clientSecrets: [],
+  certificates: [],
+};
+
+function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetail {
+  return {
+    appRegistration: connectionApp,
+    note: { body: "", version: 0, updatedAt: null, updatedBy: null },
+    clientSecretNotes: [],
+    canEditNotes: true,
+    claimRequests: [],
+    bindings: [],
+    appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
+    // Even if the API said so, a connection's app registration gets no
+    // binding UI.
+    canManageBindings: true,
+    ...over,
+  };
+}
+
+function useOrg() {
+  server.use(
+    handlers.getMe(testMeWithOrgs),
+    handlers.getOrganization(contoso),
+    handlers.entraTenants({ entraTenants: [tenant] }),
+    handlers.teams({ teams: [] }),
+    handlers.claimRequests([]),
+    handlers.orgDefaults(builtinDefaults()),
+  );
+}
+
+describe("self-rotation", () => {
+  it("shows an Entra connection's self-rotation, and lets an admin turn it off", async () => {
+    const sent: { csrf: string | null; body: unknown; tenantId: string | undefined }[] = [];
+    useOrg();
+    server.use(
+      handlers.setEntraSelfRotation(
+        selfRotation({ enabled: false, status: "disabled" }),
+        (request, params) => {
+          void request
+            .clone()
+            .json()
+            .then((body: unknown) => {
+              sent.push({
+                csrf: request.headers.get(CSRF_HEADER),
+                body,
+                tenantId: params.tenantId,
+              });
+            });
+        },
+      ),
+    );
+    renderApp("/o/contoso/entra-tenants");
+
+    const section = await screen.findByRole("region", {
+      name: "Self-rotation of the Entra connection of Contoso",
+    });
+    expect(within(section).getByText("Self-rotation: On")).toBeInTheDocument();
+    expect(within(section).getByText("6d6d6d6d-0000-4000-8000-000000000001")).toBeInTheDocument();
+    expect(within(section).queryByRole("alert")).not.toBeInTheDocument();
+    await userEvent.click(
+      within(section).getByRole("button", {
+        name: "Turn off self-rotation of the Entra connection of Contoso",
+      }),
+    );
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { csrf: testMeWithOrgs.csrfToken, body: { enabled: false }, tenantId: tenant.tenantId },
+      ]);
+    });
+  });
+
+  it("shows the Mail connection's self-rotation and why it can't rotate", async () => {
+    useOrg();
+    server.use(
+      handlers.mailConnection({
+        tenantId: tenant.tenantId,
+        clientId: "22222222-2222-4222-8222-222222222222",
+        senderMailbox: "lookout@contoso.example",
+        clientSecretSetAt: "2026-11-15T12:00:00Z",
+        updatedAt: "2026-11-15T12:00:00Z",
+        updatedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
+        selfRotation: selfRotation({
+          status: "rotation_failing",
+          lastError: "Entra didn't issue a token with the new client secret.",
+          consecutiveFailures: 5,
+        }),
+      }),
+      handlers.deliveries({ deliveries: [] }),
+    );
+    renderApp("/o/contoso/mail");
+
+    const section = await screen.findByRole("region", {
+      name: "Self-rotation of the Mail connection",
+    });
+    expect(within(section).getByText("Self-rotation: Failing")).toBeInTheDocument();
+    expect(within(section).getByRole("alert")).toHaveTextContent(
+      "The last self-rotation failed (5 in a row): Entra didn't issue a token",
+    );
+    expect(
+      within(section).getByRole("button", {
+        name: "Turn off self-rotation of the Mail connection",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a connection app registration's self-rotation in the master list", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [connectionApp], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations");
+
+    const row = (await screen.findByRole("link", { name: "Lookout Entra connection" })).closest(
+      "tr",
+    );
+    if (!row) throw new Error("the connection app registration has no row");
+    expect(within(row).getByText("Self-rotation: Can’t rotate")).toBeInTheDocument();
+    expect(within(row).getByText(/needs attention/)).toBeInTheDocument();
+  });
+
+  it("never offers a Rotation binding on a connection's app registration", async () => {
+    useOrg();
+    server.use(handlers.appRegistration(detail()));
+    renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
+
+    expect(
+      await screen.findByRole("heading", { name: "Client secret rotation" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(notOwner)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rotation bindings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /app registration default/ })).toBeNull();
+    // Only Organization admins on the connection's page turn it off.
+    expect(screen.queryByRole("button", { name: /self-rotation/ })).toBeNull();
+  });
+});

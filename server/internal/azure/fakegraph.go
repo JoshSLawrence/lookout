@@ -110,6 +110,20 @@ type fakeTenant struct {
 	lostAdd int
 	// home is the tenant that owns the connection's app registration.
 	home uuid.UUID
+	// values are the client secrets AddPassword created, by value, so that
+	// Entra accepts them, as it would, for a token for their app
+	// registration. Only the fake keeps values, in memory.
+	values map[string]fakeValue
+	// rejectNew makes Entra refuse tokens for the client secrets
+	// AddPassword creates, as if they never finished propagating.
+	rejectNew bool
+}
+
+// fakeValue is a client secret AddPassword created. rejected is whether
+// Entra refuses tokens for it.
+type fakeValue struct {
+	appID, objectID, keyID uuid.UUID
+	rejected               bool
 }
 
 type fakeApp struct {
@@ -162,6 +176,7 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 		apps:   map[uuid.UUID]*fakeApp{},
 		policy: PasswordLifetime{Status: PasswordLifetimeNotSet},
 		home:   s.TenantID,
+		values: map[string]fakeValue{},
 	}
 	g.tenants[s.TenantID] = t
 	// The seeded app registrations' dates are whole days, so every process
@@ -173,6 +188,11 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 	// The connection's own app registration, which it owns, so it can
 	// rotate its own client secret in Owned-only mode.
 	add(FakeConnectionAppName, []uuid.UUID{t.spID}, []FakeCredential{{"Lookout connection", 180 * day}}, nil)
+	// Its client secret is the connection's, so its hint is the first three
+	// characters of the connection's value, as Entra's would be.
+	conn := t.apps[FakeObjectID(s.TenantID, "app/"+FakeConnectionAppName)]
+	hint := s.ClientSecret[:min(3, len(s.ClientSecret))]
+	conn.app.ClientSecrets[0].Hint = &hint
 	name := s.DisplayName
 	switch s.WriteMode {
 	case WriteModeTenantWide:
@@ -253,12 +273,16 @@ func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
 	case !ok:
 		f.g.mu.Unlock()
 		return nil, &ConnectionError{ProblemTenantNotFound, errors.New("fake: no such tenant")}
-	case t.seed.ClientID != f.creds.ClientID:
+	}
+	if err := t.accepts(f.creds); err != nil {
 		f.g.mu.Unlock()
-		return nil, &ConnectionError{ProblemAppNotFound, errors.New("fake: no such client ID in this tenant")}
-	case t.seed.ClientSecret != f.creds.ClientSecret.Reveal():
+		return nil, err
+	}
+	switch {
+	case needRead && f.creds.ClientID != t.seed.ClientID:
+		// Only the connection is granted Microsoft Graph permissions.
 		f.g.mu.Unlock()
-		return nil, &ConnectionError{ProblemInvalidSecret, errors.New("fake: wrong client secret")}
+		return nil, &ConnectionError{ProblemConsentMissing, errors.New("fake: only the connection may read app registrations")}
 	case needRead && t.seed.WriteMode == WriteModeInsufficient:
 		f.g.mu.Unlock()
 		return nil, &ConnectionError{ProblemConsentMissing, errors.New("fake: no Application.Read.All")}
@@ -268,6 +292,33 @@ func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
 		f.g.Metrics.throttled(t.seed.TenantID, 0)
 	}
 	return t, nil
+}
+
+// accepts checks credentials as Entra's token endpoint would: the
+// connection's seeded client secret, or a client secret AddPassword created
+// on the app registration with that client ID, while it exists. The
+// FakeGraph's mutex must be held.
+func (t *fakeTenant) accepts(c Credentials) error {
+	v := c.ClientSecret.Reveal()
+	if c.ClientID == t.seed.ClientID && v == t.seed.ClientSecret {
+		return nil
+	}
+	if created, ok := t.values[v]; ok && created.appID == c.ClientID {
+		if a, ok := t.apps[created.objectID]; ok && !a.deleted && slices.ContainsFunc(a.app.ClientSecrets, func(s ClientSecret) bool {
+			return s.KeyID == created.keyID
+		}) {
+			if created.rejected {
+				return &ConnectionError{ProblemInvalidSecret, errors.New("fake: the new client secret hasn't propagated")}
+			}
+			return nil
+		}
+	}
+	if c.ClientID != t.seed.ClientID && !slices.ContainsFunc(sortedIDs(t.apps), func(id uuid.UUID) bool {
+		return !t.apps[id].deleted && t.apps[id].app.AppID == c.ClientID
+	}) {
+		return &ConnectionError{ProblemAppNotFound, errors.New("fake: no such client ID in this tenant")}
+	}
+	return &ConnectionError{ProblemInvalidSecret, errors.New("fake: wrong client secret")}
 }
 
 // copyTenant makes any other tenant ID work with a seeded tenant's
@@ -633,6 +684,7 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 	name, hint, ends := displayName, value[:3], end.UTC().Truncate(time.Second)
 	s := ClientSecret{KeyID: uuid.New(), DisplayName: &name, Hint: &hint, Start: &now, End: &ends}
 	a.app.ClientSecrets = append(a.app.ClientSecrets, s)
+	t.values[value] = fakeValue{appID: a.app.AppID, objectID: objectID, keyID: s.KeyID, rejected: t.rejectNew}
 	t.changed(a)
 	t.added++
 	if t.lostAdd > 0 {
@@ -681,6 +733,15 @@ func (t *fakeTenant) mayWrite(a *fakeApp) error {
 	return &ConnectionError{ProblemConsentMissing, &GraphError{
 		Status: 403, Code: "Authorization_RequestDenied", Message: "fake: Insufficient privileges to complete the operation.",
 	}}
+}
+
+// RejectNewClientSecrets makes Entra refuse tokens for the client secrets
+// AddPassword creates in a tenant from now on, as if they never finished
+// propagating, or with false stops doing so for those it creates next.
+func (g *FakeGraph) RejectNewClientSecrets(tenantID uuid.UUID, reject bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).rejectNew = reject
 }
 
 // FailNextAddPasswords makes the next n addPassword calls to a tenant fail
