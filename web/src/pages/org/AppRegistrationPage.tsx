@@ -85,8 +85,16 @@ export function AppRegistrationPage() {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <h2 className="text-xl font-semibold text-stone-900">{app.displayName}</h2>
         <AppRegistrationBadges app={app} />
+        <Link
+          to="/o/$orgSlug/subscriptions"
+          params={{ orgSlug }}
+          search={{ subscribe: true, appRegistrationIds: [app.id] }}
+          aria-label={`Subscribe to ${app.displayName}`}
+          className="ml-auto rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-100"
+        >
+          Subscribe
+        </Link>
         <Button
-          className="ml-auto"
           disabled={refresh.isPending}
           onClick={() => {
             refresh.mutate();
@@ -263,6 +271,19 @@ export function AppRegistrationPage() {
                     >
                       {describeExpiry(s.endAt)}
                     </span>
+                    <Link
+                      to="/o/$orgSlug/subscriptions"
+                      params={{ orgSlug }}
+                      search={{
+                        subscribe: true,
+                        clientSecretAppRegistrationId: app.id,
+                        clientSecretKeyId: s.keyId,
+                      }}
+                      aria-label={`Subscribe to the client secret ${name}`}
+                      className="rounded-md border border-stone-300 px-2 py-0.5 text-xs text-stone-700 hover:bg-stone-100"
+                    >
+                      Subscribe
+                    </Link>
                   </div>
                   <p className="mt-1 text-xs text-stone-500">
                     Key ID <code>{s.keyId}</code>

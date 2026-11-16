@@ -1,0 +1,273 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { EntraTenant, Subscription, Team } from "../../api/client";
+import { draftFromMasterList, validateSubscriptionDraft } from "../../subscriptions";
+import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const tenant: EntraTenant = {
+  tenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+  displayName: "Contoso production",
+  usersMaySignIn: false,
+  connection: {
+    clientId: "bbbbbbbb-2222-4222-8222-222222222222",
+    clientSecretSetAt: "2026-11-10T09:00:00Z",
+  },
+  writeMode: { mode: "tenant_wide", grantedPermissions: [], checkedAt: "2026-11-15T12:00:00Z" },
+  passwordLifetime: { status: "not_set", maxLifetime: null, days: null },
+  sync: {
+    inProgress: false,
+    lastStartedAt: null,
+    lastFinishedAt: null,
+    lastSucceededAt: null,
+    lastFullSyncAt: null,
+    lastError: null,
+    lastErrorAt: null,
+    lagSeconds: null,
+  },
+  selfRotation: selfRotation(),
+  appRegistrationCount: 2,
+  createdAt: "2026-11-10T09:00:00Z",
+};
+
+const payments: Team = {
+  id: "a0a0a0a0-0000-4000-8000-000000000001",
+  name: "Payments",
+  createdAt: "2026-11-15T12:00:00Z",
+  memberCount: 2,
+  owners: [{ id: testMeWithOrgs.account.id, displayName: "Avery Operator" }],
+  myRole: "owner",
+  canManage: true,
+};
+
+function subscription(over: Partial<Subscription> = {}): Subscription {
+  return {
+    id: "5b5b5b5b-0000-4000-8000-000000000001",
+    subscriber: "account",
+    teamId: null,
+    eventKinds: ["expiry_warning", "expired"],
+    rule: {
+      entraTenantIds: [tenant.tenantId],
+      teamIds: [],
+      appRegistrationIds: [],
+      appRegistrationNamePattern: "*payroll*",
+      managed: false,
+    },
+    matchCount: 3,
+    matches: "appRegistrations",
+    names: { [tenant.tenantId]: tenant.displayName },
+    createdAt: "2026-11-15T12:00:00Z",
+    updatedAt: "2026-11-15T12:00:00Z",
+    ...over,
+  };
+}
+
+function useOrg() {
+  server.use(
+    handlers.getMe(testMeWithOrgs),
+    handlers.getOrganization(contoso),
+    handlers.entraTenants({ entraTenants: [tenant] }),
+    handlers.teams({ teams: [payments] }),
+    handlers.subscriptionPreview({ matchCount: 7, matches: "appRegistrations" }),
+  );
+}
+
+describe("turning the master list's filters into a Subscription", () => {
+  it("maps every filter a rule can express, and lists the rest", () => {
+    const draft = draftFromMasterList({
+      entraTenantId: tenant.tenantId,
+      teamId: payments.id,
+      name: "pay",
+      claimed: true,
+      expiringWithinDays: 30,
+      hasExpiredClientSecrets: true,
+      hasUnmanagedClientSecrets: false,
+      minClientSecrets: 1,
+      maxClientSecrets: 4,
+      writeAccess: true,
+      sort: "nextExpiry",
+    });
+    expect(draft).toEqual({
+      subscribe: true,
+      entraTenantIds: [tenant.tenantId],
+      teamIds: [payments.id],
+      appRegistrationNamePattern: "*pay*",
+      managed: true,
+      eventKinds: [
+        "heads_up",
+        "rotated",
+        "rotation_failed",
+        "deletion_warning",
+        "deleted",
+        "broken_binding",
+        "deleted_in_entra",
+      ],
+      unmapped: [
+        "hasUnmanagedClientSecrets",
+        "minClientSecrets",
+        "maxClientSecrets",
+        "expiringWithinDays",
+        "hasExpiredClientSecrets",
+        "writeAccess",
+      ],
+    });
+    // It survives the URL.
+    expect(
+      validateSubscriptionDraft(JSON.parse(JSON.stringify(draft)) as Record<string, unknown>),
+    ).toEqual(draft);
+  });
+
+  it("says when the name's * or a disagreeing Team filter changes the meaning", () => {
+    expect(draftFromMasterList({ name: "a*b", managed: false, claimed: true })).toEqual({
+      subscribe: true,
+      appRegistrationNamePattern: "*a*b*",
+      managed: false,
+      eventKinds: ["expiry_warning", "expired"],
+      unmapped: ["nameWildcard", "claimed"],
+    });
+    // No filters: everything.
+    expect(draftFromMasterList({}).eventKinds).toHaveLength(9);
+  });
+
+  it("subscribes from the master list, explaining the filters left out", async () => {
+    const sent: unknown[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+      handlers.mySubscriptions({ subscriptions: [] }),
+      handlers.createMySubscription(subscription(), (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp(
+      `/o/contoso/app-registrations?name=pay&claimed=false&expiringWithinDays=30&entraTenantId=${tenant.tenantId}`,
+    );
+    await userEvent.click(await screen.findByRole("link", { name: "Subscribe to this filter" }));
+
+    const form = await screen.findByRole("form", { name: "New Subscription" });
+    expect(window.location.pathname).toBe("/o/contoso/subscriptions");
+    expect(screen.getByText(/“Expiring within days” is a window from today/)).toBeInTheDocument();
+    expect(within(form).getByRole("checkbox", { name: "Contoso production" })).toBeChecked();
+    expect(
+      within(form).getByRole("textbox", { name: "App registration name pattern" }),
+    ).toHaveValue("*pay*");
+    expect(within(form).getByRole("combobox", { name: "Managed or unmanaged" })).toHaveValue("no");
+    expect(within(form).getByRole("checkbox", { name: "Expiry warning" })).toBeChecked();
+    expect(within(form).getByRole("checkbox", { name: "Expired" })).toBeChecked();
+    expect(within(form).getByRole("checkbox", { name: "Rotated" })).not.toBeChecked();
+    expect(await within(form).findByText("Matches 7 app registrations now.")).toBeInTheDocument();
+
+    await userEvent.click(within(form).getByRole("button", { name: "Subscribe" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        {
+          eventKinds: ["expiry_warning", "expired"],
+          rule: {
+            entraTenantIds: [tenant.tenantId],
+            appRegistrationNamePattern: "*pay*",
+            managed: false,
+          },
+        },
+      ]);
+    });
+    expect(await screen.findByText("Subscribed.")).toBeInTheDocument();
+    // The draft leaves the URL once it's saved.
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+  });
+});
+
+describe("My Subscriptions", () => {
+  it("lists each Subscription with its rule and what it matches now", async () => {
+    useOrg();
+    server.use(
+      handlers.mySubscriptions({
+        subscriptions: [
+          subscription(),
+          subscription({
+            id: "5b5b5b5b-0000-4000-8000-000000000002",
+            eventKinds: ["rotated"],
+            rule: {
+              clientSecret: {
+                appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+                keyId: "a2a2a2a2-0000-4000-8000-000000000001",
+              },
+            },
+            matchCount: 1,
+            matches: "clientSecrets",
+            names: {
+              "c1c1c1c1-0000-4000-8000-000000000001": "Payroll API",
+              "a2a2a2a2-0000-4000-8000-000000000001": "payroll-prod",
+            },
+          }),
+        ],
+      }),
+    );
+    renderApp("/o/contoso/subscriptions");
+
+    const first = await screen.findByRole("listitem", { name: "Subscription 1" });
+    expect(first).toHaveTextContent("Expiry warning");
+    expect(first).toHaveTextContent("Entra tenant: Contoso production");
+    expect(first).toHaveTextContent("App registration name matches “*payroll*”");
+    expect(first).toHaveTextContent("Unmanaged app registrations");
+    expect(first).toHaveTextContent("Matches 3 app registrations now.");
+    const second = screen.getByRole("listitem", { name: "Subscription 2" });
+    expect(second).toHaveTextContent("Client secret payroll-prod of Payroll API");
+    expect(second).toHaveTextContent("Matches 1 client secret now.");
+  });
+
+  it("is linked from the Account page for each Organization", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.myInvitations());
+    renderApp("/account");
+    expect(
+      await screen.findByRole("link", { name: "Your Subscriptions in Contoso" }),
+    ).toHaveAttribute("href", "/o/contoso/subscriptions");
+  });
+});
+
+describe("a Team's Subscriptions", () => {
+  it("are a Team settings tab for those who manage the Team", async () => {
+    useOrg();
+    server.use(
+      handlers.team(payments),
+      handlers.teamMembers({ members: [] }),
+      handlers.members({ members: [] }),
+      handlers.teamSubscriptions({
+        subscriptions: [
+          subscription({
+            subscriber: "team",
+            teamId: payments.id,
+            eventKinds: ["rotated"],
+            rule: { teamIds: [payments.id] },
+            names: { [payments.id]: "Payments" },
+          }),
+        ],
+      }),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("tab", { name: "Subscriptions" }));
+    const panel = screen.getByRole("tabpanel", { name: "Subscriptions" });
+    expect(
+      await within(panel).findByRole("listitem", { name: "Subscription 1" }),
+    ).toHaveTextContent("Team: Payments");
+    // The Subscribe shortcut pre-fills the member's own Subscription.
+    expect(
+      screen.getByRole("link", { name: "Subscribe to Payments’s app registrations" }),
+    ).toHaveAttribute("href", expect.stringContaining("/o/contoso/subscriptions?"));
+  });
+
+  it("aren't shown to a Team member who can't manage the Team", async () => {
+    useOrg();
+    server.use(
+      handlers.team({ ...payments, myRole: "member", canManage: false }),
+      handlers.teamMembers({ members: [] }),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    expect(await screen.findByRole("tab", { name: "Members" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Subscriptions" })).not.toBeInTheDocument();
+  });
+});

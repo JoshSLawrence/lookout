@@ -40,6 +40,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/subscriptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/version"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
@@ -180,6 +181,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
 		SelfRotation:    selfrotation.New(pool),
+		Subscriptions:   subscriptions.New(pool, entraTenants),
 	})
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)

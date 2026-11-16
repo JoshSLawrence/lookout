@@ -553,8 +553,13 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		if superseded {
 			data.SupersededKeyID = cur.CurrentKeyID.String()
 		}
+		keys := []uuid.UUID{secret.KeyID}
+		if superseded {
+			keys = append(keys, keyIDs(cur.CurrentKeyID)...)
+		}
 		_, err = r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
-			Kind: notify.KindRotated, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID, Data: data,
+			Kind: notify.KindRotated, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID,
+			AppRegistrationID: &cur.AppRegistrationID, KeyIDs: keys, Data: data,
 		})
 		return err
 	})
@@ -605,6 +610,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		// admin, once.
 		_, err = r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
 			Kind: notify.KindRotationFailed, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID, OrganizationAdmins: true,
+			AppRegistrationID: &cur.AppRegistrationID, KeyIDs: keyIDs(cur.CurrentKeyID),
 			Data: notify.RotationFailedData{
 				OrganizationName: cur.OrganizationName, TeamName: deref(cur.TeamName), AppRegistrationName: cur.AppRegistrationName,
 				VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, Failures: int(updated.ConsecutiveFailures),

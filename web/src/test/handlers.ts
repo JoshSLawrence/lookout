@@ -295,6 +295,23 @@ export const handlers = {
   deliveries: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/notification-deliveries", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/notification-deliveries", 200, body),
 
+  mySubscriptions: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/subscriptions", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/subscriptions", 200, body),
+
+  createMySubscription: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/subscriptions", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/subscriptions", 201, body, onRequest),
+
+  teamSubscriptions: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", "get", 200>,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", 200, body),
+
+  subscriptionPreview: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/subscription-preview", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/subscription-preview", 200, body, onRequest),
+
   allOrganizations: (
     body: ResponseBody<"/api/v1/platform/organizations", "get", 200> = { organizations: [] },
   ) => json("get", "/api/v1/platform/organizations", 200, body),

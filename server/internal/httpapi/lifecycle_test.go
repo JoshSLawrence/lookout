@@ -297,8 +297,9 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 // TestLifecycleEventsOfUnmanagedClientSecrets walks unmanaged client
 // secrets through their Expiry warnings, at each Organization-default
 // offset, and Expired, by a controllable clock. They go to the claiming
-// Team's members, or to nobody while the app registration is unclaimed,
-// though the event is recorded. Nothing fires for offsets that passed long
+// Team's members, or, with no Subscribers (subscriptions_test.go), to
+// nobody while the app registration is unclaimed, though the event is
+// recorded. Nothing fires for offsets that passed long
 // before Lookout first saw a client secret, a warning whose whole window
 // the worker missed is skipped, and nothing fires twice.
 func TestLifecycleEventsOfUnmanagedClientSecrets(t *testing.T) {

@@ -11,13 +11,15 @@ import (
 
 // TestMembersUseOnlyMemberRoutes sends a plain Organization member to
 // every Organization-scoped endpoint of their own Organization: the routes
-// in OrgMemberRoutes, TeamRoutes, NoteRoutes, ClaimRoutes and BindingRoutes
-// get past the authorization layer, and every other one answers 403
-// organization_admin_required before its handler runs. (Package tenancy
-// then authorizes each of TeamRoutes, as teams_test.go covers, package
-// notes each of NoteRoutes, as TestNotes covers, package claims each of
-// ClaimRoutes, as claims_test.go covers, and package bindings each of
-// BindingRoutes, as bindings_test.go covers.)
+// in OrgMemberRoutes, TeamRoutes, NoteRoutes, ClaimRoutes, BindingRoutes
+// and SubscriptionRoutes get past the authorization layer, and every other
+// one answers 403 organization_admin_required before its handler runs.
+// (Package tenancy then authorizes each of TeamRoutes, as teams_test.go
+// covers, package notes each of NoteRoutes, as TestNotes covers, package
+// claims each of ClaimRoutes, as claims_test.go covers, package bindings
+// each of BindingRoutes, as bindings_test.go covers, and package
+// subscriptions each of SubscriptionRoutes, as subscriptions_test.go
+// covers.)
 func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
@@ -40,7 +42,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	for _, action := range []string{"approve", "deny"} {
 		route := "POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/" + action
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
-			httpapi.BindingRoutes[route] {
+			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] {
 			t.Errorf("members may reach %s", route)
 		}
 	}
@@ -51,7 +53,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		}
 		route := ep.method + " " + ep.path
 		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
-			httpapi.BindingRoutes[route]
+			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route]
 		// The second attack is the one on the attacker's own Organization.
 		a := ep.attacks(own, own)[1]
 		res := h.call(blake, ep.method, a.path, a.body)

@@ -140,7 +140,7 @@ func (q *Queries) GetEventDelivery(ctx context.Context, arg GetEventDeliveryPara
 }
 
 const getNotificationEvent = `-- name: GetNotificationEvent :one
-SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of FROM notification_events WHERE id = $1
+SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name FROM notification_events WHERE id = $1
 `
 
 func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (NotificationEvent, error) {
@@ -156,6 +156,11 @@ func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (Notif
 		&i.ToOrganizationAdmins,
 		&i.ToTeamOwnersOf,
 		&i.ToTeamMembersOf,
+		&i.AppRegistrationID,
+		&i.KeyIds,
+		&i.EntraTenantID,
+		&i.TeamID,
+		&i.AppRegistrationName,
 	)
 	return i, err
 }
@@ -186,31 +191,43 @@ func (q *Queries) InsertNotificationDelivery(ctx context.Context, arg InsertNoti
 }
 
 const insertNotificationEvent = `-- name: InsertNotificationEvent :one
-INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of, to_team_members_of)
-VALUES ($1, $2, $4::text[], $3, $5::boolean, $6::uuid,
-    $7::uuid)
-RETURNING id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of
+INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of, to_team_members_of,
+    app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name)
+SELECT $1::uuid, $2::text, $3::text[], $4::jsonb,
+    $5::boolean, $6::uuid, $7::uuid,
+    a.id, CASE WHEN a.id IS NULL THEN '{}' ELSE $8::uuid[] END, a.entra_tenant_id, c.team_id, a.display_name
+FROM (SELECT 1) AS one
+LEFT JOIN app_registrations a ON a.id = $9::uuid AND a.organization_id = $1::uuid
+LEFT JOIN claims c ON c.app_registration_id = a.id
+RETURNING id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name
 `
 
 type InsertNotificationEventParams struct {
 	OrganizationID       uuid.UUID
 	Kind                 string
-	Data                 []byte
 	Addresses            []string
+	Data                 []byte
 	ToOrganizationAdmins bool
 	ToTeamOwnersOf       *uuid.UUID
 	ToTeamMembersOf      *uuid.UUID
+	KeyIds               []uuid.UUID
+	AppRegistrationID    *uuid.UUID
 }
 
+// Records an event. If it's about one of the Organization's app
+// registrations, it records what Subscriptions match on as the app
+// registration is now: its Entra tenant, claiming Team and display name.
 func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotificationEventParams) (NotificationEvent, error) {
 	row := q.db.QueryRow(ctx, insertNotificationEvent,
 		arg.OrganizationID,
 		arg.Kind,
-		arg.Data,
 		arg.Addresses,
+		arg.Data,
 		arg.ToOrganizationAdmins,
 		arg.ToTeamOwnersOf,
 		arg.ToTeamMembersOf,
+		arg.KeyIds,
+		arg.AppRegistrationID,
 	)
 	var i NotificationEvent
 	err := row.Scan(
@@ -223,6 +240,11 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 		&i.ToOrganizationAdmins,
 		&i.ToTeamOwnersOf,
 		&i.ToTeamMembersOf,
+		&i.AppRegistrationID,
+		&i.KeyIds,
+		&i.EntraTenantID,
+		&i.TeamID,
+		&i.AppRegistrationName,
 	)
 	return i, err
 }

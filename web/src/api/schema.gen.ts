@@ -1429,6 +1429,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your Subscriptions in the Organization
+         * @description The signed-in Account's own Subscriptions in this Organization,
+         *     oldest first, each with how many app registrations (or, for a rule
+         *     on one client secret, client secrets) its rule matches now. Every
+         *     member has this list, admins included, and sees only their own.
+         */
+        get: operations["listMySubscriptions"];
+        put?: never;
+        /**
+         * Subscribe
+         * @description Saves a Subscription for the signed-in Account in this Organization.
+         *     Any member can, up to 50 (409 `too_many_subscriptions`). A rule
+         *     that breaks the rules in `SubscriptionRule` answers 400
+         *     `invalid_subscription`. Every ID the rule names must be this
+         *     Organization's, and a client secret one Lookout mirrors; otherwise
+         *     it answers 404 `subscription_target_not_found`, as if it didn't
+         *     exist. Lookout matches the rule against each event as it happens,
+         *     so app registrations that start matching later are covered too.
+         *     The change is audited.
+         */
+        post: operations["createMySubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change one of your Subscriptions
+         * @description Replaces the event kinds and rule of one of the signed-in Account's
+         *     own Subscriptions. Another Account's Subscription answers 404. The
+         *     change is audited.
+         */
+        put: operations["updateMySubscription"];
+        post?: never;
+        /**
+         * Unsubscribe
+         * @description Deletes one of the signed-in Account's own Subscriptions. Another Account's answers 404. The change is audited.
+         */
+        delete: operations["deleteMySubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/subscription-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count what a rule would match
+         * @description Any member. How many of the Organization's app registrations (or,
+         *     for a rule on one client secret, client secrets) an unsaved rule
+         *     matches now. It saves nothing. Every ID the rule names must be this
+         *     Organization's, or it answers 404 `subscription_target_not_found`.
+         */
+        post: operations["previewSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a Team's Subscriptions
+         * @description Team owners of the Team and Organization admins only. The Team's
+         *     Subscriptions, oldest first, each with what its rule matches now.
+         *     A Team Subscription's events go to every current Team member.
+         */
+        get: operations["listTeamSubscriptions"];
+        put?: never;
+        /**
+         * Subscribe a Team
+         * @description Team owners of the Team and Organization admins only. Saves a
+         *     Subscription for the Team, up to 50, whose events go to every
+         *     current Team member. The change is audited.
+         */
+        post: operations["createTeamSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change one of a Team's Subscriptions
+         * @description Team owners of the Team and Organization admins only. The change is audited.
+         */
+        put: operations["updateTeamSubscription"];
+        post?: never;
+        /**
+         * Unsubscribe a Team
+         * @description Team owners of the Team and Organization admins only. The change is audited.
+         */
+        delete: operations["deleteTeamSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/organizations": {
         parameters: {
             query?: never;
@@ -2764,6 +2900,105 @@ export interface components {
         NotificationDeliveryList: {
             deliveries: components["schemas"]["NotificationDelivery"][];
         };
+        /**
+         * @description A notification event a Subscription can choose: about a managed
+         *     client secret (`heads_up`, `rotated`, `rotation_failed`,
+         *     `deletion_warning`, `deleted`, `broken_binding`,
+         *     `deleted_in_entra`), or an unmanaged one (`expiry_warning`,
+         *     `expired`).
+         * @enum {string}
+         */
+        SubscriptionEventKind: "heads_up" | "rotated" | "rotation_failed" | "deletion_warning" | "deleted" | "broken_binding" | "deleted_in_entra" | "expiry_warning" | "expired";
+        /**
+         * @description Which events a Subscription matches, by what they're about. Every
+         *     criterion given must match; one left out or empty matches
+         *     anything. A pattern ignores case, and `*` is its only wildcard,
+         *     matching any run of characters: every other character, `%` and `_`
+         *     included, matches only itself. A pattern has at most 10 `*`.
+         */
+        SubscriptionRule: {
+            /** @description The app registration is in one of these Entra tenants. */
+            entraTenantIds?: string[];
+            /** @description One of these Teams claims the app registration. Not with `teamNamePattern`. */
+            teamIds?: string[];
+            /**
+             * @description The name of the Team that claims the app registration matches this, such as `payments-*`. Not with `teamIds`.
+             * @example payments-*
+             */
+            teamNamePattern?: string;
+            /** @description The event is about one of these app registrations. Not with `appRegistrationNamePattern`. */
+            appRegistrationIds?: string[];
+            /**
+             * @description The app registration's display name matches this. Not with `appRegistrationIds`.
+             * @example *-prod
+             */
+            appRegistrationNamePattern?: string;
+            /** @description The app registration is managed, which is whether a Team claims it (true), or unmanaged (false). */
+            managed?: boolean;
+            clientSecret?: components["schemas"]["SubscriptionClientSecret"];
+        };
+        /** @description One client secret, which the event must be about. */
+        SubscriptionClientSecret: {
+            /**
+             * Format: uuid
+             * @description Lookout's ID for its app registration.
+             */
+            appRegistrationId: string;
+            /**
+             * Format: uuid
+             * @description The key ID Entra gave it.
+             */
+            keyId: string;
+        };
+        SubscriptionRequest: {
+            eventKinds: components["schemas"]["SubscriptionEventKind"][];
+            rule: components["schemas"]["SubscriptionRule"];
+        };
+        /**
+         * @description What a match count counts. A rule on one client secret counts client secrets; any other counts app registrations.
+         * @enum {string}
+         */
+        SubscriptionMatchUnit: "appRegistrations" | "clientSecrets";
+        SubscriptionPreview: {
+            /** @description How many the rule matches now. */
+            matchCount: number;
+            matches: components["schemas"]["SubscriptionMatchUnit"];
+        };
+        Subscription: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Whether it's an Account's own Subscription or a Team's.
+             * @enum {string}
+             */
+            subscriber: "account" | "team";
+            /**
+             * Format: uuid
+             * @description The Team, for a Team's Subscription.
+             */
+            teamId: string | null;
+            eventKinds: components["schemas"]["SubscriptionEventKind"][];
+            rule: components["schemas"]["SubscriptionRule"];
+            /** @description How many the rule matches now. */
+            matchCount: number;
+            matches: components["schemas"]["SubscriptionMatchUnit"];
+            /**
+             * @description The display names of the Entra tenants, Teams and app
+             *     registrations the rule names, and of its client secret, by key
+             *     ID, keyed by ID. One the Organization no longer has is left
+             *     out.
+             */
+            names: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SubscriptionList: {
+            subscriptions: components["schemas"]["Subscription"][];
+        };
     };
     responses: {
         /** @description The request doesn't match this API. */
@@ -2881,6 +3116,7 @@ export interface components {
         KeyId: string;
         ClaimRequestId: string;
         TeamId: string;
+        SubscriptionId: string;
         /**
          * @description Who becomes a Team owner in this same action, when you demote or
          *     remove a Team owner: an Organization member other than that Team
@@ -4855,6 +5091,274 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NotificationDeliveryList"];
                 };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMySubscriptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your Subscriptions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMySubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Subscription. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateMySubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                subscriptionId: components["parameters"]["SubscriptionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description The Subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteMySubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                subscriptionId: components["parameters"]["SubscriptionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionRule"];
+            };
+        };
+        responses: {
+            /** @description What the rule matches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listTeamSubscriptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Team's Subscriptions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createTeamSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Subscription. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateTeamSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+                subscriptionId: components["parameters"]["SubscriptionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description The Subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteTeamSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+                subscriptionId: components["parameters"]["SubscriptionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

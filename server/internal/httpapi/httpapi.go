@@ -24,6 +24,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/subscriptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -61,6 +62,8 @@ type Server struct {
 	// SelfRotation reads and turns on or off the self-rotation of
 	// connection client secrets.
 	SelfRotation *selfrotation.Service
+	// Subscriptions manages Accounts' and Teams' Subscriptions.
+	Subscriptions *subscriptions.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)

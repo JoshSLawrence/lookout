@@ -52,6 +52,11 @@ export type AppRegistrationDefault = Schemas["AppRegistrationDefault"];
 export type CreateRotationBindingRequest = Schemas["CreateRotationBindingRequest"];
 export type UpdateRotationBindingRequest = Schemas["UpdateRotationBindingRequest"];
 export type SetAppRegistrationDefaultRequest = Schemas["SetAppRegistrationDefaultRequest"];
+export type Subscription = Schemas["Subscription"];
+export type SubscriptionRule = Schemas["SubscriptionRule"];
+export type SubscriptionRequest = Schemas["SubscriptionRequest"];
+export type SubscriptionEventKind = Schemas["SubscriptionEventKind"];
+export type SubscriptionPreview = Schemas["SubscriptionPreview"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,

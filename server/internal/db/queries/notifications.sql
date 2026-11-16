@@ -1,7 +1,15 @@
 -- name: InsertNotificationEvent :one
-INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of, to_team_members_of)
-VALUES ($1, $2, sqlc.arg(addresses)::text[], $3, sqlc.arg(to_organization_admins)::boolean, sqlc.narg(to_team_owners_of)::uuid,
-    sqlc.narg(to_team_members_of)::uuid)
+-- Records an event. If it's about one of the Organization's app
+-- registrations, it records what Subscriptions match on as the app
+-- registration is now: its Entra tenant, claiming Team and display name.
+INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of, to_team_members_of,
+    app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name)
+SELECT sqlc.arg(organization_id)::uuid, sqlc.arg(kind)::text, sqlc.arg(addresses)::text[], sqlc.arg(data)::jsonb,
+    sqlc.arg(to_organization_admins)::boolean, sqlc.narg(to_team_owners_of)::uuid, sqlc.narg(to_team_members_of)::uuid,
+    a.id, CASE WHEN a.id IS NULL THEN '{}' ELSE sqlc.arg(key_ids)::uuid[] END, a.entra_tenant_id, c.team_id, a.display_name
+FROM (SELECT 1) AS one
+LEFT JOIN app_registrations a ON a.id = sqlc.narg(app_registration_id)::uuid AND a.organization_id = sqlc.arg(organization_id)::uuid
+LEFT JOIN claims c ON c.app_registration_id = a.id
 RETURNING *;
 
 -- name: ListOrganizationAdminRecipients :many
