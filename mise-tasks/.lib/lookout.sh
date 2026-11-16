@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Lookout-specific helpers for mise file tasks. Source it after common.sh;
+# do not execute it.
+#
+# Targets bash 3.2+ (macOS system bash).
+
+[[ -n "${_LOOKOUT_LIB_LOADED:-}" ]] && return 0
+_LOOKOUT_LIB_LOADED=1
+
+# load_env -> export the variables in .env, if it exists, then fill in the
+# defaults the dev tasks need. Values already in the environment win over
+# .env, so CI and one-off overrides work.
+load_env() {
+  local root env_file line name value
+  root="$(project_root)"
+  env_file="$root/.env"
+  if [[ -f "$env_file" ]]; then
+    log_debug "Loading $env_file"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+      name="${line%%=*}"
+      [[ "$line" == *=* && "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] ||
+        die "Can't parse a line in $env_file. Use NAME=value lines, as in .env.example."
+      [[ -n "${!name+x}" ]] && continue
+      value="${line#*=}"
+      # Strip one pair of matching surrounding quotes, as Compose does.
+      if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then
+        value="${BASH_REMATCH[1]}"
+      fi
+      export "$name=$value"
+    done <"$env_file"
+  fi
+
+  export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-lookout}"
+  export LOOKOUT_POSTGRES_PORT="${LOOKOUT_POSTGRES_PORT:-54329}"
+  export LOOKOUT_WEB_PORT="${LOOKOUT_WEB_PORT:-8080}"
+  export LOOKOUT_API_PORT="${LOOKOUT_API_PORT:-8081}"
+  export LOOKOUT_AZURE="${LOOKOUT_AZURE:-fake}"
+  export LOOKOUT_DATABASE_URL="${LOOKOUT_DATABASE_URL:-postgres://lookout:${POSTGRES_PASSWORD}@localhost:${LOOKOUT_POSTGRES_PORT}/lookout?sslmode=disable}"
+}
+
+# wait_for_url URL [TIMEOUT_SECONDS] -> poll until URL answers 2xx.
+wait_for_url() {
+  local url="$1" timeout="${2:-120}" waited=0
+  log_info "Waiting up to ${timeout}s for $url"
+  until curl --silent --fail --output /dev/null "$url"; do
+    if ((waited >= timeout)); then
+      die "$url didn't answer within ${timeout}s. Check 'docker compose ps' and 'docker compose logs'."
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  log_ok "$url is up"
+}
+
+# stack_up [--no-build] -> start the Compose stack and wait until the web
+# container proxies the API. --no-build uses images that already exist, as CI
+# does after building them with a layer cache.
+stack_up() {
+  local build_flag="--build"
+  [[ "${1:-}" == "--no-build" ]] && build_flag="--no-build"
+  require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
+  log_step "Starting the Compose stack (LOOKOUT_AZURE=${LOOKOUT_AZURE})"
+  run docker compose up --detach --wait "$build_flag"
+  wait_for_url "http://localhost:${LOOKOUT_WEB_PORT}/api/v1/meta"
+}

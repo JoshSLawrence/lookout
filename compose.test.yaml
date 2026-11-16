@@ -1,0 +1,8 @@
+# Test-only override: publishes the API on the host so Schemathesis can test
+# it directly, without the web container's nginx in front
+# (`mise run test:contract`). The browser never uses this port; it only talks
+# to the web container.
+services:
+  api:
+    ports:
+      - "127.0.0.1:${LOOKOUT_API_PORT:-8081}:8081"

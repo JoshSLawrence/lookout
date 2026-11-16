@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#MISE description="Run the Playwright tests against the Compose stack in fake mode"
+#MISE depends=["deps:web"]
+#USAGE flag "--no-build" help="Use existing images instead of building them"
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+install_traps
+
+cd "$(project_root)"
+load_env
+
+if [[ "${usage_no_build:-false}" == "true" ]]; then
+  stack_up --no-build
+else
+  stack_up
+fi
+
+log_step "Playwright"
+cd web
+run pnpm exec playwright install chromium
+export LOOKOUT_E2E_BASE_URL="${LOOKOUT_E2E_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT}}"
+run pnpm exec playwright test
+log_ok "End-to-end tests passed. The stack is still running; stop it with 'docker compose down'."

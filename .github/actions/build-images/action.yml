@@ -1,0 +1,23 @@
+name: Build the Compose images
+description: >-
+  Build the server and web images that compose.yaml uses, with a GitHub
+  Actions layer cache shared between jobs, and load them into Docker so
+  `docker compose up --no-build` can run them.
+
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    # api and worker run the same image as migrate, so building migrate
+    # builds all three.
+    - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+      with:
+        files: compose.yaml
+        targets: migrate,web
+        load: true
+        set: |
+          migrate.cache-from=type=gha,scope=server
+          migrate.cache-to=type=gha,scope=server,mode=max
+          web.cache-from=type=gha,scope=web
+          web.cache-to=type=gha,scope=web,mode=max

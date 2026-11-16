@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#MISE description="Set up a fresh clone: dependencies, pre-commit hooks, .env and the Playwright browser"
+#MISE depends=["deps"]
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+install_traps
+
+cd "$(project_root)"
+
+log_step "Installing git hooks"
+require_cmd lefthook "Run 'mise install' first."
+run lefthook install
+
+log_step "Creating .env"
+if [[ -f .env ]]; then
+  log_info ".env already exists; leaving it alone"
+else
+  run cp .env.example .env
+  log_ok "Created .env from .env.example"
+fi
+
+log_step "Installing the Playwright browser"
+run pnpm --dir web exec playwright install chromium
+
+log_ok "Ready. Start the stack with 'mise run dev' or 'docker compose up'."

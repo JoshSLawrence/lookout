@@ -1,0 +1,23 @@
+# The Lookout web image: nginx serves the static build and proxies /api to
+# the API, so the browser sees a single origin.
+#
+# The build output is platform-independent, so the build stage always runs
+# on the build host's platform.
+FROM --platform=$BUILDPLATFORM node:26.13.1-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS build
+WORKDIR /src
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# Install the pnpm version package.json pins in packageManager.
+RUN npm install --global --no-fund --no-audit "$(node -p 'require("./package.json").packageManager')"
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile
+COPY . .
+RUN pnpm build
+
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+# Where /api is proxied to. The nginx image substitutes it into the
+# templates under /etc/nginx/templates when the container starts.
+ENV LOOKOUT_API_UPSTREAM=http://api:8081
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY --from=build /src/dist /usr/share/nginx/html
+EXPOSE 8080

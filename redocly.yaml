@@ -1,0 +1,3 @@
+# Lints openapi.yaml (`mise run lint:spec`).
+extends:
+  - recommended

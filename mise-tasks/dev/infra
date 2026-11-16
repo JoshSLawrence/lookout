@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Start Postgres and Mailpit in Compose and apply migrations"
+#MISE hide=true
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+install_traps
+
+cd "$(project_root)"
+load_env
+require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
+
+log_step "Starting Postgres and Mailpit"
+run docker compose up --detach --wait postgres mailpit
+
+log_step "Applying migrations"
+cd server
+run go run ./cmd/lookout migrate

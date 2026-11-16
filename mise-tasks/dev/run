@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#MISE description="Run one part of the dev stack from source, with .env loaded"
+#MISE hide=true
+#USAGE arg "<part>" help="What to run" {
+#USAGE   choices "api" "worker" "web"
+#USAGE }
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+
+cd "$(project_root)"
+load_env
+
+case "${usage_part?}" in
+web)
+  cd web
+  exec pnpm dev
+  ;;
+*)
+  cd server
+  exec go run ./cmd/lookout "$usage_part"
+  ;;
+esac

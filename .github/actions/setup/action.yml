@@ -1,0 +1,50 @@
+name: Set up Lookout tooling
+description: >-
+  Install the mise tools a job needs, at the versions mise.toml and mise.lock
+  pin, and restore the Go and pnpm caches.
+
+inputs:
+  tools:
+    description: Space-separated tools from mise.toml to install. Other tools are left out to save time.
+    required: true
+  go:
+    description: Restore and save the Go module and build caches.
+    default: "false"
+  web:
+    description: Install the web dependencies, with a cached pnpm store.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+      with:
+        install_args: ${{ inputs.tools }}
+
+    - if: inputs.go == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+          ~/.cache/golangci-lint
+        key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('server/go.sum', 'mise.lock') }}
+        restore-keys: |
+          go-${{ runner.os }}-${{ github.job }}-
+
+    - if: inputs.web == 'true'
+      id: pnpm
+      shell: bash
+      run: echo "store=$(pnpm --dir web store path)" >> "$GITHUB_OUTPUT"
+
+    - if: inputs.web == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pnpm.outputs.store }}
+        key: pnpm-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+        restore-keys: |
+          pnpm-${{ runner.os }}-
+
+    - if: inputs.web == 'true'
+      shell: bash
+      run: mise run deps:web

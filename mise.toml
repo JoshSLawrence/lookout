@@ -1,0 +1,120 @@
+# Tool versions and tasks for Lookout. `mise install` installs the tools;
+# `mise tasks` lists the tasks. Scripts longer than a line live in mise-tasks/.
+
+[tools]
+go = "1.27.4"
+node = "26.13.1"
+pnpm = "12.21.0"
+uv = "0.13.8"
+sqlc = "1.31.1"
+"aqua:pressly/goose" = "3.30.1"
+"go:github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen" = "2.8.2"
+golangci-lint = "2.15.0"
+lefthook = "2.2.2"
+gitleaks = "8.30.1"
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+shfmt = "3.14.1"
+"npm:@redocly/cli" = "2.78.0"
+"pypi:schemathesis" = "4.33.4"
+
+# --- Dependencies -----------------------------------------------------------
+
+[tasks.deps]
+description = "Install Go and web dependencies"
+depends = ["deps:go", "deps:web"]
+
+[tasks."deps:go"]
+description = "Download Go modules"
+dir = "server"
+run = "go mod download"
+
+[tasks."deps:web"]
+description = "Install web dependencies from the lockfile"
+dir = "web"
+run = "pnpm install --frozen-lockfile"
+sources = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+outputs = ["node_modules/.modules.yaml"]
+
+# --- Development ------------------------------------------------------------
+
+[tasks.dev]
+description = "Run the stack from source: Postgres and Mailpit in Compose, the API, worker and Vite dev server on http://localhost:8080"
+depends = ["deps"]
+run = [
+  { task = "dev:infra" },
+  { tasks = ["dev:run api", "dev:run worker", "dev:run web"] },
+]
+
+# --- Code generation --------------------------------------------------------
+
+[tasks.gen]
+description = "Regenerate code from openapi.yaml and the SQL queries"
+depends = ["gen:go", "gen:sqlc", "gen:ts"]
+
+[tasks."gen:go"]
+description = "Generate the Go server interface from openapi.yaml"
+dir = "server"
+run = "oapi-codegen -config oapi-codegen.yaml ../openapi.yaml"
+
+[tasks."gen:sqlc"]
+description = "Generate Go from the SQL queries"
+dir = "server"
+run = "sqlc generate"
+
+[tasks."gen:ts"]
+description = "Generate the TypeScript API types from openapi.yaml"
+depends = ["deps:web"]
+dir = "web"
+run = "pnpm gen"
+
+# --- Formatting and linting -------------------------------------------------
+
+[tasks.fmt]
+description = "Format Go and web code"
+depends = ["deps:web"]
+run = [
+  "cd server && golangci-lint fmt ./...",
+  "cd web && pnpm format",
+  "shfmt -w mise-tasks",
+]
+
+[tasks.lint]
+description = "Run every linter"
+depends = ["lint:*"]
+
+[tasks."lint:go"]
+description = "Lint Go code and check go.mod is tidy"
+dir = "server"
+run = ["golangci-lint run ./...", "go mod tidy -diff"]
+
+[tasks."lint:web"]
+description = "Type-check and lint the web app (ESLint, Prettier)"
+depends = ["deps:web"]
+dir = "web"
+run = ["pnpm typecheck", "pnpm lint"]
+
+[tasks."lint:spec"]
+description = "Lint openapi.yaml with Redocly"
+env = { REDOCLY_TELEMETRY = "off", REDOCLY_SUPPRESS_UPDATE_NOTICE = "true" }
+run = "redocly lint openapi.yaml"
+
+[tasks."lint:actions"]
+description = "Lint GitHub Actions workflows"
+run = "actionlint"
+
+[tasks.secret-scan]
+description = "Scan the whole commit history for secrets"
+run = "gitleaks git --redact --verbose --no-banner ."
+
+# --- Tests ------------------------------------------------------------------
+
+[tasks.test]
+description = "Run the Go and web tests"
+depends = ["test:go", "test:web"]
+
+[tasks."test:web"]
+description = "Run the web unit tests (Vitest)"
+depends = ["deps:web"]
+dir = "web"
+run = "pnpm test"

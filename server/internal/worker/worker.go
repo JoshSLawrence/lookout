@@ -1,0 +1,76 @@
+// Package worker runs Lookout's background jobs on River.
+//
+// For now its only job is a no-op heartbeat that proves the worker is
+// running: it runs on start and then every minute, and counts itself in
+// lookout_worker_heartbeats_total.
+package worker
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+)
+
+// HeartbeatInterval is how often the heartbeat job runs.
+const HeartbeatInterval = time.Minute
+
+// HeartbeatArgs are the (empty) arguments of the heartbeat job.
+type HeartbeatArgs struct{}
+
+// Kind implements river.JobArgs.
+func (HeartbeatArgs) Kind() string { return "heartbeat" }
+
+// HeartbeatWorker runs the heartbeat job.
+type HeartbeatWorker struct {
+	river.WorkerDefaults[HeartbeatArgs]
+	beats prometheus.Counter
+	log   *slog.Logger
+}
+
+// Work implements river.Worker.
+func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs]) error {
+	w.beats.Inc()
+	w.log.DebugContext(ctx, "heartbeat")
+	return nil
+}
+
+// New returns a River client that runs every Lookout job. Start it with
+// Start and stop it with Stop.
+func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) (*river.Client[pgx.Tx], error) {
+	beats := prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "lookout_worker_heartbeats_total",
+		Help: "Heartbeat jobs the worker has run. It rises once a minute while the worker is healthy.",
+	})
+	if err := reg.Register(beats); err != nil {
+		return nil, fmt.Errorf("register worker metrics: %w", err)
+	}
+
+	workers := river.NewWorkers()
+	if err := river.AddWorkerSafely(workers, &HeartbeatWorker{beats: beats, log: log}); err != nil {
+		return nil, fmt.Errorf("register heartbeat worker: %w", err)
+	}
+
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+		Logger:  log,
+		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
+		Workers: workers,
+		PeriodicJobs: []*river.PeriodicJob{
+			river.NewPeriodicJob(
+				river.PeriodicInterval(HeartbeatInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create River client: %w", err)
+	}
+	return client, nil
+}

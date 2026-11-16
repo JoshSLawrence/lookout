@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#MISE description="Run Schemathesis against the API in the Compose stack, in fake mode"
+#USAGE flag "--no-build" help="Use existing images instead of building them"
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+install_traps
+
+cd "$(project_root)"
+load_env
+
+# Test the API directly, with every HTTP method Schemathesis probes. The
+# override publishes it on the host; the e2e test covers the nginx proxy.
+export COMPOSE_FILE="compose.yaml:compose.test.yaml"
+api_url="http://localhost:${LOOKOUT_API_PORT}"
+
+if [[ "${usage_no_build:-false}" == "true" ]]; then
+  stack_up --no-build
+else
+  stack_up
+fi
+wait_for_url "$api_url/readyz"
+
+log_step "Schemathesis"
+require_cmd schemathesis "Run 'mise install' first."
+run schemathesis run openapi.yaml --url "$api_url" --checks all
+log_ok "Contract tests passed. The stack is still running; stop it with 'docker compose down'."

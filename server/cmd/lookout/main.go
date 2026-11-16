@@ -1,0 +1,195 @@
+// Command lookout is the Lookout server. One binary runs every mode:
+//
+//	lookout api      serve the HTTP API
+//	lookout worker   run background jobs
+//	lookout migrate  apply database migrations, then exit
+//
+// Configuration comes from LOOKOUT_* environment variables; see .env.example.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/version"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
+)
+
+const usage = `Usage: lookout <command>
+
+Commands:
+  api      Serve the HTTP API
+  worker   Run background jobs
+  migrate  Apply database migrations, then exit
+
+Configuration comes from LOOKOUT_* environment variables; see .env.example.
+`
+
+const shutdownTimeout = 20 * time.Second
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) != 1 {
+		_, _ = fmt.Fprint(stderr, usage)
+		return 2
+	}
+	var cmd func(context.Context, config.Config, *slog.Logger) error
+	switch args[0] {
+	case "api":
+		cmd = runAPI
+	case "worker":
+		cmd = runWorker
+	case "migrate":
+		cmd = runMigrate
+	case "-h", "--help", "help":
+		_, _ = fmt.Fprint(stdout, usage)
+		return 0
+	default:
+		_, _ = fmt.Fprintf(stderr, "lookout: unknown command %q\n\n%s", args[0], usage)
+		return 2
+	}
+
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "lookout: %v\n", err)
+		return 1
+	}
+	log := logging.New(stdout, cfg.LogLevel).With("component", args[0])
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	logStartup(ctx, log, cfg)
+	if err := cmd(ctx, cfg, log); err != nil {
+		log.ErrorContext(ctx, "exiting with error", "error", err)
+		return 1
+	}
+	log.InfoContext(ctx, "stopped")
+	return 0
+}
+
+// fakeModeWarning is logged at start-up in fake mode, so a deployment that
+// ended up there by mistake says so loudly.
+const fakeModeWarning = "FAKE MODE: LOOKOUT_AZURE=fake replaces Graph, Key Vault, mail and sign-in " +
+	"with in-memory fakes. Nothing reaches Entra or Key Vault and anyone can sign in. " +
+	"Never run a real deployment like this: unset LOOKOUT_AZURE or set it to real."
+
+func logStartup(ctx context.Context, log *slog.Logger, cfg config.Config) {
+	log.InfoContext(ctx, "starting", "version", version.Version, "azure", cfg.Azure)
+	if cfg.Azure == config.AzureFake {
+		log.WarnContext(ctx, fakeModeWarning, "azure", cfg.Azure)
+	}
+}
+
+func runMigrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return db.Migrate(ctx, pool, log)
+}
+
+func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	if _, err := providers.New(cfg.Azure); err != nil {
+		return err
+	}
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	mux := http.NewServeMux()
+	httpapi.Register(mux, &httpapi.Server{Version: version.Version, Log: log})
+	ops.Register(mux, ops.NewRegistry("api"), readiness(pool), log)
+	return serve(ctx, cfg.APIListenAddr, mux, log)
+}
+
+func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	if _, err := providers.New(cfg.Azure); err != nil {
+		return err
+	}
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	reg := ops.NewRegistry("worker")
+	client, err := worker.New(pool, log, reg)
+	if err != nil {
+		return err
+	}
+	if err := client.Start(ctx); err != nil {
+		return fmt.Errorf("start worker: check that `lookout migrate` has run: %w", err)
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		if err := client.Stop(stopCtx); err != nil {
+			log.ErrorContext(stopCtx, "stop worker", "error", err)
+		}
+	}()
+
+	mux := http.NewServeMux()
+	ops.Register(mux, reg, readiness(pool), log)
+	return serve(ctx, cfg.WorkerListenAddr, mux, log)
+}
+
+func readiness(pool *pgxpool.Pool) ops.ReadyFunc {
+	return func(ctx context.Context) error { return db.Ping(ctx, pool) }
+}
+
+// serve runs an HTTP server on addr until ctx is cancelled, then shuts it
+// down gracefully.
+func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) error {
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	errc := make(chan error, 1)
+	go func() {
+		log.InfoContext(ctx, "listening", "addr", addr)
+		errc <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		return fmt.Errorf("serve HTTP on %s: %w", addr, err)
+	case <-ctx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shut down HTTP server: %w", err)
+	}
+	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
