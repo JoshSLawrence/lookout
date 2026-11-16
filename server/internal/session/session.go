@@ -112,6 +112,11 @@ func (s *Store) Delete(ctx context.Context, sess Session) error {
 	return nil
 }
 
+// WithTx returns a Store that works inside tx.
+func (s *Store) WithTx(tx pgx.Tx) *Store {
+	return &Store{q: s.q.WithTx(tx)}
+}
+
 // RevokeAccount ends every session of an Account, wherever it's signed in,
 // and returns how many it ended.
 func (s *Store) RevokeAccount(ctx context.Context, accountID uuid.UUID) (int64, error) {

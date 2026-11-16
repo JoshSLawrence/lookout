@@ -26,3 +26,12 @@ RETURNING *;
 -- longer listed in LOOKOUT_PLATFORM_OPERATORS.
 UPDATE accounts SET is_platform_operator = false
 WHERE id = $1 AND is_platform_operator;
+
+-- name: RevokeDelistedPlatformOperators :many
+-- Takes the config-derived Platform operator role away from every Account
+-- not in LOOKOUT_PLATFORM_OPERATORS, given as "<tenant ID>:<object ID>"
+-- pairs of lowercase GUIDs, and returns their IDs.
+UPDATE accounts SET is_platform_operator = false
+WHERE is_platform_operator
+  AND entra_tenant_id::text || ':' || entra_object_id::text <> ALL (sqlc.arg(listed)::text[])
+RETURNING id;

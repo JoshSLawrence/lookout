@@ -76,6 +76,7 @@ func (NoRegisteredTenants) AllowsSignIn(context.Context, uuid.UUID) (bool, error
 
 // Service signs people in.
 type Service struct {
+	pool      *pgxpool.Pool
 	q         *dbq.Queries
 	idp       auth.IdentityProvider
 	tenants   TenantPolicy
@@ -105,6 +106,7 @@ func New(o Options) *Service {
 		ops[op] = true
 	}
 	return &Service{
+		pool:      o.Pool,
 		q:         dbq.New(o.Pool),
 		idp:       o.Identity,
 		tenants:   o.Tenants,
@@ -112,6 +114,43 @@ func New(o Options) *Service {
 		operators: ops,
 		log:       o.Log,
 	}
+}
+
+// RevokeDelistedOperators takes the Platform operator role away from every
+// Account that holds it but isn't in LOOKOUT_PLATFORM_OPERATORS, and ends
+// their sessions, all in one transaction. Config only changes on restart, so
+// `lookout api` runs this at start-up; sign-in then keeps the role in step.
+// (#7 adds in-app grants, as a separate stored grant this mustn't touch.)
+func (s *Service) RevokeDelistedOperators(ctx context.Context) error {
+	listed := make([]string, 0, len(s.operators))
+	for op := range s.operators {
+		listed = append(listed, op.TenantID.String()+":"+op.ObjectID.String())
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("revoke delisted Platform operators: begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	ids, err := s.q.WithTx(tx).RevokeDelistedPlatformOperators(ctx, listed)
+	if err != nil {
+		return fmt.Errorf("revoke delisted Platform operators: %w", err)
+	}
+	sessions := s.sessions.WithTx(tx)
+	for _, id := range ids {
+		ended, err := sessions.RevokeAccount(ctx, id)
+		if err != nil {
+			return fmt.Errorf("revoke delisted Platform operators: %w", err)
+		}
+		s.log.InfoContext(ctx, "revoked the Platform operator role of an Account no longer in "+config.EnvPlatformOperators,
+			"account_id", id, "sessions_ended", ended)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("revoke delisted Platform operators: commit: %w", err)
+	}
+	s.log.InfoContext(ctx, "reconciled Platform operators with "+config.EnvPlatformOperators, "revoked", len(ids))
+	return nil
 }
 
 // Attempt is a sign-in that Begin started.

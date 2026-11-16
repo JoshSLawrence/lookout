@@ -127,6 +127,18 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	log.InfoContext(ctx, "sign-in", "public_base_url", cfg.PublicBaseURL, "redirect_uri", cfg.SignInRedirectURI(),
 		"platform_operators", len(cfg.PlatformOperators))
 	sessions := session.NewStore(pool)
+	signIn := signin.New(signin.Options{
+		Pool:              pool,
+		Identity:          set.Identity,
+		Tenants:           signin.NoRegisteredTenants{},
+		Sessions:          sessions,
+		PlatformOperators: cfg.PlatformOperators,
+		Log:               log,
+	})
+	// LOOKOUT_PLATFORM_OPERATORS may have changed since the last start.
+	if err := signIn.RevokeDelistedOperators(ctx); err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
 		Version:       version.Version,
@@ -134,14 +146,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		PublicBaseURL: cfg.PublicBaseURL,
 		Identity:      set.Identity,
 		Sessions:      sessions,
-		SignIn: signin.New(signin.Options{
-			Pool:              pool,
-			Identity:          set.Identity,
-			Tenants:           signin.NoRegisteredTenants{},
-			Sessions:          sessions,
-			PlatformOperators: cfg.PlatformOperators,
-			Log:               log,
-		}),
+		SignIn:        signIn,
 	})
 	ops.Register(mux, ops.NewRegistry("api"), readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)

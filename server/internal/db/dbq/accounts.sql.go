@@ -38,6 +38,36 @@ func (q *Queries) GetAccountByEntraIdentity(ctx context.Context, arg GetAccountB
 	return i, err
 }
 
+const revokeDelistedPlatformOperators = `-- name: RevokeDelistedPlatformOperators :many
+UPDATE accounts SET is_platform_operator = false
+WHERE is_platform_operator
+  AND entra_tenant_id::text || ':' || entra_object_id::text <> ALL ($1::text[])
+RETURNING id
+`
+
+// Takes the config-derived Platform operator role away from every Account
+// not in LOOKOUT_PLATFORM_OPERATORS, given as "<tenant ID>:<object ID>"
+// pairs of lowercase GUIDs, and returns their IDs.
+func (q *Queries) RevokeDelistedPlatformOperators(ctx context.Context, listed []string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, revokeDelistedPlatformOperators, listed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const revokePlatformOperator = `-- name: RevokePlatformOperator :execrows
 UPDATE accounts SET is_platform_operator = false
 WHERE id = $1 AND is_platform_operator
