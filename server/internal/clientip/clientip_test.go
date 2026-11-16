@@ -87,6 +87,14 @@ func TestResolve(t *testing.T) {
 			want: "2001:db8::1",
 		},
 		{
+			// Trusting only the Compose network, a LAN client behind a host
+			// proxy can't forge an address further left.
+			name:     "a LAN client behind the Compose gateway",
+			resolver: clientip.Resolver{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("172.18.0.0/24")}},
+			peer:     "172.18.0.3:40000", xff: []string{"6.6.6.6, 192.168.1.20, 172.18.0.1"},
+			want: "192.168.1.20",
+		},
+		{
 			name: "an IPv4-mapped peer is matched as IPv4", resolver: compose,
 			peer: "[::ffff:172.18.0.5]:40000", xff: []string{"198.51.100.1"},
 			want: "198.51.100.1",

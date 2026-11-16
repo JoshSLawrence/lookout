@@ -45,9 +45,26 @@ func TestLoadTrustedProxiesRejectsBadEntries(t *testing.T) {
 	if err == nil {
 		t.Fatal("LoadAPI accepted entries that aren't CIDRs")
 	}
-	for _, want := range []string{config.EnvTrustedProxies, `"nginx"`, `"10.0.0.0/33"`, "172.16.0.0/12"} {
+	for _, want := range []string{config.EnvTrustedProxies, `"nginx"`, `"10.0.0.0/33"`, "such as 172.16.123.0/24"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q doesn't mention %s", err, want)
 		}
+	}
+}
+
+func TestLoadTrustedProxiesRejectsEveryAddress(t *testing.T) {
+	_, err := config.LoadAPI(env(with(realSignIn(),
+		config.EnvTrustedProxies, "172.16.123.0/24, 0.0.0.0/0, ::/0",
+	)))
+	if err == nil {
+		t.Fatal("LoadAPI accepted prefixes that trust every address")
+	}
+	for _, want := range []string{config.EnvTrustedProxies, `"0.0.0.0/0"`, `"::/0"`, "trusts every address", "list only your proxies"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q doesn't mention %s", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), `"172.16.123.0/24"`) {
+		t.Errorf("error %q blames the valid entry", err)
 	}
 }

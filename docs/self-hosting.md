@@ -103,7 +103,7 @@ doesn't use, and ignores the settings it doesn't check.
 | `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`                  | In real mode                                     | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
 | `LOOKOUT_PLATFORM_OPERATORS`       | `api`                  | No, but without one nobody can create an Organization | none; the fake sign-in page's seeded Platform operator in fake mode | No | Comma-separated `<tenant ID>:<object ID>` pairs: each [Platform operator](#3-name-the-first-platform-operator)'s home Entra tenant ID and object ID. |
-| `LOOKOUT_TRUSTED_PROXIES`          | `api`                  | No                                               | none; Docker's private address pools in Compose      | No      | Comma-separated CIDRs, such as `172.16.0.0/12`, of the proxies in front of `api`: the `web` container's nginx, and any reverse proxy in front of `web`. `api` takes a request's client IP from `X-Forwarded-For` only when the request comes from one of them; see [Client IPs](#client-ips). |
+| `LOOKOUT_TRUSTED_PROXIES`          | `api`                  | No                                               | none; the Compose network's subnet in Compose        | No      | Comma-separated CIDRs, such as `172.16.123.0/24`, of the proxies in front of `api`: the `web` container's nginx, and any reverse proxy in front of `web`. `api` takes a request's client IP from `X-Forwarded-For` only when the request comes from one of them; see [Client IPs](#client-ips). |
 | `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections and Mail connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR`      | `api`, `worker`        | No; fake mode only                               | `localhost:1025` (`mailpit:1025` in Compose)         | No      | The SMTP server, normally Mailpit, that fake mode delivers notification email to instead of Graph. Real mode ignores it: each Organization's Mail connection sends through Graph. |
 
@@ -134,7 +134,12 @@ attempt in Postgres, so `api` lets each client IP start signing in about 10
 times a minute, in bursts of up to 20. Past that, it sends the browser back
 to the sign-in page, which says how many seconds to wait, and answers an API
 client that asks for JSON with 429 and `Retry-After`. Each `api` replica
-counts on its own. IPv6 clients count by their `/64`.
+counts on its own.
+
+IPv6 clients count by their `/64`, because one site usually holds a whole
+`/64` and could otherwise step around the limit by changing address. A
+holder of a larger prefix, such as a `/48`, gets one budget per `/64` in it;
+that's an accepted trade-off.
 
 `web`'s nginx appends the address it received each request from to
 `X-Forwarded-For`, as every proxy should. `api` reads that header from the
@@ -144,21 +149,27 @@ client and is ignored, so a client can't pick its own address. If the
 request didn't come from a trusted proxy at all, the client IP is the TCP
 peer.
 
-Set `LOOKOUT_TRUSTED_PROXIES` to:
+**Any client inside a trusted range can forge its client IP**, by sending
+`X-Forwarded-For` itself, and so give itself as many budgets as it likes.
+List only your proxies, as narrowly as you can, and never a whole LAN or a
+private range such as `192.168.0.0/16`. Lookout refuses `0.0.0.0/0` and
+`::/0`. Set `LOOKOUT_TRUSTED_PROXIES` to:
 
-- **The network `web` reaches `api` from.** `compose.yaml` sets it to
-  Docker's default private address pools, `172.16.0.0/12,192.168.0.0/16`;
-  on Kubernetes, use the cluster's pod CIDR. Left unset, every client looks
-  like `web`, and they all share one budget.
+- **The network `web` reaches `api` from.** `compose.yaml` gives its
+  network a fixed subnet, `LOOKOUT_COMPOSE_SUBNET` (default
+  `172.16.123.0/24`), and trusts only that. It also covers a proxy on the
+  host, which reaches `web`'s published port from the network's gateway;
+  Compose publishes that port on `127.0.0.1` only, so nothing else can. On
+  Kubernetes, use the cluster's pod CIDR, and keep `api` unreachable from
+  outside the cluster. Left unset, every client looks like `web`, and they
+  all share one budget.
 - **Behind another reverse proxy, add its address.** Caddy, `tailscale
   serve`, a load balancer or an ingress controller in front of `web` passes
   the client's address on in `X-Forwarded-For`, and `api` believes it only
   if the proxy is listed. Otherwise everyone behind that proxy shares one
-  budget. In Compose, a proxy in the same project, or on the host reaching
-  `web`'s published port, already arrives from Docker's addresses.
-
-Every trusted address can name any client IP it likes, so let clients reach
-`web` only through your proxy: Compose publishes it on `127.0.0.1` only.
+  budget. In Compose, a proxy in the same project or on the host is already
+  covered; to add another, set `LOOKOUT_TRUSTED_PROXIES` to the Compose
+  subnet plus the proxy's address.
 
 ### Web image settings
 
@@ -176,7 +187,9 @@ The `lookout-web` image's nginx renders these into its config as it starts.
 the host ports `LOOKOUT_WEB_PORT`, `LOOKOUT_POSTGRES_PORT`,
 `LOOKOUT_MAILPIT_UI_PORT`, `LOOKOUT_MAILPIT_SMTP_PORT` and
 `LOOKOUT_API_PORT`, the image tag `LOOKOUT_IMAGE_TAG` and build version
-`LOOKOUT_VERSION`, and the opt-in test variables `LOOKOUT_TEST_*`,
+`LOOKOUT_VERSION`, the Compose network's subnet `LOOKOUT_COMPOSE_SUBNET`
+(the `mise` tasks pick one per linked Git worktree, so stacks run side by
+side don't clash), and the opt-in test variables `LOOKOUT_TEST_*`,
 `LOOKOUT_DEV_*` and `LOOKOUT_E2E_*` that the [README](../README.md) describes.
 
 ## Setting up from scratch
@@ -813,7 +826,8 @@ setting that's wrong and how to fix it. Common ones:
 | `no master key: set LOOKOUT_MASTER_KEY or LOOKOUT_MASTER_KEY_FILE`             | Real mode needs one for `api` and `worker`; see [step 2](#2-generate-the-master-key). |
 | `master key version N isn't a base64-encoded 32-byte key`                      | Generate keys with `openssl rand -base64 32`. |
 | `LOOKOUT_PLATFORM_OPERATORS has entries that aren't <tenant ID>:<object ID> pairs of GUIDs` | Check the format in [step 3](#3-name-the-first-platform-operator). |
-| `LOOKOUT_TRUSTED_PROXIES has entries that aren't CIDRs`                        | Use CIDRs such as `172.16.0.0/12`, or single IP addresses, separated by commas. |
+| `LOOKOUT_TRUSTED_PROXIES has entries that aren't CIDRs`                        | Use CIDRs such as `172.16.123.0/24`, or single IP addresses, separated by commas. |
+| `LOOKOUT_TRUSTED_PROXIES has "0.0.0.0/0", which trusts every address`          | List only your proxies' networks; see [Client IPs](#client-ips). |
 
 **`can't reach Postgres`.** Check Postgres is running, and the host, port,
 credentials and `sslmode` in `LOOKOUT_DATABASE_URL`.

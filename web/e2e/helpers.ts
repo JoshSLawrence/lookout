@@ -18,8 +18,10 @@ export function unique(prefix: string) {
  * sign-in starts have their own rate-limit budget rather than sharing the
  * one every test's browser would otherwise share. It sends X-Forwarded-For
  * with a random address in 198.18.0.0/15, which the web container's nginx
- * appends to and the API believes, because the address nginx sees the
- * browser at is in LOOKOUT_TRUSTED_PROXIES. Returns the address.
+ * appends to. The browser reaches nginx through the published port, from
+ * the Compose network's gateway, which is in LOOKOUT_TRUSTED_PROXIES as
+ * any proxy on the host would be; so the API skips that hop and takes this
+ * address, which isn't trusted, as the client. Returns the address.
  */
 export async function actAsNewClient(page: Page): Promise<string> {
   const byte = () => Math.floor(Math.random() * 256);

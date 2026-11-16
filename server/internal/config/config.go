@@ -441,16 +441,21 @@ func parsePlatformOperators(raw string) ([]EntraIdentity, error) {
 }
 
 // parseTrustedProxies reads a comma-separated list of networks: CIDRs such
-// as 172.16.0.0/12, or single addresses such as 10.0.0.5.
+// as 172.16.123.0/24, or single addresses such as 10.0.0.5. It refuses
+// 0.0.0.0/0 and ::/0, which would trust everyone.
 func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
-	var bad []string
+	var bad, everyone []string
 	for entry := range strings.SplitSeq(raw, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
 		if p, err := netip.ParsePrefix(entry); err == nil {
+			if p.Bits() == 0 {
+				everyone = append(everyone, fmt.Sprintf("%q", entry))
+				continue
+			}
 			out = append(out, p.Masked())
 			continue
 		}
@@ -460,9 +465,17 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 		}
 		bad = append(bad, fmt.Sprintf("%q", entry))
 	}
+	var errs []error
 	if len(bad) > 0 {
-		return nil, fmt.Errorf("%s has entries that aren't CIDRs such as 172.16.0.0/12 or IP addresses: %s. Separate entries with commas",
-			EnvTrustedProxies, strings.Join(bad, ", "))
+		errs = append(errs, fmt.Errorf("%s has entries that aren't CIDRs such as 172.16.123.0/24 or IP addresses: %s. Separate entries with commas",
+			EnvTrustedProxies, strings.Join(bad, ", ")))
+	}
+	if len(everyone) > 0 {
+		errs = append(errs, fmt.Errorf("%s has %s, which trusts every address, so any client could choose its own client IP: list only your proxies' networks, such as 172.16.123.0/24",
+			EnvTrustedProxies, strings.Join(everyone, ", ")))
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
 	return out, nil
 }
