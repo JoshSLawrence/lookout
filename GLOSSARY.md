@@ -108,6 +108,13 @@ The client secret that a Rotation binding most recently wrote to its Key Vault s
 A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted.
 _Avoid_: Old secret, previous secret
 
+**Orphaned client secret**:
+A client secret that Lookout created on an app registration but never received the value of, so no Key Vault secret or Lookout store holds it.
+_Avoid_: Leaked secret, stray secret, untracked secret
+
+**Orphan handling**:
+An Organization's choice of what Lookout does with an orphaned client secret it finds: **Delete** it, the default, or **Report only**. Only Organization admins set it, and Teams can't override it.
+
 **Rotation**:
 Replacing a Rotation binding's current client secret with a newly generated one and writing that value to the binding's Key Vault secret. It happens on schedule when the rotation threshold trips, or on demand as a **Forced rotation**.
 
