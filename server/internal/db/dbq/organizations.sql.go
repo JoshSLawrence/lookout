@@ -90,6 +90,27 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 	return i, err
 }
 
+const getActorRoleForShare = `-- name: GetActorRoleForShare :one
+SELECT role FROM organization_members
+WHERE organization_id = $1 AND account_id = $2
+FOR SHARE
+`
+
+type GetActorRoleForShareParams struct {
+	OrganizationID uuid.UUID
+	AccountID      uuid.UUID
+}
+
+// The acting Account's role, read again inside the transaction that
+// changes the Organization, after LockOrganization: the role the
+// authorization layer saw may have changed since.
+func (q *Queries) GetActorRoleForShare(ctx context.Context, arg GetActorRoleForShareParams) (string, error) {
+	row := q.db.QueryRow(ctx, getActorRoleForShare, arg.OrganizationID, arg.AccountID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const getMember = `-- name: GetMember :one
 SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
     organization_members.role, organization_members.joined_at

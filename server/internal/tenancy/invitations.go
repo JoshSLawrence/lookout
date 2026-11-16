@@ -108,6 +108,9 @@ func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email s
 	}
 	var inv dbq.Invitation
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := lockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
 		member, err := q.IsMemberByUPN(ctx, dbq.IsMemberByUPNParams{OrganizationID: m.OrgID, Email: email})
 		if err != nil {
 			return fmt.Errorf("check membership: %w", err)
@@ -158,6 +161,9 @@ func (s *Service) ResendInvitation(ctx context.Context, m Membership, inviterNam
 	}
 	var inv dbq.Invitation
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := lockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
 		var err error
 		inv, err = q.ResendInvitation(ctx, dbq.ResendInvitationParams{
 			OrganizationID:  m.OrgID,
@@ -193,6 +199,9 @@ func (s *Service) RevokeInvitation(ctx context.Context, m Membership, id uuid.UU
 		return dbq.GetInvitationRow{}, ErrForbidden
 	}
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := lockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
 		inv, err := q.RevokeInvitation(ctx, dbq.RevokeInvitationParams{OrganizationID: m.OrgID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s.whyNotPending(ctx, q, m.OrgID, id)

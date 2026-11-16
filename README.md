@@ -111,7 +111,9 @@ principal name, compared ignoring case). Personal Microsoft accounts never
 get in. Invitations match only the UPN, never the `email` claim: any tenant
 admin can set a user's email to someone else's address, but Entra lets a
 tenant give its members UPNs only in domains it has verified, and a domain
-can be verified in only one tenant. Guest UPNs (`…#EXT#@…`) never match.
+can be verified in only one tenant. Guest UPNs (`…#EXT#@…`) never match, and
+guest (B2B) tokens can't sign in at all
+([ADR-0010](docs/adr/0010-invitations-match-upn-only.md)).
 Sessions live in Postgres behind an HttpOnly, Secure, SameSite=Lax cookie;
 they end after 12 hours, or 2 hours unused.
 

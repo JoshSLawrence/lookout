@@ -18,6 +18,14 @@ ORDER BY name, slug;
 -- can't remove its last Organization admin.
 SELECT id FROM organizations WHERE id = $1 FOR UPDATE;
 
+-- name: GetActorRoleForShare :one
+-- The acting Account's role, read again inside the transaction that
+-- changes the Organization, after LockOrganization: the role the
+-- authorization layer saw may have changed since.
+SELECT role FROM organization_members
+WHERE organization_id = $1 AND account_id = $2
+FOR SHARE;
+
 -- name: GetMembershipBySlug :one
 -- The authorization layer: the Account's membership of the Organization
 -- with this slug. No row means the Account can't see the Organization.

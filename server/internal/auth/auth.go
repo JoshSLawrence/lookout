@@ -71,6 +71,11 @@ var (
 	// ErrPersonalAccount means a personal Microsoft account signed in.
 	// Lookout only accepts work and school accounts.
 	ErrPersonalAccount = errors.New("personal Microsoft accounts can't sign in to Lookout")
+	// ErrGuestAccount means the ID token is a guest's (B2B) token, issued by
+	// a tenant other than the one that authenticated the person, for
+	// example after they edited the authorize URL to name another tenant.
+	// Accounts are keyed on the home tenant, so Lookout refuses it.
+	ErrGuestAccount = errors.New("guest (B2B) ID tokens can't sign in to Lookout")
 )
 
 // New returns the IdentityProvider that cfg selects.

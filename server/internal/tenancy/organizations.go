@@ -91,7 +91,7 @@ func (s *Service) SetMemberRole(ctx context.Context, m Membership, accountID uui
 	}
 	var member dbq.GetMemberRow
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
-		target, err := s.lockedMember(ctx, q, m.OrgID, accountID)
+		target, err := s.lockedMember(ctx, q, m, accountID)
 		if err != nil {
 			return err
 		}
@@ -131,7 +131,7 @@ func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid
 		return ErrForbidden
 	}
 	return s.inTx(ctx, func(q *dbq.Queries) error {
-		target, err := s.lockedMember(ctx, q, m.OrgID, accountID)
+		target, err := s.lockedMember(ctx, q, m, accountID)
 		if err != nil {
 			return err
 		}
@@ -157,16 +157,36 @@ func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid
 	})
 }
 
-// lockedMember locks the Organization against other membership changes and
-// returns one of its members.
-func (s *Service) lockedMember(ctx context.Context, q *dbq.Queries, orgID, accountID uuid.UUID) (dbq.GetMemberRow, error) {
-	if _, err := q.LockOrganization(ctx, orgID); err != nil {
+// lockAsAdmin locks the Organization against other membership changes, then
+// reads the acting Account's own role again, and fails with ErrForbidden
+// unless it's still an Organization admin. The authorization layer read the
+// role before the transaction began, so an admin demoted or removed since
+// then mustn't still get their in-flight request through. Every change an
+// Organization admin makes calls this first.
+func lockAsAdmin(ctx context.Context, q *dbq.Queries, m Membership) error {
+	if _, err := q.LockOrganization(ctx, m.OrgID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return dbq.GetMemberRow{}, ErrNotFound
+			return ErrNotFound
 		}
-		return dbq.GetMemberRow{}, fmt.Errorf("lock Organization: %w", err)
+		return fmt.Errorf("lock Organization: %w", err)
 	}
-	member, err := q.GetMember(ctx, dbq.GetMemberParams{OrganizationID: orgID, AccountID: accountID})
+	role, err := q.GetActorRoleForShare(ctx, dbq.GetActorRoleForShareParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && Role(role) != RoleAdmin) {
+		return ErrForbidden
+	}
+	if err != nil {
+		return fmt.Errorf("read your role: %w", err)
+	}
+	return nil
+}
+
+// lockedMember runs lockAsAdmin, then returns one of the Organization's
+// members.
+func (s *Service) lockedMember(ctx context.Context, q *dbq.Queries, m Membership, accountID uuid.UUID) (dbq.GetMemberRow, error) {
+	if err := lockAsAdmin(ctx, q, m); err != nil {
+		return dbq.GetMemberRow{}, err
+	}
+	member, err := q.GetMember(ctx, dbq.GetMemberParams{OrganizationID: m.OrgID, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbq.GetMemberRow{}, ErrNotFound
 	}

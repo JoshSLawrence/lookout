@@ -13,9 +13,9 @@ import (
 )
 
 // isolationEndpoints lists every endpoint that reaches into an
-// Organization, for TestOrganizationIsolation. When you add an endpoint
-// under /api/v1/orgs/, add it here too: TestIsolationCoversEveryEndpoint
-// fails until you do.
+// Organization, or names one or its objects, for TestOrganizationIsolation.
+// Every operation in openapi.yaml must be here or in notOrgScoped, or
+// TestIsolationCoversEveryEndpoint fails.
 //
 // Most endpoints need only orgScoped. Give an endpoint its own attacks
 // function when it names an Organization or its objects some other way,
@@ -41,6 +41,12 @@ var isolationEndpoints = []isolationEndpoint{
 		},
 	},
 	{
+		method: http.MethodGet, path: "/api/v1/me",
+		attacks: func(_, _ *orgFixture) []attack {
+			return []attack{{path: "/api/v1/me", want: []int{http.StatusOK}}}
+		},
+	},
+	{
 		method: http.MethodGet, path: "/api/v1/me/invitations",
 		attacks: func(_, _ *orgFixture) []attack {
 			return []attack{{path: "/api/v1/me/invitations"}}
@@ -60,14 +66,36 @@ var isolationEndpoints = []isolationEndpoint{
 	},
 }
 
+// notOrgScoped are the operations that touch no Organization's data and
+// take no Organization or object of one, so TestOrganizationIsolation has
+// nothing to attack. Each says why. Think twice before adding to it.
+var notOrgScoped = map[string]string{
+	"GET /api/v1/meta":                "deployment metadata",
+	"GET /api/v1/auth/login":          "starts sign-in; no session or Organization",
+	"GET /api/v1/auth/callback":       "finishes sign-in; lands in the Account's own Default Organization",
+	"GET /api/v1/auth/fake/authorize": "the fake identity provider's page",
+	"POST /api/v1/auth/logout":        "ends the caller's own session",
+	// The operator console is platform-level by design: it lists every
+	// Organization but nothing inside one.
+	// TestOnlyPlatformOperatorsUseTheConsole covers who may use it.
+	"GET /api/v1/platform/organizations":            "platform-level, Platform operators only",
+	"POST /api/v1/platform/organizations":           "platform-level, Platform operators only",
+	"GET /api/v1/platform/operators":                "platform-level, Platform operators only",
+	"POST /api/v1/platform/operators":               "platform-level, Platform operators only",
+	"DELETE /api/v1/platform/operators/{accountId}": "platform-level, Platform operators only",
+	"GET /api/v1/platform/audit":                    "platform-level, Platform operators only; only platform actions",
+}
+
 type isolationEndpoint struct {
 	method, path string
 	// attacks are the requests an Account in from sends to try to reach to.
 	attacks func(from, to *orgFixture) []attack
 }
 
-// attack is one request. If want is empty, any status is fine; the test
-// still checks the response leaks nothing of the target Organization.
+// attack is one request, which must be valid: the test fails on a 400,
+// which would mean the handler never ran. If want is empty, any other
+// status is fine; the test still checks the response leaks nothing of the
+// target Organization.
 type attack struct {
 	path string
 	body any
@@ -162,6 +190,9 @@ func TestOrganizationIsolation(t *testing.T) {
 			for _, ep := range isolationEndpoints {
 				for _, a := range ep.attacks(tc.from, tc.to) {
 					res := h.call(tc.attacker, ep.method, a.path, a.body)
+					if res.StatusCode == http.StatusBadRequest {
+						t.Errorf("%s %s: 400, so the handler never ran: give the attack a valid request\n%s", ep.method, a.path, res.Body)
+					}
 					if len(a.want) > 0 && !slices.Contains(a.want, res.StatusCode) {
 						t.Errorf("%s %s: status %d, want one of %v\n%s", ep.method, a.path, res.StatusCode, a.want, res.Body)
 					}
@@ -179,8 +210,8 @@ func TestOrganizationIsolation(t *testing.T) {
 	}
 }
 
-// TestIsolationCoversEveryEndpoint fails when an Organization-scoped
-// endpoint in openapi.yaml is missing from isolationEndpoints.
+// TestIsolationCoversEveryEndpoint fails when an operation in openapi.yaml
+// is in neither isolationEndpoints nor notOrgScoped, or in both.
 func TestIsolationCoversEveryEndpoint(t *testing.T) {
 	spec, err := api.GetSpec()
 	if err != nil {
@@ -190,14 +221,31 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 	for _, ep := range isolationEndpoints {
 		covered[ep.method+" "+ep.path] = true
 	}
+	inSpec := map[string]bool{}
 	for path, item := range spec.Paths.Map() {
-		if !strings.HasPrefix(path, httpapi.OrgPrefix) {
-			continue
-		}
 		for method := range item.Operations() {
-			if !covered[method+" "+path] {
-				t.Errorf("%s %s isn't in isolationEndpoints: add it, so the isolation test covers it", method, path)
+			op := method + " " + path
+			inSpec[op] = true
+			_, exempt := notOrgScoped[op]
+			switch {
+			case covered[op] && exempt:
+				t.Errorf("%s is in both isolationEndpoints and notOrgScoped: pick one", op)
+			case !covered[op] && !exempt:
+				t.Errorf("%s is in neither isolationEndpoints nor notOrgScoped: add it to isolationEndpoints, or to notOrgScoped with the reason the isolation test needn't cover it", op)
 			}
+			if strings.HasPrefix(path, httpapi.OrgPrefix) && exempt {
+				t.Errorf("%s is under %s, so it can't be in notOrgScoped", op, httpapi.OrgPrefix)
+			}
+		}
+	}
+	for op := range covered {
+		if !inSpec[op] {
+			t.Errorf("isolationEndpoints lists %s, which isn't in openapi.yaml", op)
+		}
+	}
+	for op := range notOrgScoped {
+		if !inSpec[op] {
+			t.Errorf("notOrgScoped lists %s, which isn't in openapi.yaml", op)
 		}
 	}
 	// And every route open to plain members is a real route.

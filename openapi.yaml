@@ -104,6 +104,10 @@ paths:
           Organization that lets its users sign in.
         - `personal_account`: a personal Microsoft account, which Lookout
           never accepts.
+        - `guest_account`: a guest (B2B) ID token, issued by a tenant other
+          than the person's home tenant. Accounts are keyed on the home
+          tenant, so the person must sign in with their home organization
+          account.
         - `expired`: the sign-in took too long, or was started in another tab.
         - `cancelled`: the person cancelled at the identity provider.
         - `unavailable`: Lookout couldn't reach Entra.

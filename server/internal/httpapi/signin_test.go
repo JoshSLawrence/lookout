@@ -298,6 +298,30 @@ func (unavailableIDP) Exchange(context.Context, string, string, string) (auth.Id
 	return auth.Identity{}, errors.New("unreachable")
 }
 
+// guestIDP sends the browser straight back with a code, and then finds the
+// ID token is a guest's.
+type guestIDP struct{ callback string }
+
+func (g guestIDP) AuthCodeURL(_ context.Context, req auth.AuthRequest) (string, error) {
+	return g.callback + "?" + url.Values{"code": {"guest-code"}, "state": {req.State}}.Encode(), nil
+}
+
+func (guestIDP) Exchange(context.Context, string, string, string) (auth.Identity, error) {
+	return auth.Identity{}, fmt.Errorf("%w: test", auth.ErrGuestAccount)
+}
+
+func TestSignInRejectsGuestTokens(t *testing.T) {
+	h := newHarness(t, harnessOptions{identity: func(cfg config.Config) auth.IdentityProvider {
+		return guestIDP{callback: cfg.SignInRedirectURI()}
+	}})
+	login := h.get(h.client, "/api/v1/auth/login")
+	wantStatus(t, login, http.StatusFound)
+	wantSignInError(t, h, h.get(h.client, login.Header.Get("Location")), signin.ReasonGuestAccount)
+	if n := h.count("SELECT count(*) FROM accounts"); n != 0 {
+		t.Errorf("%d Accounts created from a guest token, want 0", n)
+	}
+}
+
 func TestSignInWhenEntraIsUnreachable(t *testing.T) {
 	h := newHarness(t, harnessOptions{identity: func(config.Config) auth.IdentityProvider { return unavailableIDP{} }})
 	wantSignInError(t, h, h.get(h.client, "/api/v1/auth/login"), signin.ReasonUnavailable)

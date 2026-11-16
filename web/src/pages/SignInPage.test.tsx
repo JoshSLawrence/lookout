@@ -22,6 +22,14 @@ describe("SignInPage", () => {
     );
   });
 
+  it("tells a guest to use their home organization account", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?error=guest_account");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sign in with your home organization’s work or school account",
+    );
+  });
+
   it("explains a personal Microsoft account", async () => {
     server.use(handlers.getMeta());
     renderApp("/sign-in?error=personal_account");

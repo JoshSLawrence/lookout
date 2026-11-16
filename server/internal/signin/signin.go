@@ -40,6 +40,7 @@ type Reason string
 const (
 	ReasonTenantNotRegistered Reason = "tenant_not_registered"
 	ReasonPersonalAccount     Reason = "personal_account"
+	ReasonGuestAccount        Reason = "guest_account"
 	ReasonExpired             Reason = "expired"
 	ReasonCancelled           Reason = "cancelled"
 	ReasonUnavailable         Reason = "unavailable"
@@ -233,6 +234,8 @@ func (s *Service) Complete(ctx context.Context, attemptToken, state, code string
 
 	id, err := s.idp.Exchange(ctx, code, attempt.CodeVerifier, attempt.Nonce)
 	switch {
+	case errors.Is(err, auth.ErrGuestAccount):
+		return Completed{}, &Error{Reason: ReasonGuestAccount, Err: err}
 	case errors.Is(err, auth.ErrPersonalAccount):
 		return Completed{}, &Error{Reason: ReasonPersonalAccount, Err: err}
 	case errors.Is(err, auth.ErrUnavailable):

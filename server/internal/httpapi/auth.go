@@ -82,7 +82,7 @@ func (s *Server) signInFailed(ctx context.Context, err error) redirect {
 		reason = se.Reason
 	}
 	level := s.Log.WarnContext
-	if reason == signin.ReasonTenantNotRegistered || reason == signin.ReasonPersonalAccount || reason == signin.ReasonCancelled {
+	if reason == signin.ReasonTenantNotRegistered || reason == signin.ReasonPersonalAccount || reason == signin.ReasonGuestAccount || reason == signin.ReasonCancelled {
 		level = s.Log.InfoContext
 	}
 	level(ctx, "sign-in failed", "reason", reason, "error", err)
