@@ -358,7 +358,10 @@ func checkValues(e Effective, policy TenantPolicy, c checkContext) Violations {
 	if limit := policy.MaxPasswordLifetimeDays; limit != nil && lifetime > *limit {
 		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap, fmt.Sprintf(
 			"The Entra tenant's app management policy limits client secrets to %d days (passwordLifetime), so a Lifetime of %d days would be refused. %s",
-			*limit, lifetime, fixes(fix{c.lifetime, fmt.Sprintf("choose a Lifetime of %d days or less", *limit)}, fix{false, "ask an Entra admin to relax the policy"}))})
+			*limit, lifetime, fixes(
+				// Only if some Lifetime on offer meets the policy.
+				fix{c.lifetime || !slices.ContainsFunc(c.choices, func(d int) bool { return d <= *limit }), fmt.Sprintf("choose a Lifetime of %d days or less", *limit)},
+				fix{false, "ask an Entra admin to relax the policy"}))})
 	}
 
 	for _, x := range []struct {
@@ -374,11 +377,18 @@ func checkValues(e Effective, policy TenantPolicy, c checkContext) Violations {
 		}
 	}
 
-	longerLifetime := fix{c.lifetime, "choose a longer Lifetime"}
+	// A longer Lifetime is a fix only if one on offer, within the policy,
+	// is longer than days.
+	longerLifetime := func(days int) fix {
+		longer := slices.ContainsFunc(c.choices, func(d int) bool {
+			return d > days && (policy.MaxPasswordLifetimeDays == nil || d <= *policy.MaxPasswordLifetimeDays)
+		})
+		return fix{c.lifetime || !longer, "choose a longer Lifetime"}
+	}
 	if threshold >= lifetime {
 		v = append(v, Violation{f.threshold, RuleThresholdBelowLifetime, fmt.Sprintf(
 			"The rotation threshold (%d days) must be less than the Lifetime (%d days), or a new client secret would be rotated as soon as it's created. %s",
-			threshold, lifetime, fixes(fix{c.threshold, "lower the rotation threshold"}, longerLifetime))})
+			threshold, lifetime, fixes(fix{c.threshold, "lower the rotation threshold"}, longerLifetime(threshold)))})
 	}
 	if headsUp <= threshold {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpAboveThreshold, fmt.Sprintf(
@@ -388,7 +398,7 @@ func checkValues(e Effective, policy TenantPolicy, c checkContext) Violations {
 	if headsUp >= lifetime {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpBelowLifetime, fmt.Sprintf(
 			"The heads-up offset (%d days) must be less than the Lifetime (%d days). %s",
-			headsUp, lifetime, fixes(fix{c.headsUp, "lower the heads-up offset"}, longerLifetime))})
+			headsUp, lifetime, fixes(fix{c.headsUp, "lower the heads-up offset"}, longerLifetime(headsUp)))})
 	}
 	if deletion >= threshold {
 		v = append(v, Violation{f.deletionWarning, RuleDeletionWarningBelowThreshold, fmt.Sprintf(

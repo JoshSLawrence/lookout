@@ -278,7 +278,11 @@ function checkValues(e: Effective, policy: TenantPolicy, c: CheckContext): Viola
       field: f.lifetime,
       rule: "lifetime_policy_cap",
       message: `The Entra tenant's app management policy limits client secrets to ${n(limit)} days (passwordLifetime), so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
-        { locked: c.lifetime, text: `choose a Lifetime of ${n(limit)} days or less` },
+        // Only if some Lifetime on offer meets the policy.
+        {
+          locked: c.lifetime || !c.choices.some((d) => d <= limit),
+          text: `choose a Lifetime of ${n(limit)} days or less`,
+        },
         { locked: false, text: "ask an Entra admin to relax the policy" },
       )}`,
     });
@@ -293,14 +297,19 @@ function checkValues(e: Effective, policy: TenantPolicy, c: CheckContext): Viola
       v.push({ field, rule: "days_positive", message: `${name} must be at least 1 day.` });
   }
 
-  const longerLifetime: Fix = { locked: c.lifetime, text: "choose a longer Lifetime" };
+  // A longer Lifetime is a fix only if one on offer, within the policy, is
+  // longer than days.
+  const longerLifetime = (days: number): Fix => ({
+    locked: c.lifetime || !c.choices.some((d) => d > days && (limit === undefined || d <= limit)),
+    text: "choose a longer Lifetime",
+  });
   if (threshold >= lifetime) {
     v.push({
       field: f.threshold,
       rule: "threshold_below_lifetime",
       message: `The rotation threshold (${n(threshold)} days) must be less than the Lifetime (${n(lifetime)} days), or a new client secret would be rotated as soon as it's created. ${fixes(
         { locked: c.threshold, text: "lower the rotation threshold" },
-        longerLifetime,
+        longerLifetime(threshold),
       )}`,
     });
   }
@@ -320,7 +329,7 @@ function checkValues(e: Effective, policy: TenantPolicy, c: CheckContext): Viola
       rule: "heads_up_below_lifetime",
       message: `The heads-up offset (${n(headsUp)} days) must be less than the Lifetime (${n(lifetime)} days). ${fixes(
         { locked: c.headsUp, text: "lower the heads-up offset" },
-        longerLifetime,
+        longerLifetime(headsUp),
       )}`,
     });
   }

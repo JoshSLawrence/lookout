@@ -319,6 +319,48 @@
       "forbiddenHints": ["longer Lifetime"]
     },
     {
+      "name": "no longer Lifetime is suggested when none is allowed",
+      "defaults": { "lifetime": { "days": 180, "locked": false, "allowedDays": [90, 180] } },
+      "overrides": { "rotationThresholdDays": 180, "headsUpOffsetDays": 200 },
+      "violations": [
+        ["rotationThresholdDays", "threshold_below_lifetime"],
+        ["headsUpOffsetDays", "heads_up_below_lifetime"]
+      ],
+      "requiredHints": ["lower the rotation threshold.", "lower the heads-up offset."],
+      "forbiddenHints": ["longer Lifetime"]
+    },
+    {
+      "name": "no longer Lifetime is suggested when the passwordLifetime policy rules out every longer one",
+      "defaults": {},
+      "overrides": { "rotationThresholdDays": 180 },
+      "policy": { "maxPasswordLifetimeDays": 200 },
+      "violations": [
+        ["rotationThresholdDays", "threshold_below_lifetime"],
+        ["headsUpOffsetDays", "heads_up_above_threshold"]
+      ],
+      "requiredHints": ["lower the rotation threshold."],
+      "forbiddenHints": ["longer Lifetime"]
+    },
+    {
+      "name": "a longer Lifetime is suggested only if one is longer than the value it must exceed",
+      "defaults": { "lifetime": { "days": 90, "locked": false, "allowedDays": [90, 180] } },
+      "overrides": { "rotationThresholdDays": 100, "headsUpOffsetDays": 200 },
+      "violations": [
+        ["rotationThresholdDays", "threshold_below_lifetime"],
+        ["headsUpOffsetDays", "heads_up_below_lifetime"]
+      ],
+      "requiredHints": ["lower the rotation threshold or choose a longer Lifetime.", "lower the heads-up offset."]
+    },
+    {
+      "name": "no shorter Lifetime is suggested when none on offer meets the passwordLifetime policy",
+      "defaults": { "lifetime": { "days": 180, "locked": false, "allowedDays": [180, 365] } },
+      "overrides": {},
+      "policy": { "maxPasswordLifetimeDays": 100 },
+      "violations": [["lifetimeDays", "lifetime_policy_cap"]],
+      "requiredHints": ["ask an Entra admin to relax the policy."],
+      "forbiddenHints": ["choose a Lifetime of"]
+    },
+    {
       "name": "the fix for a heads-up offset never changes a Locked rotation threshold",
       "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
       "overrides": { "headsUpOffsetDays": 30 },
