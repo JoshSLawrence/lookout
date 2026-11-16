@@ -138,6 +138,8 @@ describe("Organizations", () => {
         },
       ]);
     });
-    expect(screen.getByText(/doesn’t email Invitations yet/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/emails the Invitation through this Organization’s Mail connection/),
+    ).toBeInTheDocument();
   });
 });

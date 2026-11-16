@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
@@ -21,7 +22,7 @@ type recordingMailer struct {
 	sent []tenancy.InvitationEmail
 }
 
-func (m *recordingMailer) SendInvitation(_ context.Context, e tenancy.InvitationEmail) error {
+func (m *recordingMailer) SendInvitation(_ context.Context, _ pgx.Tx, e tenancy.InvitationEmail) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sent = append(m.sent, e)
@@ -49,7 +50,7 @@ func TestInvitationAccepted(t *testing.T) {
 
 	// Invitations match her UPN, dana@fabrikam.example, ignoring case.
 	inv := h.invite(avery, "contoso", "DANA@fabrikam.example")
-	if inv.Status != api.Pending || inv.InvitedBy.Id != avery.accountID {
+	if inv.Status != api.InvitationStatusPending || inv.InvitedBy.Id != avery.accountID {
 		t.Errorf("invitation = %+v", inv)
 	}
 	if d := time.Until(inv.ExpiresAt); d < tenancy.InvitationLifetime-time.Minute || d > tenancy.InvitationLifetime+time.Minute {
@@ -90,7 +91,7 @@ func TestInvitationAccepted(t *testing.T) {
 	}
 
 	list := decode[api.InvitationList](t, h.get(avery.Client, "/api/v1/orgs/contoso/invitations")).Invitations
-	if len(list) != 1 || list[0].Status != api.Accepted || list[0].RespondedAt == nil {
+	if len(list) != 1 || list[0].Status != api.InvitationStatusAccepted || list[0].RespondedAt == nil {
 		t.Errorf("admin's list = %+v", list)
 	}
 	wantError(t, h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/invitations/"+inv.Id.String()+"/resend", nil), http.StatusConflict, "invitation_answered")
@@ -122,7 +123,7 @@ func TestInvitationDeclined(t *testing.T) {
 	}
 	wantError(t, h.accept(dana, inv.Id), http.StatusNotFound, "not_found")
 	list := decode[api.InvitationList](t, h.get(avery.Client, "/api/v1/orgs/contoso/invitations")).Invitations
-	if len(list) != 1 || list[0].Status != api.Declined {
+	if len(list) != 1 || list[0].Status != api.InvitationStatusDeclined {
 		t.Errorf("admin's list = %+v", list)
 	}
 	// With nothing pending and no membership, the gate turns her away again.
@@ -151,7 +152,7 @@ func TestInvitationExpiry(t *testing.T) {
 		t.Error("the Account page lists an expired Invitation")
 	}
 	list := decode[api.InvitationList](t, h.get(avery.Client, "/api/v1/orgs/contoso/invitations")).Invitations
-	if len(list) != 1 || list[0].Status != api.Expired {
+	if len(list) != 1 || list[0].Status != api.InvitationStatusExpired {
 		t.Errorf("admin's list = %+v", list)
 	}
 	// An expired Invitation doesn't get anyone past the sign-in gate.
@@ -162,7 +163,7 @@ func TestInvitationExpiry(t *testing.T) {
 
 	res := h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/invitations/"+inv.Id.String()+"/resend", nil)
 	wantStatus(t, res, http.StatusOK)
-	if r := decode[api.Invitation](t, res); r.Status != api.Pending || time.Until(r.ExpiresAt) < tenancy.InvitationLifetime-time.Minute {
+	if r := decode[api.Invitation](t, res); r.Status != api.InvitationStatusPending || time.Until(r.ExpiresAt) < tenancy.InvitationLifetime-time.Minute {
 		t.Errorf("resent = %+v", r)
 	}
 	wantStatus(t, h.accept(dana, inv.Id), http.StatusOK)
@@ -181,7 +182,7 @@ func TestInvitationRevoked(t *testing.T) {
 
 	res := h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/invitations/"+inv.Id.String()+"/revoke", nil)
 	wantStatus(t, res, http.StatusOK)
-	if r := decode[api.Invitation](t, res); r.Status != api.Revoked {
+	if r := decode[api.Invitation](t, res); r.Status != api.InvitationStatusRevoked {
 		t.Errorf("revoked = %+v", r)
 	}
 	wantError(t, h.accept(dana, inv.Id), http.StatusNotFound, "not_found")

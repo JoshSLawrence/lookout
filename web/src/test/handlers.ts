@@ -231,6 +231,27 @@ export const handlers = {
 
   removeEntraTenant: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
     noContent("delete", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", onRequest),
+  mailConnection: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/mail-connection", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/mail-connection", 200, body),
+
+  mailConnectionNotConfigured: () =>
+    json("get", "/api/v1/orgs/{orgSlug}/mail-connection", 404, {
+      code: "mail_connection_not_configured",
+      message: "This Organization has no Mail connection yet.",
+    }),
+
+  setMailConnection: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/mail-connection", "put", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("put", "/api/v1/orgs/{orgSlug}/mail-connection", 200, body, onRequest),
+
+  sendTestEmail: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/mail-connection/test", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/mail-connection/test", 200, body, onRequest),
+
+  deliveries: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/notification-deliveries", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/notification-deliveries", 200, body),
 
   allOrganizations: (
     body: ResponseBody<"/api/v1/platform/organizations", "get", 200> = { organizations: [] },

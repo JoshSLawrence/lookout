@@ -159,6 +159,15 @@ var isolationEndpoints = []isolationEndpoint{
 		d.RotationThreshold = api.DaysDefault{Days: 22}
 		return []attack{{path: "/api/v1/orgs/" + from.slug + "/defaults", body: d}}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/mail-connection", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/mail-connection", func(*orgFixture) any {
+		secret := "attacker-client-secret"
+		return api.SetMailConnectionRequest{TenantId: uuid.New(), ClientId: uuid.New(), SenderMailbox: "attacker@contoso.example", ClientSecret: &secret}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/mail-connection/test", func(*orgFixture) any {
+		return api.SendTestEmailRequest{To: "attacker@contoso.example"}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/notification-deliveries", nil),
 	{
 		method: http.MethodPut, path: "/api/v1/me/default-organization",
 		attacks: func(_, to *orgFixture) []attack {
@@ -280,8 +289,8 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 }
 
 // orgFixture is one Organization in the isolation test, with an Organization
-// admin, a member who isn't, a pending Invitation, and a Team that both
-// own.
+// admin, a member who isn't, a pending Invitation, a Team that both own, an
+// Entra tenant and a Mail connection that has sent a test email.
 type orgFixture struct {
 	id, memberID, invitationID, teamID uuid.UUID
 	slug, name, inviteEmail, teamName  string
@@ -292,6 +301,9 @@ type orgFixture struct {
 	tenantName, appName string
 	connectionClientID  uuid.UUID
 	connectionSecret    string
+	// The Mail connection, and the address its test email went to.
+	mail          api.SetMailConnectionRequest
+	testRecipient string
 }
 
 // secrets are the things that no response to anyone outside the
@@ -300,7 +312,19 @@ func (f *orgFixture) secrets() []string {
 	return []string{
 		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
 		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
+		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 	}
+}
+
+// setUpMail gives the fixture's Organization a Mail connection and sends a
+// test email through it.
+func (h *harness) setUpMail(f *orgFixture) {
+	h.t.Helper()
+	secret := "client-secret-of-" + f.slug
+	f.mail = api.SetMailConnectionRequest{TenantId: uuid.New(), ClientId: uuid.New(), SenderMailbox: "lookout-" + f.slug + "@contoso.example", ClientSecret: &secret}
+	wantStatus(h.t, h.call(f.admin, http.MethodPut, "/api/v1/orgs/"+f.slug+"/mail-connection", f.mail), http.StatusOK)
+	f.testRecipient = "test-" + f.slug + "@contoso.example"
+	wantStatus(h.t, h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/mail-connection/test", api.SendTestEmailRequest{To: f.testRecipient}), http.StatusOK)
 }
 
 // TestOrganizationIsolation proves that an Account in one Organization can't
@@ -343,6 +367,7 @@ func TestOrganizationIsolation(t *testing.T) {
 		}
 		f.teamID = h.createTeam(f.admin, f.slug, f.teamName).Id
 		wantStatus(t, h.addTeamMember(f.admin, f.slug, f.teamID, f.memberID, api.TeamRoleOwner), http.StatusCreated)
+		h.setUpMail(f)
 	}
 
 	// Each registers one of the fake Graph's Entra tenants, which syncs.
@@ -364,6 +389,7 @@ func TestOrganizationIsolation(t *testing.T) {
 			t.Fatalf("%s's Entra tenant didn't sync %q", f.slug, f.appName)
 		}
 	}
+	h.deliverAll()
 
 	for _, tc := range []struct {
 		name     string
@@ -479,7 +505,10 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'entraTenants', (SELECT jsonb_agg(e ORDER BY e.tenant_id) FROM entra_tenants e WHERE e.organization_id = $1),
 		'appRegistrations', (SELECT jsonb_agg(r ORDER BY r.id) FROM app_registrations r WHERE r.organization_id = $1),
 		'clientSecrets', (SELECT count(*) FROM client_secrets s
-			JOIN app_registrations r ON r.id = s.app_registration_id WHERE r.organization_id = $1)
+			JOIN app_registrations r ON r.id = s.app_registration_id WHERE r.organization_id = $1),
+		'mailConnection', (SELECT to_jsonb(c) FROM mail_connections c WHERE c.organization_id = $1),
+		'notificationEvents', (SELECT jsonb_agg(e ORDER BY e.id) FROM notification_events e WHERE e.organization_id = $1),
+		'notificationDeliveries', (SELECT jsonb_agg(d ORDER BY d.id) FROM notification_deliveries d WHERE d.organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {
 		t.Fatal(err)

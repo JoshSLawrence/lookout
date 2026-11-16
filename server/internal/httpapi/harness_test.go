@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -13,9 +14,13 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
@@ -26,14 +31,18 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // harness is the API over TLS, in front of a fresh database, with the fake
-// identity provider. Every request and response is validated against
-// openapi.yaml.
+// identity provider and the fake Mailer. Every request and response is
+// validated against openapi.yaml.
 type harness struct {
 	t        *testing.T
 	srv      *httptest.Server
@@ -53,6 +62,29 @@ type harness struct {
 	// parsed from it.
 	masterKey string
 	keys      *secretbox.Keyring
+	// mail is the fake Mailer every notification email goes through.
+	mail      *mail.Fake
+	deliverer *notify.Deliverer
+	// logs is everything the API logged, through the redacting logger.
+	logs *lockedBuffer
+}
+
+// lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 type harnessOptions struct {
@@ -63,7 +95,8 @@ type harnessOptions struct {
 	invalidRequests bool
 	// pool, if set, is the database to use, so two harnesses can share one.
 	pool *pgxpool.Pool
-	// mailer, if set, receives Invitation emails.
+	// mailer, if set, receives Invitation emails instead of the
+	// notification pipeline.
 	mailer tenancy.InvitationMailer
 }
 
@@ -94,7 +127,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		opts.operators = []config.EntraIdentity{{TenantID: auth.FakeIdentities[0].TenantID, ObjectID: auth.FakeIdentities[0].ObjectID}}
 	}
 
-	log := slog.New(slog.DiscardHandler)
+	logs := &lockedBuffer{}
+	log := logging.New(logs, slog.LevelDebug)
 	masterKey := testMasterKey(t)
 	keys, err := secretbox.Parse(masterKey)
 	if err != nil {
@@ -106,14 +140,31 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		opts.tenants = entraTenants
 	}
 	sessions := session.NewStore(pool)
+
+	// The notification pipeline, as the api and worker commands build it,
+	// with the fake Mailer. Tests run the worker's part with deliverAll.
+	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := mailconn.New(pool, keys)
+	fakeMail := &mail.Fake{}
+	deliverer := notify.NewDeliverer(pool, conns, fakeMail, log)
+	invitationMail := opts.mailer
+	if invitationMail == nil {
+		invitationMail = notify.InvitationMailer{Recorder: notify.NewRecorder(jobs), PublicBaseURL: base}
+	}
+
 	h := httpapi.NewHandler(&httpapi.Server{
-		Version:       "1.2.3",
-		Log:           log,
-		PublicBaseURL: base,
-		Identity:      idp,
-		Sessions:      sessions,
-		Tenancy:       tenancy.New(pool, opts.mailer, log),
-		Entra:         entraTenants,
+		Version:         "1.2.3",
+		Log:             log,
+		PublicBaseURL:   base,
+		Identity:        idp,
+		Sessions:        sessions,
+		Tenancy:         tenancy.New(pool, invitationMail, log),
+		Entra:           entraTenants,
+		MailConnections: conns,
+		Notifications:   notify.NewService(pool, deliverer, conns),
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -133,6 +184,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 
 	return &harness{
 		t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv),
+		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: entra.NewSyncer(pool, keys, graph, nil, log),
 		entra: entraTenants, masterKey: masterKey, keys: keys,
 	}
@@ -146,6 +198,34 @@ func testMasterKey(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return base64.StdEncoding.EncodeToString(b)
+}
+
+// deliverAll does the worker's part of the notification pipeline: it
+// delivers every notification event queued so far. Delivering is
+// idempotent, so it may see an event again.
+func (h *harness) deliverAll() {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT (args->>'eventId')::uuid FROM river_job
+		WHERE kind = $1 ORDER BY id`, notify.DeliverArgs{}.Kind())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			h.t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	for _, id := range ids {
+		if err := h.deliverer.Deliver(h.t.Context(), id, false); err != nil {
+			h.t.Fatalf("deliver notification event %s: %v", id, err)
+		}
+	}
 }
 
 // newBrowser returns a client with its own cookie jar that, like a test

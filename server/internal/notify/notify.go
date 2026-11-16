@@ -1,0 +1,307 @@
+// Package notify is the pipeline every notification email goes through.
+//
+//  1. Domain code calls Recorder.Record inside the transaction that makes
+//     the change. It writes a notification_events row and inserts the River
+//     job that delivers it, so neither lands without the other.
+//  2. The worker runs that job (Worker), and the Deliverer resolves the
+//     event's recipients through every Resolver, deduplicates them so each
+//     person receives the event at most once, renders the email from its
+//     text and HTML templates, and sends it through the Organization's Mail
+//     connection. Each send is recorded in notification_deliveries, which
+//     Organization admins read to troubleshoot. A failure that might pass
+//     is retried with River's exponential backoff, up to MaxAttempts.
+//     Each delivery is claimed before it's sent, so it's sent at most once:
+//     one whose send was interrupted is marked unknown, never sent again.
+//  3. The worker deletes events, and their deliveries, after
+//     RetentionPeriod.
+//
+// Recipient addresses aren't secrets and are stored. Client secrets never
+// reach events, deliveries, jobs or logs.
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// Kind is a kind of notification event. Each has its own templates.
+type Kind string
+
+// Kinds.
+const (
+	KindInvitation Kind = "invitation"
+	// KindMailConnectionTest is the email an Organization admin sends to
+	// check the Mail connection.
+	KindMailConnectionTest Kind = "mail_connection_test"
+)
+
+// MaxAttempts is how many times the worker tries to deliver an event
+// before it gives up on the recipients it couldn't reach. With River's
+// backoff (attempt⁴ seconds), the last try is about four hours after the
+// first.
+const MaxAttempts = 10
+
+// Delivery statuses.
+const (
+	StatusPending = "pending"
+	// StatusSending means an attempt has claimed the delivery to send it.
+	StatusSending = "sending"
+	StatusSent    = "sent"
+	StatusFailed  = "failed"
+	// StatusUnknown means an attempt was interrupted while sending, so the
+	// email may have been sent. It isn't sent again.
+	StatusUnknown = "unknown"
+)
+
+// RetentionPeriod is how long events and their deliveries are kept.
+const RetentionPeriod = 90 * 24 * time.Hour
+
+// Test emails are limited to TestEmailLimit per TestEmailWindow for each
+// Organization.
+const (
+	TestEmailLimit  = 5
+	TestEmailWindow = time.Minute
+)
+
+// Event is a notification event to record.
+type Event struct {
+	Kind Kind
+	// Addresses are recipients named explicitly, such as an Invitation's
+	// address.
+	Addresses []string
+	// Data is what the email says: the Kind's data type, such as
+	// InvitationData. It's stored as JSON, so it must never hold secrets.
+	Data any
+}
+
+// DeliverArgs are the arguments of the job that delivers an event.
+type DeliverArgs struct {
+	EventID uuid.UUID `json:"eventId"`
+}
+
+// Kind implements river.JobArgs.
+func (DeliverArgs) Kind() string { return "deliver_notification" }
+
+// InsertOpts implements river.JobArgsWithInsertOpts.
+func (DeliverArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: MaxAttempts}
+}
+
+// Recorder records notification events.
+type Recorder struct {
+	jobs *river.Client[pgx.Tx]
+}
+
+// NewRecorder returns a Recorder that inserts delivery jobs through jobs,
+// which may be an insert-only River client.
+func NewRecorder(jobs *river.Client[pgx.Tx]) *Recorder {
+	return &Recorder{jobs: jobs}
+}
+
+// Record writes e for the Organization, and the job that delivers it, in
+// tx. Call it in the same transaction as the change e is about.
+func (r *Recorder) Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, e Event) (uuid.UUID, error) {
+	ev, err := insertEvent(ctx, dbq.New(tx), orgID, e)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if _, err := r.jobs.InsertTx(ctx, tx, DeliverArgs{EventID: ev.ID}, nil); err != nil {
+		return uuid.Nil, fmt.Errorf("queue the %s notification: %w", e.Kind, err)
+	}
+	return ev.ID, nil
+}
+
+func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) (dbq.NotificationEvent, error) {
+	if _, ok := kinds[e.Kind]; !ok {
+		return dbq.NotificationEvent{}, fmt.Errorf("notification kind %q has no templates", e.Kind)
+	}
+	data, err := json.Marshal(e.Data)
+	if err != nil {
+		return dbq.NotificationEvent{}, fmt.Errorf("encode the %s notification: %w", e.Kind, err)
+	}
+	addresses := e.Addresses
+	if addresses == nil {
+		addresses = []string{}
+	}
+	ev, err := q.InsertNotificationEvent(ctx, dbq.InsertNotificationEventParams{
+		OrganizationID: orgID,
+		Kind:           string(e.Kind),
+		Addresses:      addresses,
+		Data:           data,
+	})
+	if err != nil {
+		return dbq.NotificationEvent{}, fmt.Errorf("record the %s notification: %w", e.Kind, err)
+	}
+	return ev, nil
+}
+
+// Connections returns the Mail connection to send an Organization's email
+// through. *mailconn.Service implements it.
+type Connections interface {
+	Credentials(ctx context.Context, orgID uuid.UUID) (mail.Connection, error)
+}
+
+var _ Connections = (*mailconn.Service)(nil)
+
+// Worker is the River worker for DeliverArgs.
+type Worker struct {
+	river.WorkerDefaults[DeliverArgs]
+	Deliverer *Deliverer
+}
+
+// Work implements river.Worker. On its last attempt it gives up on the
+// recipients it can't reach, rather than leaving them pending.
+func (w *Worker) Work(ctx context.Context, job *river.Job[DeliverArgs]) error {
+	return w.Deliverer.Deliver(ctx, job.Args.EventID, job.Attempt >= job.MaxAttempts)
+}
+
+// Service is the part of the pipeline the HTTP API uses: the delivery log
+// and the Mail connection's test email.
+type Service struct {
+	pool      *pgxpool.Pool
+	q         *dbq.Queries
+	deliverer *Deliverer
+	conns     Connections
+}
+
+// NewService returns a Service.
+func NewService(pool *pgxpool.Pool, deliverer *Deliverer, conns Connections) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), deliverer: deliverer, conns: conns}
+}
+
+// MaxRecentDeliveries is how many deliveries the delivery log shows.
+const MaxRecentDeliveries = 100
+
+// RecentDeliveries returns the Organization's most recent deliveries,
+// newest first. Only Organization admins can read them.
+func (s *Service) RecentDeliveries(ctx context.Context, m tenancy.Membership) ([]dbq.ListRecentDeliveriesRow, error) {
+	if !m.IsAdmin() {
+		return nil, tenancy.ErrForbidden
+	}
+	rows, err := s.q.ListRecentDeliveries(ctx, dbq.ListRecentDeliveriesParams{OrganizationID: m.OrgID, MaxRows: MaxRecentDeliveries})
+	if err != nil {
+		return nil, fmt.Errorf("list deliveries: %w", err)
+	}
+	return rows, nil
+}
+
+// Errors from SendTestEmail.
+var (
+	// ErrInvalidAddress means an address isn't one email address.
+	ErrInvalidAddress = errors.New("invalid email address")
+	// ErrTestEmailRateLimited means the Organization has sent
+	// TestEmailLimit test emails in the last TestEmailWindow.
+	ErrTestEmailRateLimited = errors.New("too many test emails")
+)
+
+// SendTestEmail sends a test email through the Organization's Mail
+// connection to the address to, now rather than through the worker, so
+// the Organization admin sees at once whether it works. It records the
+// attempt like any other delivery and returns it. Only Organization admins
+// can, and only TestEmailLimit times per TestEmailWindow for each
+// Organization (ErrTestEmailRateLimited). It fails with
+// mailconn.ErrNotConfigured if there's no Mail connection.
+func (s *Service) SendTestEmail(ctx context.Context, m tenancy.Membership, sentBy, to string) (dbq.GetEventDeliveryRow, error) {
+	if !m.IsAdmin() {
+		return dbq.GetEventDeliveryRow{}, tenancy.ErrForbidden
+	}
+	addr, err := mail.ParseAddress(to)
+	if err != nil {
+		return dbq.GetEventDeliveryRow{}, ErrInvalidAddress
+	}
+	conn, err := s.conns.Credentials(ctx, m.OrgID)
+	if err != nil && !errors.Is(err, secretbox.ErrOpen) {
+		// No Mail connection, or it can't be read. A client secret that
+		// can't be decrypted is recorded as a failed delivery instead.
+		return dbq.GetEventDeliveryRow{}, err
+	}
+	creds := &credentials{conn: conn, err: err}
+
+	var ev dbq.NotificationEvent
+	err = s.inTx(ctx, func(q *dbq.Queries) error {
+		// Serialize test emails per Organization, so the count holds.
+		if _, err := q.LockOrganization(ctx, m.OrgID); err != nil {
+			return fmt.Errorf("lock Organization: %w", err)
+		}
+		n, err := q.CountRecentEvents(ctx, dbq.CountRecentEventsParams{
+			OrganizationID: m.OrgID, Kind: string(KindMailConnectionTest), WindowSecs: int32(TestEmailWindow / time.Second),
+		})
+		if err != nil {
+			return fmt.Errorf("count recent test emails: %w", err)
+		}
+		if n >= TestEmailLimit {
+			return ErrTestEmailRateLimited
+		}
+		ev, err = insertEvent(ctx, q, m.OrgID, Event{
+			Kind:      KindMailConnectionTest,
+			Addresses: []string{addr},
+			Data:      TestData{OrganizationName: m.Name, SentBy: sentBy},
+		})
+		return err
+	})
+	if err != nil {
+		return dbq.GetEventDeliveryRow{}, err
+	}
+	if err := s.deliverer.deliver(ctx, ev.ID, true, creds); err != nil {
+		return dbq.GetEventDeliveryRow{}, err
+	}
+	row, err := s.q.GetEventDelivery(ctx, dbq.GetEventDeliveryParams{OrganizationID: m.OrgID, EventID: ev.ID})
+	if err != nil {
+		return dbq.GetEventDeliveryRow{}, fmt.Errorf("read the test email's delivery: %w", err)
+	}
+	return row, nil
+}
+
+func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// MarkStaleClaims marks every delivery claimed more than InterruptedAfter
+// ago, and still sending, as unknown: whatever claimed it was interrupted.
+// It returns how many it marked.
+func MarkStaleClaims(ctx context.Context, q *dbq.Queries) (int64, error) {
+	n, err := q.MarkStaleClaimsUnknown(ctx, int32(InterruptedAfter/time.Second))
+	if err != nil {
+		return 0, fmt.Errorf("mark interrupted deliveries unknown: %w", err)
+	}
+	return n, nil
+}
+
+// Purge deletes the events recorded more than RetentionPeriod ago, and
+// their deliveries, and returns how many events it deleted.
+func Purge(ctx context.Context, q *dbq.Queries, now time.Time) (int64, error) {
+	n, err := q.DeleteOldNotificationEvents(ctx, now.Add(-RetentionPeriod))
+	if err != nil {
+		return 0, fmt.Errorf("delete old notification events: %w", err)
+	}
+	return n, nil
+}
+
+// discardLogger is used when none is given.
+var discardLogger = slog.New(slog.DiscardHandler)

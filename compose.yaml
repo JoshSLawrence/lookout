@@ -32,6 +32,8 @@ x-server: &server
     # above, prefer the _FILE variant.
     LOOKOUT_MASTER_KEY: ${LOOKOUT_MASTER_KEY:-}
     LOOKOUT_MASTER_KEY_FILE: ${LOOKOUT_MASTER_KEY_FILE:-}
+    # Fake mode delivers notification email to Mailpit instead of Graph.
+    LOOKOUT_FAKE_MAIL_SMTP_ADDR: mailpit:1025
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -69,6 +71,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      mailpit:
+        condition: service_started
 
   worker:
     <<: *server
@@ -77,6 +81,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      mailpit:
+        condition: service_started
 
   web:
     image: ghcr.io/joshslawrence/lookout-web:${LOOKOUT_IMAGE_TAG:-dev}

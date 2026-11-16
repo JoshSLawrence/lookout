@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -18,38 +21,51 @@ type apiError struct {
 	status  int
 	code    string
 	message string
+	// retryAfter, if positive, is the Retry-After header of a 429: the
+	// whole seconds to wait.
+	retryAfter int
 }
 
 func (e apiError) visit(w http.ResponseWriter) error {
+	if e.retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(e.retryAfter))
+	}
 	writeError(w, e.status, e.code, e.message)
 	return nil
 }
 
 func badRequest(message string) apiError {
-	return apiError{http.StatusBadRequest, "bad_request", message}
+	return apiError{status: http.StatusBadRequest, code: "bad_request", message: message}
 }
 
 func unauthorized() apiError {
-	return apiError{http.StatusUnauthorized, notSignedIn.Code, notSignedIn.Message}
+	return apiError{status: http.StatusUnauthorized, code: notSignedIn.Code, message: notSignedIn.Message}
 }
 
-// failure turns an error from package tenancy into its error response.
-// notFound explains a tenancy.ErrNotFound. Any other error is returned for
+// failure turns an error from package tenancy, entra, mailconn or notify
+// into its error response. notFound explains a tenancy.ErrNotFound. Any other error is returned for
 // the generic 500.
 func failure(err error, notFound string) (apiError, error) {
 	if teams, ok := errors.AsType[*tenancy.TeamsNeedOwnerError](err); ok {
-		return apiError{http.StatusConflict, "last_team_owner", fmt.Sprintf(
+		return apiError{status: http.StatusConflict, code: "last_team_owner", message: fmt.Sprintf(
 			"This member is the last Team owner of %s. Every Team keeps at least one Team owner, so name a replacement Team owner for each of them.",
 			strings.Join(teams.Teams, ", "))}, nil
 	}
 	if rejected, ok := errors.AsType[*entra.ConnectionRejectedError](err); ok {
-		return apiError{http.StatusBadRequest, "connection_failed",
-			"Entra wouldn't issue a token for this connection in this Entra tenant, so Lookout can't confirm it belongs there. " + rejected.Problem.Advice()}, nil
+		return apiError{status: http.StatusBadRequest, code: "connection_failed",
+			message: "Entra wouldn't issue a token for this connection in this Entra tenant, so Lookout can't confirm it belongs there. " + rejected.Problem.Advice()}, nil
 	}
 	if limited, ok := errors.AsType[*entra.RateLimitedError](err); ok {
-		return apiError{http.StatusTooManyRequests, "rate_limited",
-			fmt.Sprintf("Test connection runs at most once every %d seconds per Entra tenant. Try again in %d seconds.",
-				int(entra.TestInterval.Seconds()), int(limited.RetryAfter.Seconds())+1)}, nil
+		wait := int(limited.RetryAfter.Seconds()) + 1
+		return apiError{status: http.StatusTooManyRequests, code: "rate_limited",
+			message: fmt.Sprintf("Test connection runs at most once every %d seconds per Entra tenant. Try again in %d seconds.",
+				int(entra.TestInterval.Seconds()), wait),
+			retryAfter: wait}, nil
+	}
+	if errors.Is(err, notify.ErrTestEmailRateLimited) {
+		return apiError{status: http.StatusTooManyRequests, code: "test_email_rate_limited",
+			message:    "This Organization has sent 5 test emails in the last minute. Wait a minute, then try again.",
+			retryAfter: 60}, nil
 	}
 	type known struct {
 		err     error
@@ -85,6 +101,12 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrInvalidSyncInterval, http.StatusBadRequest, "invalid_sync_interval", fmt.Sprintf(
 			"Set a sync interval of %d to %d seconds.", tenancy.MinSyncIntervalSeconds, tenancy.MaxSyncIntervalSeconds)},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
+		{mailconn.ErrNotConfigured, http.StatusNotFound, "mail_connection_not_configured", "This Organization has no Mail connection yet. Set one up on the Mail connection page first."},
+		{mailconn.ErrClientSecretRequired, http.StatusBadRequest, "client_secret_required", "Enter a client secret of the app registration: a new Mail connection needs one."},
+		{mailconn.ErrInvalidClientSecret, http.StatusBadRequest, "invalid_client_secret", "Paste the client secret's value, on one line, as Entra showed it when you created it."},
+		{mailconn.ErrInvalidSender, http.StatusBadRequest, "invalid_sender_mailbox", "Enter the shared mailbox's address, such as lookout@contoso.example."},
+		{mailconn.ErrConflict, http.StatusConflict, "mail_connection_conflict", "Another Organization admin saved the Mail connection at the same time. Reload the page and try again."},
+		{notify.ErrInvalidAddress, http.StatusBadRequest, "invalid_email", "Enter one email address, such as someone@contoso.example."},
 		{entra.ErrAlreadyRegistered, http.StatusConflict, "entra_tenant_registered", "This Organization already has this Entra tenant. Edit it in the list instead."},
 		{entra.ErrCannotRegister, http.StatusConflict, "entra_tenant_unavailable", "Lookout can't register this Entra tenant. Check the tenant ID; if it's right, ask whoever runs Lookout."},
 		{entra.ErrConnectionNotConsented, http.StatusBadRequest, "connection_not_consented", "A tenant admin hasn't granted this connection a Microsoft Graph application permission that reads app registrations, so Lookout can't confirm it was set up by this tenant. Grant Application.ReadWrite.All (Tenant-wide), or Application.Read.All and Application.ReadWrite.OwnedBy (Owned-only), as application permissions with admin consent, then save again."},
@@ -99,7 +121,7 @@ func failure(err error, notFound string) (apiError, error) {
 		{entra.ErrInvalidCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out. Use the nextCursor of the previous page, or leave it out."},
 	} {
 		if errors.Is(err, k.err) {
-			return apiError{k.status, k.code, k.message}, nil
+			return apiError{status: k.status, code: k.code, message: k.message}, nil
 		}
 	}
 	return apiError{}, err
@@ -126,14 +148,20 @@ func (e apiError) VisitListPlatformOperatorsResponse(w http.ResponseWriter) erro
 func (e apiError) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitListPlatformAuditResponse(w http.ResponseWriter) error      { return e.visit(w) }
-func (e apiError) VisitListEntraTenantsResponse(w http.ResponseWriter) error       { return e.visit(w) }
-func (e apiError) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error    { return e.visit(w) }
-func (e apiError) VisitGetEntraTenantResponse(w http.ResponseWriter) error         { return e.visit(w) }
-func (e apiError) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error      { return e.visit(w) }
-func (e apiError) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error      { return e.visit(w) }
-func (e apiError) VisitTestEntraConnectionResponse(w http.ResponseWriter) error    { return e.visit(w) }
-func (e apiError) VisitListAppRegistrationsResponse(w http.ResponseWriter) error   { return e.visit(w) }
-func (e apiError) VisitGetMemberResponse(w http.ResponseWriter) error              { return e.visit(w) }
+func (e apiError) VisitGetMailConnectionResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitSetMailConnectionResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitSendTestEmailResponse(w http.ResponseWriter) error          { return e.visit(w) }
+func (e apiError) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitListEntraTenantsResponse(w http.ResponseWriter) error     { return e.visit(w) }
+func (e apiError) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitGetEntraTenantResponse(w http.ResponseWriter) error       { return e.visit(w) }
+func (e apiError) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitTestEntraConnectionResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitListAppRegistrationsResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitGetMemberResponse(w http.ResponseWriter) error            { return e.visit(w) }
 func (e apiError) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }

@@ -12,9 +12,11 @@ import { meQuery } from "./api/queries";
 import { AppShell } from "./components/AppShell";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
+import { DeliveriesPage } from "./pages/org/DeliveriesPage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { InvitationsPage } from "./pages/org/InvitationsPage";
+import { MailConnectionPage } from "./pages/org/MailConnectionPage";
 import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
@@ -149,6 +151,18 @@ const defaultsRoute = createRoute({
   component: DefaultsPage,
 });
 
+const mailConnectionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/mail",
+  component: MailConnectionPage,
+});
+
+const deliveriesRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/deliveries",
+  component: DeliveriesPage,
+});
+
 const orgAuditRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/audit",
@@ -194,6 +208,8 @@ export const routeTree = rootRoute.addChildren([
       invitationsRoute,
       entraTenantsRoute,
       defaultsRoute,
+      mailConnectionRoute,
+      deliveriesRoute,
       orgAuditRoute,
     ]),
     platformRoute.addChildren([platformIndexRoute, platformOperatorsRoute, platformAuditRoute]),

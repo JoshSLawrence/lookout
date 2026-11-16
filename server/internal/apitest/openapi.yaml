@@ -51,6 +51,8 @@ tags:
     description: Entra tenants registered to an Organization, and their Entra connections.
   - name: app-registrations
     description: Lookout's mirror of the app registrations in an Organization's Entra tenants.
+  - name: mail
+    description: The Organization's Mail connection, and the notification email sent through it.
   - name: platform
     description: The Platform operator console. Only Platform operators can use it.
 security:
@@ -869,9 +871,11 @@ paths:
       summary: Invite someone by email
       description: |
         Organization admins only. The Invitation expires after 14 days.
-        Until the Organization has a Mail connection it isn't emailed: the
-        invitee finds it on their Account page after signing in with an
-        Entra account whose UPN is the address.
+        It's emailed to the address through the Organization's Mail
+        connection, with a link to the Account page. Without a Mail
+        connection the email fails, as the delivery log shows. Either way,
+        the invitee finds the Invitation on their Account page after
+        signing in with an Entra account whose UPN is the address.
       tags:
         - invitations
       security:
@@ -906,7 +910,7 @@ paths:
     post:
       operationId: resendInvitation
       summary: Resend an Invitation
-      description: Organization admins only. A pending or expired Invitation gets a new 14 days.
+      description: Organization admins only. A pending or expired Invitation gets a new 14 days, and is emailed again.
       tags:
         - invitations
       security:
@@ -1339,6 +1343,140 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/mail-connection:
+    get:
+      operationId: getMailConnection
+      summary: Get the Organization's Mail connection
+      description: |
+        Organization admins only. The Mail connection is the app registration
+        and shared mailbox the Organization sends notification email
+        through. Its client secret is never returned: the response only says
+        when it was set. 404 with `mail_connection_not_configured` means the
+        Organization doesn't have one yet.
+      tags:
+        - mail
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Mail connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailConnection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setMailConnection
+      summary: Set up or change the Organization's Mail connection
+      description: |
+        Organization admins only. Creating the Mail connection needs a
+        client secret. When changing it, leave `clientSecret` out to keep
+        the stored one. The client secret is encrypted with the deployment's
+        master key before it's stored, and no response ever includes it.
+      tags:
+        - mail
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetMailConnectionRequest"
+      responses:
+        "200":
+          description: The Mail connection as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailConnection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/mail-connection/test:
+    post:
+      operationId: sendTestEmail
+      summary: Send a test email through the Mail connection
+      description: |
+        Organization admins only. Sends a test email to `to` straight away
+        and answers with how it went. A failure is a 200 whose delivery has
+        status `failed` and a `lastError` saying what to fix. The attempt
+        also appears in the delivery log. Each Organization can send 5 test
+        emails a minute; more answer 429.
+      tags:
+        - mail
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendTestEmailRequest"
+      responses:
+        "200":
+          description: The test email's delivery, sent or failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationDelivery"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/notification-deliveries:
+    get:
+      operationId: listNotificationDeliveries
+      summary: List recent notification emails
+      description: |
+        Organization admins only. The 100 most recent notification emails,
+        newest first, whether sent, failed or waiting to be retried, for
+        troubleshooting.
+      tags:
+        - mail
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The deliveries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationDeliveryList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/platform/organizations:
     get:
       operationId: listAllOrganizations
@@ -1617,7 +1755,13 @@ components:
           schema:
             $ref: "#/components/schemas/ValidationError"
     TooManyRequests:
-      description: Too soon after the last request of this kind. The message says when to try again.
+      description: Too many requests of this kind in a short time. The message says when to try again.
+      headers:
+        Retry-After:
+          description: How many seconds to wait.
+          schema:
+            type: integer
+            minimum: 1
       content:
         application/json:
           schema:
@@ -2993,3 +3137,147 @@ components:
           type: string
           nullable: true
           description: Pass it as `cursor` to get the next page. Null on the last page.
+    MailConnection:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - clientId
+        - senderMailbox
+        - clientSecretSetAt
+        - updatedAt
+        - updatedBy
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+          description: The Entra tenant ID of the Mail connection's app registration.
+        clientId:
+          type: string
+          format: uuid
+          description: The app registration's client ID.
+        senderMailbox:
+          type: string
+          minLength: 3
+          description: The shared mailbox Lookout sends as.
+          example: lookout@contoso.example
+        clientSecretSetAt:
+          type: string
+          format: date-time
+          description: When the client secret was last entered. The client secret itself is never returned.
+        updatedAt:
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: "#/components/schemas/AccountName"
+    SetMailConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - clientId
+        - senderMailbox
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        clientId:
+          type: string
+          format: uuid
+        senderMailbox:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: The shared mailbox to send as, which Exchange RBAC for Applications limits the app registration to.
+          example: lookout@contoso.example
+        clientSecret:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 1024
+          description: A client secret of the app registration. Required when creating the Mail connection; leave it out to keep the stored one.
+    SendTestEmailRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - to
+      properties:
+        to:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: The address to send the test email to.
+          example: someone@contoso.example
+    NotificationDelivery:
+      type: object
+      additionalProperties: false
+      description: One notification email to one person.
+      required:
+        - id
+        - eventKind
+        - recipient
+        - subject
+        - status
+        - attempts
+        - lastError
+        - createdAt
+        - updatedAt
+        - sentAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        eventKind:
+          type: string
+          description: What the email is about.
+          enum:
+            - invitation
+            - mail_connection_test
+        recipient:
+          type: string
+          minLength: 1
+        subject:
+          type: string
+          description: Empty if Lookout couldn't render the email.
+        status:
+          type: string
+          description: |
+            `pending` until it's sent, including while a retry is scheduled;
+            `sending` while an attempt is sending it; `sent` once Graph
+            accepted it; `failed` once Lookout gave up; `unknown` if an
+            attempt was interrupted while sending it, so it may have been
+            sent. Lookout never sends an `unknown` email again, to avoid a
+            second copy.
+          enum:
+            - pending
+            - sending
+            - sent
+            - failed
+            - unknown
+        attempts:
+          type: integer
+          minimum: 0
+        lastError:
+          type: string
+          nullable: true
+          description: Why the last attempt failed, and what to do about it.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+          nullable: true
+    NotificationDeliveryList:
+      type: object
+      additionalProperties: false
+      required:
+        - deliveries
+      properties:
+        deliveries:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationDelivery"

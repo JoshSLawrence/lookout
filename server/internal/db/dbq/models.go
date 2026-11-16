@@ -112,6 +112,44 @@ type Invitation struct {
 	RespondedBy    *uuid.UUID
 }
 
+type MailConnection struct {
+	OrganizationID         uuid.UUID
+	TenantID               uuid.UUID
+	ClientID               uuid.UUID
+	SenderMailbox          string
+	ClientSecretCiphertext []byte
+	ClientSecretKeyVersion int32
+	ClientSecretSetAt      time.Time
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	UpdatedBy              uuid.UUID
+}
+
+type NotificationDelivery struct {
+	ID             uuid.UUID
+	EventID        uuid.UUID
+	OrganizationID uuid.UUID
+	Recipient      string
+	RecipientKey   string
+	Status         string
+	ClaimedAt      *time.Time
+	Subject        string
+	Attempts       int32
+	LastError      *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	SentAt         *time.Time
+}
+
+type NotificationEvent struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	Kind           string
+	Addresses      []string
+	Data           []byte
+	CreatedAt      time.Time
+}
+
 type Organization struct {
 	ID                  uuid.UUID
 	Slug                string

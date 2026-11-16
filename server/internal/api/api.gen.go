@@ -72,31 +72,31 @@ func (e AuditEntryActingRole) Valid() bool {
 
 // Defines values for ConnectionProblem.
 const (
-	AppNotFound    ConnectionProblem = "app_not_found"
-	ConsentMissing ConnectionProblem = "consent_missing"
-	Failed         ConnectionProblem = "failed"
-	InvalidSecret  ConnectionProblem = "invalid_secret"
-	SecretExpired  ConnectionProblem = "secret_expired"
-	TenantNotFound ConnectionProblem = "tenant_not_found"
-	Unreachable    ConnectionProblem = "unreachable"
+	ConnectionProblemAppNotFound    ConnectionProblem = "app_not_found"
+	ConnectionProblemConsentMissing ConnectionProblem = "consent_missing"
+	ConnectionProblemFailed         ConnectionProblem = "failed"
+	ConnectionProblemInvalidSecret  ConnectionProblem = "invalid_secret"
+	ConnectionProblemSecretExpired  ConnectionProblem = "secret_expired"
+	ConnectionProblemTenantNotFound ConnectionProblem = "tenant_not_found"
+	ConnectionProblemUnreachable    ConnectionProblem = "unreachable"
 )
 
 // Valid indicates whether the value is a known member of the ConnectionProblem enum.
 func (e ConnectionProblem) Valid() bool {
 	switch e {
-	case AppNotFound:
+	case ConnectionProblemAppNotFound:
 		return true
-	case ConsentMissing:
+	case ConnectionProblemConsentMissing:
 		return true
-	case Failed:
+	case ConnectionProblemFailed:
 		return true
-	case InvalidSecret:
+	case ConnectionProblemInvalidSecret:
 		return true
-	case SecretExpired:
+	case ConnectionProblemSecretExpired:
 		return true
-	case TenantNotFound:
+	case ConnectionProblemTenantNotFound:
 		return true
-	case Unreachable:
+	case ConnectionProblemUnreachable:
 		return true
 	default:
 		return false
@@ -105,25 +105,25 @@ func (e ConnectionProblem) Valid() bool {
 
 // Defines values for InvitationStatus.
 const (
-	Accepted InvitationStatus = "accepted"
-	Declined InvitationStatus = "declined"
-	Expired  InvitationStatus = "expired"
-	Pending  InvitationStatus = "pending"
-	Revoked  InvitationStatus = "revoked"
+	InvitationStatusAccepted InvitationStatus = "accepted"
+	InvitationStatusDeclined InvitationStatus = "declined"
+	InvitationStatusExpired  InvitationStatus = "expired"
+	InvitationStatusPending  InvitationStatus = "pending"
+	InvitationStatusRevoked  InvitationStatus = "revoked"
 )
 
 // Valid indicates whether the value is a known member of the InvitationStatus enum.
 func (e InvitationStatus) Valid() bool {
 	switch e {
-	case Accepted:
+	case InvitationStatusAccepted:
 		return true
-	case Declined:
+	case InvitationStatusDeclined:
 		return true
-	case Expired:
+	case InvitationStatusExpired:
 		return true
-	case Pending:
+	case InvitationStatusPending:
 		return true
-	case Revoked:
+	case InvitationStatusRevoked:
 		return true
 	default:
 		return false
@@ -151,6 +151,51 @@ func (e LifetimeDays) Valid() bool {
 	case N730:
 		return true
 	case N90:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationDeliveryEventKind.
+const (
+	NotificationDeliveryEventKindInvitation         NotificationDeliveryEventKind = "invitation"
+	NotificationDeliveryEventKindMailConnectionTest NotificationDeliveryEventKind = "mail_connection_test"
+)
+
+// Valid indicates whether the value is a known member of the NotificationDeliveryEventKind enum.
+func (e NotificationDeliveryEventKind) Valid() bool {
+	switch e {
+	case NotificationDeliveryEventKindInvitation:
+		return true
+	case NotificationDeliveryEventKindMailConnectionTest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationDeliveryStatus.
+const (
+	NotificationDeliveryStatusFailed  NotificationDeliveryStatus = "failed"
+	NotificationDeliveryStatusPending NotificationDeliveryStatus = "pending"
+	NotificationDeliveryStatusSending NotificationDeliveryStatus = "sending"
+	NotificationDeliveryStatusSent    NotificationDeliveryStatus = "sent"
+	NotificationDeliveryStatusUnknown NotificationDeliveryStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the NotificationDeliveryStatus enum.
+func (e NotificationDeliveryStatus) Valid() bool {
+	switch e {
+	case NotificationDeliveryStatusFailed:
+		return true
+	case NotificationDeliveryStatusPending:
+		return true
+	case NotificationDeliveryStatusSending:
+		return true
+	case NotificationDeliveryStatusSent:
+		return true
+	case NotificationDeliveryStatusUnknown:
 		return true
 	default:
 		return false
@@ -198,22 +243,22 @@ func (e OwnershipTransferTeamTarget) Valid() bool {
 
 // Defines values for PasswordLifetimeStatus.
 const (
-	NotSet     PasswordLifetimeStatus = "not_set"
-	Set        PasswordLifetimeStatus = "set"
-	Unknown    PasswordLifetimeStatus = "unknown"
-	Unreadable PasswordLifetimeStatus = "unreadable"
+	PasswordLifetimeStatusNotSet     PasswordLifetimeStatus = "not_set"
+	PasswordLifetimeStatusSet        PasswordLifetimeStatus = "set"
+	PasswordLifetimeStatusUnknown    PasswordLifetimeStatus = "unknown"
+	PasswordLifetimeStatusUnreadable PasswordLifetimeStatus = "unreadable"
 )
 
 // Valid indicates whether the value is a known member of the PasswordLifetimeStatus enum.
 func (e PasswordLifetimeStatus) Valid() bool {
 	switch e {
-	case NotSet:
+	case PasswordLifetimeStatusNotSet:
 		return true
-	case Set:
+	case PasswordLifetimeStatusSet:
 		return true
-	case Unknown:
+	case PasswordLifetimeStatusUnknown:
 		return true
-	case Unreadable:
+	case PasswordLifetimeStatusUnreadable:
 		return true
 	default:
 		return false
@@ -737,6 +782,25 @@ type LifetimeDefault struct {
 	Locked bool         `json:"locked"`
 }
 
+// MailConnection defines model for MailConnection.
+type MailConnection struct {
+	// ClientId The app registration's client ID.
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecretSetAt When the client secret was last entered. The client secret itself is never returned.
+	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
+
+	// SenderMailbox The shared mailbox Lookout sends as.
+	//
+	// Example: lookout@contoso.example
+	SenderMailbox string `json:"senderMailbox"`
+
+	// TenantId The Entra tenant ID of the Mail connection's app registration.
+	TenantId  openapi_types.UUID `json:"tenantId"`
+	UpdatedAt time.Time          `json:"updatedAt"`
+	UpdatedBy AccountName        `json:"updatedBy"`
+}
+
 // Me defines model for Me.
 type Me struct {
 	// Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
@@ -827,6 +891,49 @@ type MyOrganization struct {
 	//
 	// Example: contoso
 	Slug OrganizationSlug `json:"slug"`
+}
+
+// NotificationDelivery One notification email to one person.
+type NotificationDelivery struct {
+	Attempts  int       `json:"attempts"`
+	CreatedAt time.Time `json:"createdAt"`
+
+	// EventKind What the email is about.
+	EventKind NotificationDeliveryEventKind `json:"eventKind"`
+	Id        openapi_types.UUID            `json:"id"`
+
+	// LastError Why the last attempt failed, and what to do about it.
+	LastError *string    `json:"lastError"`
+	Recipient string     `json:"recipient"`
+	SentAt    *time.Time `json:"sentAt"`
+
+	// Status `pending` until it's sent, including while a retry is scheduled;
+	// `sending` while an attempt is sending it; `sent` once Graph
+	// accepted it; `failed` once Lookout gave up; `unknown` if an
+	// attempt was interrupted while sending it, so it may have been
+	// sent. Lookout never sends an `unknown` email again, to avoid a
+	// second copy.
+	Status NotificationDeliveryStatus `json:"status"`
+
+	// Subject Empty if Lookout couldn't render the email.
+	Subject   string    `json:"subject"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// NotificationDeliveryEventKind What the email is about.
+type NotificationDeliveryEventKind string
+
+// NotificationDeliveryStatus `pending` until it's sent, including while a retry is scheduled;
+// `sending` while an attempt is sending it; `sent` once Graph
+// accepted it; `failed` once Lookout gave up; `unknown` if an
+// attempt was interrupted while sending it, so it may have been
+// sent. Lookout never sends an `unknown` email again, to avoid a
+// second copy.
+type NotificationDeliveryStatus string
+
+// NotificationDeliveryList defines model for NotificationDeliveryList.
+type NotificationDeliveryList struct {
+	Deliveries []NotificationDelivery `json:"deliveries"`
 }
 
 // OffsetsDefault The days before an unmanaged client secret expires that an Expiry warning goes out. Empty means none.
@@ -998,12 +1105,34 @@ type RegisterEntraTenantRequest struct {
 // Role An Organization member's role.
 type Role string
 
+// SendTestEmailRequest defines model for SendTestEmailRequest.
+type SendTestEmailRequest struct {
+	// To The address to send the test email to.
+	//
+	// Example: someone@contoso.example
+	To string `json:"to"`
+}
+
 // SetDefaultOrganizationRequest defines model for SetDefaultOrganizationRequest.
 type SetDefaultOrganizationRequest struct {
 	// Slug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
 	//
 	// Example: contoso
 	Slug OrganizationSlug `json:"slug"`
+}
+
+// SetMailConnectionRequest defines model for SetMailConnectionRequest.
+type SetMailConnectionRequest struct {
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecret A client secret of the app registration. Required when creating the Mail connection; leave it out to keep the stored one.
+	ClientSecret *string `json:"clientSecret,omitempty"`
+
+	// SenderMailbox The shared mailbox to send as, which Exchange RBAC for Applications limits the app registration to.
+	//
+	// Example: lookout@contoso.example
+	SenderMailbox string             `json:"senderMailbox"`
+	TenantId      openapi_types.UUID `json:"tenantId"`
 }
 
 // SetMemberRoleRequest defines model for SetMemberRoleRequest.
@@ -1333,6 +1462,12 @@ type UpdateEntraTenantJSONRequestBody = UpdateEntraTenantRequest
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
 
+// SetMailConnectionJSONRequestBody defines body for SetMailConnection for application/json ContentType.
+type SetMailConnectionJSONRequestBody = SetMailConnectionRequest
+
+// SendTestEmailJSONRequestBody defines body for SendTestEmail for application/json ContentType.
+type SendTestEmailJSONRequestBody = SendTestEmailRequest
+
 // TransferOwnershipJSONRequestBody defines body for TransferOwnership for application/json ContentType.
 type TransferOwnershipJSONRequestBody = TransferOwnershipRequest
 
@@ -1434,6 +1569,15 @@ type ServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
+	// GetMailConnection Get the Organization's Mail connection
+	// (GET /api/v1/orgs/{orgSlug}/mail-connection)
+	GetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetMailConnection Set up or change the Organization's Mail connection
+	// (PUT /api/v1/orgs/{orgSlug}/mail-connection)
+	SetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SendTestEmail Send a test email through the Mail connection
+	// (POST /api/v1/orgs/{orgSlug}/mail-connection/test)
+	SendTestEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListMembers List Organization members
 	// (GET /api/v1/orgs/{orgSlug}/members)
 	ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -1452,6 +1596,9 @@ type ServerInterface interface {
 	// SetMemberRole Promote or demote an Organization member
 	// (PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role)
 	SetMemberRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId)
+	// ListNotificationDeliveries List recent notification emails
+	// (GET /api/v1/orgs/{orgSlug}/notification-deliveries)
+	ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListTeams List the Organization's Teams
 	// (GET /api/v1/orgs/{orgSlug}/teams)
 	ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -2331,6 +2478,84 @@ func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetMailConnection operation middleware
+func (siw *ServerInterfaceWrapper) GetMailConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMailConnection(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMailConnection operation middleware
+func (siw *ServerInterfaceWrapper) SetMailConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMailConnection(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SendTestEmail operation middleware
+func (siw *ServerInterfaceWrapper) SendTestEmail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendTestEmail(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMembers operation middleware
 func (siw *ServerInterfaceWrapper) ListMembers(w http.ResponseWriter, r *http.Request) {
 
@@ -2568,6 +2793,32 @@ func (siw *ServerInterfaceWrapper) SetMemberRole(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetMemberRole(w, r, orgSlug, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNotificationDeliveries operation middleware
+func (siw *ServerInterfaceWrapper) ListNotificationDeliveries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNotificationDeliveries(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3160,6 +3411,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.UpdateEntraTenant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", wrapper.TestEntraConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.GetMailConnection)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.SetMailConnection)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection/test", wrapper.SendTestEmail)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/notification-deliveries", wrapper.ListNotificationDeliveries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.ListAllOrganizations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.CreateOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/operators", wrapper.ListPlatformOperators)
@@ -3178,7 +3433,14 @@ type ForbiddenJSONResponse Error
 
 type NotFoundJSONResponse Error
 
-type TooManyRequestsJSONResponse Error
+type TooManyRequestsResponseHeaders struct {
+	RetryAfter *int
+}
+type TooManyRequestsJSONResponse struct {
+	Body Error
+
+	Headers TooManyRequestsResponseHeaders
+}
 
 type UnauthorizedJSONResponse Error
 
@@ -4514,10 +4776,13 @@ type TestEntraConnection429JSONResponse struct{ TooManyRequestsJSONResponse }
 func (response TestEntraConnection429JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
 	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
@@ -4876,6 +5141,273 @@ func (response RevokeInvitation409JSONResponse) VisitRevokeInvitationResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnectionRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetMailConnectionResponseObject interface {
+	VisitGetMailConnectionResponse(w http.ResponseWriter) error
+}
+
+type GetMailConnection200JSONResponse MailConnection
+
+func (response GetMailConnection200JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetMailConnection400JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMailConnection401JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetMailConnection403JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMailConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetMailConnection404JSONResponse) VisitGetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnectionRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetMailConnectionJSONRequestBody
+}
+
+type SetMailConnectionResponseObject interface {
+	VisitSetMailConnectionResponse(w http.ResponseWriter) error
+}
+
+type SetMailConnection200JSONResponse MailConnection
+
+func (response SetMailConnection200JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetMailConnection400JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetMailConnection401JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetMailConnection403JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetMailConnection404JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMailConnection409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetMailConnection409JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmailRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SendTestEmailJSONRequestBody
+}
+
+type SendTestEmailResponseObject interface {
+	VisitSendTestEmailResponse(w http.ResponseWriter) error
+}
+
+type SendTestEmail200JSONResponse NotificationDelivery
+
+func (response SendTestEmail200JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SendTestEmail400JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SendTestEmail401JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SendTestEmail403JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SendTestEmail404JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response SendTestEmail429JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5375,6 +5907,84 @@ func (response SetMemberRole409JSONResponse) VisitSetMemberRoleResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveriesRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListNotificationDeliveriesResponseObject interface {
+	VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error
+}
+
+type ListNotificationDeliveries200JSONResponse NotificationDeliveryList
+
+func (response ListNotificationDeliveries200JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListNotificationDeliveries400JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListNotificationDeliveries401JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListNotificationDeliveries403JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListNotificationDeliveries404JSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -6513,6 +7123,15 @@ type StrictServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
+	// GetMailConnection Get the Organization's Mail connection
+	// (GET /api/v1/orgs/{orgSlug}/mail-connection)
+	GetMailConnection(ctx context.Context, request GetMailConnectionRequestObject) (GetMailConnectionResponseObject, error)
+	// SetMailConnection Set up or change the Organization's Mail connection
+	// (PUT /api/v1/orgs/{orgSlug}/mail-connection)
+	SetMailConnection(ctx context.Context, request SetMailConnectionRequestObject) (SetMailConnectionResponseObject, error)
+	// SendTestEmail Send a test email through the Mail connection
+	// (POST /api/v1/orgs/{orgSlug}/mail-connection/test)
+	SendTestEmail(ctx context.Context, request SendTestEmailRequestObject) (SendTestEmailResponseObject, error)
 	// ListMembers List Organization members
 	// (GET /api/v1/orgs/{orgSlug}/members)
 	ListMembers(ctx context.Context, request ListMembersRequestObject) (ListMembersResponseObject, error)
@@ -6531,6 +7150,9 @@ type StrictServerInterface interface {
 	// SetMemberRole Promote or demote an Organization member
 	// (PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role)
 	SetMemberRole(ctx context.Context, request SetMemberRoleRequestObject) (SetMemberRoleResponseObject, error)
+	// ListNotificationDeliveries List recent notification emails
+	// (GET /api/v1/orgs/{orgSlug}/notification-deliveries)
+	ListNotificationDeliveries(ctx context.Context, request ListNotificationDeliveriesRequestObject) (ListNotificationDeliveriesResponseObject, error)
 	// ListTeams List the Organization's Teams
 	// (GET /api/v1/orgs/{orgSlug}/teams)
 	ListTeams(ctx context.Context, request ListTeamsRequestObject) (ListTeamsResponseObject, error)
@@ -7296,6 +7918,98 @@ func (sh *strictHandler) RevokeInvitation(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// GetMailConnection operation middleware
+func (sh *strictHandler) GetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetMailConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMailConnection(ctx, request.(GetMailConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMailConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMailConnectionResponseObject); ok {
+		if err := validResponse.VisitGetMailConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMailConnection operation middleware
+func (sh *strictHandler) SetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetMailConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetMailConnectionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetMailConnection(ctx, request.(SetMailConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMailConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMailConnectionResponseObject); ok {
+		if err := validResponse.VisitSetMailConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SendTestEmail operation middleware
+func (sh *strictHandler) SendTestEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SendTestEmailRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SendTestEmailJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SendTestEmail(ctx, request.(SendTestEmailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SendTestEmail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SendTestEmailResponseObject); ok {
+		if err := validResponse.VisitSendTestEmailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMembers operation middleware
 func (sh *strictHandler) ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
 	var request ListMembersRequestObject
@@ -7466,6 +8180,32 @@ func (sh *strictHandler) SetMemberRole(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetMemberRoleResponseObject); ok {
 		if err := validResponse.VisitSetMemberRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNotificationDeliveries operation middleware
+func (sh *strictHandler) ListNotificationDeliveries(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListNotificationDeliveriesRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNotificationDeliveries(ctx, request.(ListNotificationDeliveriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNotificationDeliveries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNotificationDeliveriesResponseObject); ok {
+		if err := validResponse.VisitListNotificationDeliveriesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

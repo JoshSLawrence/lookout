@@ -28,6 +28,9 @@ export type TeamMember = Schemas["TeamMember"];
 export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
 export type Violation = Schemas["Violation"];
+export type MailConnection = Schemas["MailConnection"];
+export type SetMailConnectionRequest = Schemas["SetMailConnectionRequest"];
+export type NotificationDelivery = Schemas["NotificationDelivery"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,
