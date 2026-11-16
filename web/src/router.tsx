@@ -12,7 +12,10 @@ import { meQuery } from "./api/queries";
 import { AppShell } from "./components/AppShell";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
+import { AppRegistrationPage } from "./pages/org/AppRegistrationPage";
+import { AppRegistrationsPage } from "./pages/org/AppRegistrationsPage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
+import { validateMasterListSearch, type MasterListSearch } from "./pages/org/masterListSearch";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { InvitationsPage } from "./pages/org/InvitationsPage";
 import { MemberPage } from "./pages/org/MemberPage";
@@ -107,6 +110,22 @@ const orgIndexRoute = createRoute({
   component: OrgHomePage,
 });
 
+// The master list. Its filters live in the URL, so a filtered list can be
+// shared.
+const appRegistrationsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/app-registrations",
+  validateSearch: (search: Record<string, unknown>): MasterListSearch =>
+    validateMasterListSearch(search),
+  component: AppRegistrationsPage,
+});
+
+const appRegistrationRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/app-registrations/$appRegistrationId",
+  component: AppRegistrationPage,
+});
+
 const membersRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/members",
@@ -187,6 +206,8 @@ export const routeTree = rootRoute.addChildren([
     accountRoute,
     orgRoute.addChildren([
       orgIndexRoute,
+      appRegistrationsRoute,
+      appRegistrationRoute,
       membersRoute,
       memberRoute,
       teamsRoute,

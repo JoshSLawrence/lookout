@@ -1,0 +1,275 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
+import { CSRF_HEADER } from "../../api/client";
+import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const day = 24 * 60 * 60 * 1000;
+const inDays = (n: number) => new Date(Date.now() + n * day).toISOString();
+
+const tenant: EntraTenant = {
+  tenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+  displayName: "Contoso production",
+  usersMaySignIn: false,
+  connection: {
+    clientId: "bbbbbbbb-2222-4222-8222-222222222222",
+    clientSecretSetAt: "2026-11-10T09:00:00Z",
+  },
+  writeMode: {
+    mode: "owned_only",
+    grantedPermissions: ["Application.Read.All", "Application.ReadWrite.OwnedBy"],
+    checkedAt: "2026-11-15T12:00:00Z",
+  },
+  passwordLifetime: { status: "not_set", maxLifetime: null, days: null },
+  sync: {
+    inProgress: false,
+    lastStartedAt: null,
+    lastFinishedAt: null,
+    lastSucceededAt: null,
+    lastFullSyncAt: null,
+    lastError: null,
+    lastErrorAt: null,
+    lagSeconds: null,
+  },
+  appRegistrationCount: 2,
+  createdAt: "2026-11-10T09:00:00Z",
+};
+
+const payroll: AppRegistration = {
+  id: "c1c1c1c1-0000-4000-8000-000000000001",
+  entraTenantId: tenant.tenantId,
+  objectId: "d1d1d1d1-0000-4000-8000-000000000001",
+  appId: "e1e1e1e1-0000-4000-8000-000000000001",
+  displayName: "Payroll API",
+  createdInEntraAt: "2026-01-01T00:00:00Z",
+  ownerObjectIds: ["f1f1f1f1-0000-4000-8000-000000000001"],
+  isEntraConnection: false,
+  lookoutIsOwner: false,
+  writeAccess: false,
+  teamId: null,
+  managed: false,
+  deletedInEntraAt: "2026-11-14T00:00:00Z",
+  lastSyncedAt: "2026-11-15T12:00:00Z",
+  refreshedAt: null,
+  clientSecretCount: 2,
+  nextExpiryAt: inDays(20),
+  clientSecrets: [
+    {
+      id: "a1a1a1a1-0000-4000-8000-000000000001",
+      keyId: "a2a2a2a2-0000-4000-8000-000000000001",
+      displayName: "payroll-prod",
+      hint: "Abc",
+      startAt: "2026-01-01T00:00:00Z",
+      endAt: inDays(20),
+      managed: false,
+    },
+    {
+      id: "a1a1a1a1-0000-4000-8000-000000000002",
+      keyId: "a2a2a2a2-0000-4000-8000-000000000002",
+      displayName: "payroll-old",
+      hint: "Xyz",
+      startAt: "2025-01-01T00:00:00Z",
+      endAt: inDays(-3),
+      managed: false,
+    },
+  ],
+  certificates: [
+    {
+      id: "b1b1b1b1-0000-4000-8000-000000000001",
+      keyId: "b2b2b2b2-0000-4000-8000-000000000001",
+      displayName: "CN=payroll",
+      endAt: inDays(300),
+    },
+  ],
+};
+
+const connection: AppRegistration = {
+  ...payroll,
+  id: "c1c1c1c1-0000-4000-8000-000000000002",
+  displayName: "Lookout Entra connection",
+  isEntraConnection: true,
+  lookoutIsOwner: true,
+  writeAccess: true,
+  deletedInEntraAt: null,
+  clientSecretCount: 0,
+  nextExpiryAt: null,
+  clientSecrets: [],
+  certificates: [],
+};
+
+const emptyNote = { body: "", version: 0, updatedAt: null, updatedBy: null };
+
+function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetail {
+  return {
+    appRegistration: payroll,
+    note: emptyNote,
+    clientSecretNotes: [],
+    canEditNotes: true,
+    ...over,
+  };
+}
+
+function useOrg() {
+  server.use(
+    handlers.getMe(testMeWithOrgs),
+    handlers.getOrganization(contoso),
+    handlers.entraTenants({ entraTenants: [tenant] }),
+    handlers.teams({ teams: [] }),
+  );
+}
+
+describe("the master list", () => {
+  it("sends the filters in the URL to the API, and shows each app registration's badges", async () => {
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations(
+        { appRegistrations: [connection, payroll], nextCursor: null, total: 2 },
+        (r) => asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp(
+      "/o/contoso/app-registrations?expiringWithinDays=30&claimed=false&name=pay&sort=bogus",
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "2 app registrations match these filters.",
+    );
+    expect(Object.fromEntries(asked[0] ?? [])).toEqual({
+      expiringWithinDays: "30",
+      claimed: "false",
+      name: "pay",
+      limit: "50",
+    });
+    const payrollRow = screen.getByRole("row", { name: /Payroll API/ });
+    expect(within(payrollRow).getByText("Deleted in Entra")).toBeInTheDocument();
+    expect(within(payrollRow).getByText("Unclaimed")).toBeInTheDocument();
+    expect(within(payrollRow).getByText("Contoso production")).toBeInTheDocument();
+    expect(within(payrollRow).getByText("No: deleted in Entra")).toBeInTheDocument();
+    const connRow = screen.getByRole("row", { name: /Lookout Entra connection/ });
+    expect(within(connRow).getByText("Entra connection")).toBeInTheDocument();
+    expect(within(connRow).getByText("Yes, as an Entra owner")).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Name contains" })).toHaveValue("pay");
+    expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("unclaimed");
+  });
+
+  it("puts a changed filter in the URL and asks the API for it", async () => {
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp("/o/contoso/app-registrations");
+    expect(await screen.findByRole("status")).toHaveTextContent("1 app registration.");
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Expired client secrets" }),
+      "yes",
+    );
+    await waitFor(() => {
+      expect(window.location.search).toContain("hasExpiredClientSecrets=true");
+    });
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("hasExpiredClientSecrets")).toBe("true");
+    });
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Name contains" }), "Payroll");
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("name")).toBe("Payroll");
+    });
+    expect(new URLSearchParams(window.location.search).get("name")).toBe("Payroll");
+  });
+
+  it("expands a row to show its client secrets and certificates", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Show the client secrets of Payroll API" }),
+    );
+    expect(screen.getByRole("cell", { name: "payroll-prod" })).toBeInTheDocument();
+    expect(screen.getByText(/Expired 3 days ago/)).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "CN=payroll" })).toBeInTheDocument();
+  });
+});
+
+describe("an app registration", () => {
+  it("renders Notes as Markdown, without any HTML", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          note: {
+            body: 'Ask **Payroll**.\n\n<script>window.pwned = true</script><img src="x" onerror="window.pwned = true">\n\n[docs](javascript:alert(1))',
+            version: 3,
+            updatedAt: "2026-11-15T12:00:00Z",
+            updatedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
+          },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    const note = await screen.findByRole("region", { name: "Note on Payroll API" });
+    expect(within(note).getByText("Payroll").tagName).toBe("STRONG");
+    expect(note.querySelector("script, img")).toBeNull();
+    expect(within(note).getByText("docs").getAttribute("href") ?? "").not.toContain("javascript");
+    expect(within(note).getByText(/by Avery Operator/)).toBeInTheDocument();
+    expect((window as { pwned?: boolean }).pwned).toBeUndefined();
+  });
+
+  it("saves a Note with the version it started from, and explains a conflict", async () => {
+    const sent: { body: unknown; csrf: string | null }[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail({ note: { ...emptyNote, body: "Old text", version: 2 } })),
+      handlers.setAppRegistrationNote((body, r) => {
+        sent.push({ body, csrf: r.headers.get(CSRF_HEADER) });
+      }, true),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Edit the Note on Payroll API" }),
+    );
+    const form = screen.getByRole("form", { name: "Edit the Note on Payroll API" });
+    const box = within(form).getByRole("textbox");
+    await userEvent.clear(box);
+    await userEvent.type(box, "New text");
+    await userEvent.click(within(form).getByRole("button", { name: "Save Note" }));
+
+    expect(await within(form).findByRole("alert")).toHaveTextContent("Someone saved this Note");
+    expect(sent).toEqual([
+      { body: { body: "New text", version: 2 }, csrf: testMeWithOrgs.csrfToken },
+    ]);
+    expect(within(form).getByRole("button", { name: "Save Note" })).toBeDisabled();
+    expect(box).toHaveValue("New text");
+  });
+
+  it("offers no Note editing to those who can't edit", async () => {
+    useOrg();
+    server.use(handlers.appRegistration(detail({ canEditNotes: false })));
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    expect(await screen.findByRole("heading", { name: "Payroll API" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Edit the Note|Add a Note/ })).toBeNull();
+    expect(screen.getByText("f1f1f1f1-0000-4000-8000-000000000001")).toBeInTheDocument();
+  });
+
+  it("says when to refresh again", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail()),
+      handlers.refreshAppRegistrationLimited("Try again in 7 seconds."),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Refresh from Entra" }));
+    expect(await screen.findByText("Try again in 7 seconds.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
