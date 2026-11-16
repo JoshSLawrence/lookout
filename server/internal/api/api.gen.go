@@ -67,6 +67,39 @@ func (e AuditEntryActingRole) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionProblem.
+const (
+	AppNotFound    ConnectionProblem = "app_not_found"
+	ConsentMissing ConnectionProblem = "consent_missing"
+	Failed         ConnectionProblem = "failed"
+	InvalidSecret  ConnectionProblem = "invalid_secret"
+	SecretExpired  ConnectionProblem = "secret_expired"
+	TenantNotFound ConnectionProblem = "tenant_not_found"
+	Unreachable    ConnectionProblem = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionProblem enum.
+func (e ConnectionProblem) Valid() bool {
+	switch e {
+	case AppNotFound:
+		return true
+	case ConsentMissing:
+		return true
+	case Failed:
+		return true
+	case InvalidSecret:
+		return true
+	case SecretExpired:
+		return true
+	case TenantNotFound:
+		return true
+	case Unreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvitationStatus.
 const (
 	Accepted InvitationStatus = "accepted"
@@ -94,6 +127,30 @@ func (e InvitationStatus) Valid() bool {
 	}
 }
 
+// Defines values for PasswordLifetimeStatus.
+const (
+	NotSet     PasswordLifetimeStatus = "not_set"
+	Set        PasswordLifetimeStatus = "set"
+	Unknown    PasswordLifetimeStatus = "unknown"
+	Unreadable PasswordLifetimeStatus = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the PasswordLifetimeStatus enum.
+func (e PasswordLifetimeStatus) Valid() bool {
+	switch e {
+	case NotSet:
+		return true
+	case Set:
+		return true
+	case Unknown:
+		return true
+	case Unreadable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Role.
 const (
 	RoleAdmin  Role = "admin"
@@ -106,6 +163,30 @@ func (e Role) Valid() bool {
 	case RoleAdmin:
 		return true
 	case RoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WriteMode.
+const (
+	Insufficient WriteMode = "insufficient"
+	OwnedOnly    WriteMode = "owned_only"
+	ReadOnly     WriteMode = "read_only"
+	TenantWide   WriteMode = "tenant_wide"
+)
+
+// Valid indicates whether the value is a known member of the WriteMode enum.
+func (e WriteMode) Valid() bool {
+	switch e {
+	case Insufficient:
+		return true
+	case OwnedOnly:
+		return true
+	case ReadOnly:
+		return true
+	case TenantWide:
 		return true
 	default:
 		return false
@@ -166,6 +247,44 @@ type AccountSummary struct {
 	Username    *string            `json:"username"`
 }
 
+// AppRegistration defines model for AppRegistration.
+type AppRegistration struct {
+	// AppId The application (client) ID.
+	AppId            openapi_types.UUID `json:"appId"`
+	Certificates     []Certificate      `json:"certificates"`
+	ClientSecrets    []ClientSecret     `json:"clientSecrets"`
+	CreatedInEntraAt *time.Time         `json:"createdInEntraAt"`
+
+	// DeletedInEntraAt When a sync found it deleted in Entra. Null while it exists.
+	DeletedInEntraAt *time.Time         `json:"deletedInEntraAt"`
+	DisplayName      string             `json:"displayName"`
+	EntraTenantId    openapi_types.UUID `json:"entraTenantId"`
+
+	// Id Lookout's ID for the app registration.
+	Id openapi_types.UUID `json:"id"`
+
+	// IsEntraConnection Whether this is the app registration of the Entra tenant's Entra connection.
+	IsEntraConnection bool      `json:"isEntraConnection"`
+	LastSyncedAt      time.Time `json:"lastSyncedAt"`
+
+	// LookoutIsOwner Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
+	LookoutIsOwner bool `json:"lookoutIsOwner"`
+
+	// ObjectId The application object's ID in Entra.
+	ObjectId openapi_types.UUID `json:"objectId"`
+
+	// OwnerObjectIds The object IDs of its Entra owners.
+	OwnerObjectIds []openapi_types.UUID `json:"ownerObjectIds"`
+}
+
+// AppRegistrationPage defines model for AppRegistrationPage.
+type AppRegistrationPage struct {
+	AppRegistrations []AppRegistration `json:"appRegistrations"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+}
+
 // AuditActor defines model for AuditActor.
 type AuditActor struct {
 	// Account The Account that acted. Null when the system did.
@@ -222,6 +341,62 @@ type AuditTarget struct {
 	Type string `json:"type"`
 }
 
+// Certificate defines model for Certificate.
+type Certificate struct {
+	DisplayName *string            `json:"displayName"`
+	EndAt       *time.Time         `json:"endAt"`
+	Id          openapi_types.UUID `json:"id"`
+	KeyId       openapi_types.UUID `json:"keyId"`
+}
+
+// ClientSecret A client secret on an app registration, as Entra describes it. Lookout never sees its value.
+type ClientSecret struct {
+	DisplayName *string    `json:"displayName"`
+	EndAt       *time.Time `json:"endAt"`
+
+	// Hint The first characters of the value, as Entra shows them.
+	Hint    *string            `json:"hint"`
+	Id      openapi_types.UUID `json:"id"`
+	KeyId   openapi_types.UUID `json:"keyId"`
+	StartAt *time.Time         `json:"startAt"`
+}
+
+// ClientSecretValue The value of a client secret of the connection's app registration.
+// Lookout stores it encrypted and never returns it.
+type ClientSecretValue = string
+
+// ConnectionProblem Why an Entra connection doesn't work, or null if it does.
+type ConnectionProblem string
+
+// ConnectionTest defines model for ConnectionTest.
+type ConnectionTest struct {
+	GrantedPermissions []string `json:"grantedPermissions"`
+
+	// Message What the test found and, if something's wrong, what to do.
+	Message string `json:"message"`
+
+	// Ok Whether Lookout can sync the Entra tenant through the connection.
+	Ok bool `json:"ok"`
+
+	// Problem Why an Entra connection doesn't work, or null if it does.
+	Problem *ConnectionProblem `json:"problem"`
+
+	// WriteMode What the Entra connection may change, detected from the Microsoft
+	// Graph application permissions granted to it, or null if that isn't
+	// known yet:
+	//
+	// - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+	//   client secrets on every app registration.
+	// - `owned_only`: `Application.Read.All` and
+	//   `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+	//   only on app registrations it's an Entra owner of.
+	// - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+	//   Entra tenant but can't rotate.
+	// - `insufficient`: Lookout can't read every app registration, so it
+	//   can't sync the Entra tenant.
+	WriteMode *WriteMode `json:"writeMode"`
+}
+
 // CreateInvitationRequest defines model for CreateInvitationRequest.
 type CreateInvitationRequest struct {
 	// Email The address to invite. The invitee must sign in with an Entra account whose UPN is this address, ignoring case.
@@ -239,6 +414,70 @@ type CreateOrganizationRequest struct {
 	//
 	// Example: contoso
 	Slug OrganizationSlug `json:"slug"`
+}
+
+// EntraConnection The app registration Lookout reaches the Entra tenant through. Its client secret is write-only.
+type EntraConnection struct {
+	// ClientId The client (application) ID of the connection's app registration.
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecretSetAt When its client secret was last saved.
+	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
+}
+
+// EntraTenant defines model for EntraTenant.
+type EntraTenant struct {
+	// AppRegistrationCount How many app registrations Lookout mirrors for it, not counting those deleted in Entra.
+	AppRegistrationCount int `json:"appRegistrationCount"`
+
+	// Connection The app registration Lookout reaches the Entra tenant through. Its client secret is write-only.
+	Connection EntraConnection `json:"connection"`
+	CreatedAt  time.Time       `json:"createdAt"`
+
+	// DisplayName What Lookout calls the Entra tenant.
+	//
+	// Example: Contoso production
+	DisplayName EntraTenantDisplayName `json:"displayName"`
+
+	// PasswordLifetime The `passwordLifetime` restriction of the Entra tenant's default app
+	// management policy, which caps how long client secrets can live.
+	// `unreadable` means the connection may not read the policy: grant it
+	// `Policy.Read.ApplicationConfiguration` to let it.
+	PasswordLifetime PasswordLifetime   `json:"passwordLifetime"`
+	Sync             EntraTenantSync    `json:"sync"`
+	TenantId         openapi_types.UUID `json:"tenantId"`
+
+	// UsersMaySignIn Whether people whose home Entra tenant this is may sign in to Lookout.
+	UsersMaySignIn bool            `json:"usersMaySignIn"`
+	WriteMode      WriteModeStatus `json:"writeMode"`
+}
+
+// EntraTenantDisplayName What Lookout calls the Entra tenant.
+//
+// Example: Contoso production
+type EntraTenantDisplayName = string
+
+// EntraTenantList defines model for EntraTenantList.
+type EntraTenantList struct {
+	EntraTenants []EntraTenant `json:"entraTenants"`
+}
+
+// EntraTenantSync defines model for EntraTenantSync.
+type EntraTenantSync struct {
+	InProgress bool `json:"inProgress"`
+
+	// LagSeconds Seconds since the last successful sync. Null if it has never synced.
+	LagSeconds *int `json:"lagSeconds"`
+
+	// LastError Why the last sync failed, and what to do about it. Null if it succeeded.
+	LastError   *string    `json:"lastError"`
+	LastErrorAt *time.Time `json:"lastErrorAt"`
+
+	// LastFinishedAt When the last sync finished, whether it succeeded or not.
+	LastFinishedAt  *time.Time `json:"lastFinishedAt"`
+	LastFullSyncAt  *time.Time `json:"lastFullSyncAt"`
+	LastStartedAt   *time.Time `json:"lastStartedAt"`
+	LastSucceededAt *time.Time `json:"lastSucceededAt"`
 }
 
 // Error defines model for Error.
@@ -394,6 +633,22 @@ type OrganizationName struct {
 // Example: contoso
 type OrganizationSlug = string
 
+// PasswordLifetime The `passwordLifetime` restriction of the Entra tenant's default app
+// management policy, which caps how long client secrets can live.
+// `unreadable` means the connection may not read the policy: grant it
+// `Policy.Read.ApplicationConfiguration` to let it.
+type PasswordLifetime struct {
+	// Days maxLifetime in whole days.
+	Days *int `json:"days"`
+
+	// MaxLifetime The ISO 8601 duration Entra reports, such as `P90D`.
+	MaxLifetime *string                `json:"maxLifetime"`
+	Status      PasswordLifetimeStatus `json:"status"`
+}
+
+// PasswordLifetimeStatus defines model for PasswordLifetime.Status.
+type PasswordLifetimeStatus string
+
 // PlatformOperator defines model for PlatformOperator.
 type PlatformOperator struct {
 	Account AccountSummary `json:"account"`
@@ -417,6 +672,22 @@ type PlatformOperatorList struct {
 	Operators []PlatformOperator `json:"operators"`
 }
 
+// RegisterEntraTenantRequest defines model for RegisterEntraTenantRequest.
+type RegisterEntraTenantRequest struct {
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecret The value of a client secret of the connection's app registration.
+	// Lookout stores it encrypted and never returns it.
+	ClientSecret *ClientSecretValue `json:"clientSecret,omitempty"`
+
+	// DisplayName What Lookout calls the Entra tenant.
+	//
+	// Example: Contoso production
+	DisplayName    EntraTenantDisplayName `json:"displayName"`
+	TenantId       openapi_types.UUID     `json:"tenantId"`
+	UsersMaySignIn *bool                  `json:"usersMaySignIn,omitempty"`
+}
+
 // Role An Organization member's role.
 type Role string
 
@@ -434,6 +705,59 @@ type SetMemberRoleRequest struct {
 	Role Role `json:"role"`
 }
 
+// UpdateEntraTenantRequest defines model for UpdateEntraTenantRequest.
+type UpdateEntraTenantRequest struct {
+	ClientId *openapi_types.UUID `json:"clientId,omitempty"`
+
+	// ClientSecret The value of a client secret of the connection's app registration.
+	// Lookout stores it encrypted and never returns it.
+	ClientSecret *ClientSecretValue `json:"clientSecret,omitempty"`
+
+	// DisplayName What Lookout calls the Entra tenant.
+	//
+	// Example: Contoso production
+	DisplayName    *EntraTenantDisplayName `json:"displayName,omitempty"`
+	UsersMaySignIn *bool                   `json:"usersMaySignIn,omitempty"`
+}
+
+// WriteMode What the Entra connection may change, detected from the Microsoft
+// Graph application permissions granted to it, or null if that isn't
+// known yet:
+//
+//   - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+//     client secrets on every app registration.
+//   - `owned_only`: `Application.Read.All` and
+//     `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+//     only on app registrations it's an Entra owner of.
+//   - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+//     Entra tenant but can't rotate.
+//   - `insufficient`: Lookout can't read every app registration, so it
+//     can't sync the Entra tenant.
+type WriteMode string
+
+// WriteModeStatus defines model for WriteModeStatus.
+type WriteModeStatus struct {
+	CheckedAt *time.Time `json:"checkedAt"`
+
+	// GrantedPermissions The Microsoft Graph application permissions granted to the connection, by name.
+	GrantedPermissions []string `json:"grantedPermissions"`
+
+	// Mode What the Entra connection may change, detected from the Microsoft
+	// Graph application permissions granted to it, or null if that isn't
+	// known yet:
+	//
+	// - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+	//   client secrets on every app registration.
+	// - `owned_only`: `Application.Read.All` and
+	//   `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+	//   only on app registrations it's an Entra owner of.
+	// - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+	//   Entra tenant but can't rotate.
+	// - `insufficient`: Lookout can't read every app registration, so it
+	//   can't sync the Entra tenant.
+	Mode *WriteMode `json:"mode"`
+}
+
 // AccountId defines model for AccountId.
 type AccountId = openapi_types.UUID
 
@@ -442,6 +766,9 @@ type AuditCursor = string
 
 // AuditLimit defines model for AuditLimit.
 type AuditLimit = int
+
+// EntraTenantId defines model for EntraTenantId.
+type EntraTenantId = openapi_types.UUID
 
 // InvitationId defines model for InvitationId.
 type InvitationId = openapi_types.UUID
@@ -497,6 +824,18 @@ type ShowFakeSignInPageParams struct {
 // ShowFakeSignInPageParamsCodeChallengeMethod defines parameters for ShowFakeSignInPage.
 type ShowFakeSignInPageParamsCodeChallengeMethod string
 
+// ListAppRegistrationsParams defines parameters for ListAppRegistrations.
+type ListAppRegistrationsParams struct {
+	// EntraTenantId Only app registrations in this Entra tenant.
+	EntraTenantId *openapi_types.UUID `form:"entraTenantId,omitempty" json:"entraTenantId,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many app registrations to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListOrganizationAuditParams defines parameters for ListOrganizationAudit.
 type ListOrganizationAuditParams struct {
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
@@ -504,6 +843,12 @@ type ListOrganizationAuditParams struct {
 
 	// Limit How many entries to return.
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// RemoveEntraTenantParams defines parameters for RemoveEntraTenant.
+type RemoveEntraTenantParams struct {
+	// Confirm The Entra tenant's display name, as the Organization admin typed it to confirm.
+	Confirm string `form:"confirm" json:"confirm"`
 }
 
 // ListPlatformAuditParams defines parameters for ListPlatformAudit.
@@ -517,6 +862,12 @@ type ListPlatformAuditParams struct {
 
 // SetDefaultOrganizationJSONRequestBody defines body for SetDefaultOrganization for application/json ContentType.
 type SetDefaultOrganizationJSONRequestBody = SetDefaultOrganizationRequest
+
+// RegisterEntraTenantJSONRequestBody defines body for RegisterEntraTenant for application/json ContentType.
+type RegisterEntraTenantJSONRequestBody = RegisterEntraTenantRequest
+
+// UpdateEntraTenantJSONRequestBody defines body for UpdateEntraTenant for application/json ContentType.
+type UpdateEntraTenantJSONRequestBody = UpdateEntraTenantRequest
 
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
@@ -565,9 +916,30 @@ type ServerInterface interface {
 	// GetOrganization Get an Organization
 	// (GET /api/v1/orgs/{orgSlug})
 	GetOrganization(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ListAppRegistrations List mirrored app registrations
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations)
+	ListAppRegistrations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListAppRegistrationsParams)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
+	// ListEntraTenants List the Organization's Entra tenants
+	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
+	ListEntraTenants(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RegisterEntraTenant Register an Entra tenant
+	// (POST /api/v1/orgs/{orgSlug}/entra-tenants)
+	RegisterEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RemoveEntraTenant Remove an Entra tenant
+	// (DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	RemoveEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId, params RemoveEntraTenantParams)
+	// GetEntraTenant Get an Entra tenant
+	// (GET /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	GetEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
+	// UpdateEntraTenant Change an Entra tenant or its Entra connection
+	// (PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	UpdateEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
+	// TestEntraConnection Test an Entra connection
+	// (POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test)
+	TestEntraConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
 	// ListInvitations List the Organization's Invitations
 	// (GET /api/v1/orgs/{orgSlug}/invitations)
 	ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -939,6 +1311,74 @@ func (siw *ServerInterfaceWrapper) GetOrganization(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListAppRegistrations operation middleware
+func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAppRegistrationsParams
+
+	// ------------- Optional query parameter "entraTenantId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "entraTenantId", r.URL.Query(), &params.EntraTenantId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "entraTenantId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "entraTenantId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAppRegistrations(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListOrganizationAudit operation middleware
 func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, r *http.Request) {
 
@@ -985,6 +1425,214 @@ func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListOrganizationAudit(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListEntraTenants operation middleware
+func (siw *ServerInterfaceWrapper) ListEntraTenants(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListEntraTenants(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterEntraTenant operation middleware
+func (siw *ServerInterfaceWrapper) RegisterEntraTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterEntraTenant(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveEntraTenant operation middleware
+func (siw *ServerInterfaceWrapper) RemoveEntraTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveEntraTenantParams
+
+	// ------------- Required query parameter "confirm" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "confirm", r.URL.Query(), &params.Confirm, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "confirm"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "confirm", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveEntraTenant(w, r, orgSlug, tenantId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetEntraTenant operation middleware
+func (siw *ServerInterfaceWrapper) GetEntraTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetEntraTenant(w, r, orgSlug, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateEntraTenant operation middleware
+func (siw *ServerInterfaceWrapper) UpdateEntraTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateEntraTenant(w, r, orgSlug, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestEntraConnection operation middleware
+func (siw *ServerInterfaceWrapper) TestEntraConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestEntraConnection(w, r, orgSlug, tenantId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1479,6 +2127,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", wrapper.RevokeInvitation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit", wrapper.ListOrganizationAudit)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.ListEntraTenants)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.RegisterEntraTenant)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.RemoveEntraTenant)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.GetEntraTenant)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.UpdateEntraTenant)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", wrapper.TestEntraConnection)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.ListAllOrganizations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.CreateOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/operators", wrapper.ListPlatformOperators)
@@ -2054,6 +2709,71 @@ func (response GetOrganization404JSONResponse) VisitGetOrganizationResponse(w ht
 	return err
 }
 
+type ListAppRegistrationsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListAppRegistrationsParams
+}
+
+type ListAppRegistrationsResponseObject interface {
+	VisitListAppRegistrationsResponse(w http.ResponseWriter) error
+}
+
+type ListAppRegistrations200JSONResponse AppRegistrationPage
+
+func (response ListAppRegistrations200JSONResponse) VisitListAppRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAppRegistrations400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListAppRegistrations400JSONResponse) VisitListAppRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAppRegistrations401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListAppRegistrations401JSONResponse) VisitListAppRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAppRegistrations404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListAppRegistrations404JSONResponse) VisitListAppRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListOrganizationAuditRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Params  ListOrganizationAuditParams
@@ -2122,6 +2842,461 @@ func (response ListOrganizationAudit403JSONResponse) VisitListOrganizationAuditR
 type ListOrganizationAudit404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response ListOrganizationAudit404JSONResponse) VisitListOrganizationAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEntraTenantsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListEntraTenantsResponseObject interface {
+	VisitListEntraTenantsResponse(w http.ResponseWriter) error
+}
+
+type ListEntraTenants200JSONResponse EntraTenantList
+
+func (response ListEntraTenants200JSONResponse) VisitListEntraTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEntraTenants400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListEntraTenants400JSONResponse) VisitListEntraTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEntraTenants401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListEntraTenants401JSONResponse) VisitListEntraTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEntraTenants404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListEntraTenants404JSONResponse) VisitListEntraTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenantRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *RegisterEntraTenantJSONRequestBody
+}
+
+type RegisterEntraTenantResponseObject interface {
+	VisitRegisterEntraTenantResponse(w http.ResponseWriter) error
+}
+
+type RegisterEntraTenant201JSONResponse EntraTenant
+
+func (response RegisterEntraTenant201JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RegisterEntraTenant400JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RegisterEntraTenant401JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RegisterEntraTenant403JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RegisterEntraTenant404JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RegisterEntraTenant409JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveEntraTenantRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+	Params   RemoveEntraTenantParams
+}
+
+type RemoveEntraTenantResponseObject interface {
+	VisitRemoveEntraTenantResponse(w http.ResponseWriter) error
+}
+
+type RemoveEntraTenant204Response struct {
+}
+
+func (response RemoveEntraTenant204Response) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveEntraTenant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveEntraTenant400JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveEntraTenant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveEntraTenant401JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveEntraTenant403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveEntraTenant403JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveEntraTenant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveEntraTenant404JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEntraTenantRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+}
+
+type GetEntraTenantResponseObject interface {
+	VisitGetEntraTenantResponse(w http.ResponseWriter) error
+}
+
+type GetEntraTenant200JSONResponse EntraTenant
+
+func (response GetEntraTenant200JSONResponse) VisitGetEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEntraTenant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetEntraTenant400JSONResponse) VisitGetEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEntraTenant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetEntraTenant401JSONResponse) VisitGetEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEntraTenant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetEntraTenant404JSONResponse) VisitGetEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenantRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+	Body     *UpdateEntraTenantJSONRequestBody
+}
+
+type UpdateEntraTenantResponseObject interface {
+	VisitUpdateEntraTenantResponse(w http.ResponseWriter) error
+}
+
+type UpdateEntraTenant200JSONResponse EntraTenant
+
+func (response UpdateEntraTenant200JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateEntraTenant400JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateEntraTenant401JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateEntraTenant403JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateEntraTenant404JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnectionRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+}
+
+type TestEntraConnectionResponseObject interface {
+	VisitTestEntraConnectionResponse(w http.ResponseWriter) error
+}
+
+type TestEntraConnection200JSONResponse ConnectionTest
+
+func (response TestEntraConnection200JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TestEntraConnection400JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TestEntraConnection401JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TestEntraConnection403JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response TestEntraConnection404JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -3188,9 +4363,30 @@ type StrictServerInterface interface {
 	// GetOrganization Get an Organization
 	// (GET /api/v1/orgs/{orgSlug})
 	GetOrganization(ctx context.Context, request GetOrganizationRequestObject) (GetOrganizationResponseObject, error)
+	// ListAppRegistrations List mirrored app registrations
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations)
+	ListAppRegistrations(ctx context.Context, request ListAppRegistrationsRequestObject) (ListAppRegistrationsResponseObject, error)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
+	// ListEntraTenants List the Organization's Entra tenants
+	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
+	ListEntraTenants(ctx context.Context, request ListEntraTenantsRequestObject) (ListEntraTenantsResponseObject, error)
+	// RegisterEntraTenant Register an Entra tenant
+	// (POST /api/v1/orgs/{orgSlug}/entra-tenants)
+	RegisterEntraTenant(ctx context.Context, request RegisterEntraTenantRequestObject) (RegisterEntraTenantResponseObject, error)
+	// RemoveEntraTenant Remove an Entra tenant
+	// (DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	RemoveEntraTenant(ctx context.Context, request RemoveEntraTenantRequestObject) (RemoveEntraTenantResponseObject, error)
+	// GetEntraTenant Get an Entra tenant
+	// (GET /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	GetEntraTenant(ctx context.Context, request GetEntraTenantRequestObject) (GetEntraTenantResponseObject, error)
+	// UpdateEntraTenant Change an Entra tenant or its Entra connection
+	// (PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	UpdateEntraTenant(ctx context.Context, request UpdateEntraTenantRequestObject) (UpdateEntraTenantResponseObject, error)
+	// TestEntraConnection Test an Entra connection
+	// (POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test)
+	TestEntraConnection(ctx context.Context, request TestEntraConnectionRequestObject) (TestEntraConnectionResponseObject, error)
 	// ListInvitations List the Organization's Invitations
 	// (GET /api/v1/orgs/{orgSlug}/invitations)
 	ListInvitations(ctx context.Context, request ListInvitationsRequestObject) (ListInvitationsResponseObject, error)
@@ -3552,6 +4748,33 @@ func (sh *strictHandler) GetOrganization(w http.ResponseWriter, r *http.Request,
 	}
 }
 
+// ListAppRegistrations operation middleware
+func (sh *strictHandler) ListAppRegistrations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListAppRegistrationsParams) {
+	var request ListAppRegistrationsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAppRegistrations(ctx, request.(ListAppRegistrationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAppRegistrations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAppRegistrationsResponseObject); ok {
+		if err := validResponse.VisitListAppRegistrationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListOrganizationAudit operation middleware
 func (sh *strictHandler) ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams) {
 	var request ListOrganizationAuditRequestObject
@@ -3572,6 +4795,181 @@ func (sh *strictHandler) ListOrganizationAudit(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListOrganizationAuditResponseObject); ok {
 		if err := validResponse.VisitListOrganizationAuditResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListEntraTenants operation middleware
+func (sh *strictHandler) ListEntraTenants(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListEntraTenantsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListEntraTenants(ctx, request.(ListEntraTenantsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEntraTenants")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListEntraTenantsResponseObject); ok {
+		if err := validResponse.VisitListEntraTenantsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterEntraTenant operation middleware
+func (sh *strictHandler) RegisterEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request RegisterEntraTenantRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body RegisterEntraTenantJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterEntraTenant(ctx, request.(RegisterEntraTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterEntraTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterEntraTenantResponseObject); ok {
+		if err := validResponse.VisitRegisterEntraTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveEntraTenant operation middleware
+func (sh *strictHandler) RemoveEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId, params RemoveEntraTenantParams) {
+	var request RemoveEntraTenantRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveEntraTenant(ctx, request.(RemoveEntraTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveEntraTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveEntraTenantResponseObject); ok {
+		if err := validResponse.VisitRemoveEntraTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetEntraTenant operation middleware
+func (sh *strictHandler) GetEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId) {
+	var request GetEntraTenantRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetEntraTenant(ctx, request.(GetEntraTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetEntraTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetEntraTenantResponseObject); ok {
+		if err := validResponse.VisitGetEntraTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateEntraTenant operation middleware
+func (sh *strictHandler) UpdateEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId) {
+	var request UpdateEntraTenantRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+
+	var body UpdateEntraTenantJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateEntraTenant(ctx, request.(UpdateEntraTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateEntraTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateEntraTenantResponseObject); ok {
+		if err := validResponse.VisitUpdateEntraTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestEntraConnection operation middleware
+func (sh *strictHandler) TestEntraConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId) {
+	var request TestEntraConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TestEntraConnection(ctx, request.(TestEntraConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestEntraConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestEntraConnectionResponseObject); ok {
+		if err := validResponse.VisitTestEntraConnectionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -3946,114 +5344,159 @@ func (sh *strictHandler) CreateOrganization(w http.ResponseWriter, r *http.Reque
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"K80STWpGvXt/938DAA==",
+	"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",
+	"wYCaLO/e3/2/AQA=",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -1,0 +1,123 @@
+package worker_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/riverqueue/river"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
+)
+
+// TestWorkerSyncsRegisteredEntraTenants runs the real River worker: its
+// scheduler finds a newly registered Entra tenant and its sync job mirrors
+// it, counting the sync and its lag in the metrics.
+func TestWorkerSyncsRegisteredEntraTenants(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := t.Context()
+	log := slog.New(slog.DiscardHandler)
+	key := make([]byte, secretbox.KeySize)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := secretbox.Parse(base64.StdEncoding.EncodeToString(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := azure.NewFakeGraph()
+
+	// An Organization admin registers the fake Contoso tenant.
+	var accountID, orgID uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO accounts (entra_tenant_id, entra_object_id, display_name)
+		VALUES ($1, $2, 'Avery') RETURNING id`, uuid.New(), uuid.New()).Scan(&accountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO organizations (slug, name, created_by) VALUES ('contoso', 'Contoso', $1) RETURNING id`,
+		accountID).Scan(&orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, account_id, role) VALUES ($1, $2, 'admin')`, orgID, accountID); err != nil {
+		t.Fatal(err)
+	}
+	seed := azure.FakeTenants[0]
+	m := tenancy.Membership{AccountID: accountID, OrgID: orgID, Slug: "contoso", Role: tenancy.RoleAdmin}
+	if _, err := entra.New(pool, keys, graph, log).Register(ctx, m, entra.Registration{
+		TenantID: seed.TenantID, DisplayName: "Contoso", ClientID: seed.ClientID, ClientSecret: logging.Secret(seed.ClientSecret),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := prometheus.NewRegistry()
+	metrics, err := entra.NewSyncMetrics(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := worker.New(pool, log, reg, entra.NewSyncer(pool, keys, graph, metrics, log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed, cancel := client.Subscribe(river.EventKindJobCompleted)
+	defer cancel()
+	if err := client.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := client.Stop(stopCtx); err != nil {
+			t.Errorf("stop worker: %v", err)
+		}
+	})
+
+	deadline := time.After(30 * time.Second)
+	for synced := false; !synced; {
+		select {
+		case ev := <-completed:
+			synced = ev.Job.Kind == (worker.SyncEntraTenantArgs{}).Kind()
+		case <-deadline:
+			t.Fatal("no Entra tenant sync completed within 30s of starting the worker")
+		}
+	}
+
+	var mirrored int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM app_registrations WHERE entra_tenant_id = $1`, seed.TenantID).Scan(&mirrored); err != nil {
+		t.Fatal(err)
+	}
+	if want := len(graph.Applications(seed.TenantID)); mirrored != want {
+		t.Errorf("mirrored %d app registrations, want %d", mirrored, want)
+	}
+	err = testutil.GatherAndCompare(reg, strings.NewReader(`
+# HELP lookout_entra_syncs_total Syncs of Entra tenants, by kind (full or delta) and outcome (success or failure).
+# TYPE lookout_entra_syncs_total counter
+lookout_entra_syncs_total{kind="full",outcome="success"} 1
+`), "lookout_entra_syncs_total")
+	if err != nil {
+		t.Error(err)
+	}
+	// The scheduler sets the lag on its next run.
+	deadline = time.After(30 * time.Second)
+	for {
+		if n, _ := testutil.GatherAndCount(reg, "lookout_entra_sync_lag_seconds"); n == 1 {
+			break
+		}
+		select {
+		case <-completed:
+		case <-deadline:
+			t.Fatal("lookout_entra_sync_lag_seconds was never set")
+		}
+	}
+}

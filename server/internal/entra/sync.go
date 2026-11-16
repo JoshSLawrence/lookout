@@ -1,0 +1,445 @@
+package entra
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+)
+
+// Sync schedule.
+const (
+	// NightlyFullSyncHour is the hour, in UTC, from which each Entra tenant's
+	// next sync is a full sync, once a day.
+	NightlyFullSyncHour = 2
+	// WriteModeRecheck is how often a delta sync checks the connection's
+	// permissions again. Every full sync checks them.
+	WriteModeRecheck = 5 * time.Minute
+	// ownerFetches is how many app registrations' Entra owners a sync reads
+	// at once.
+	ownerFetches = 8
+	// maxErrorLength bounds the error a failed sync records.
+	maxErrorLength = 1000
+)
+
+// errTenantGone means the Entra tenant was removed while it synced.
+var errTenantGone = errors.New("the Entra tenant was removed")
+
+// Kind is a full sync or a delta sync.
+type Kind string
+
+// Sync kinds.
+const (
+	KindFull  Kind = "full"
+	KindDelta Kind = "delta"
+)
+
+// SyncResult is what one sync did.
+type SyncResult struct {
+	Kind Kind
+	// Upserted counts app registrations written; Deleted those newly found
+	// deleted in Entra.
+	Upserted, Deleted int
+}
+
+// SyncMetrics are the sync's Prometheus metrics.
+type SyncMetrics struct {
+	syncs    *prometheus.CounterVec
+	duration *prometheus.HistogramVec
+	lag      *prometheus.GaugeVec
+}
+
+// NewSyncMetrics registers the sync's metrics with reg.
+func NewSyncMetrics(reg prometheus.Registerer) (*SyncMetrics, error) {
+	m := &SyncMetrics{
+		syncs: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "lookout_entra_syncs_total",
+			Help: "Syncs of Entra tenants, by kind (full or delta) and outcome (success or failure).",
+		}, []string{"kind", "outcome"}),
+		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "lookout_entra_sync_duration_seconds",
+			Help:    "How long each sync of an Entra tenant took, by kind.",
+			Buckets: []float64{0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600},
+		}, []string{"kind"}),
+		lag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "lookout_entra_sync_lag_seconds",
+			Help: "Seconds since each Entra tenant last synced successfully (or was registered, if it never has).",
+		}, []string{"tenant_id"}),
+	}
+	for _, c := range []prometheus.Collector{m.syncs, m.duration, m.lag} {
+		if err := reg.Register(c); err != nil {
+			return nil, fmt.Errorf("register sync metrics: %w", err)
+		}
+	}
+	return m, nil
+}
+
+// Syncer keeps the Postgres mirror of Entra tenants current.
+type Syncer struct {
+	pool    *pgxpool.Pool
+	q       *dbq.Queries
+	keys    *secretbox.Keyring
+	graph   azure.Graph
+	log     *slog.Logger
+	metrics *SyncMetrics
+	// Now is the clock; tests replace it.
+	Now func() time.Time
+}
+
+// NewSyncer returns a Syncer. metrics may be nil.
+func NewSyncer(pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, metrics *SyncMetrics, log *slog.Logger) *Syncer {
+	return &Syncer{pool: pool, q: dbq.New(pool), keys: keys, graph: graph, log: log, metrics: metrics, Now: time.Now}
+}
+
+// DueTenants lists the Entra tenants whose next sync is due: their last
+// sync finished at least their Organization's sync interval ago.
+func (s *Syncer) DueTenants(ctx context.Context) ([]uuid.UUID, error) {
+	ids, err := s.q.ListEntraTenantsDueForSync(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list Entra tenants due for sync: %w", err)
+	}
+	return ids, nil
+}
+
+// UpdateLag sets the sync lag metric of every Entra tenant.
+func (s *Syncer) UpdateLag(ctx context.Context) error {
+	if s.metrics == nil {
+		return nil
+	}
+	rows, err := s.q.ListEntraTenantSyncTimes(ctx)
+	if err != nil {
+		return fmt.Errorf("read sync times: %w", err)
+	}
+	now := s.Now()
+	s.metrics.lag.Reset()
+	for _, r := range rows {
+		since := r.CreatedAt
+		if r.LastSyncSucceededAt != nil {
+			since = *r.LastSyncSucceededAt
+		}
+		s.metrics.lag.WithLabelValues(r.TenantID.String()).Set(max(now.Sub(since).Seconds(), 0))
+	}
+	return nil
+}
+
+// LastNightly is the most recent NightlyFullSyncHour before now: an Entra
+// tenant whose last full sync is older than it is due a full sync.
+func LastNightly(now time.Time) time.Time {
+	now = now.UTC()
+	t := time.Date(now.Year(), now.Month(), now.Day(), NightlyFullSyncHour, 0, 0, 0, time.UTC)
+	if t.After(now) {
+		t = t.AddDate(0, 0, -1)
+	}
+	return t
+}
+
+// Sync syncs one Entra tenant: a full sync if it has never had one, its
+// delta link has expired or the nightly one is due, and otherwise a delta
+// sync. It records the outcome on the Entra tenant either way; the error it
+// returns is the sync's own. It does nothing if the Entra tenant has been
+// removed.
+func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, error) {
+	row, err := s.q.GetEntraTenantForSync(ctx, tenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SyncResult{}, nil
+	}
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("read Entra tenant: %w", err)
+	}
+	if err := s.q.RecordSyncStarted(ctx, tenantID); err != nil {
+		return SyncResult{}, fmt.Errorf("record sync start: %w", err)
+	}
+
+	start := s.Now()
+	kind := KindDelta
+	if row.DeltaLink == nil || row.LastFullSyncAt == nil || row.LastFullSyncAt.Before(LastNightly(start)) {
+		kind = KindFull
+	}
+	res, syncErr := s.sync(ctx, row, kind)
+	if res.Kind == "" {
+		res.Kind = kind
+	}
+	if s.metrics != nil {
+		outcome := "success"
+		if syncErr != nil {
+			outcome = "failure"
+		}
+		s.metrics.syncs.WithLabelValues(string(res.Kind), outcome).Inc()
+		s.metrics.duration.WithLabelValues(string(res.Kind)).Observe(s.Now().Sub(start).Seconds())
+	}
+	if syncErr == nil {
+		return res, nil
+	}
+	if ctx.Err() != nil {
+		return res, syncErr
+	}
+	if err := s.q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{
+		TenantID:        tenantID,
+		Error:           new(describe(syncErr)),
+		ForgetDeltaLink: errors.Is(syncErr, azure.ErrDeltaExpired),
+	}); err != nil {
+		return res, errors.Join(syncErr, fmt.Errorf("record sync failure: %w", err))
+	}
+	return res, syncErr
+}
+
+// describe turns a sync error into what the Entra tenant's sync status
+// shows an Organization admin.
+func describe(err error) string {
+	msg := err.Error()
+	var ce *azure.ConnectionError
+	if errors.As(err, &ce) {
+		msg = ce.Problem.Advice()
+	}
+	if len(msg) > maxErrorLength {
+		msg = msg[:maxErrorLength]
+	}
+	return msg
+}
+
+func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind) (SyncResult, error) {
+	creds, err := credentials(s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	tg := s.graph.Tenant(creds)
+
+	// The write mode, checked on every full sync and every few minutes.
+	if kind == KindFull || row.WriteModeCheckedAt == nil || s.Now().Sub(*row.WriteModeCheckedAt) >= WriteModeRecheck {
+		perms, err := tg.Permissions(ctx)
+		if azure.ProblemOf(err) == azure.ProblemConsentMissing {
+			perms, err = azure.Permissions{WriteMode: azure.WriteModeInsufficient}, nil
+		}
+		if err != nil {
+			return SyncResult{}, fmt.Errorf("read the connection's permissions: %w", err)
+		}
+		if err := recordWriteMode(ctx, s.q, row.TenantID, row.ClientSecretSetAt, perms); err != nil {
+			return SyncResult{}, err
+		}
+		if perms.WriteMode == azure.WriteModeInsufficient {
+			return SyncResult{}, &azure.ConnectionError{Problem: azure.ProblemConsentMissing}
+		}
+	}
+
+	if kind == KindFull {
+		pl, err := tg.PasswordLifetime(ctx)
+		if err != nil {
+			return SyncResult{}, fmt.Errorf("read the app management policy: %w", err)
+		}
+		if err := s.recordPasswordLifetime(ctx, row, pl); err != nil {
+			return SyncResult{}, err
+		}
+	}
+
+	link := ""
+	if kind == KindDelta {
+		link = *row.DeltaLink
+	}
+	delta, err := tg.ApplicationsDelta(ctx, link)
+	if errors.Is(err, azure.ErrDeltaExpired) {
+		s.log.InfoContext(ctx, "the delta link expired: running a full sync", "tenant_id", row.TenantID)
+		kind = KindFull
+		delta, err = tg.ApplicationsDelta(ctx, "")
+	}
+	if err != nil {
+		return SyncResult{Kind: kind}, fmt.Errorf("query app registrations: %w", err)
+	}
+
+	apps, removed := delta.Changed, delta.Removed
+	if kind == KindDelta {
+		// A delta may carry only the changed properties: read each changed
+		// app registration whole.
+		apps, removed, err = s.refetch(ctx, tg, delta)
+		if err != nil {
+			return SyncResult{Kind: kind}, err
+		}
+	}
+	owners, err := s.owners(ctx, tg, apps)
+	if err != nil {
+		return SyncResult{Kind: kind}, err
+	}
+
+	res := SyncResult{Kind: kind}
+	err = inTx(ctx, s.pool, s.q, func(q *dbq.Queries) error {
+		seen := make([]uuid.UUID, 0, len(apps))
+		for _, a := range apps {
+			ok, err := mirror(ctx, q, row.TenantID, a, owners[a.ObjectID])
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errTenantGone
+			}
+			seen = append(seen, a.ObjectID)
+			res.Upserted++
+		}
+		if kind == KindFull {
+			n, err := q.MarkAppRegistrationsDeletedExcept(ctx, dbq.MarkAppRegistrationsDeletedExceptParams{EntraTenantID: row.TenantID, Seen: seen})
+			if err != nil {
+				return fmt.Errorf("mark app registrations deleted: %w", err)
+			}
+			res.Deleted += int(n)
+		}
+		for _, id := range removed {
+			n, err := q.MarkAppRegistrationDeleted(ctx, dbq.MarkAppRegistrationDeletedParams{EntraTenantID: row.TenantID, ObjectID: id})
+			if err != nil {
+				return fmt.Errorf("mark app registration deleted: %w", err)
+			}
+			res.Deleted += int(n)
+		}
+		_, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
+			TenantID: row.TenantID, DeltaLink: &delta.DeltaLink, FullSync: kind == KindFull, ConnectionSetAt: row.ClientSecretSetAt,
+		})
+		if err != nil {
+			return fmt.Errorf("record sync success: %w", err)
+		}
+		return nil
+	})
+	if errors.Is(err, errTenantGone) {
+		s.log.InfoContext(ctx, "the Entra tenant was removed while it synced", "tenant_id", row.TenantID)
+		return SyncResult{Kind: kind}, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	s.log.DebugContext(ctx, "synced Entra tenant", "tenant_id", row.TenantID, "kind", kind, "upserted", res.Upserted, "deleted", res.Deleted)
+	return res, nil
+}
+
+func (s *Syncer) recordPasswordLifetime(ctx context.Context, row dbq.GetEntraTenantForSyncRow, pl azure.PasswordLifetime) error {
+	params := dbq.RecordPasswordLifetimeParams{TenantID: row.TenantID, ConnectionSetAt: row.ClientSecretSetAt, Status: string(pl.Status)}
+	if pl.Status == azure.PasswordLifetimeSet {
+		if pl.Days < 0 || pl.Days > math.MaxInt32 {
+			return fmt.Errorf("the app management policy's passwordLifetime %q is out of range", pl.MaxLifetime)
+		}
+		days := int32(pl.Days)
+		params.MaxLifetime, params.Days = &pl.MaxLifetime, &days
+	}
+	if err := s.q.RecordPasswordLifetime(ctx, params); err != nil {
+		return fmt.Errorf("store the password lifetime: %w", err)
+	}
+	return nil
+}
+
+// refetch reads each app registration a delta says changed. One that's
+// gone by now counts as removed.
+func (s *Syncer) refetch(ctx context.Context, tg azure.TenantGraph, d azure.Delta) ([]azure.Application, []uuid.UUID, error) {
+	apps := make([]azure.Application, len(d.Changed))
+	missing := make([]bool, len(d.Changed))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(ownerFetches)
+	for i, changed := range d.Changed {
+		g.Go(func() error {
+			a, err := tg.Application(gctx, changed.ObjectID)
+			if errors.Is(err, azure.ErrNotFound) {
+				missing[i] = true
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read app registration %s: %w", changed.ObjectID, err)
+			}
+			apps[i] = a
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, nil, err
+	}
+	removed := d.Removed
+	var found []azure.Application
+	for i, a := range apps {
+		if missing[i] {
+			removed = append(removed, d.Changed[i].ObjectID)
+			continue
+		}
+		found = append(found, a)
+	}
+	return found, removed, nil
+}
+
+// owners reads the Entra owners of each app registration. One deleted
+// meanwhile keeps no owners; the next sync notices it's gone.
+func (s *Syncer) owners(ctx context.Context, tg azure.TenantGraph, apps []azure.Application) (map[uuid.UUID][]uuid.UUID, error) {
+	got := make([][]uuid.UUID, len(apps))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(ownerFetches)
+	for i, a := range apps {
+		g.Go(func() error {
+			o, err := tg.Owners(gctx, a.ObjectID)
+			if err != nil && !errors.Is(err, azure.ErrNotFound) {
+				return fmt.Errorf("read the Entra owners of app registration %s: %w", a.ObjectID, err)
+			}
+			got[i] = o
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID][]uuid.UUID, len(apps))
+	for i, a := range apps {
+		out[a.ObjectID] = got[i]
+	}
+	return out, nil
+}
+
+// mirror writes one app registration, its client secrets and its
+// certificates. It reports false if the Entra tenant is gone.
+func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.Application, owners []uuid.UUID) (bool, error) {
+	if owners == nil {
+		owners = []uuid.UUID{}
+	}
+	id, err := q.UpsertAppRegistration(ctx, dbq.UpsertAppRegistrationParams{
+		EntraTenantID:    tenantID,
+		ObjectID:         a.ObjectID,
+		AppID:            a.AppID,
+		DisplayName:      a.DisplayName,
+		CreatedInEntraAt: a.CreatedAt,
+		OwnerObjectIds:   owners,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("mirror app registration %s: %w", a.ObjectID, err)
+	}
+
+	keep := make([]uuid.UUID, 0, len(a.ClientSecrets))
+	for _, cs := range a.ClientSecrets {
+		keep = append(keep, cs.KeyID)
+		if err := q.UpsertClientSecret(ctx, dbq.UpsertClientSecretParams{
+			AppRegistrationID: id, KeyID: cs.KeyID, DisplayName: cs.DisplayName, Hint: cs.Hint, StartAt: cs.Start, EndAt: cs.End,
+		}); err != nil {
+			return false, fmt.Errorf("mirror client secret %s: %w", cs.KeyID, err)
+		}
+	}
+	if _, err := q.DeleteClientSecretsExcept(ctx, dbq.DeleteClientSecretsExceptParams{AppRegistrationID: id, Keep: keep}); err != nil {
+		return false, fmt.Errorf("drop removed client secrets: %w", err)
+	}
+
+	keep = make([]uuid.UUID, 0, len(a.Certificates))
+	for _, c := range a.Certificates {
+		keep = append(keep, c.KeyID)
+		if err := q.UpsertCertificate(ctx, dbq.UpsertCertificateParams{
+			AppRegistrationID: id, KeyID: c.KeyID, DisplayName: c.DisplayName, EndAt: c.End,
+		}); err != nil {
+			return false, fmt.Errorf("mirror certificate %s: %w", c.KeyID, err)
+		}
+	}
+	if _, err := q.DeleteCertificatesExcept(ctx, dbq.DeleteCertificatesExceptParams{AppRegistrationID: id, Keep: keep}); err != nil {
+		return false, fmt.Errorf("drop removed certificates: %w", err)
+	}
+	return true, nil
+}

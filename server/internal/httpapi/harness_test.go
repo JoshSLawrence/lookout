@@ -1,6 +1,8 @@
 package httpapi_test
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"html"
 	"io"
@@ -18,8 +20,11 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
@@ -38,6 +43,10 @@ type harness struct {
 	client   *http.Client
 	// lastLogin is the response to the last GET /auth/login.
 	lastLogin *response
+	// graph is the fake Microsoft Graph behind the API and syncer.
+	graph *azure.FakeGraph
+	// syncer syncs Entra tenants from graph, as the worker does.
+	syncer *entra.Syncer
 }
 
 type harnessOptions struct {
@@ -75,14 +84,20 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		}
 		idp = fake
 	}
-	if opts.tenants == nil {
-		opts.tenants = signin.NoRegisteredTenants{}
-	}
 	if opts.operators == nil {
 		opts.operators = []config.EntraIdentity{{TenantID: auth.FakeIdentities[0].TenantID, ObjectID: auth.FakeIdentities[0].ObjectID}}
 	}
 
 	log := slog.New(slog.DiscardHandler)
+	keys, err := secretbox.Parse(testMasterKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := azure.NewFakeGraph()
+	entraTenants := entra.New(pool, keys, graph, log)
+	if opts.tenants == nil {
+		opts.tenants = entraTenants
+	}
 	sessions := session.NewStore(pool)
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:       "1.2.3",
@@ -91,6 +106,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Identity:      idp,
 		Sessions:      sessions,
 		Tenancy:       tenancy.New(pool, opts.mailer, log),
+		Entra:         entraTenants,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -108,7 +124,20 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
-	return &harness{t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv)}
+	return &harness{
+		t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv),
+		graph: graph, syncer: entra.NewSyncer(pool, keys, graph, nil, log),
+	}
+}
+
+// testMasterKey is a fresh master key for one test.
+func testMasterKey(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, secretbox.KeySize)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(b)
 }
 
 // newBrowser returns a client with its own cookie jar that, like a test

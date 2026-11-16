@@ -15,6 +15,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -38,6 +39,9 @@ type Server struct {
 	// Tenancy manages Organizations, their members and Invitations, and the
 	// Platform operator role.
 	Tenancy *tenancy.Service
+	// Entra manages Entra tenants and their Entra connections, and reads
+	// the mirror of their app registrations.
+	Entra *entra.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)

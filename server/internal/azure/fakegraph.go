@@ -1,0 +1,542 @@
+package azure
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+)
+
+// FakeTenantSeed is one of the fake Entra tenants that FakeGraph starts
+// with, and its Entra connection. Register it in Lookout, in fake mode,
+// with these values.
+type FakeTenantSeed struct {
+	TenantID    uuid.UUID
+	DisplayName string
+	ClientID    uuid.UUID
+	// ClientSecret is the fake connection's client secret. It's public,
+	// and works only against FakeGraph.
+	ClientSecret string
+	WriteMode    WriteMode
+}
+
+// The fake Entra tenants. Contoso, Fabrikam and Tailspin are the home
+// tenants of the fake sign-in page's identities (package auth), so
+// registering one with "users may sign in" lets its people sign in.
+var FakeTenants = []FakeTenantSeed{
+	{
+		TenantID:     uuid.MustParse(config.FakeOperatorTenantID),
+		DisplayName:  "Contoso",
+		ClientID:     uuid.MustParse("5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2"),
+		ClientSecret: fakeClientSecret("contoso"),
+		WriteMode:    WriteModeTenantWide,
+	},
+	{
+		TenantID:     uuid.MustParse("2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f"),
+		DisplayName:  "Fabrikam",
+		ClientID:     uuid.MustParse("6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3"),
+		ClientSecret: fakeClientSecret("fabrikam"),
+		WriteMode:    WriteModeOwnedOnly,
+	},
+	{
+		TenantID:     uuid.MustParse("7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c"),
+		DisplayName:  "Tailspin Toys",
+		ClientID:     uuid.MustParse("7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4"),
+		ClientSecret: fakeClientSecret("tailspin"),
+		WriteMode:    WriteModeReadOnly,
+	},
+}
+
+// fakeClientSecret is the client secret of a fake tenant's connection:
+// fake-<tenant>-connection-secret. It's public, and only FakeGraph accepts
+// it.
+func fakeClientSecret(tenant string) string {
+	return "fake-" + tenant + "-connection-secret"
+}
+
+// FakeConnectionAppName is the display name of each fake tenant's
+// connection app registration.
+const FakeConnectionAppName = "Lookout Entra connection"
+
+// fakeNamespace makes the fake's object IDs the same in every process, so
+// the API and the worker, each with its own FakeGraph, agree.
+var fakeNamespace = uuid.MustParse("3d6f0a51-8a43-4d1e-9a7c-0b5e2f1c4d88")
+
+// FakeObjectID is the deterministic object ID the fake gives name in
+// tenantID.
+func FakeObjectID(tenantID uuid.UUID, name string) uuid.UUID {
+	return uuid.NewSHA1(fakeNamespace, []byte(tenantID.String()+"/"+name))
+}
+
+// FakeGraph is an in-memory Graph for development and tests, seeded with
+// FakeTenants. Its exported methods are the test controls: add and remove
+// app registrations and client secrets, change Entra owners, and change a
+// tenant's write mode.
+type FakeGraph struct {
+	// Metrics, if set, counts the throttling that ThrottleNext simulates.
+	Metrics *Metrics
+
+	mu      sync.Mutex
+	tenants map[uuid.UUID]*fakeTenant
+	now     func() time.Time
+}
+
+var _ Graph = (*FakeGraph)(nil)
+
+type fakeTenant struct {
+	seed     FakeTenantSeed
+	spID     uuid.UUID
+	apps     map[uuid.UUID]*fakeApp
+	seq      int64
+	minDelta int64
+	policy   PasswordLifetime
+	throttle int
+}
+
+type fakeApp struct {
+	app     Application
+	owners  []uuid.UUID
+	deleted bool
+	// changed is the sequence number of its last change.
+	changed int64
+}
+
+// FakeApp describes an app registration to add to FakeGraph.
+type FakeApp struct {
+	DisplayName string
+	Owners      []uuid.UUID
+	// ClientSecrets are the client secrets' display names and lifetimes.
+	ClientSecrets []FakeCredential
+	Certificates  []FakeCredential
+}
+
+// FakeCredential is a client secret or certificate to add.
+type FakeCredential struct {
+	DisplayName string
+	Lifetime    time.Duration
+}
+
+// NewFakeGraph returns a FakeGraph seeded with FakeTenants.
+func NewFakeGraph() *FakeGraph {
+	g := &FakeGraph{tenants: map[uuid.UUID]*fakeTenant{}, now: time.Now}
+	for _, seed := range FakeTenants {
+		g.seed(seed)
+	}
+	return g
+}
+
+// The fake people who own the seeded app registrations: the fake sign-in
+// page's Avery (Platform operator) and Blake (member), both of Contoso.
+var (
+	fakeAvery = uuid.MustParse(config.FakeOperatorObjectID)
+	fakeBlake = uuid.MustParse("33d3e7a2-3aad-40d7-9375-f3ef56845c59")
+)
+
+const day = 24 * time.Hour
+
+func (g *FakeGraph) seed(s FakeTenantSeed) {
+	t := &fakeTenant{
+		seed:   s,
+		spID:   FakeObjectID(s.TenantID, "service principal/"+s.ClientID.String()),
+		apps:   map[uuid.UUID]*fakeApp{},
+		policy: PasswordLifetime{Status: PasswordLifetimeNotSet},
+	}
+	g.tenants[s.TenantID] = t
+	// The seeded app registrations' dates are whole days, so every process
+	// seeds the same ones on the same day.
+	now := g.now().UTC().Truncate(day)
+	add := func(name string, owners []uuid.UUID, secrets, certs []FakeCredential) {
+		g.addLocked(t, FakeApp{DisplayName: name, Owners: owners, ClientSecrets: secrets, Certificates: certs}, now, s.ClientID)
+	}
+	// The connection's own app registration, which it owns, so it can
+	// rotate its own client secret in Owned-only mode.
+	add(FakeConnectionAppName, []uuid.UUID{t.spID}, []FakeCredential{{"Lookout connection", 180 * day}}, nil)
+	name := s.DisplayName
+	switch s.WriteMode {
+	case WriteModeTenantWide:
+		add(name+" Payroll API", []uuid.UUID{fakeAvery}, []FakeCredential{{"payroll-prod", 20 * day}, {"payroll-old", -3 * day}}, nil)
+		add(name+" HR Portal", []uuid.UUID{fakeBlake}, []FakeCredential{{"hr-portal", 200 * day}}, []FakeCredential{{"CN=hr-portal", 365 * day}})
+		add(name+" Build Pipeline", []uuid.UUID{fakeAvery, fakeBlake}, []FakeCredential{{"ci", 6 * day}, {"ci-next", 90 * day}}, nil)
+		add(name+" Data Export", nil, []FakeCredential{{"export", 45 * day}}, nil)
+		add(name+" Legacy CRM", []uuid.UUID{fakeBlake}, nil, []FakeCredential{{"CN=legacy-crm", 30 * day}})
+		t.policy = PasswordLifetime{Status: PasswordLifetimeSet, MaxLifetime: "P365D", Days: 365}
+	case WriteModeOwnedOnly:
+		add(name+" Orders", []uuid.UUID{t.spID}, []FakeCredential{{"orders", 25 * day}}, nil)
+		add(name+" Website", nil, []FakeCredential{{"website", 120 * day}}, nil)
+		t.policy = PasswordLifetime{Status: PasswordLifetimeUnreadable}
+	default:
+		add(name+" Mobile Backend", nil, []FakeCredential{{"mobile", 60 * day}}, nil)
+	}
+}
+
+// addLocked adds an app registration, with a sequence number for delta
+// queries. appID is its client ID, or uuid.Nil for a new one.
+func (g *FakeGraph) addLocked(t *fakeTenant, a FakeApp, now time.Time, connectionClientID uuid.UUID) Application {
+	id := FakeObjectID(t.seed.TenantID, "app/"+a.DisplayName)
+	if existing, ok := t.apps[id]; ok && !existing.deleted {
+		id = uuid.New()
+	}
+	appID := FakeObjectID(t.seed.TenantID, "appId/"+a.DisplayName)
+	if a.DisplayName == FakeConnectionAppName {
+		appID = connectionClientID
+	}
+	created := now
+	app := Application{ObjectID: id, AppID: appID, DisplayName: a.DisplayName, CreatedAt: &created}
+	for i, c := range a.ClientSecrets {
+		app.ClientSecrets = append(app.ClientSecrets, fakeSecret(t, a.DisplayName, i, c, now))
+	}
+	for i, c := range a.Certificates {
+		name, end := c.DisplayName, now.Add(c.Lifetime)
+		app.Certificates = append(app.Certificates, Certificate{
+			KeyID: FakeObjectID(t.seed.TenantID, "cert/"+a.DisplayName+"/"+strconv.Itoa(i)), DisplayName: &name, End: &end,
+		})
+	}
+	t.seq++
+	t.apps[id] = &fakeApp{app: app, owners: slices.Clone(a.Owners), changed: t.seq}
+	return cloneApp(app)
+}
+
+func fakeSecret(t *fakeTenant, appName string, i int, c FakeCredential, now time.Time) ClientSecret {
+	keyID := FakeObjectID(t.seed.TenantID, "secret/"+appName+"/"+c.DisplayName+"/"+strconv.Itoa(i))
+	name, hint := c.DisplayName, strings.ToUpper(keyID.String()[:3])
+	start, end := now.Add(min(c.Lifetime, 0)-day), now.Add(c.Lifetime)
+	return ClientSecret{KeyID: keyID, DisplayName: &name, Hint: &hint, Start: &start, End: &end}
+}
+
+func cloneApp(a Application) Application {
+	a.ClientSecrets = slices.Clone(a.ClientSecrets)
+	a.Certificates = slices.Clone(a.Certificates)
+	return a
+}
+
+// Tenant implements Graph.
+func (g *FakeGraph) Tenant(c Credentials) TenantGraph {
+	return &fakeTenantGraph{g: g, creds: c}
+}
+
+type fakeTenantGraph struct {
+	g     *FakeGraph
+	creds Credentials
+}
+
+// tenant checks the credentials as Entra would, and returns the tenant
+// locked. Unlock g.mu when done.
+func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
+	f.g.mu.Lock()
+	t, ok := f.g.tenants[f.creds.TenantID]
+	switch {
+	case !ok:
+		f.g.mu.Unlock()
+		return nil, &ConnectionError{ProblemTenantNotFound, errors.New("fake: no such tenant")}
+	case t.seed.ClientID != f.creds.ClientID:
+		f.g.mu.Unlock()
+		return nil, &ConnectionError{ProblemAppNotFound, errors.New("fake: no such client ID in this tenant")}
+	case t.seed.ClientSecret != f.creds.ClientSecret.Reveal():
+		f.g.mu.Unlock()
+		return nil, &ConnectionError{ProblemInvalidSecret, errors.New("fake: wrong client secret")}
+	case needRead && t.seed.WriteMode == WriteModeInsufficient:
+		f.g.mu.Unlock()
+		return nil, &ConnectionError{ProblemConsentMissing, errors.New("fake: no Application.Read.All")}
+	}
+	if t.throttle > 0 {
+		t.throttle--
+		f.g.Metrics.throttled(t.seed.TenantID, 0)
+	}
+	return t, nil
+}
+
+// CheckToken implements TenantGraph.
+func (f *fakeTenantGraph) CheckToken(context.Context) error {
+	_, err := f.tenant(false)
+	if err == nil {
+		f.g.mu.Unlock()
+	}
+	return err
+}
+
+// Permissions implements TenantGraph.
+func (f *fakeTenantGraph) Permissions(context.Context) (Permissions, error) {
+	t, err := f.tenant(true)
+	if err != nil {
+		return Permissions{}, err
+	}
+	defer f.g.mu.Unlock()
+	var granted []string
+	switch t.seed.WriteMode {
+	case WriteModeTenantWide:
+		granted = []string{PermissionApplicationReadWriteAll}
+	case WriteModeOwnedOnly:
+		granted = []string{PermissionApplicationReadAll, PermissionApplicationReadWriteOwnedBy}
+	case WriteModeReadOnly:
+		granted = []string{PermissionApplicationReadAll}
+	}
+	return Permissions{ServicePrincipalID: t.spID, Granted: granted, WriteMode: DetectWriteMode(granted)}, nil
+}
+
+const fakeDeltaPrefix = "https://graph.fake.invalid/v1.0/applications/delta?$deltatoken="
+
+// ApplicationsDelta implements TenantGraph.
+func (f *fakeTenantGraph) ApplicationsDelta(_ context.Context, deltaLink string) (Delta, error) {
+	t, err := f.tenant(true)
+	if err != nil {
+		return Delta{}, err
+	}
+	defer f.g.mu.Unlock()
+	from := int64(-1)
+	if deltaLink != "" {
+		token, ok := strings.CutPrefix(deltaLink, fakeDeltaPrefix)
+		tenant, seq, ok2 := strings.Cut(token, ".")
+		n, err := strconv.ParseInt(seq, 10, 64)
+		if !ok || !ok2 || err != nil || tenant != t.seed.TenantID.String() {
+			return Delta{}, fmt.Errorf("fake: %q isn't a delta link for this tenant", deltaLink)
+		}
+		if n < t.minDelta {
+			return Delta{}, fmt.Errorf("%w: fake: delta links before %d have expired", ErrDeltaExpired, t.minDelta)
+		}
+		from = n
+	}
+	d := Delta{DeltaLink: fakeDeltaPrefix + t.seed.TenantID.String() + "." + strconv.FormatInt(t.seq, 10)}
+	for _, id := range sortedIDs(t.apps) {
+		a := t.apps[id]
+		switch {
+		case from >= 0 && a.changed <= from:
+		case a.deleted && from >= 0:
+			d.Removed = append(d.Removed, id)
+		case !a.deleted:
+			d.Changed = append(d.Changed, cloneApp(a.app))
+		}
+	}
+	return d, nil
+}
+
+func sortedIDs(apps map[uuid.UUID]*fakeApp) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(apps))
+	for id := range apps {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return ids
+}
+
+// Application implements TenantGraph.
+func (f *fakeTenantGraph) Application(_ context.Context, objectID uuid.UUID) (Application, error) {
+	t, err := f.tenant(true)
+	if err != nil {
+		return Application{}, err
+	}
+	defer f.g.mu.Unlock()
+	a, ok := t.apps[objectID]
+	if !ok || a.deleted {
+		return Application{}, ErrNotFound
+	}
+	return cloneApp(a.app), nil
+}
+
+// Owners implements TenantGraph.
+func (f *fakeTenantGraph) Owners(_ context.Context, objectID uuid.UUID) ([]uuid.UUID, error) {
+	t, err := f.tenant(true)
+	if err != nil {
+		return nil, err
+	}
+	defer f.g.mu.Unlock()
+	a, ok := t.apps[objectID]
+	if !ok || a.deleted {
+		return nil, ErrNotFound
+	}
+	return slices.Clone(a.owners), nil
+}
+
+// PasswordLifetime implements TenantGraph.
+func (f *fakeTenantGraph) PasswordLifetime(context.Context) (PasswordLifetime, error) {
+	t, err := f.tenant(true)
+	if err != nil {
+		return PasswordLifetime{}, err
+	}
+	defer f.g.mu.Unlock()
+	return t.policy, nil
+}
+
+// --- Test controls -----------------------------------------------------------
+
+func (g *FakeGraph) mustTenant(tenantID uuid.UUID) *fakeTenant {
+	t, ok := g.tenants[tenantID]
+	if !ok {
+		panic(fmt.Sprintf("FakeGraph has no tenant %s", tenantID))
+	}
+	return t
+}
+
+func (g *FakeGraph) mustApp(t *fakeTenant, objectID uuid.UUID) *fakeApp {
+	a, ok := t.apps[objectID]
+	if !ok {
+		panic(fmt.Sprintf("FakeGraph tenant %s has no app registration %s", t.seed.TenantID, objectID))
+	}
+	return a
+}
+
+// changed records a change to a, for delta queries.
+func (t *fakeTenant) changed(a *fakeApp) {
+	t.seq++
+	a.changed = t.seq
+}
+
+// FakeConnection returns the Entra connection of a seeded tenant.
+func FakeConnection(tenantID uuid.UUID) Credentials {
+	for _, s := range FakeTenants {
+		if s.TenantID == tenantID {
+			return Credentials{TenantID: s.TenantID, ClientID: s.ClientID, ClientSecret: logging.Secret(s.ClientSecret)}
+		}
+	}
+	panic(fmt.Sprintf("no fake tenant %s", tenantID))
+}
+
+// AddTenant adds a fake Entra tenant, seeded like FakeTenants are.
+func (g *FakeGraph) AddTenant(s FakeTenantSeed) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.seed(s)
+}
+
+// AddApplication adds an app registration to a tenant and returns it.
+func (g *FakeGraph) AddApplication(tenantID uuid.UUID, a FakeApp) Application {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	return g.addLocked(t, a, g.now().UTC(), t.seed.ClientID)
+}
+
+// RemoveApplication deletes an app registration, as deleting it in Entra
+// does: it can be restored.
+func (g *FakeGraph) RemoveApplication(tenantID, objectID uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	a.deleted = true
+	t.changed(a)
+}
+
+// RestoreApplication restores a deleted app registration.
+func (g *FakeGraph) RestoreApplication(tenantID, objectID uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	a.deleted = false
+	t.changed(a)
+}
+
+// RenameApplication changes an app registration's display name.
+func (g *FakeGraph) RenameApplication(tenantID, objectID uuid.UUID, name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	a.app.DisplayName = name
+	t.changed(a)
+}
+
+// AddClientSecret adds a client secret to an app registration and returns
+// it. A negative lifetime adds one that has already expired.
+func (g *FakeGraph) AddClientSecret(tenantID, objectID uuid.UUID, c FakeCredential) ClientSecret {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	s := fakeSecret(t, a.app.DisplayName, len(a.app.ClientSecrets), c, g.now().UTC())
+	s.KeyID = uuid.New()
+	a.app.ClientSecrets = append(a.app.ClientSecrets, s)
+	t.changed(a)
+	return s
+}
+
+// RemoveClientSecret deletes a client secret from an app registration.
+func (g *FakeGraph) RemoveClientSecret(tenantID, objectID, keyID uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	a.app.ClientSecrets = slices.DeleteFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID })
+	t.changed(a)
+}
+
+// SetOwners replaces an app registration's Entra owners.
+func (g *FakeGraph) SetOwners(tenantID, objectID uuid.UUID, owners []uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	a.owners = slices.Clone(owners)
+	t.changed(a)
+}
+
+// SetWriteMode changes the permissions granted to a tenant's connection.
+// WriteModeInsufficient takes away even Application.Read.All.
+func (g *FakeGraph) SetWriteMode(tenantID uuid.UUID, m WriteMode) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).seed.WriteMode = m
+}
+
+// SetPasswordLifetime changes a tenant's app management policy.
+func (g *FakeGraph) SetPasswordLifetime(tenantID uuid.UUID, p PasswordLifetime) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).policy = p
+}
+
+// SetClientSecret changes the client secret a tenant's connection accepts,
+// as rotating it would.
+func (g *FakeGraph) SetClientSecret(tenantID uuid.UUID, secret string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).seed.ClientSecret = secret
+}
+
+// ExpireDeltaLinks makes Graph refuse every delta link handed out so far.
+func (g *FakeGraph) ExpireDeltaLinks(tenantID uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	t.seq++
+	t.minDelta = t.seq
+}
+
+// ThrottleNext makes the next n requests to a tenant count as throttled
+// and retried.
+func (g *FakeGraph) ThrottleNext(tenantID uuid.UUID, n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).throttle = n
+}
+
+// Applications returns a tenant's app registrations that aren't deleted.
+func (g *FakeGraph) Applications(tenantID uuid.UUID) []Application {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	var out []Application
+	for _, id := range sortedIDs(t.apps) {
+		if a := t.apps[id]; !a.deleted {
+			out = append(out, cloneApp(a.app))
+		}
+	}
+	return out
+}
+
+// ServicePrincipalID returns the object ID of a tenant connection's
+// service principal.
+func (g *FakeGraph) ServicePrincipalID(tenantID uuid.UUID) uuid.UUID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.mustTenant(tenantID).spID
+}

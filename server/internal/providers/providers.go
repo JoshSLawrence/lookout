@@ -6,6 +6,8 @@ package providers
 import (
 	"errors"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -20,12 +22,17 @@ type Set struct {
 }
 
 // New builds the Set that cfg selects, reporting every service it can't
-// build.
-func New(cfg config.Config) (Set, error) {
-	az, azErr := azure.New(cfg.Azure)
+// build. reg, if set, receives the Graph throttling metrics.
+func New(cfg config.Config, reg prometheus.Registerer) (Set, error) {
+	var metrics *azure.Metrics
+	var metricsErr error
+	if reg != nil {
+		metrics, metricsErr = azure.NewMetrics(reg)
+	}
+	az, azErr := azure.New(cfg.Azure, metrics)
 	m, mailErr := mail.New(cfg.Azure)
 	id, idErr := auth.New(cfg)
-	if err := errors.Join(azErr, mailErr, idErr); err != nil {
+	if err := errors.Join(metricsErr, azErr, mailErr, idErr); err != nil {
 		return Set{}, err
 	}
 	return Set{Azure: az, Mail: m, Identity: id}, nil

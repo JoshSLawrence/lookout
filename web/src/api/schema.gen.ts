@@ -401,6 +401,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/entra-tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Organization's Entra tenants
+         * @description Every Entra tenant registered to the Organization, by display name,
+         *     with its Entra connection's client ID (never its client secret), its
+         *     write mode and the state of its sync. Any member can list them.
+         */
+        get: operations["listEntraTenants"];
+        put?: never;
+        /**
+         * Register an Entra tenant
+         * @description Organization admins only. Registers an Entra tenant with its Entra
+         *     connection: the client ID and client secret of a single-tenant app
+         *     registration there. Lookout stores the client secret encrypted and
+         *     never returns it. The worker syncs the Entra tenant within seconds.
+         *
+         *     An Entra tenant can belong to only one Organization, so registering
+         *     one that's already registered answers 409.
+         */
+        post: operations["registerEntraTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an Entra tenant
+         * @description Any member can read it.
+         */
+        get: operations["getEntraTenant"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove an Entra tenant
+         * @description Organization admins only. Deletes the Entra tenant, its Entra
+         *     connection and Lookout's mirror of its app registrations. It changes
+         *     nothing in Entra. To confirm, `confirm` must be the Entra tenant's
+         *     display name, exactly; otherwise it answers 400.
+         */
+        delete: operations["removeEntraTenant"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an Entra tenant or its Entra connection
+         * @description Organization admins only. Leave out what stays the same. A new client
+         *     secret replaces the stored one; a new client ID needs its client
+         *     secret too. Changing the Entra connection makes the next sync, due at
+         *     once, a full sync, and checks the write mode again.
+         */
+        patch: operations["updateEntraTenant"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test an Entra connection
+         * @description Organization admins only. Acquires a token through the Entra
+         *     connection and reads the Microsoft Graph permissions granted to it,
+         *     then stores the write mode they give. It answers 200 whether or not
+         *     the connection works: `ok` says which, and `message` says what to do
+         *     about a problem.
+         */
+        post: operations["testEntraConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List mirrored app registrations
+         * @description The app registrations in the Organization's Entra tenants, as the
+         *     last sync saw them, by display name, one page at a time, with their
+         *     client secrets (never their values) and certificates. It includes
+         *     app registrations deleted in Entra, with `deletedInEntraAt` set. Any
+         *     member can list them. Lookout reads them from its own database, never
+         *     from Entra.
+         */
+        get: operations["listAppRegistrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/organizations": {
         parameters: {
             query?: never;
@@ -755,6 +870,201 @@ export interface components {
             /** @description Pass it as `cursor` to get the next, older page. Null on the last page. */
             nextCursor: string | null;
         };
+        /**
+         * @description What Lookout calls the Entra tenant.
+         * @example Contoso production
+         */
+        EntraTenantDisplayName: string;
+        /**
+         * @description The value of a client secret of the connection's app registration.
+         *     Lookout stores it encrypted and never returns it.
+         */
+        ClientSecretValue: string;
+        /**
+         * @description What the Entra connection may change, detected from the Microsoft
+         *     Graph application permissions granted to it, or null if that isn't
+         *     known yet:
+         *
+         *     - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+         *       client secrets on every app registration.
+         *     - `owned_only`: `Application.Read.All` and
+         *       `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+         *       only on app registrations it's an Entra owner of.
+         *     - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+         *       Entra tenant but can't rotate.
+         *     - `insufficient`: Lookout can't read every app registration, so it
+         *       can't sync the Entra tenant.
+         * @enum {string|null}
+         */
+        WriteMode: "tenant_wide" | "owned_only" | "read_only" | "insufficient" | null;
+        /**
+         * @description Why an Entra connection doesn't work, or null if it does.
+         * @enum {string|null}
+         */
+        ConnectionProblem: "invalid_secret" | "secret_expired" | "tenant_not_found" | "app_not_found" | "consent_missing" | "unreachable" | "failed" | null;
+        /** @description The app registration Lookout reaches the Entra tenant through. Its client secret is write-only. */
+        EntraConnection: {
+            /**
+             * Format: uuid
+             * @description The client (application) ID of the connection's app registration.
+             */
+            clientId: string;
+            /**
+             * Format: date-time
+             * @description When its client secret was last saved.
+             */
+            clientSecretSetAt: string;
+        };
+        WriteModeStatus: {
+            mode: components["schemas"]["WriteMode"];
+            /** @description The Microsoft Graph application permissions granted to the connection, by name. */
+            grantedPermissions: string[];
+            /** Format: date-time */
+            checkedAt: string | null;
+        };
+        /**
+         * @description The `passwordLifetime` restriction of the Entra tenant's default app
+         *     management policy, which caps how long client secrets can live.
+         *     `unreadable` means the connection may not read the policy: grant it
+         *     `Policy.Read.ApplicationConfiguration` to let it.
+         */
+        PasswordLifetime: {
+            /** @enum {string} */
+            status: "unknown" | "not_set" | "set" | "unreadable";
+            /** @description The ISO 8601 duration Entra reports, such as `P90D`. */
+            maxLifetime: string | null;
+            /** @description maxLifetime in whole days. */
+            days: number | null;
+        };
+        EntraTenantSync: {
+            inProgress: boolean;
+            /** Format: date-time */
+            lastStartedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the last sync finished, whether it succeeded or not.
+             */
+            lastFinishedAt: string | null;
+            /** Format: date-time */
+            lastSucceededAt: string | null;
+            /** Format: date-time */
+            lastFullSyncAt: string | null;
+            /** @description Why the last sync failed, and what to do about it. Null if it succeeded. */
+            lastError: string | null;
+            /** Format: date-time */
+            lastErrorAt: string | null;
+            /** @description Seconds since the last successful sync. Null if it has never synced. */
+            lagSeconds: number | null;
+        };
+        EntraTenant: {
+            /** Format: uuid */
+            tenantId: string;
+            displayName: components["schemas"]["EntraTenantDisplayName"];
+            /** @description Whether people whose home Entra tenant this is may sign in to Lookout. */
+            usersMaySignIn: boolean;
+            connection: components["schemas"]["EntraConnection"];
+            writeMode: components["schemas"]["WriteModeStatus"];
+            passwordLifetime: components["schemas"]["PasswordLifetime"];
+            sync: components["schemas"]["EntraTenantSync"];
+            /** @description How many app registrations Lookout mirrors for it, not counting those deleted in Entra. */
+            appRegistrationCount: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        EntraTenantList: {
+            entraTenants: components["schemas"]["EntraTenant"][];
+        };
+        RegisterEntraTenantRequest: {
+            /** Format: uuid */
+            tenantId: string;
+            displayName: components["schemas"]["EntraTenantDisplayName"];
+            /** @default false */
+            usersMaySignIn: boolean;
+            /** Format: uuid */
+            clientId: string;
+            clientSecret: components["schemas"]["ClientSecretValue"];
+        };
+        UpdateEntraTenantRequest: {
+            displayName?: components["schemas"]["EntraTenantDisplayName"];
+            usersMaySignIn?: boolean;
+            /** Format: uuid */
+            clientId?: string;
+            clientSecret?: components["schemas"]["ClientSecretValue"];
+        };
+        ConnectionTest: {
+            /** @description Whether Lookout can sync the Entra tenant through the connection. */
+            ok: boolean;
+            problem: components["schemas"]["ConnectionProblem"];
+            /** @description What the test found and, if something's wrong, what to do. */
+            message: string;
+            writeMode: components["schemas"]["WriteMode"];
+            grantedPermissions: string[];
+        };
+        /** @description A client secret on an app registration, as Entra describes it. Lookout never sees its value. */
+        ClientSecret: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            keyId: string;
+            displayName: string | null;
+            /** @description The first characters of the value, as Entra shows them. */
+            hint: string | null;
+            /** Format: date-time */
+            startAt: string | null;
+            /** Format: date-time */
+            endAt: string | null;
+        };
+        Certificate: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            keyId: string;
+            displayName: string | null;
+            /** Format: date-time */
+            endAt: string | null;
+        };
+        AppRegistration: {
+            /**
+             * Format: uuid
+             * @description Lookout's ID for the app registration.
+             */
+            id: string;
+            /** Format: uuid */
+            entraTenantId: string;
+            /**
+             * Format: uuid
+             * @description The application object's ID in Entra.
+             */
+            objectId: string;
+            /**
+             * Format: uuid
+             * @description The application (client) ID.
+             */
+            appId: string;
+            displayName: string;
+            /** Format: date-time */
+            createdInEntraAt: string | null;
+            /** @description The object IDs of its Entra owners. */
+            ownerObjectIds: string[];
+            /** @description Whether this is the app registration of the Entra tenant's Entra connection. */
+            isEntraConnection: boolean;
+            /** @description Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets. */
+            lookoutIsOwner: boolean;
+            /**
+             * Format: date-time
+             * @description When a sync found it deleted in Entra. Null while it exists.
+             */
+            deletedInEntraAt: string | null;
+            /** Format: date-time */
+            lastSyncedAt: string;
+            clientSecrets: components["schemas"]["ClientSecret"][];
+            certificates: components["schemas"]["Certificate"][];
+        };
+        AppRegistrationPage: {
+            appRegistrations: components["schemas"]["AppRegistration"][];
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+        };
     };
     responses: {
         /** @description The request doesn't match this API. */
@@ -811,6 +1121,8 @@ export interface components {
         OrgSlug: components["schemas"]["OrganizationSlug"];
         AccountId: string;
         InvitationId: string;
+        /** @description The Entra tenant's ID (its directory ID). */
+        EntraTenantId: string;
         /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
         AuditCursor: string;
         /** @description How many entries to return. */
@@ -1325,6 +1637,217 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listEntraTenants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Entra tenants. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTenantList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    registerEntraTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterEntraTenantRequest"];
+            };
+        };
+        responses: {
+            /** @description The registered Entra tenant. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTenant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getEntraTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The Entra tenant's ID (its directory ID). */
+                tenantId: components["parameters"]["EntraTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Entra tenant. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTenant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeEntraTenant: {
+        parameters: {
+            query: {
+                /** @description The Entra tenant's display name, as the Organization admin typed it to confirm. */
+                confirm: string;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The Entra tenant's ID (its directory ID). */
+                tenantId: components["parameters"]["EntraTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateEntraTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The Entra tenant's ID (its directory ID). */
+                tenantId: components["parameters"]["EntraTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEntraTenantRequest"];
+            };
+        };
+        responses: {
+            /** @description The Entra tenant, changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTenant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    testEntraConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The Entra tenant's ID (its directory ID). */
+                tenantId: components["parameters"]["EntraTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the test found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAppRegistrations: {
+        parameters: {
+            query?: {
+                /** @description Only app registrations in this Entra tenant. */
+                entraTenantId?: string;
+                /** @description The `nextCursor` of the previous page. Leave it out for the first page. */
+                cursor?: string;
+                /** @description How many app registrations to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of app registrations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppRegistrationPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };
     };

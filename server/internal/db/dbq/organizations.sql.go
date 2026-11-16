@@ -65,7 +65,7 @@ const createOrganization = `-- name: CreateOrganization :one
 
 INSERT INTO organizations (slug, name, created_by)
 VALUES ($1, $2, $3)
-RETURNING id, slug, name, created_by, created_at
+RETURNING id, slug, name, created_by, created_at, sync_interval_seconds
 `
 
 type CreateOrganizationParams struct {
@@ -86,6 +86,7 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 		&i.Name,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.SyncIntervalSeconds,
 	)
 	return i, err
 }

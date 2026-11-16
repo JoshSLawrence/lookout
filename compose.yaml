@@ -27,6 +27,11 @@ x-server: &server
     LOOKOUT_SIGNIN_CLIENT_ID: ${LOOKOUT_SIGNIN_CLIENT_ID:-}
     LOOKOUT_SIGNIN_CLIENT_SECRET: ${LOOKOUT_SIGNIN_CLIENT_SECRET:-}
     LOOKOUT_SIGNIN_CLIENT_SECRET_FILE: ${LOOKOUT_SIGNIN_CLIENT_SECRET_FILE:-}
+    # The master key that encrypts connection client secrets, which the api
+    # and worker share. Empty in fake mode means a well-known fake key. As
+    # above, prefer the _FILE variant.
+    LOOKOUT_MASTER_KEY: ${LOOKOUT_MASTER_KEY:-}
+    LOOKOUT_MASTER_KEY_FILE: ${LOOKOUT_MASTER_KEY_FILE:-}
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]

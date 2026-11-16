@@ -24,6 +24,20 @@ type Account struct {
 	Upn                      *string
 }
 
+type AppRegistration struct {
+	ID               uuid.UUID
+	OrganizationID   uuid.UUID
+	EntraTenantID    uuid.UUID
+	ObjectID         uuid.UUID
+	AppID            uuid.UUID
+	DisplayName      string
+	CreatedInEntraAt *time.Time
+	OwnerObjectIds   []uuid.UUID
+	DeletedInEntraAt *time.Time
+	FirstSyncedAt    time.Time
+	LastSyncedAt     time.Time
+}
+
 type AuditEntry struct {
 	ID             int64
 	OrganizationID *uuid.UUID
@@ -34,6 +48,54 @@ type AuditEntry struct {
 	TargetID       string
 	Details        []byte
 	CreatedAt      time.Time
+}
+
+type Certificate struct {
+	ID                uuid.UUID
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	DisplayName       *string
+	EndAt             *time.Time
+	FirstSyncedAt     time.Time
+}
+
+type ClientSecret struct {
+	ID                uuid.UUID
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	DisplayName       *string
+	Hint              *string
+	StartAt           *time.Time
+	EndAt             *time.Time
+	FirstSyncedAt     time.Time
+}
+
+type EntraTenant struct {
+	TenantID               uuid.UUID
+	OrganizationID         uuid.UUID
+	DisplayName            string
+	UsersMaySignIn         bool
+	ClientID               uuid.UUID
+	ClientSecretKeyVersion int32
+	ClientSecretCiphertext []byte
+	ClientSecretSetAt      time.Time
+	CreatedBy              *uuid.UUID
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	WriteMode              *string
+	GrantedPermissions     []string
+	ServicePrincipalID     *uuid.UUID
+	WriteModeCheckedAt     *time.Time
+	PasswordLifetimeStatus string
+	PasswordMaxLifetime    *string
+	PasswordLifetimeDays   *int32
+	DeltaLink              *string
+	LastSyncStartedAt      *time.Time
+	LastSyncFinishedAt     *time.Time
+	LastSyncSucceededAt    *time.Time
+	LastFullSyncAt         *time.Time
+	LastSyncError          *string
+	LastSyncErrorAt        *time.Time
 }
 
 type Invitation struct {
@@ -50,11 +112,12 @@ type Invitation struct {
 }
 
 type Organization struct {
-	ID        uuid.UUID
-	Slug      string
-	Name      string
-	CreatedBy uuid.UUID
-	CreatedAt time.Time
+	ID                  uuid.UUID
+	Slug                string
+	Name                string
+	CreatedBy           uuid.UUID
+	CreatedAt           time.Time
+	SyncIntervalSeconds int32
 }
 
 type OrganizationMember struct {

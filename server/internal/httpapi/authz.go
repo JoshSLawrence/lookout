@@ -35,6 +35,11 @@ const (
 var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}":         true,
 	"GET " + OrgPrefix + "{orgSlug}/members": true,
+	// Members browse the master list, which names each app registration's
+	// Entra tenant. Changing Entra tenants is for admins.
+	"GET " + OrgPrefix + "{orgSlug}/entra-tenants":            true,
+	"GET " + OrgPrefix + "{orgSlug}/entra-tenants/{tenantId}": true,
+	"GET " + OrgPrefix + "{orgSlug}/app-registrations":        true,
 }
 
 func (s *Server) authorize(next http.Handler) http.Handler {

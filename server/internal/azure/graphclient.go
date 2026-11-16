@@ -1,0 +1,534 @@
+package azure
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
+)
+
+// The Microsoft Graph application, whose service principal holds the app
+// roles (application permissions) granted to an Entra connection.
+const microsoftGraphAppID = "00000003-0000-0000-c000-000000000000"
+
+// applicationSelect are the app registration properties Lookout mirrors.
+const applicationSelect = "id,appId,displayName,createdDateTime,passwordCredentials,keyCredentials"
+
+// GraphOptions configure a GraphClient. The zero value talks to the global
+// Microsoft cloud.
+type GraphOptions struct {
+	// AuthorityURL is the Entra authority. Default
+	// https://login.microsoftonline.com.
+	AuthorityURL string
+	// GraphURL is the Microsoft Graph endpoint, with its version. Default
+	// https://graph.microsoft.com/v1.0.
+	GraphURL string
+	// HTTPClient makes every request. Default: one with a 60-second
+	// timeout.
+	HTTPClient *http.Client
+	// Metrics, if set, counts throttling.
+	Metrics *Metrics
+	// MaxRetries is how often a throttled or unavailable request is
+	// retried. Default 5.
+	MaxRetries int
+	// MaxRetryWait caps how long one retry waits, whatever Retry-After
+	// says. Default 2 minutes.
+	MaxRetryWait time.Duration
+	// sleep waits between retries; tests replace it.
+	sleep func(ctx context.Context, d time.Duration) error
+}
+
+// GraphClient is the real Graph: Microsoft Graph's REST API, with an
+// OAuth 2.0 client credentials token for each Entra connection.
+type GraphClient struct {
+	opts  GraphOptions
+	graph *url.URL
+
+	mu      sync.Mutex
+	tenants map[[32]byte]*graphTenant
+}
+
+var _ Graph = (*GraphClient)(nil)
+
+// NewGraphClient returns a GraphClient.
+func NewGraphClient(opts GraphOptions) *GraphClient {
+	if opts.AuthorityURL == "" {
+		opts.AuthorityURL = "https://login.microsoftonline.com"
+	}
+	if opts.GraphURL == "" {
+		opts.GraphURL = "https://graph.microsoft.com/v1.0"
+	}
+	opts.AuthorityURL = strings.TrimSuffix(opts.AuthorityURL, "/")
+	opts.GraphURL = strings.TrimSuffix(opts.GraphURL, "/")
+	if opts.HTTPClient == nil {
+		opts.HTTPClient = &http.Client{Timeout: time.Minute}
+	}
+	if opts.MaxRetries == 0 {
+		opts.MaxRetries = 5
+	}
+	if opts.MaxRetryWait == 0 {
+		opts.MaxRetryWait = 2 * time.Minute
+	}
+	if opts.sleep == nil {
+		opts.sleep = sleepContext
+	}
+	graph, err := url.Parse(opts.GraphURL)
+	if err != nil {
+		panic(fmt.Sprintf("azure: invalid GraphURL %q: %v", opts.GraphURL, err))
+	}
+	return &GraphClient{opts: opts, graph: graph, tenants: map[[32]byte]*graphTenant{}}
+}
+
+// Tenant implements Graph. Clients are cached per connection, so each keeps
+// its token until it expires.
+func (g *GraphClient) Tenant(c Credentials) TenantGraph {
+	key := sha256.Sum256([]byte(c.TenantID.String() + "\x00" + c.ClientID.String() + "\x00" + c.ClientSecret.Reveal()))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if t, ok := g.tenants[key]; ok {
+		return t
+	}
+	cc := clientcredentials.Config{
+		ClientID:     c.ClientID.String(),
+		ClientSecret: c.ClientSecret.Reveal(),
+		TokenURL:     g.opts.AuthorityURL + "/" + url.PathEscape(c.TenantID.String()) + "/oauth2/v2.0/token",
+		Scopes:       []string{g.graph.Scheme + "://" + g.graph.Host + "/.default"},
+		AuthStyle:    oauth2.AuthStyleInParams,
+	}
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, g.opts.HTTPClient)
+	t := &graphTenant{g: g, creds: c, tokens: cc.TokenSource(ctx)}
+	g.tenants[key] = t
+	return t
+}
+
+type graphTenant struct {
+	g      *GraphClient
+	creds  Credentials
+	tokens oauth2.TokenSource
+
+	mu      sync.Mutex
+	graphSP *graphServicePrincipal
+}
+
+// aadsts finds the AADSTS error code in an Entra error description.
+var aadsts = regexp.MustCompile(`AADSTS(\d+)`)
+
+// CheckToken implements TenantGraph.
+func (t *graphTenant) CheckToken(context.Context) error {
+	_, err := t.token()
+	return err
+}
+
+func (t *graphTenant) token() (*oauth2.Token, error) {
+	tok, err := t.tokens.Token()
+	if err == nil {
+		return tok, nil
+	}
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) {
+		code := ""
+		if m := aadsts.FindStringSubmatch(re.ErrorDescription); m != nil {
+			code = m[1]
+		}
+		// Entra's description names the tenant and client; keep only the
+		// code and the first line.
+		detail := fmt.Errorf("token request: %s AADSTS%s", re.ErrorCode, code)
+		switch code {
+		case "7000215":
+			return nil, &ConnectionError{ProblemInvalidSecret, detail}
+		case "7000222":
+			return nil, &ConnectionError{ProblemSecretExpired, detail}
+		case "90002", "900023", "90072":
+			return nil, &ConnectionError{ProblemTenantNotFound, detail}
+		case "700016":
+			return nil, &ConnectionError{ProblemAppNotFound, detail}
+		case "65001", "500011", "7000112":
+			return nil, &ConnectionError{ProblemConsentMissing, detail}
+		}
+		if re.Response != nil && re.Response.StatusCode >= 500 {
+			return nil, &ConnectionError{ProblemUnreachable, detail}
+		}
+		return nil, &ConnectionError{ProblemFailed, detail}
+	}
+	return nil, &ConnectionError{ProblemUnreachable, fmt.Errorf("token request: %w", unwrapURLError(err))}
+}
+
+// unwrapURLError drops the URL from a *url.Error, which for token requests
+// names the tenant.
+func unwrapURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// GraphError is an error response from Microsoft Graph.
+type GraphError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *GraphError) Error() string {
+	return fmt.Sprintf("Microsoft Graph answered %d %s: %s", e.Status, e.Code, e.Message)
+}
+
+// get fetches a Graph URL into out, retrying when Graph throttles or is
+// briefly unavailable. rawURL is relative to GraphURL, or absolute, as in a
+// nextLink, in which case it must point at GraphURL's host.
+func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
+	target := rawURL
+	if !strings.HasPrefix(rawURL, "https://") && !strings.HasPrefix(rawURL, "http://") {
+		target = t.g.opts.GraphURL + rawURL
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme != t.g.graph.Scheme || u.Host != t.g.graph.Host {
+		// Never send a token anywhere but Graph.
+		return fmt.Errorf("refusing to follow a link away from %s", t.g.graph.Host)
+	}
+
+	for attempt := 0; ; attempt++ {
+		tok, err := t.token()
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+		req.Header.Set("Accept", "application/json")
+		res, err := t.g.opts.HTTPClient.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return &ConnectionError{ProblemUnreachable, fmt.Errorf("GET %s: %w", u.Path, unwrapURLError(err))}
+		}
+		body, readErr := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+		_ = res.Body.Close()
+		if readErr != nil {
+			return &ConnectionError{ProblemUnreachable, fmt.Errorf("GET %s: read response: %w", u.Path, readErr)}
+		}
+
+		if retryable(res.StatusCode) && attempt < t.g.opts.MaxRetries {
+			wait := retryAfter(res.Header.Get("Retry-After"), attempt, t.g.opts.MaxRetryWait)
+			if res.StatusCode == http.StatusTooManyRequests || res.Header.Get("Retry-After") != "" {
+				t.g.opts.Metrics.throttled(t.creds.TenantID, wait)
+			}
+			if err := t.g.opts.sleep(ctx, wait); err != nil {
+				return err
+			}
+			continue
+		}
+		if res.StatusCode >= 300 {
+			return graphError(res.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, out); err != nil {
+			return fmt.Errorf("GET %s: decode response: %w", u.Path, err)
+		}
+		return nil
+	}
+}
+
+func retryable(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable ||
+		status == http.StatusGatewayTimeout || status == http.StatusBadGateway
+}
+
+// retryAfter is how long to wait before retrying: what Retry-After says, in
+// seconds or as an HTTP date, or else exponential backoff from one second.
+func retryAfter(header string, attempt int, maxWait time.Duration) time.Duration {
+	wait := time.Duration(math.Pow(2, float64(attempt))) * time.Second
+	if header != "" {
+		if s, err := strconv.Atoi(strings.TrimSpace(header)); err == nil && s >= 0 {
+			wait = time.Duration(s) * time.Second
+		} else if at, err := http.ParseTime(header); err == nil {
+			wait = max(time.Until(at), 0)
+		}
+	}
+	return min(wait, maxWait)
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func graphError(status int, body []byte) error {
+	var e struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(body, &e)
+	ge := &GraphError{Status: status, Code: e.Error.Code, Message: e.Error.Message}
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return &ConnectionError{ProblemConsentMissing, ge}
+	case status >= 500:
+		return &ConnectionError{ProblemUnreachable, ge}
+	}
+	return ge
+}
+
+func isStatus(err error, status int) bool {
+	var ge *GraphError
+	if errors.As(err, &ge) {
+		return ge.Status == status
+	}
+	return false
+}
+
+// Graph's JSON shapes.
+
+type graphPage[T any] struct {
+	Value     []T    `json:"value"`
+	NextLink  string `json:"@odata.nextLink"`
+	DeltaLink string `json:"@odata.deltaLink"`
+}
+
+type graphApplication struct {
+	ID                  uuid.UUID  `json:"id"`
+	AppID               uuid.UUID  `json:"appId"`
+	DisplayName         *string    `json:"displayName"`
+	CreatedDateTime     *time.Time `json:"createdDateTime"`
+	PasswordCredentials []struct {
+		KeyID         uuid.UUID  `json:"keyId"`
+		DisplayName   *string    `json:"displayName"`
+		Hint          *string    `json:"hint"`
+		StartDateTime *time.Time `json:"startDateTime"`
+		EndDateTime   *time.Time `json:"endDateTime"`
+	} `json:"passwordCredentials"`
+	KeyCredentials []struct {
+		KeyID       uuid.UUID  `json:"keyId"`
+		DisplayName *string    `json:"displayName"`
+		EndDateTime *time.Time `json:"endDateTime"`
+	} `json:"keyCredentials"`
+	Removed *struct {
+		Reason string `json:"reason"`
+	} `json:"@removed"`
+}
+
+func (a graphApplication) toApplication() Application {
+	out := Application{ObjectID: a.ID, AppID: a.AppID, CreatedAt: a.CreatedDateTime}
+	if a.DisplayName != nil {
+		out.DisplayName = *a.DisplayName
+	}
+	for _, p := range a.PasswordCredentials {
+		out.ClientSecrets = append(out.ClientSecrets, ClientSecret{
+			KeyID: p.KeyID, DisplayName: p.DisplayName, Hint: p.Hint, Start: p.StartDateTime, End: p.EndDateTime,
+		})
+	}
+	for _, k := range a.KeyCredentials {
+		out.Certificates = append(out.Certificates, Certificate{KeyID: k.KeyID, DisplayName: k.DisplayName, End: k.EndDateTime})
+	}
+	return out
+}
+
+type graphServicePrincipal struct {
+	ID       uuid.UUID `json:"id"`
+	AppRoles []struct {
+		ID    uuid.UUID `json:"id"`
+		Value string    `json:"value"`
+	} `json:"appRoles"`
+}
+
+// ApplicationsDelta implements TenantGraph.
+func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error) {
+	next := "/applications/delta?$select=" + applicationSelect
+	if deltaLink != "" {
+		next = deltaLink
+	}
+	var d Delta
+	for next != "" {
+		var page graphPage[graphApplication]
+		if err := t.get(ctx, next, &page); err != nil {
+			if deltaLink != "" && deltaExpired(err) {
+				return Delta{}, fmt.Errorf("%w: %w", ErrDeltaExpired, err)
+			}
+			return Delta{}, err
+		}
+		for _, a := range page.Value {
+			if a.Removed != nil {
+				d.Removed = append(d.Removed, a.ID)
+				continue
+			}
+			d.Changed = append(d.Changed, a.toApplication())
+		}
+		next = page.NextLink
+		if next == "" {
+			d.DeltaLink = page.DeltaLink
+		}
+	}
+	if d.DeltaLink == "" {
+		return Delta{}, errors.New("microsoft Graph ended the delta query without a delta link")
+	}
+	return d, nil
+}
+
+// deltaExpired reports whether Graph refused a delta link because it's too
+// old or no longer valid.
+func deltaExpired(err error) bool {
+	var ge *GraphError
+	if !errors.As(err, &ge) {
+		return false
+	}
+	switch ge.Code {
+	case "syncStateNotFound", "syncStateInvalid", "resyncRequired", "Directory_ExpiredPageToken", "ExpiredPageToken":
+		return true
+	}
+	return ge.Status == http.StatusGone
+}
+
+// Application implements TenantGraph.
+func (t *graphTenant) Application(ctx context.Context, objectID uuid.UUID) (Application, error) {
+	var a graphApplication
+	err := t.get(ctx, "/applications/"+objectID.String()+"?$select="+applicationSelect, &a)
+	if isStatus(err, http.StatusNotFound) {
+		return Application{}, ErrNotFound
+	}
+	if err != nil {
+		return Application{}, err
+	}
+	return a.toApplication(), nil
+}
+
+// Owners implements TenantGraph.
+func (t *graphTenant) Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UUID, error) {
+	var owners []uuid.UUID
+	next := "/applications/" + objectID.String() + "/owners?$select=id&$top=999"
+	for next != "" {
+		var page graphPage[struct {
+			ID uuid.UUID `json:"id"`
+		}]
+		err := t.get(ctx, next, &page)
+		if isStatus(err, http.StatusNotFound) {
+			return nil, ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range page.Value {
+			owners = append(owners, o.ID)
+		}
+		next = page.NextLink
+	}
+	return owners, nil
+}
+
+// Permissions implements TenantGraph.
+func (t *graphTenant) Permissions(ctx context.Context) (Permissions, error) {
+	graphSP, err := t.microsoftGraphSP(ctx)
+	if err != nil {
+		return Permissions{}, err
+	}
+	var own graphServicePrincipal
+	err = t.get(ctx, "/servicePrincipals(appId='"+t.creds.ClientID.String()+"')?$select=id", &own)
+	if isStatus(err, http.StatusNotFound) {
+		return Permissions{}, &ConnectionError{ProblemAppNotFound, errors.New("the connection's app registration has no service principal in this tenant")}
+	}
+	if err != nil {
+		return Permissions{}, err
+	}
+
+	roles := map[uuid.UUID]string{}
+	for _, r := range graphSP.AppRoles {
+		roles[r.ID] = r.Value
+	}
+	var granted []string
+	next := "/servicePrincipals/" + own.ID.String() + "/appRoleAssignments?$top=999"
+	for next != "" {
+		var page graphPage[struct {
+			AppRoleID  uuid.UUID `json:"appRoleId"`
+			ResourceID uuid.UUID `json:"resourceId"`
+		}]
+		if err := t.get(ctx, next, &page); err != nil {
+			return Permissions{}, err
+		}
+		for _, a := range page.Value {
+			if name, ok := roles[a.AppRoleID]; ok && a.ResourceID == graphSP.ID && !slices.Contains(granted, name) {
+				granted = append(granted, name)
+			}
+		}
+		next = page.NextLink
+	}
+	slices.Sort(granted)
+	return Permissions{ServicePrincipalID: own.ID, Granted: granted, WriteMode: DetectWriteMode(granted)}, nil
+}
+
+// microsoftGraphSP reads, once, the tenant's Microsoft Graph service
+// principal and the app roles it defines.
+func (t *graphTenant) microsoftGraphSP(ctx context.Context) (*graphServicePrincipal, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.graphSP != nil {
+		return t.graphSP, nil
+	}
+	var sp graphServicePrincipal
+	if err := t.get(ctx, "/servicePrincipals(appId='"+microsoftGraphAppID+"')?$select=id,appRoles", &sp); err != nil {
+		return nil, err
+	}
+	t.graphSP = &sp
+	return &sp, nil
+}
+
+// PasswordLifetime implements TenantGraph.
+func (t *graphTenant) PasswordLifetime(ctx context.Context) (PasswordLifetime, error) {
+	var policy struct {
+		IsEnabled               bool `json:"isEnabled"`
+		ApplicationRestrictions *struct {
+			PasswordCredentials []struct {
+				RestrictionType string `json:"restrictionType"`
+				State           string `json:"state"`
+				MaxLifetime     string `json:"maxLifetime"`
+			} `json:"passwordCredentials"`
+		} `json:"applicationRestrictions"`
+	}
+	err := t.get(ctx, "/policies/defaultAppManagementPolicy", &policy)
+	switch {
+	case ProblemOf(err) == ProblemConsentMissing:
+		return PasswordLifetime{Status: PasswordLifetimeUnreadable}, nil
+	case isStatus(err, http.StatusNotFound):
+		return PasswordLifetime{Status: PasswordLifetimeNotSet}, nil
+	case err != nil:
+		return PasswordLifetime{}, err
+	}
+	if !policy.IsEnabled || policy.ApplicationRestrictions == nil {
+		return PasswordLifetime{Status: PasswordLifetimeNotSet}, nil
+	}
+	for _, r := range policy.ApplicationRestrictions.PasswordCredentials {
+		if r.RestrictionType != "passwordLifetime" || strings.EqualFold(r.State, "disabled") || r.MaxLifetime == "" {
+			continue
+		}
+		days, err := DurationDays(r.MaxLifetime)
+		if err != nil {
+			return PasswordLifetime{}, fmt.Errorf("read passwordLifetime: %w", err)
+		}
+		return PasswordLifetime{Status: PasswordLifetimeSet, MaxLifetime: r.MaxLifetime, Days: days}, nil
+	}
+	return PasswordLifetime{Status: PasswordLifetimeNotSet}, nil
+}

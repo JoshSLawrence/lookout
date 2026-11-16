@@ -40,6 +40,10 @@ tags:
     description: Invitations to join an Organization, which Organization admins send.
   - name: audit
     description: The append-only audit log.
+  - name: entra-tenants
+    description: Entra tenants registered to an Organization, and their Entra connections.
+  - name: app-registrations
+    description: Lookout's mirror of the app registrations in an Organization's Entra tenants.
   - name: platform
     description: The Platform operator console. Only Platform operators can use it.
 security:
@@ -592,6 +596,249 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/entra-tenants:
+    get:
+      operationId: listEntraTenants
+      summary: List the Organization's Entra tenants
+      description: |
+        Every Entra tenant registered to the Organization, by display name,
+        with its Entra connection's client ID (never its client secret), its
+        write mode and the state of its sync. Any member can list them.
+      tags:
+        - entra-tenants
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Entra tenants.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntraTenantList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: registerEntraTenant
+      summary: Register an Entra tenant
+      description: |
+        Organization admins only. Registers an Entra tenant with its Entra
+        connection: the client ID and client secret of a single-tenant app
+        registration there. Lookout stores the client secret encrypted and
+        never returns it. The worker syncs the Entra tenant within seconds.
+
+        An Entra tenant can belong to only one Organization, so registering
+        one that's already registered answers 409.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterEntraTenantRequest"
+      responses:
+        "201":
+          description: The registered Entra tenant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntraTenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}:
+    get:
+      operationId: getEntraTenant
+      summary: Get an Entra tenant
+      description: Any member can read it.
+      tags:
+        - entra-tenants
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+      responses:
+        "200":
+          description: The Entra tenant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntraTenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateEntraTenant
+      summary: Change an Entra tenant or its Entra connection
+      description: |
+        Organization admins only. Leave out what stays the same. A new client
+        secret replaces the stored one; a new client ID needs its client
+        secret too. Changing the Entra connection makes the next sync, due at
+        once, a full sync, and checks the write mode again.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateEntraTenantRequest"
+      responses:
+        "200":
+          description: The Entra tenant, changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntraTenant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: removeEntraTenant
+      summary: Remove an Entra tenant
+      description: |
+        Organization admins only. Deletes the Entra tenant, its Entra
+        connection and Lookout's mirror of its app registrations. It changes
+        nothing in Entra. To confirm, `confirm` must be the Entra tenant's
+        display name, exactly; otherwise it answers 400.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+        - name: confirm
+          in: query
+          required: true
+          description: The Entra tenant's display name, as the Organization admin typed it to confirm.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test:
+    post:
+      operationId: testEntraConnection
+      summary: Test an Entra connection
+      description: |
+        Organization admins only. Acquires a token through the Entra
+        connection and reads the Microsoft Graph permissions granted to it,
+        then stores the write mode they give. It answers 200 whether or not
+        the connection works: `ok` says which, and `message` says what to do
+        about a problem.
+      tags:
+        - entra-tenants
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/EntraTenantId"
+      responses:
+        "200":
+          description: What the test found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionTest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/app-registrations:
+    get:
+      operationId: listAppRegistrations
+      summary: List mirrored app registrations
+      description: |
+        The app registrations in the Organization's Entra tenants, as the
+        last sync saw them, by display name, one page at a time, with their
+        client secrets (never their values) and certificates. It includes
+        app registrations deleted in Entra, with `deletedInEntraAt` set. Any
+        member can list them. Lookout reads them from its own database, never
+        from Entra.
+      tags:
+        - app-registrations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: entraTenantId
+          in: query
+          description: Only app registrations in this Entra tenant.
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the previous page. Leave it out for the first page.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 1024
+        - name: limit
+          in: query
+          description: How many app registrations to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: One page of app registrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppRegistrationPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/platform/organizations:
     get:
       operationId: listAllOrganizations
@@ -779,6 +1026,14 @@ components:
       name: invitationId
       in: path
       required: true
+      schema:
+        type: string
+        format: uuid
+    EntraTenantId:
+      name: tenantId
+      in: path
+      required: true
+      description: The Entra tenant's ID (its directory ID).
       schema:
         type: string
         format: uuid
@@ -1381,3 +1636,402 @@ components:
           type: string
           nullable: true
           description: Pass it as `cursor` to get the next, older page. Null on the last page.
+    EntraTenantDisplayName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: What Lookout calls the Entra tenant.
+      example: Contoso production
+    ClientSecretValue:
+      type: string
+      minLength: 1
+      maxLength: 1024
+      writeOnly: true
+      description: |
+        The value of a client secret of the connection's app registration.
+        Lookout stores it encrypted and never returns it.
+    WriteMode:
+      type: string
+      nullable: true
+      description: |
+        What the Entra connection may change, detected from the Microsoft
+        Graph application permissions granted to it, or null if that isn't
+        known yet:
+
+        - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+          client secrets on every app registration.
+        - `owned_only`: `Application.Read.All` and
+          `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+          only on app registrations it's an Entra owner of.
+        - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+          Entra tenant but can't rotate.
+        - `insufficient`: Lookout can't read every app registration, so it
+          can't sync the Entra tenant.
+      enum:
+        - tenant_wide
+        - owned_only
+        - read_only
+        - insufficient
+    ConnectionProblem:
+      type: string
+      nullable: true
+      description: Why an Entra connection doesn't work, or null if it does.
+      enum:
+        - invalid_secret
+        - secret_expired
+        - tenant_not_found
+        - app_not_found
+        - consent_missing
+        - unreachable
+        - failed
+    EntraConnection:
+      type: object
+      additionalProperties: false
+      description: The app registration Lookout reaches the Entra tenant through. Its client secret is write-only.
+      required:
+        - clientId
+        - clientSecretSetAt
+      properties:
+        clientId:
+          type: string
+          format: uuid
+          description: The client (application) ID of the connection's app registration.
+        clientSecretSetAt:
+          type: string
+          format: date-time
+          description: When its client secret was last saved.
+    WriteModeStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - mode
+        - grantedPermissions
+        - checkedAt
+      properties:
+        mode:
+          $ref: "#/components/schemas/WriteMode"
+        grantedPermissions:
+          type: array
+          description: The Microsoft Graph application permissions granted to the connection, by name.
+          items:
+            type: string
+        checkedAt:
+          type: string
+          format: date-time
+          nullable: true
+    PasswordLifetime:
+      type: object
+      additionalProperties: false
+      description: |
+        The `passwordLifetime` restriction of the Entra tenant's default app
+        management policy, which caps how long client secrets can live.
+        `unreadable` means the connection may not read the policy: grant it
+        `Policy.Read.ApplicationConfiguration` to let it.
+      required:
+        - status
+        - maxLifetime
+        - days
+      properties:
+        status:
+          type: string
+          enum:
+            - unknown
+            - not_set
+            - set
+            - unreadable
+        maxLifetime:
+          type: string
+          nullable: true
+          description: The ISO 8601 duration Entra reports, such as `P90D`.
+        days:
+          type: integer
+          nullable: true
+          description: maxLifetime in whole days.
+    EntraTenantSync:
+      type: object
+      additionalProperties: false
+      required:
+        - inProgress
+        - lastStartedAt
+        - lastFinishedAt
+        - lastSucceededAt
+        - lastFullSyncAt
+        - lastError
+        - lastErrorAt
+        - lagSeconds
+      properties:
+        inProgress:
+          type: boolean
+        lastStartedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastFinishedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the last sync finished, whether it succeeded or not.
+        lastSucceededAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastFullSyncAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastError:
+          type: string
+          nullable: true
+          description: Why the last sync failed, and what to do about it. Null if it succeeded.
+        lastErrorAt:
+          type: string
+          format: date-time
+          nullable: true
+        lagSeconds:
+          type: integer
+          nullable: true
+          description: Seconds since the last successful sync. Null if it has never synced.
+    EntraTenant:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - displayName
+        - usersMaySignIn
+        - connection
+        - writeMode
+        - passwordLifetime
+        - sync
+        - appRegistrationCount
+        - createdAt
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        displayName:
+          $ref: "#/components/schemas/EntraTenantDisplayName"
+        usersMaySignIn:
+          type: boolean
+          description: Whether people whose home Entra tenant this is may sign in to Lookout.
+        connection:
+          $ref: "#/components/schemas/EntraConnection"
+        writeMode:
+          $ref: "#/components/schemas/WriteModeStatus"
+        passwordLifetime:
+          $ref: "#/components/schemas/PasswordLifetime"
+        sync:
+          $ref: "#/components/schemas/EntraTenantSync"
+        appRegistrationCount:
+          type: integer
+          minimum: 0
+          description: How many app registrations Lookout mirrors for it, not counting those deleted in Entra.
+        createdAt:
+          type: string
+          format: date-time
+    EntraTenantList:
+      type: object
+      additionalProperties: false
+      required:
+        - entraTenants
+      properties:
+        entraTenants:
+          type: array
+          items:
+            $ref: "#/components/schemas/EntraTenant"
+    RegisterEntraTenantRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - displayName
+        - clientId
+        - clientSecret
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        displayName:
+          $ref: "#/components/schemas/EntraTenantDisplayName"
+        usersMaySignIn:
+          type: boolean
+          default: false
+        clientId:
+          type: string
+          format: uuid
+        clientSecret:
+          $ref: "#/components/schemas/ClientSecretValue"
+    UpdateEntraTenantRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        displayName:
+          $ref: "#/components/schemas/EntraTenantDisplayName"
+        usersMaySignIn:
+          type: boolean
+        clientId:
+          type: string
+          format: uuid
+        clientSecret:
+          $ref: "#/components/schemas/ClientSecretValue"
+    ConnectionTest:
+      type: object
+      additionalProperties: false
+      required:
+        - ok
+        - problem
+        - message
+        - writeMode
+        - grantedPermissions
+      properties:
+        ok:
+          type: boolean
+          description: Whether Lookout can sync the Entra tenant through the connection.
+        problem:
+          $ref: "#/components/schemas/ConnectionProblem"
+        message:
+          type: string
+          minLength: 1
+          description: What the test found and, if something's wrong, what to do.
+        writeMode:
+          $ref: "#/components/schemas/WriteMode"
+        grantedPermissions:
+          type: array
+          items:
+            type: string
+    ClientSecret:
+      type: object
+      additionalProperties: false
+      description: A client secret on an app registration, as Entra describes it. Lookout never sees its value.
+      required:
+        - id
+        - keyId
+        - displayName
+        - hint
+        - startAt
+        - endAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        keyId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          nullable: true
+        hint:
+          type: string
+          nullable: true
+          description: The first characters of the value, as Entra shows them.
+        startAt:
+          type: string
+          format: date-time
+          nullable: true
+        endAt:
+          type: string
+          format: date-time
+          nullable: true
+    Certificate:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - keyId
+        - displayName
+        - endAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        keyId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          nullable: true
+        endAt:
+          type: string
+          format: date-time
+          nullable: true
+    AppRegistration:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - entraTenantId
+        - objectId
+        - appId
+        - displayName
+        - createdInEntraAt
+        - ownerObjectIds
+        - isEntraConnection
+        - lookoutIsOwner
+        - deletedInEntraAt
+        - lastSyncedAt
+        - clientSecrets
+        - certificates
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Lookout's ID for the app registration.
+        entraTenantId:
+          type: string
+          format: uuid
+        objectId:
+          type: string
+          format: uuid
+          description: The application object's ID in Entra.
+        appId:
+          type: string
+          format: uuid
+          description: The application (client) ID.
+        displayName:
+          type: string
+        createdInEntraAt:
+          type: string
+          format: date-time
+          nullable: true
+        ownerObjectIds:
+          type: array
+          description: The object IDs of its Entra owners.
+          items:
+            type: string
+            format: uuid
+        isEntraConnection:
+          type: boolean
+          description: Whether this is the app registration of the Entra tenant's Entra connection.
+        lookoutIsOwner:
+          type: boolean
+          description: Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
+        deletedInEntraAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a sync found it deleted in Entra. Null while it exists.
+        lastSyncedAt:
+          type: string
+          format: date-time
+        clientSecrets:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClientSecret"
+        certificates:
+          type: array
+          items:
+            $ref: "#/components/schemas/Certificate"
+    AppRegistrationPage:
+      type: object
+      additionalProperties: false
+      required:
+        - appRegistrations
+        - nextCursor
+      properties:
+        appRegistrations:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppRegistration"
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. Null on the last page.

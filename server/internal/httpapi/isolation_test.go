@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
 
@@ -34,6 +36,48 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants", nil),
+	{
+		// Registering another Organization's Entra tenant is refused, and
+		// the refusal names nothing of that Organization.
+		method: http.MethodPost, path: "/api/v1/orgs/{orgSlug}/entra-tenants",
+		attacks: func(from, to *orgFixture) []attack {
+			body := api.RegisterEntraTenantRequest{
+				TenantId: to.tenantID, DisplayName: "Attacker", ClientId: uuid.New(), ClientSecret: new("attacker-secret"),
+			}
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/entra-tenants", body: body, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/entra-tenants", body: body, want: []int{http.StatusConflict, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", nil),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", func(*orgFixture) any {
+		return api.UpdateEntraTenantRequest{DisplayName: new("Hijacked"), UsersMaySignIn: new(true), ClientSecret: new("attacker-secret")}
+	}),
+	{
+		method: http.MethodDelete, path: "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}",
+		attacks: func(from, to *orgFixture) []attack {
+			rest := "/entra-tenants/" + to.tenantID.String() + "?confirm=" + url.QueryEscape(to.tenantName)
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + rest, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + rest, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", nil),
+	{
+		// Filtering the mirror by another Organization's Entra tenant finds
+		// nothing.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/app-registrations",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/app-registrations", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/app-registrations?entraTenantId=" + to.tenantID.String(), want: []int{http.StatusOK}},
+				{path: "/api/v1/orgs/" + from.slug + "/app-registrations"},
+			}
+		},
+	},
 	{
 		method: http.MethodPut, path: "/api/v1/me/default-organization",
 		attacks: func(_, to *orgFixture) []attack {
@@ -112,9 +156,10 @@ func orgScoped(method, path string, body func(to *orgFixture) any) isolationEndp
 			"{orgSlug}", slug,
 			"{accountId}", to.memberID.String(),
 			"{invitationId}", to.invitationID.String(),
+			"{tenantId}", to.tenantID.String(),
 		).Replace(path)
 	}
-	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}")
+	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") || strings.Contains(path, "{tenantId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -136,13 +181,21 @@ func orgScoped(method, path string, body func(to *orgFixture) any) isolationEndp
 type orgFixture struct {
 	id, memberID, invitationID uuid.UUID
 	slug, name, inviteEmail    string
-	admin, member              *browser
+	// An Entra tenant, synced from the fake Graph, and one of its app
+	// registrations.
+	tenantID            uuid.UUID
+	tenantName, appName string
+	connectionClientID  uuid.UUID
+	admin, member       *browser
 }
 
 // secrets are the things that no response to anyone outside the
 // Organization may contain.
 func (f *orgFixture) secrets() []string {
-	return []string{f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name}
+	return []string{
+		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name,
+		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
+	}
 }
 
 // TestOrganizationIsolation proves that an Account in one Organization can't
@@ -173,6 +226,25 @@ func TestOrganizationIsolation(t *testing.T) {
 	for _, f := range []*orgFixture{alpha, bravo} {
 		if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = $1`, f.slug).Scan(&f.id); err != nil {
 			t.Fatal(err)
+		}
+	}
+
+	// Each registers one of the fake Graph's Entra tenants, which syncs.
+	for _, reg := range []struct {
+		f    *orgFixture
+		seed azure.FakeTenantSeed
+		app  string
+	}{
+		{alpha, azure.FakeTenants[0], "Contoso Payroll API"},
+		{bravo, azure.FakeTenants[1], "Fabrikam Orders"},
+	} {
+		f := reg.f
+		f.tenantID, f.connectionClientID, f.appName = reg.seed.TenantID, reg.seed.ClientID, reg.app
+		f.tenantName = reg.seed.DisplayName + " tenant of " + f.slug
+		h.registerFakeTenant(f.admin, f.slug, reg.seed, f.tenantName)
+		h.sync(f.tenantID)
+		if !slices.ContainsFunc(h.appRegistrations(f.admin, f.slug, ""), func(a api.AppRegistration) bool { return a.DisplayName == f.appName }) {
+			t.Fatalf("%s's Entra tenant didn't sync %q", f.slug, f.appName)
 		}
 	}
 
@@ -281,7 +353,11 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM organization_members m WHERE m.organization_id = $1),
 		'invitations', (SELECT jsonb_agg(i ORDER BY i.id) FROM invitations i WHERE i.organization_id = $1),
 		'audit', (SELECT count(*) FROM audit_entries a WHERE a.organization_id = $1),
-		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1)
+		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1),
+		'entraTenants', (SELECT jsonb_agg(e ORDER BY e.tenant_id) FROM entra_tenants e WHERE e.organization_id = $1),
+		'appRegistrations', (SELECT jsonb_agg(r ORDER BY r.id) FROM app_registrations r WHERE r.organization_id = $1),
+		'clientSecrets', (SELECT count(*) FROM client_secrets s
+			JOIN app_registrations r ON r.id = s.app_registration_id WHERE r.organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {
 		t.Fatal(err)
