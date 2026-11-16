@@ -113,11 +113,21 @@ and enter:
 - **Users may sign in:** whether people whose home Entra tenant this is may
   sign in to Lookout. They still need an Invitation to join an Organization.
 
-Before saving, Lookout asks Entra for a token with the connection in that
-tenant. A tenant ID is public, so this is what proves you hold a credential
-there; if Entra refuses, Lookout saves nothing and says why, using the
-problems below. Changing the client ID or client secret later is checked the
-same way.
+Before saving, Lookout checks that you control the tenant, because a tenant
+ID is public. It needs all of these, and otherwise saves nothing and says
+what to fix:
+
+- Entra issues a token for the connection in that tenant (the problems
+  below say why it might not).
+- A tenant admin has granted the connection a Microsoft Graph application
+  permission that reads app registrations: `Application.Read.All` or
+  `Application.ReadWrite.All`, as in step 2. Grant permissions before
+  registering.
+- The connection's app registration is homed in that tenant, as the
+  single-tenant app registration from step 1 is. A multi-tenant app from
+  another tenant is refused, even if someone here consented to it.
+
+Changing the client ID or client secret later is checked the same way.
 
 An Entra tenant can belong to only one Organization. Lookout stores the client
 secret encrypted with the deployment's master key (`LOOKOUT_MASTER_KEY`) and
@@ -178,7 +188,8 @@ three Entra tenants, the home tenants of the fake sign-in page's people:
 | Tailspin Toys | `7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c` | `7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4` | `fake-tailspin-connection-secret` | Read-only   |
 
 Any other tenant ID also works with one of these connections, as a copy of
-that tenant, so several Organizations can each register one. Registering
+that tenant whose connection is homed there, so several Organizations can
+each register one. Registering
 Contoso with "users may sign in" lets the fake sign-in page's Blake Member
 sign in. Tests control the fake through `azure.FakeGraph`: they add and remove
 app registrations and client secrets, change owners, and change a tenant's

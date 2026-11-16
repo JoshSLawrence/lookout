@@ -160,6 +160,10 @@ type Permissions struct {
 	// ServicePrincipalID is the connection's service principal: how
 	// Lookout appears among an app registration's Entra owners.
 	ServicePrincipalID uuid.UUID
+	// AppOwnerTenantID is the tenant that owns the connection's app
+	// registration: its home tenant. For a single-tenant app registration
+	// created in the Entra tenant, as Lookout needs, it's that tenant.
+	AppOwnerTenantID uuid.UUID
 	// Granted are the Microsoft Graph application permissions granted to
 	// it, by name, sorted.
 	Granted   []string

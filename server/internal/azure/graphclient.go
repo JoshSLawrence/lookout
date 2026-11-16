@@ -372,8 +372,9 @@ func (a graphApplication) toApplication() Application {
 }
 
 type graphServicePrincipal struct {
-	ID       uuid.UUID `json:"id"`
-	AppRoles []struct {
+	ID                     uuid.UUID `json:"id"`
+	AppOwnerOrganizationID uuid.UUID `json:"appOwnerOrganizationId"`
+	AppRoles               []struct {
 		ID    uuid.UUID `json:"id"`
 		Value string    `json:"value"`
 	} `json:"appRoles"`
@@ -515,7 +516,7 @@ func (t *graphTenant) Permissions(ctx context.Context) (Permissions, error) {
 		return Permissions{}, err
 	}
 	var own graphServicePrincipal
-	err = t.get(ctx, "/servicePrincipals(appId='"+t.creds.ClientID.String()+"')?$select=id", &own)
+	err = t.get(ctx, "/servicePrincipals(appId='"+t.creds.ClientID.String()+"')?$select=id,appOwnerOrganizationId", &own)
 	if isStatus(err, http.StatusNotFound) {
 		return Permissions{}, &ConnectionError{ProblemAppNotFound, errors.New("the connection's app registration has no service principal in this tenant")}
 	}
@@ -545,7 +546,9 @@ func (t *graphTenant) Permissions(ctx context.Context) (Permissions, error) {
 		next = page.NextLink
 	}
 	slices.Sort(granted)
-	return Permissions{ServicePrincipalID: own.ID, Granted: granted, WriteMode: DetectWriteMode(granted)}, nil
+	return Permissions{
+		ServicePrincipalID: own.ID, AppOwnerTenantID: own.AppOwnerOrganizationID, Granted: granted, WriteMode: DetectWriteMode(granted),
+	}, nil
 }
 
 // microsoftGraphSP reads, once, the tenant's Microsoft Graph service

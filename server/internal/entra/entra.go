@@ -46,6 +46,13 @@ var (
 	// ErrCannotRegister means the Entra tenant can't be registered here. It
 	// says no more, so it never reveals that another Organization has it.
 	ErrCannotRegister = errors.New("the Entra tenant can't be registered")
+	// ErrConnectionNotConsented means a tenant admin hasn't granted the
+	// connection a Microsoft Graph application role that reads app
+	// registrations.
+	ErrConnectionNotConsented = errors.New("the connection has no admin-granted Graph role that reads app registrations")
+	// ErrConnectionNotInTenant means the connection's app registration is
+	// homed in another tenant.
+	ErrConnectionNotInTenant = errors.New("the connection's app registration belongs to another tenant")
 	// ErrConnectionChanged means the Entra connection changed while it was
 	// being checked.
 	ErrConnectionChanged     = errors.New("the Entra connection changed meanwhile")
@@ -116,19 +123,45 @@ func New(pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, log *sl
 	}
 }
 
-// checkConnection asks Entra for a new token with the connection, in the
-// Entra tenant. Getting one proves the credentials belong to an app
-// registration there, so an Organization admin can't register, or point a
-// registration at, a tenant they hold no credential in.
+// checkConnection proves that whoever saves the connection controls the
+// Entra tenant, before Lookout registers it, or points a registration at
+// new credentials. A tenant ID is public, and a token alone only shows the
+// client ID has a service principal in the tenant, which any multi-tenant
+// app can get through ordinary user consent. So it also requires:
+//
+//   - that a tenant admin granted the connection's service principal a
+//     Microsoft Graph application role that reads every app registration
+//     (Application.Read.All or Application.ReadWrite.All): application
+//     permissions need admin consent;
+//   - that the connection's app registration is homed in the tenant
+//     (appOwnerOrganizationId), so it isn't an app from somewhere else.
 func (s *Service) checkConnection(ctx context.Context, c azure.Credentials) error {
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	err := s.graph.Tenant(c).CheckToken(ctx)
-	if err == nil {
-		return nil
+	tg := s.graph.Tenant(c)
+	if err := tg.CheckToken(ctx); err != nil {
+		s.log.InfoContext(ctx, "refused an Entra connection that can't get a token", "tenant_id", c.TenantID, "error", err)
+		return &ConnectionRejectedError{Problem: azure.ProblemOf(err)}
 	}
-	s.log.InfoContext(ctx, "refused an Entra connection that can't get a token", "tenant_id", c.TenantID, "error", err)
-	return &ConnectionRejectedError{Problem: azure.ProblemOf(err)}
+	perms, err := tg.Permissions(ctx)
+	switch {
+	case azure.ProblemOf(err) == azure.ProblemConsentMissing:
+		perms = azure.Permissions{WriteMode: azure.WriteModeInsufficient}
+	case err != nil:
+		s.log.InfoContext(ctx, "refused an Entra connection whose permissions can't be read", "tenant_id", c.TenantID, "error", err)
+		return &ConnectionRejectedError{Problem: azure.ProblemOf(err)}
+	}
+	if perms.WriteMode == azure.WriteModeInsufficient {
+		s.log.WarnContext(ctx, "refused an Entra connection with no admin-granted Graph role that reads app registrations",
+			"tenant_id", c.TenantID, "client_id", c.ClientID, "granted", perms.Granted)
+		return ErrConnectionNotConsented
+	}
+	if perms.AppOwnerTenantID != c.TenantID {
+		s.log.WarnContext(ctx, "refused an Entra connection whose app registration is homed in another tenant",
+			"tenant_id", c.TenantID, "client_id", c.ClientID, "app_owner_tenant_id", perms.AppOwnerTenantID)
+		return ErrConnectionNotInTenant
+	}
+	return nil
 }
 
 // allowTest reports whether Test connection may run for the Entra tenant

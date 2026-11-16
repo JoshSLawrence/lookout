@@ -394,14 +394,14 @@ func TestPermissionsDetectWriteMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeMicrosoft(t)
 			f.json("/servicePrincipals(appId='00000003-0000-0000-c000-000000000000')?$select=id,appRoles", 200, graphSP)
-			f.json("/servicePrincipals(appId='"+testClient.String()+"')?$select=id", 200, `{"id":"`+ownSPID.String()+`"}`)
+			f.json("/servicePrincipals(appId='"+testClient.String()+"')?$select=id,appOwnerOrganizationId", 200, `{"id":"`+ownSPID.String()+`","appOwnerOrganizationId":"`+testTenant.String()+`"}`)
 			f.json("/servicePrincipals/"+ownSPID.String()+"/appRoleAssignments?$top=999", 200, `{"value":[`+strings.Join(tc.assignments, ",")+`]}`)
 			tg, _ := f.client(t, GraphOptions{})
 			p, err := tg.Permissions(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p.WriteMode != tc.want || strings.Join(p.Granted, ",") != tc.wantGranted || p.ServicePrincipalID != ownSPID {
+			if p.WriteMode != tc.want || strings.Join(p.Granted, ",") != tc.wantGranted || p.ServicePrincipalID != ownSPID || p.AppOwnerTenantID != testTenant {
 				t.Errorf("permissions = %+v, want %s with %q", p, tc.want, tc.wantGranted)
 			}
 		})

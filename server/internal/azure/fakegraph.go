@@ -100,6 +100,8 @@ type fakeTenant struct {
 	minDelta int64
 	policy   PasswordLifetime
 	throttle int
+	// home is the tenant that owns the connection's app registration.
+	home uuid.UUID
 }
 
 type fakeApp struct {
@@ -149,6 +151,7 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 		spID:   FakeObjectID(s.TenantID, "service principal/"+s.ClientID.String()),
 		apps:   map[uuid.UUID]*fakeApp{},
 		policy: PasswordLifetime{Status: PasswordLifetimeNotSet},
+		home:   s.TenantID,
 	}
 	g.tenants[s.TenantID] = t
 	// The seeded app registrations' dates are whole days, so every process
@@ -301,7 +304,7 @@ func (f *fakeTenantGraph) Permissions(context.Context) (Permissions, error) {
 	case WriteModeReadOnly:
 		granted = []string{PermissionApplicationReadAll}
 	}
-	return Permissions{ServicePrincipalID: t.spID, Granted: granted, WriteMode: DetectWriteMode(granted)}, nil
+	return Permissions{ServicePrincipalID: t.spID, AppOwnerTenantID: t.home, Granted: granted, WriteMode: DetectWriteMode(granted)}, nil
 }
 
 const fakeDeltaPrefix = "https://graph.fake.invalid/v1.0/applications/delta?$deltatoken="
@@ -529,6 +532,15 @@ func (g *FakeGraph) SetPasswordLifetime(tenantID uuid.UUID, p PasswordLifetime) 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.mustTenant(tenantID).policy = p
+}
+
+// SetAppOwnerTenant makes a tenant's connection a multi-tenant app
+// registration owned by home, as an app from another tenant that a user
+// consented to would be.
+func (g *FakeGraph) SetAppOwnerTenant(tenantID, home uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).home = home
 }
 
 // SetClientSecret changes the client secret a tenant's connection accepts,

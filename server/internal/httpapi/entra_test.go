@@ -279,6 +279,50 @@ func TestRegisteringNeedsAWorkingConnection(t *testing.T) {
 	wantStatus(t, h.call(avery, http.MethodPatch, one, api.UpdateEntraTenantRequest{DisplayName: new("Renamed"), UsersMaySignIn: new(true)}), http.StatusOK)
 }
 
+// A token alone isn't proof of control: a multi-tenant app from anywhere
+// gets one once a user consents to it. Registering also needs an
+// admin-granted Graph role that reads app registrations, and an app
+// registration homed in the tenant.
+func TestRegisteringNeedsTenantControl(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	base := "/api/v1/orgs/contoso/entra-tenants"
+	tailspin := azure.FakeTenants[2]
+
+	// Signed in, but no tenant admin granted a Graph application role.
+	h.graph.SetWriteMode(tailspin.TenantID, azure.WriteModeInsufficient)
+	res := h.call(avery, http.MethodPost, base, register(tailspin, "Tailspin"))
+	wantError(t, res, http.StatusBadRequest, "connection_not_consented")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "admin consent") {
+		t.Errorf("message = %q, want it to say what to grant", msg)
+	}
+
+	// A multi-tenant app registration homed in another tenant, with a role
+	// granted here.
+	h.graph.SetAppOwnerTenant(contosoSeed.TenantID, uuid.New())
+	res = h.call(avery, http.MethodPost, base, register(contosoSeed, "Contoso"))
+	wantError(t, res, http.StatusBadRequest, "connection_not_in_tenant")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "single-tenant app registration in this tenant") {
+		t.Errorf("message = %q, want it to say what to do", msg)
+	}
+	if n := h.count(`SELECT count(*) FROM entra_tenants`); n != 0 {
+		t.Fatalf("%d Entra tenants registered without proof of control", n)
+	}
+
+	// The same checks apply when the connection changes.
+	h.graph.SetAppOwnerTenant(contosoSeed.TenantID, contosoSeed.TenantID)
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	one := base + "/" + contosoSeed.TenantID.String()
+	h.graph.SetAppOwnerTenant(contosoSeed.TenantID, uuid.New())
+	wantError(t, h.call(avery, http.MethodPatch, one, api.UpdateEntraTenantRequest{ClientSecret: new(contosoSeed.ClientSecret)}),
+		http.StatusBadRequest, "connection_not_in_tenant")
+	h.graph.SetAppOwnerTenant(contosoSeed.TenantID, contosoSeed.TenantID)
+	h.graph.SetWriteMode(contosoSeed.TenantID, azure.WriteModeInsufficient)
+	wantError(t, h.call(avery, http.MethodPatch, one, api.UpdateEntraTenantRequest{ClientSecret: new(contosoSeed.ClientSecret)}),
+		http.StatusBadRequest, "connection_not_consented")
+}
+
 func TestTestConnectionIsRateLimited(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
@@ -350,10 +394,11 @@ func TestConnectionTestReportsProblems(t *testing.T) {
 		t.Errorf("message = %q, want the tenant-not-found advice", msg)
 	}
 
-	// Signed in, but without the Graph permissions Lookout needs.
+	// Signed in, but the permissions Lookout needs were taken away after
+	// registering.
 	tailspin := azure.FakeTenants[2]
-	h.graph.SetWriteMode(tailspin.TenantID, azure.WriteModeInsufficient)
 	h.registerFakeTenant(avery, "contoso", tailspin, "Tailspin")
+	h.graph.SetWriteMode(tailspin.TenantID, azure.WriteModeInsufficient)
 	got = h.testConnection(avery, "contoso", tailspin.TenantID)
 	if got.Ok || got.Problem == nil || *got.Problem != "consent_missing" || !strings.Contains(got.Message, "Application.ReadWrite.All") {
 		t.Errorf("test without consent = %+v", got)

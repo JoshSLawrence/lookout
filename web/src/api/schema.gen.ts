@@ -659,9 +659,13 @@ export interface paths {
          *     registration there. Lookout stores the client secret encrypted and
          *     never returns it. The worker syncs the Entra tenant within seconds.
          *
-         *     Lookout first asks Entra for a token with the connection in that
-         *     tenant, which proves the admin holds a credential there; if Entra
-         *     refuses, it answers 400 `connection_failed` and says why.
+         *     Lookout first proves the admin controls the tenant, and answers 400
+         *     saying what to fix otherwise: Entra must issue a token for the
+         *     connection in that tenant (`connection_failed`); a tenant admin must
+         *     have granted it a Microsoft Graph application permission that reads
+         *     app registrations (`connection_not_consented`); and its app
+         *     registration must be homed in the tenant
+         *     (`connection_not_in_tenant`).
          *
          *     An Entra tenant can belong to only one Organization. Registering one
          *     this Organization already has answers 409 `entra_tenant_registered`;
@@ -704,8 +708,8 @@ export interface paths {
          * Change an Entra tenant or its Entra connection
          * @description Organization admins only. Leave out what stays the same. A new client
          *     secret replaces the stored one; a new client ID needs its client
-         *     secret too. A new client secret must get a token in the tenant
-         *     first, or it answers 400 `connection_failed`. Changing the Entra
+         *     secret too. A new client secret must pass the same checks as
+         *     registering, or it answers 400 with the same codes. Changing the Entra
          *     connection makes the next sync, due at once, a full sync, and checks
          *     the write mode again.
          */
