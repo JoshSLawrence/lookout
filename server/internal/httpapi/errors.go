@@ -85,3 +85,9 @@ func (e apiError) VisitListPlatformOperatorsResponse(w http.ResponseWriter) erro
 func (e apiError) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitListPlatformAuditResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}

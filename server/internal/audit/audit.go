@@ -48,6 +48,9 @@ const (
 	InvitationRevoked             Action = "invitation.revoked"
 	InvitationAccepted            Action = "invitation.accepted"
 	InvitationDeclined            Action = "invitation.declined"
+	// OrganizationDefaultsChanged records the old and new Organization
+	// defaults, in details.from and details.to.
+	OrganizationDefaultsChanged Action = "organization_defaults.changed"
 )
 
 // PlatformActions are the actions the platform audit view shows Platform

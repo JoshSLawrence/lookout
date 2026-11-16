@@ -12,6 +12,7 @@ import { meQuery } from "./api/queries";
 import { AppShell } from "./components/AppShell";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
+import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { InvitationsPage } from "./pages/org/InvitationsPage";
 import { MembersPage } from "./pages/org/MembersPage";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
@@ -114,6 +115,12 @@ const invitationsRoute = createRoute({
   component: InvitationsPage,
 });
 
+const defaultsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/defaults",
+  component: DefaultsPage,
+});
+
 const orgAuditRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/audit",
@@ -150,7 +157,13 @@ export const routeTree = rootRoute.addChildren([
   signedInRoute.addChildren([
     indexRoute,
     accountRoute,
-    orgRoute.addChildren([orgIndexRoute, membersRoute, invitationsRoute, orgAuditRoute]),
+    orgRoute.addChildren([
+      orgIndexRoute,
+      membersRoute,
+      invitationsRoute,
+      defaultsRoute,
+      orgAuditRoute,
+    ]),
     platformRoute.addChildren([platformIndexRoute, platformOperatorsRoute, platformAuditRoute]),
   ]),
 ]);

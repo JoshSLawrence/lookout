@@ -1,0 +1,353 @@
+{
+  "$comment": [
+    "Test vectors for the Organization default and Rotation binding rules.",
+    "Both server/internal/rotationpolicy (Go) and web/src/rotationPolicy.ts (TypeScript) run every vector, so the two implementations can't drift apart.",
+    "defaults: each top-level key replaces the built-in Organization default of that name whole, so give the whole object. Missing keys keep the built-in value.",
+    "policy: the Entra tenant's app management policy, if any.",
+    "violations: [field, rule] pairs, in any order. Messages aren't compared.",
+    "effective: Resolve's result when violations is empty."
+  ],
+  "validateDefaults": [
+    { "name": "the built-in defaults are valid", "defaults": {}, "violations": [] },
+    {
+      "name": "the longest Lifetime is valid",
+      "defaults": { "lifetime": { "days": 730, "locked": false, "allowedDays": [90, 180, 365, 545, 730] } },
+      "violations": []
+    },
+    {
+      "name": "a Lifetime over 730 days is refused",
+      "defaults": { "lifetime": { "days": 800, "locked": false, "allowedDays": [90, 180, 365, 545, 730] } },
+      "violations": [
+        ["lifetime.days", "lifetime_max"],
+        ["lifetime.allowedDays", "allowed_lifetimes_exclude_default"]
+      ]
+    },
+    {
+      "name": "a Lifetime Lookout doesn't offer is refused",
+      "defaults": { "lifetime": { "days": 200, "locked": false, "allowedDays": [90, 180, 365, 545, 730] } },
+      "violations": [
+        ["lifetime.days", "lifetime_not_offered"],
+        ["lifetime.allowedDays", "allowed_lifetimes_exclude_default"]
+      ]
+    },
+    {
+      "name": "a Lifetime over the Entra tenant's passwordLifetime policy is refused",
+      "defaults": {},
+      "policy": { "maxPasswordLifetimeDays": 100 },
+      "violations": [["lifetime.days", "lifetime_policy_cap"]]
+    },
+    {
+      "name": "a Lifetime equal to the passwordLifetime policy is valid",
+      "defaults": {},
+      "policy": { "maxPasswordLifetimeDays": 180 },
+      "violations": []
+    },
+    {
+      "name": "a Lifetime under the passwordLifetime policy is valid",
+      "defaults": { "lifetime": { "days": 90, "locked": false, "allowedDays": [90, 180, 365, 545, 730] } },
+      "policy": { "maxPasswordLifetimeDays": 100 },
+      "violations": []
+    },
+    {
+      "name": "the rotation threshold must be less than the Lifetime",
+      "defaults": {
+        "lifetime": { "days": 90, "locked": false, "allowedDays": [90, 180, 365, 545, 730] },
+        "rotationThreshold": { "days": 90, "locked": false },
+        "headsUpOffset": { "days": 89, "locked": false }
+      },
+      "violations": [
+        ["rotationThreshold.days", "threshold_below_lifetime"],
+        ["headsUpOffset.days", "heads_up_above_threshold"]
+      ]
+    },
+    {
+      "name": "the heads-up offset must be more than the rotation threshold",
+      "defaults": { "headsUpOffset": { "days": 30, "locked": false } },
+      "violations": [["headsUpOffset.days", "heads_up_above_threshold"]]
+    },
+    {
+      "name": "the heads-up offset must be less than the Lifetime",
+      "defaults": {
+        "lifetime": { "days": 90, "locked": false, "allowedDays": [90, 180, 365, 545, 730] },
+        "headsUpOffset": { "days": 90, "locked": false }
+      },
+      "violations": [["headsUpOffset.days", "heads_up_below_lifetime"]]
+    },
+    {
+      "name": "the heads-up offset can sit just between the rotation threshold and the Lifetime",
+      "defaults": {
+        "lifetime": { "days": 90, "locked": false, "allowedDays": [90, 180, 365, 545, 730] },
+        "rotationThreshold": { "days": 88, "locked": false },
+        "headsUpOffset": { "days": 89, "locked": false }
+      },
+      "violations": []
+    },
+    {
+      "name": "the deletion-warning offset must be less than the rotation threshold",
+      "defaults": { "deletionWarningOffset": { "days": 30, "locked": false } },
+      "violations": [["deletionWarningOffset.days", "deletion_warning_below_threshold"]]
+    },
+    {
+      "name": "the rotation threshold must be at least a day",
+      "defaults": { "rotationThreshold": { "days": 0, "locked": false } },
+      "violations": [
+        ["rotationThreshold.days", "days_positive"],
+        ["deletionWarningOffset.days", "deletion_warning_below_threshold"]
+      ]
+    },
+    {
+      "name": "the deletion-warning offset must be at least a day",
+      "defaults": { "deletionWarningOffset": { "days": 0, "locked": false } },
+      "violations": [["deletionWarningOffset.days", "days_positive"]]
+    },
+    {
+      "name": "the heads-up offset must be at least a day",
+      "defaults": { "headsUpOffset": { "days": -1, "locked": false } },
+      "violations": [
+        ["headsUpOffset.days", "days_positive"],
+        ["headsUpOffset.days", "heads_up_above_threshold"]
+      ]
+    },
+    {
+      "name": "Expiry warning offsets must be positive",
+      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [30, 0], "locked": false } },
+      "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_range"]]
+    },
+    {
+      "name": "Expiry warning offsets can't exceed 730 days",
+      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [731, 30], "locked": false } },
+      "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_range"]]
+    },
+    {
+      "name": "an Expiry warning offset of 730 days is valid",
+      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [730, 1], "locked": false } },
+      "violations": []
+    },
+    {
+      "name": "Expiry warning offsets must be unique",
+      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [30, 14, 30], "locked": false } },
+      "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_duplicate"]]
+    },
+    {
+      "name": "no Expiry warning offsets turns Expiry warnings off",
+      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [], "locked": false } },
+      "violations": []
+    },
+    {
+      "name": "the allowed Lifetimes can't be empty",
+      "defaults": { "lifetime": { "days": 180, "locked": true, "allowedDays": [] } },
+      "violations": [["lifetime.allowedDays", "allowed_lifetimes_invalid"]]
+    },
+    {
+      "name": "the allowed Lifetimes must be Lifetimes Lookout offers",
+      "defaults": { "lifetime": { "days": 180, "locked": true, "allowedDays": [100, 180] } },
+      "violations": [["lifetime.allowedDays", "allowed_lifetimes_invalid"]]
+    },
+    {
+      "name": "the allowed Lifetimes can't repeat",
+      "defaults": { "lifetime": { "days": 180, "locked": true, "allowedDays": [180, 180] } },
+      "violations": [["lifetime.allowedDays", "allowed_lifetimes_invalid"]]
+    },
+    {
+      "name": "the allowed Lifetimes must include the default",
+      "defaults": { "lifetime": { "days": 180, "locked": true, "allowedDays": [90, 365] } },
+      "violations": [["lifetime.allowedDays", "allowed_lifetimes_exclude_default"]]
+    },
+    {
+      "name": "only a Locked Lifetime narrows the allowed Lifetimes",
+      "defaults": { "lifetime": { "days": 180, "locked": false, "allowedDays": [90, 180] } },
+      "violations": [["lifetime.allowedDays", "allowed_lifetimes_need_lock"]]
+    },
+    {
+      "name": "a Locked Lifetime narrows the allowed Lifetimes, in any order",
+      "defaults": { "lifetime": { "days": 180, "locked": true, "allowedDays": [180, 90] } },
+      "violations": []
+    },
+    {
+      "name": "every default can be Locked",
+      "defaults": {
+        "lifetime": { "days": 180, "locked": true, "allowedDays": [180] },
+        "rotationThreshold": { "days": 30, "locked": true },
+        "headsUpOffset": { "days": 40, "locked": true },
+        "deletionWarningOffset": { "days": 15, "locked": true },
+        "unmanagedExpiryWarningOffsets": { "days": [30, 14, 7], "locked": true }
+      },
+      "violations": []
+    }
+  ],
+  "resolve": [
+    {
+      "name": "no overrides takes the Organization defaults",
+      "defaults": {},
+      "overrides": {},
+      "violations": [],
+      "effective": {
+        "lifetimeDays": 180,
+        "rotationThresholdDays": 30,
+        "headsUpOffsetDays": 40,
+        "deletionWarningOffsetDays": 15,
+        "unmanagedExpiryWarningOffsetsDays": [30, 14, 7]
+      }
+    },
+    {
+      "name": "overrides of unlocked defaults apply",
+      "defaults": {},
+      "overrides": {
+        "lifetimeDays": 365,
+        "rotationThresholdDays": 90,
+        "headsUpOffsetDays": 100,
+        "deletionWarningOffsetDays": 30,
+        "unmanagedExpiryWarningOffsetsDays": [60]
+      },
+      "violations": [],
+      "effective": {
+        "lifetimeDays": 365,
+        "rotationThresholdDays": 90,
+        "headsUpOffsetDays": 100,
+        "deletionWarningOffsetDays": 30,
+        "unmanagedExpiryWarningOffsetsDays": [60]
+      }
+    },
+    {
+      "name": "a Locked rotation threshold can't be overridden",
+      "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
+      "overrides": { "rotationThresholdDays": 20 },
+      "violations": [["rotationThresholdDays", "locked"]]
+    },
+    {
+      "name": "overriding a Locked default with its own value is fine",
+      "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
+      "overrides": { "rotationThresholdDays": 30 },
+      "violations": [],
+      "effective": {
+        "lifetimeDays": 180,
+        "rotationThresholdDays": 30,
+        "headsUpOffsetDays": 40,
+        "deletionWarningOffsetDays": 15,
+        "unmanagedExpiryWarningOffsetsDays": [30, 14, 7]
+      }
+    },
+    {
+      "name": "a Locked heads-up offset can't be overridden",
+      "defaults": { "headsUpOffset": { "days": 40, "locked": true } },
+      "overrides": { "headsUpOffsetDays": 50 },
+      "violations": [["headsUpOffsetDays", "locked"]]
+    },
+    {
+      "name": "a Locked deletion-warning offset can't be overridden",
+      "defaults": { "deletionWarningOffset": { "days": 15, "locked": true } },
+      "overrides": { "deletionWarningOffsetDays": 10 },
+      "violations": [["deletionWarningOffsetDays", "locked"]]
+    },
+    {
+      "name": "Locked Expiry warning offsets can't be overridden",
+      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [30, 14, 7], "locked": true } },
+      "overrides": { "unmanagedExpiryWarningOffsetsDays": [30, 14] },
+      "violations": [["unmanagedExpiryWarningOffsetsDays", "locked"]]
+    },
+    {
+      "name": "Locked Expiry warning offsets accept the same offsets in another order",
+      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [30, 14, 7], "locked": true } },
+      "overrides": { "unmanagedExpiryWarningOffsetsDays": [7, 14, 30] },
+      "violations": [],
+      "effective": {
+        "lifetimeDays": 180,
+        "rotationThresholdDays": 30,
+        "headsUpOffsetDays": 40,
+        "deletionWarningOffsetDays": 15,
+        "unmanagedExpiryWarningOffsetsDays": [30, 14, 7]
+      }
+    },
+    {
+      "name": "a Locked Lifetime refuses a Lifetime it doesn't allow",
+      "defaults": { "lifetime": { "days": 180, "locked": true, "allowedDays": [90, 180] } },
+      "overrides": { "lifetimeDays": 365 },
+      "violations": [["lifetimeDays", "locked"]]
+    },
+    {
+      "name": "a Locked Lifetime accepts a Lifetime it allows",
+      "defaults": { "lifetime": { "days": 180, "locked": true, "allowedDays": [90, 180] } },
+      "overrides": { "lifetimeDays": 90 },
+      "violations": [],
+      "effective": {
+        "lifetimeDays": 90,
+        "rotationThresholdDays": 30,
+        "headsUpOffsetDays": 40,
+        "deletionWarningOffsetDays": 15,
+        "unmanagedExpiryWarningOffsetsDays": [30, 14, 7]
+      }
+    },
+    {
+      "name": "a Lifetime Locked to one value refuses every other",
+      "defaults": { "lifetime": { "days": 180, "locked": true, "allowedDays": [180] } },
+      "overrides": { "lifetimeDays": 90 },
+      "violations": [["lifetimeDays", "locked"]]
+    },
+    {
+      "name": "the passwordLifetime policy applies to an inherited Lifetime",
+      "defaults": {},
+      "overrides": {},
+      "policy": { "maxPasswordLifetimeDays": 100 },
+      "violations": [["lifetimeDays", "lifetime_policy_cap"]]
+    },
+    {
+      "name": "a shorter Lifetime meets the passwordLifetime policy",
+      "defaults": {},
+      "overrides": { "lifetimeDays": 90 },
+      "policy": { "maxPasswordLifetimeDays": 100 },
+      "violations": [],
+      "effective": {
+        "lifetimeDays": 90,
+        "rotationThresholdDays": 30,
+        "headsUpOffsetDays": 40,
+        "deletionWarningOffsetDays": 15,
+        "unmanagedExpiryWarningOffsetsDays": [30, 14, 7]
+      }
+    },
+    {
+      "name": "an overridden Lifetime over 730 days is refused",
+      "defaults": {},
+      "overrides": { "lifetimeDays": 800 },
+      "violations": [["lifetimeDays", "lifetime_max"]]
+    },
+    {
+      "name": "an overridden Lifetime Lookout doesn't offer is refused",
+      "defaults": {},
+      "overrides": { "lifetimeDays": 100 },
+      "violations": [["lifetimeDays", "lifetime_not_offered"]]
+    },
+    {
+      "name": "an overridden rotation threshold must be less than the Lifetime",
+      "defaults": {},
+      "overrides": { "rotationThresholdDays": 180 },
+      "violations": [
+        ["rotationThresholdDays", "threshold_below_lifetime"],
+        ["headsUpOffsetDays", "heads_up_above_threshold"]
+      ]
+    },
+    {
+      "name": "a shorter Lifetime can break the inherited offsets",
+      "defaults": {
+        "rotationThreshold": { "days": 100, "locked": false },
+        "headsUpOffset": { "days": 120, "locked": false }
+      },
+      "overrides": { "lifetimeDays": 90 },
+      "violations": [
+        ["rotationThresholdDays", "threshold_below_lifetime"],
+        ["headsUpOffsetDays", "heads_up_below_lifetime"]
+      ]
+    },
+    {
+      "name": "an overridden deletion-warning offset must be less than the rotation threshold",
+      "defaults": {},
+      "overrides": { "deletionWarningOffsetDays": 45 },
+      "violations": [["deletionWarningOffsetDays", "deletion_warning_below_threshold"]]
+    },
+    {
+      "name": "overridden Expiry warning offsets must be unique",
+      "defaults": {},
+      "overrides": { "unmanagedExpiryWarningOffsetsDays": [7, 7] },
+      "violations": [["unmanagedExpiryWarningOffsetsDays", "unmanaged_offset_duplicate"]]
+    }
+  ]
+}

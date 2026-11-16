@@ -401,6 +401,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the Organization defaults
+         * @description Organization admins only. The Organization's defaults for rotation
+         *     and notification timing, and which are Locked. An Organization that
+         *     has never saved its defaults has the built-in ones.
+         */
+        get: operations["getOrganizationDefaults"];
+        /**
+         * Change the Organization defaults
+         * @description Organization admins only. Replaces every Organization default. The
+         *     values must satisfy these rules, or the request answers 422 with a
+         *     violation for each rule broken, and nothing changes:
+         *
+         *     - The Lifetime is one of 90, 180, 365, 545 or 730 days, and never
+         *       more than 730 (`lifetime_max`, `lifetime_not_offered`).
+         *     - rotation threshold < Lifetime (`threshold_below_lifetime`).
+         *     - rotation threshold < heads-up offset < Lifetime
+         *       (`heads_up_above_threshold`, `heads_up_below_lifetime`).
+         *     - deletion-warning offset < rotation threshold
+         *       (`deletion_warning_below_threshold`).
+         *     - The rotation threshold and offsets are at least 1 day
+         *       (`days_positive`).
+         *     - Expiry warning offsets are 1 to 730 days, each once
+         *       (`unmanaged_offset_range`, `unmanaged_offset_duplicate`).
+         *     - The allowed Lifetimes are Lifetimes Lookout offers, each once,
+         *       and include the default (`allowed_lifetimes_invalid`,
+         *       `allowed_lifetimes_exclude_default`). Only a Locked Lifetime
+         *       narrows them (`allowed_lifetimes_need_lock`).
+         *
+         *     Every change is audited, with the old and new defaults. Saving the
+         *     same defaults again records nothing.
+         */
+        put: operations["setOrganizationDefaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/organizations": {
         parameters: {
             query?: never;
@@ -755,6 +802,95 @@ export interface components {
             /** @description Pass it as `cursor` to get the next, older page. Null on the last page. */
             nextCursor: string | null;
         };
+        ValidationError: {
+            /** @example invalid_organization_defaults */
+            code: string;
+            /** @description Every violation's message, together. */
+            message: string;
+            violations: components["schemas"]["Violation"][];
+        };
+        Violation: {
+            /**
+             * @description The field the rule is about, as a dotted path into the request body.
+             * @example rotationThreshold.days
+             */
+            field: string;
+            rule: components["schemas"]["ViolationRule"];
+            /** @description What's wrong and how to fix it. */
+            message: string;
+        };
+        /**
+         * @description The rule broken. `lifetime_policy_cap` (the Lifetime is over the
+         *     Entra tenant's passwordLifetime policy) and `locked` (an override
+         *     of a Locked Organization default) apply to Rotation bindings.
+         * @enum {string}
+         */
+        ViolationRule: "lifetime_max" | "lifetime_not_offered" | "lifetime_policy_cap" | "allowed_lifetimes_invalid" | "allowed_lifetimes_exclude_default" | "allowed_lifetimes_need_lock" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked";
+        /**
+         * @description A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
+         * @enum {integer}
+         */
+        LifetimeDays: 90 | 180 | 365 | 545 | 730;
+        /** @description A number of days. */
+        DefaultDays: number;
+        /**
+         * @description An Organization's defaults for rotation and notification timing.
+         *     Each applies when a Rotation binding doesn't set its own, and each
+         *     can be Locked so that nothing below the Organization can override
+         *     it. The rotation threshold is how many days before a managed client
+         *     secret expires its replacement is created; the Heads-up and the
+         *     Deletion warning go out the heads-up offset and the
+         *     deletion-warning offset days before it expires.
+         */
+        OrganizationDefaults: {
+            lifetime: components["schemas"]["LifetimeDefault"];
+            rotationThreshold: components["schemas"]["DaysDefault"];
+            headsUpOffset: components["schemas"]["DaysDefault"];
+            deletionWarningOffset: components["schemas"]["DaysDefault"];
+            unmanagedExpiryWarningOffsets: components["schemas"]["OffsetsDefault"];
+        };
+        /**
+         * @description How long a new client secret stays valid. Locking it limits a
+         *     Rotation binding to `allowedDays`; allowing only `days` locks it
+         *     outright.
+         * @example {
+         *       "days": 180,
+         *       "locked": false,
+         *       "allowedDays": [
+         *         90,
+         *         180,
+         *         365,
+         *         545,
+         *         730
+         *       ]
+         *     }
+         */
+        LifetimeDefault: {
+            days: components["schemas"]["LifetimeDays"];
+            locked: boolean;
+            /** @description The Lifetimes a Rotation binding may choose. Unless the Lifetime is Locked, every Lifetime Lookout offers. */
+            allowedDays: components["schemas"]["LifetimeDays"][];
+        };
+        /** @description A number of days before a managed client secret expires, and whether it's Locked. */
+        DaysDefault: {
+            days: components["schemas"]["DefaultDays"];
+            locked: boolean;
+        };
+        /**
+         * @description The days before an unmanaged client secret expires that an Expiry warning goes out. Empty means none.
+         * @example {
+         *       "days": [
+         *         30,
+         *         14,
+         *         7
+         *       ],
+         *       "locked": false
+         *     }
+         */
+        OffsetsDefault: {
+            days: components["schemas"]["DefaultDays"][];
+            locked: boolean;
+        };
     };
     responses: {
         /** @description The request doesn't match this API. */
@@ -803,6 +939,15 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The values break one or more rules. Each violation names its field and rule, and says how to fix it. */
+        ValidationFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ValidationError"];
             };
         };
     };
@@ -1326,6 +1471,65 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getOrganizationDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Organization defaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDefaults"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setOrganizationDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganizationDefaults"];
+            };
+        };
+        responses: {
+            /** @description The Organization defaults as saved, with their lists in order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDefaults"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
         };
     };
     listAllOrganizations: {

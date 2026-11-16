@@ -34,6 +34,13 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
+		// Valid and different from the target's, so a write would show.
+		d := builtinDefaults()
+		d.RotationThreshold = api.DaysDefault{Days: 21, Locked: true}
+		return d
+	}),
 	{
 		method: http.MethodPut, path: "/api/v1/me/default-organization",
 		attacks: func(_, to *orgFixture) []attack {
@@ -170,6 +177,14 @@ func TestOrganizationIsolation(t *testing.T) {
 	bravo.invitationID = h.invite(dana, "bravo", bravo.inviteEmail).Id
 	bravo.memberID = h.seedMember(t, "bravo", "Erin Member")
 
+	// Both have saved, Locked defaults, so there's something to read and
+	// change.
+	for _, f := range []*orgFixture{alpha, bravo} {
+		d := builtinDefaults()
+		d.HeadsUpOffset = api.DaysDefault{Days: 77, Locked: true}
+		wantStatus(t, h.setDefaults(f.admin, f.slug, d), http.StatusOK)
+	}
+
 	for _, f := range []*orgFixture{alpha, bravo} {
 		if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = $1`, f.slug).Scan(&f.id); err != nil {
 			t.Fatal(err)
@@ -281,6 +296,7 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM organization_members m WHERE m.organization_id = $1),
 		'invitations', (SELECT jsonb_agg(i ORDER BY i.id) FROM invitations i WHERE i.organization_id = $1),
 		'audit', (SELECT count(*) FROM audit_entries a WHERE a.organization_id = $1),
+		'rotationDefaults', (SELECT to_jsonb(d) FROM organization_defaults d WHERE d.organization_id = $1),
 		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {
