@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,12 +13,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 // bindingsOrg is a claimsOrg in which Blake's Payments Team claims HR
@@ -389,8 +395,9 @@ func TestBindingPrecheckFailures(t *testing.T) {
 	}{
 		{azure.KeyVaultUnreachable, "key_vault_unreachable", []string{"can't reach this vault", "private endpoint/DNS line-of-sight"}},
 		{azure.KeyVaultFirewall, "key_vault_firewall", []string{"vault firewall/public access blocks Lookout"}},
-		{azure.KeyVaultForbidden, "key_vault_forbidden", []string{"Key Vault Secrets Officer on this vault"}},
+		{azure.KeyVaultForbidden, "key_vault_forbidden", []string{"Key Vault Secrets Officer on this vault", "Get, List and Set secret permissions"}},
 		{azure.KeyVaultConnection, "key_vault_connection", []string{"Entra connection"}},
+		{azure.KeyVaultWrongTenant, "key_vault_wrong_tenant", []string{"not in the app registration's Entra tenant"}},
 	} {
 		t.Run(string(tc.problem), func(t *testing.T) {
 			h.keyVault.FailVault(vault.Name, tc.problem)
@@ -588,30 +595,72 @@ func TestRotationRecoversInterruptedRotation(t *testing.T) {
 	}
 }
 
-// TestClientSecretValuesNeverLeak captures every database row, River job's
-// arguments, metadata and errors, log line and HTTP response during
-// rotations, one that succeeds and one whose Key Vault write fails, and
-// checks that no generated client secret value appears in any of them.
+// TestClientSecretValuesNeverLeak runs rotations, one that succeeds and one
+// whose Key Vault write fails, through a real River client as the worker
+// does, then captures every row of every table (River's jobs, with their
+// arguments, metadata and errors, included), every log line, River's own
+// included, and every HTTP response and email, and checks that no
+// generated client secret value appears in any of them.
 func TestClientSecretValuesNeverLeak(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
 	var bodies []string
 	keep := func(res *response) *response { bodies = append(bodies, string(res.Body)); return res }
 
+	// The worker's River client, logging through Lookout's logger to a
+	// buffer of its own.
+	riverLogs := &lockedBuffer{}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &bindings.RotateWorker{Rotator: h.rotator})
+	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
+	worker, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
+		Logger:            logging.New(riverLogs, slog.LevelDebug),
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
+		Workers:           workers,
+		FetchCooldown:     20 * time.Millisecond,
+		FetchPollInterval: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+			defer cancel()
+			if err := worker.Stop(ctx); err != nil {
+				t.Errorf("stop River: %v", err)
+			}
+		}
+	}
+	t.Cleanup(stop)
+	waitFor := func(what, query string, args ...any) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); h.count(query, args...) == 0; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+
+	// Creating the binding queues its first rotation, which River runs.
 	res := keep(o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{}))
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
-	// Run the rotation as River would, so its job's row records it.
-	o.mustRotate()
+	waitFor("the first rotation", `SELECT count(*) FROM river_job WHERE kind = 'rotate_binding' AND state = 'completed'`)
 	keep(h.get(o.blake.Client, appPath(o.hr.Id)))
+
+	// A forced rotation whose Key Vault write fails: River records its
+	// error on the job, and retries it later.
 	h.keyVault.FailWrites(vaultURI(t, testVault).Name, azure.KeyVaultFailed)
 	keep(h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil))
-	_, err := h.rotator.Rotate(t.Context(), b.Id)
-	if err == nil {
-		t.Fatal("the failing rotation succeeded")
-	}
-	// What River records as the job's error.
-	bodies = append(bodies, err.Error())
+	waitFor("the failed rotation's error on its job",
+		`SELECT count(*) FROM river_job WHERE kind = 'rotate_binding' AND jsonb_array_length(to_jsonb(errors)) > 0`)
+	stop()
 	keep(h.get(o.avery.Client, appPath(o.hr.Id)))
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/audit"))
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/app-registrations"))
@@ -622,7 +671,7 @@ func TestClientSecretValuesNeverLeak(t *testing.T) {
 
 	values := h.keyVault.AllValues()
 	if len(values) != 2 {
-		t.Fatalf("%d values written, want 2", len(values))
+		t.Fatalf("%d values given to Key Vault, want 2: one written, one whose write failed", len(values))
 	}
 	for _, v := range values {
 		if len(v.Reveal()) < 20 {
@@ -640,15 +689,26 @@ func TestClientSecretValuesNeverLeak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(dump, b.Id.String()) || !strings.Contains(dump, "rotate_binding") {
-		t.Fatal("the dump doesn't hold the binding or its rotation job: it isn't reading every table")
+	var jobs string
+	if err := h.pool.QueryRow(t.Context(), `SELECT jsonb_agg(jsonb_build_object('args', args, 'metadata', metadata, 'errors', errors))::text
+		FROM river_job WHERE kind = 'rotate_binding'`).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dump, b.Id.String()) || !strings.Contains(jobs, b.Id.String()) || !strings.Contains(jobs, "couldn't write the new client secret to Key Vault") {
+		t.Fatalf("the dump doesn't hold the binding, or its jobs and their errors: it isn't reading every table\n%s", jobs)
 	}
 	logs := h.logs.String()
-	if !strings.Contains(logs, "rotated a client secret") {
-		t.Fatal("the captured logs don't hold the rotation: they aren't the rotator's")
+	if !strings.Contains(logs, "rotated a client secret") || !strings.Contains(logs, "a rotation failed") {
+		t.Fatal("the captured logs don't hold both rotations: they aren't the rotator's")
+	}
+	if !strings.Contains(riverLogs.String(), "rotate_binding") {
+		t.Fatalf("River's captured logs don't mention the rotation jobs:\n%s", riverLogs.String())
 	}
 	for i, v := range values {
-		for what, text := range map[string]string{"the database": dump, "the logs": logs, "the HTTP responses and emails": strings.Join(bodies, "\n")} {
+		for what, text := range map[string]string{
+			"the database": dump, "River's jobs": jobs, "Lookout's logs": logs, "River's logs": riverLogs.String(),
+			"the HTTP responses and emails": strings.Join(bodies, "\n"),
+		} {
 			if strings.Contains(text, v.Reveal()) {
 				t.Errorf("value %d appears in %s", i, what)
 			}
@@ -973,5 +1033,236 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 	got := o.detail(o.hr.Id)
 	if got.Bindings[0].VaultUri != testVault || got.Bindings[0].RotationQueued || got.AppRegistrationDefault.VaultUri != nil || len(o.detail(o.build.Id).Bindings) != 0 {
 		t.Error("a refused request changed something")
+	}
+}
+
+// TestBindingRefusesExistingKeyVaultSecrets covers a Key Vault secret that
+// already exists: one whose latest version is another app registration's
+// is refused, one Lookout didn't write needs confirming, and one that's
+// already this app registration's is fine, on creating and on moving a
+// binding.
+func TestBindingRefusesExistingKeyVaultSecrets(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	vault := vaultURI(t, testVault)
+	other := map[string]string{azure.TagAppID: o.export.AppId.String(), azure.TagTenantID: o.contoso.String(), azure.TagKeyID: uuid.NewString()}
+	h.keyVault.SeedSecret(vault, "export-secret", other)
+	h.keyVault.SeedSecret(vault, "hand-made", map[string]string{"owner": "someone"})
+	h.keyVault.SeedSecret(vault, "hr-already", map[string]string{azure.TagAppID: strings.ToUpper(o.hr.AppId.String())})
+
+	// Another app registration's: refused, saying whose, confirmed or not.
+	for _, confirm := range []bool{false, true} {
+		res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+			KeyVaultSecretName: "export-secret", OverwriteExisting: new(confirm),
+		})
+		wantError(t, res, http.StatusConflict, "key_vault_secret_in_use")
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, o.export.AppId.String()) {
+			t.Errorf("message doesn't name the other app registration: %s", msg)
+		}
+	}
+	// One Lookout didn't write: only once confirmed.
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{KeyVaultSecretName: "hand-made", AdoptCurrentValue: new(true)})
+	wantError(t, res, http.StatusConflict, "key_vault_secret_exists")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "confirm") {
+		t.Errorf("message doesn't ask to confirm: %s", msg)
+	}
+	res = o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+		KeyVaultSecretName: "hand-made", AdoptCurrentValue: new(true), OverwriteExisting: new(true),
+	})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+
+	// Moving it checks the same way.
+	move := func(name string, confirm bool) *response {
+		return h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+			VaultUri: testVault, KeyVaultSecretName: name, OverwriteExisting: new(confirm),
+		})
+	}
+	h.keyVault.SeedSecret(vault, "hand-made-2", nil)
+	wantError(t, move("export-secret", true), http.StatusConflict, "key_vault_secret_in_use")
+	wantError(t, move("hand-made-2", false), http.StatusConflict, "key_vault_secret_exists")
+	wantStatus(t, move("hand-made-2", true), http.StatusOK)
+	// This app registration's own needs nothing.
+	wantStatus(t, move("hr-already", false), http.StatusOK)
+	// Saving other changes doesn't check again.
+	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+		VaultUri: testVault, KeyVaultSecretName: "hr-already", ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
+	}), http.StatusOK)
+}
+
+// TestBindingWarnsUntilWritten covers the warning a binding carries until
+// a rotation has written to its vault: the pre-check can't prove Lookout
+// may write.
+func TestBindingWarnsUntilWritten(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	if b.Warning == nil || !strings.Contains(*b.Warning, "verified at the first rotation") {
+		t.Errorf("an adopted binding's warning = %v", b.Warning)
+	}
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+	o.mustRotate()
+	if w := o.detail(o.hr.Id).Bindings[0].Warning; w != nil {
+		t.Errorf("warning after a rotation wrote to the vault: %s", *w)
+	}
+	// Moving it to another vault warns again until the next rotation.
+	res = h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+		VaultUri: "https://contoso-other.vault.azure.net/", KeyVaultSecretName: b.KeyVaultSecretName,
+	})
+	wantStatus(t, res, http.StatusOK)
+	if w := decode[api.RotationBinding](t, res).Warning; w == nil {
+		t.Error("no warning after moving to another vault")
+	}
+	o.mustRotate()
+	if w := o.detail(o.hr.Id).Bindings[0].Warning; w != nil {
+		t.Errorf("warning after rotating into the new vault: %s", *w)
+	}
+}
+
+// TestRotationFindsClientSecretsGraphCreatedSilently covers Graph creating
+// the client secret but its answer being lost: the rotation finds it by the
+// name and expiry it asked for, and removes it, since its value went
+// nowhere.
+func TestRotationFindsClientSecretsGraphCreatedSilently(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	keys := func() int {
+		for _, a := range h.graph.Applications(o.contoso) {
+			if a.ObjectID == o.hr.ObjectId {
+				return len(a.ClientSecrets)
+			}
+		}
+		return -1
+	}
+	start := keys()
+
+	h.graph.LoseNextAddPasswordAnswers(o.contoso, 1)
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+	err := h.rotateAll()[b.Id]
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || !strings.Contains(failure.Message, "found and removed") {
+		t.Fatalf("rotation = %v, want a failure that found and removed the client secret", err)
+	}
+	if h.graph.PasswordsAdded(o.contoso) != 1 || h.graph.PasswordsRemoved(o.contoso) != 1 || keys() != start {
+		t.Errorf("added %d, removed %d, %d client secrets (want %d)", h.graph.PasswordsAdded(o.contoso), h.graph.PasswordsRemoved(o.contoso), keys(), start)
+	}
+	if n := h.count(`SELECT count(*) FROM rotation_pending_client_secrets`); n != 0 {
+		t.Errorf("%d pending client secrets left", n)
+	}
+	// A refusal, which created nothing, isn't searched for.
+	h.graph.SetWriteMode(o.contoso, azure.WriteModeReadOnly)
+	wantStatus(t, h.call(o.avery, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+	if _, err := h.rotator.Rotate(t.Context(), b.Id); err == nil || h.graph.PasswordsRemoved(o.contoso) != 1 {
+		t.Errorf("a refused addPassword: %v, %d removed", err, h.graph.PasswordsRemoved(o.contoso))
+	}
+	h.graph.SetWriteMode(o.contoso, azure.WriteModeTenantWide)
+
+	// It retries and succeeds.
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+	o.mustRotate()
+	if got := o.detail(o.hr.Id).Bindings[0]; len(got.SupersededClientSecrets) != 1 || got.State != api.Active {
+		t.Errorf("after retrying: %+v", got)
+	}
+}
+
+// TestRotationRecoversAfterACrash covers a rotation interrupted after
+// Graph created its client secret but before Lookout recorded it: the next
+// rotation finds it by the name and expiry recorded with the lease, and
+// tracks it as superseded, since its value may already be in the vault.
+func TestRotationRecoversAfterACrash(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	name := "Lookout: " + b.KeyVaultSecretName + " " + time.Now().UTC().Format(time.DateOnly)
+	crashed := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: name, Lifetime: 180 * 24 * time.Hour})
+	// An unrelated client secret named the same way, but expiring at
+	// another time, isn't that attempt's.
+	unrelated := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: name, Lifetime: 90 * 24 * time.Hour})
+	// The lease was taken an hour ago, and never ended.
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour',
+		rotation_attempt_name = $2, rotation_attempt_end = $3, rotation_requested_at = now() - interval '1 hour' WHERE id = $1`,
+		b.Id, name, *crashed.End)
+
+	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
+		t.Fatalf("rotation after the crash: %s, %v", out, err)
+	}
+	got := o.detail(o.hr.Id).Bindings[0]
+	var superseded []uuid.UUID
+	for _, s := range got.SupersededClientSecrets {
+		superseded = append(superseded, s.KeyId)
+	}
+	if !slices.Contains(superseded, crashed.KeyID) || slices.Contains(superseded, unrelated.KeyID) || len(superseded) != 2 {
+		t.Errorf("superseded = %v, want the adopted client secret and %s, not %s", superseded, crashed.KeyID, unrelated.KeyID)
+	}
+	if h.graph.PasswordsRemoved(o.contoso) != 0 {
+		t.Error("the interrupted rotation's client secret was removed, though its value may be in use")
+	}
+}
+
+// TestReleaseWaitsForARotation covers releasing, and deleting a Team,
+// while a rotation of one of the app registration's bindings holds its
+// lease: refused, saying to try again, until the lease has expired.
+func TestReleaseWaitsForARotation(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() WHERE id = $1`, b.Id)
+
+	res = h.release(o.blake, o.hr.Id)
+	wantError(t, res, http.StatusConflict, "rotation_in_progress")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "try again in a minute") {
+		t.Errorf("message = %s", msg)
+	}
+	wantError(t, h.call(o.blake, http.MethodPost, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/delete",
+		api.DeleteTeamRequest{ConfirmName: "Payments"}), http.StatusConflict, "rotation_in_progress")
+	if d := o.detail(o.hr.Id); d.AppRegistration.TeamId == nil || len(d.Bindings) != 1 {
+		t.Fatalf("a refused release changed something: %+v", d.AppRegistration)
+	}
+
+	// A lease older than the lease timeout is a rotation that was
+	// interrupted: it doesn't hold the release back.
+	h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - make_interval(secs => $2) WHERE id = $1`,
+		b.Id, int((bindings.LeaseTimeout + time.Minute).Seconds()))
+	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
+}
+
+// TestFailingBindingsTryOncePerJob covers the rotation job once a binding
+// is failing: it isn't retried, so a failing binding is tried once per
+// job, and the scheduler queues the next.
+func TestFailingBindingsTryOncePerJob(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	h.keyVault.FailWrites(vaultURI(t, testVault).Name, azure.KeyVaultForbidden)
+	worker := &bindings.RotateWorker{Rotator: h.rotator}
+	job := &river.Job[bindings.RotateArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: bindings.MaxFailures}, Args: bindings.RotateArgs{BindingID: b.Id}}
+
+	var cancelled *rivertype.JobCancelError
+	for attempt := 1; attempt <= bindings.MaxFailures; attempt++ {
+		h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, b.Id)
+		err := worker.Work(t.Context(), job)
+		if err == nil {
+			t.Fatalf("attempt %d succeeded", attempt)
+		}
+		// Retried with backoff while it isn't failing; cancelled, so not
+		// retried, once it is.
+		if got, want := errors.As(err, &cancelled), attempt == bindings.MaxFailures; got != want {
+			t.Fatalf("attempt %d: cancelled %v, want %v (%v)", attempt, got, want, err)
+		}
+	}
+	h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, b.Id)
+	if err := worker.Work(t.Context(), job); !errors.As(err, &cancelled) {
+		t.Errorf("a failing binding's job isn't cancelled: %v", err)
 	}
 }

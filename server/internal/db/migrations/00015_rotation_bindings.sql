@@ -45,6 +45,16 @@ CREATE TABLE rotation_bindings (
     rotation_requested_at timestamptz,
     rotation_lease uuid,
     rotation_started_at timestamptz,
+    -- The client secret the rotation holding the lease asks Graph for: its
+    -- display name and expiry, recorded before it asks, so the client
+    -- secret can be found again if Graph's answer is lost or the rotation
+    -- is interrupted.
+    rotation_attempt_name text,
+    rotation_attempt_end timestamptz,
+    -- When a rotation last wrote to the binding's current vault and Key
+    -- Vault secret name. NULL until one does: the pre-check proves Lookout
+    -- can read the vault, but only a write proves it may write.
+    vault_verified_at timestamptz,
     created_by uuid REFERENCES accounts (id) ON DELETE SET NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),

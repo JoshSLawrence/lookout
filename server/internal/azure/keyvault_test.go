@@ -158,9 +158,13 @@ func TestKeyVaultCheckClassifiesFailures(t *testing.T) {
 		"firewall":          {kvError(403, "Forbidden", "ForbiddenByFirewall"), KeyVaultFirewall, "vault firewall/public access blocks Lookout"},
 		"public access off": {kvError(403, "Forbidden", "ForbiddenByConnection"), KeyVaultFirewall, "vault firewall/public access blocks Lookout"},
 		"RBAC":              {kvError(403, "Forbidden", "ForbiddenByRbac"), KeyVaultForbidden, "Key Vault Secrets Officer on this vault"},
-		"access policy":     {kvError(403, "Forbidden", "ForbiddenByPolicy"), KeyVaultForbidden, "Key Vault Secrets Officer on this vault"},
-		"token rejected":    {kvError(401, "Unauthorized", "AKV10022"), KeyVaultConnection, "Entra connection"},
-		"server error":      {kvError(500, "InternalServerError", ""), KeyVaultFailed, "unexpected error"},
+		"access policy":     {kvError(403, "Forbidden", "ForbiddenByPolicy"), KeyVaultForbidden, "Get, List and Set secret permissions"},
+		"another tenant's vault": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Bearer authorization="https://login.microsoftonline.com/99999999-9999-4999-8999-999999999999", resource="https://vault.azure.net"`)
+			kvError(401, "Unauthorized", "")(w, nil)
+		}, KeyVaultWrongTenant, "not in the app registration's Entra tenant"},
+		"token rejected": {kvError(401, "Unauthorized", "AKV10022"), KeyVaultConnection, "Entra connection"},
+		"server error":   {kvError(500, "InternalServerError", ""), KeyVaultFailed, "unexpected error"},
 		"redirect isn't followed": {func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://attacker.example/", http.StatusFound)
 		}, KeyVaultFailed, ""},
@@ -168,7 +172,7 @@ func TestKeyVaultCheckClassifiesFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeVaultServer(t)
 			f.handle = tc.handle
-			err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
+			_, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("Check: %v", err)
@@ -220,7 +224,7 @@ func TestKeyVaultTransportFailures(t *testing.T) {
 			opts.AuthorityURL = f.srv.URL
 			opts.TokenHTTPClient = f.srv.Client()
 			kv := NewKeyVaultClient(opts).Tenant(Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: logging.Secret("s3cret")})
-			err := kv.Check(t.Context(), testVaultURI, "contoso-secret")
+			_, err := kv.Check(t.Context(), testVaultURI, "contoso-secret")
 			var ke *KeyVaultError
 			if !errors.As(err, &ke) || ke.Problem != KeyVaultUnreachable || !strings.Contains(err.Error(), tc.kind) ||
 				!strings.Contains(ke.Advice(), "private endpoint/DNS line-of-sight") {
@@ -240,7 +244,7 @@ func TestKeyVaultTokenFailure(t *testing.T) {
 	f := newFakeVaultServer(t)
 	f.handle = func(http.ResponseWriter, *http.Request) { t.Error("the vault was reached without a token") }
 	f.tokenError = `{"error":"invalid_client","error_description":"AADSTS7000222: expired."}`
-	err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
+	_, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
 	var ke *KeyVaultError
 	if !errors.As(err, &ke) || ke.Problem != KeyVaultConnection || ke.Connection != ProblemSecretExpired ||
 		!strings.Contains(ke.Advice(), "client secret has expired") {
@@ -305,18 +309,18 @@ func TestFakeKeyVault(t *testing.T) {
 	k := NewFakeKeyVault()
 	kv := k.Tenant(Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: logging.Secret("s")})
 	ctx := context.Background()
-	if err := kv.Check(ctx, testVaultURI, "x"); err != nil {
-		t.Fatal(err)
+	if state, err := kv.Check(ctx, testVaultURI, "x"); err != nil || state.Exists {
+		t.Fatal(state, err)
 	}
 	for _, p := range []KeyVaultProblem{KeyVaultUnreachable, KeyVaultFirewall, KeyVaultForbidden, KeyVaultConnection} {
 		k.FailVault(testVaultURI.Name, p)
-		if got := KeyVaultProblemOf(kv.Check(ctx, testVaultURI, "x")); got != p {
-			t.Errorf("FailVault(%s): Check fails with %s", p, got)
+		if _, err := kv.Check(ctx, testVaultURI, "x"); KeyVaultProblemOf(err) != p {
+			t.Errorf("FailVault(%s): Check fails with %v", p, err)
 		}
 	}
 	k.FailVault(testVaultURI.Name, "")
 	k.FailWrites(testVaultURI.Name, KeyVaultForbidden)
-	if err := kv.Check(ctx, testVaultURI, "x"); err != nil {
+	if _, err := kv.Check(ctx, testVaultURI, "x"); err != nil {
 		t.Errorf("FailWrites made the pre-check fail: %v", err)
 	}
 	if KeyVaultProblemOf(kv.SetSecret(ctx, testVaultURI, "x", "v1", time.Now(), nil)) != KeyVaultForbidden {
@@ -332,13 +336,57 @@ func TestFakeKeyVault(t *testing.T) {
 	if v := k.AllValues(); len(v) != 2 {
 		t.Errorf("AllValues = %d, want both writes", len(v))
 	}
+	if state, err := kv.Check(ctx, testVaultURI, "x"); err != nil || !state.Exists || state.Tags["a"] != "b" {
+		t.Errorf("Check after a write = %+v, %v", state, err)
+	}
+	k.SeedSecret(testVaultURI, "seeded", nil)
+	if state, _ := kv.Check(ctx, testVaultURI, "seeded"); !state.Exists || len(state.Tags) != 0 {
+		t.Errorf("Check of a seeded secret = %+v", state)
+	}
 	// In a running fake-mode deployment, named vaults fail.
 	unreachable := VaultURI{Name: "lookout-fake-unreachable", Suffix: KeyVaultSuffix}
-	if KeyVaultProblemOf(kv.Check(ctx, unreachable, "x")) != KeyVaultUnreachable {
+	if _, err := kv.Check(ctx, unreachable, "x"); KeyVaultProblemOf(err) != KeyVaultUnreachable {
 		t.Error("lookout-fake-unreachable is reachable")
 	}
 	writeFails := VaultURI{Name: FakeVaultWriteFails, Suffix: KeyVaultSuffix}
-	if kv.Check(ctx, writeFails, "x") != nil || kv.SetSecret(ctx, writeFails, "x", "v", time.Now(), nil) == nil {
+	if _, err := kv.Check(ctx, writeFails, "x"); err != nil || kv.SetSecret(ctx, writeFails, "x", "v", time.Now(), nil) == nil {
 		t.Error("lookout-fake-write-fails doesn't pass the pre-check and fail writes")
+	}
+}
+
+// TestKeyVaultCheckReadsLatestTags covers the pre-check finding an
+// existing Key Vault secret: the tags of its latest version, following
+// the listing's pages only on the same vault and secret.
+func TestKeyVaultCheckReadsLatestTags(t *testing.T) {
+	f := newFakeVaultServer(t)
+	f.handle = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("$skiptoken") == "" {
+			_, _ = fmt.Fprintf(w, `{"value":[{"id":"x/1","attributes":{"created":100},"tags":{"lookout-app-id":"old"}}],
+				"nextLink":"https://contoso-prod.vault.azure.net/secrets/contoso-secret/versions?api-version=7.5&$skiptoken=p2&maxresults=25"}`)
+			return
+		}
+		_, _ = w.Write([]byte(`{"value":[{"id":"x/3","attributes":{"created":300},"tags":{"lookout-app-id":"newest"}},
+			{"id":"x/2","attributes":{"created":200},"tags":{}}],"nextLink":null}`))
+	}
+	state, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
+	if err != nil || !state.Exists || state.Tags[TagAppID] != "newest" || len(f.requests) != 2 {
+		t.Errorf("Check = %+v, %v after %d requests; want the newest version's tags", state, err, len(f.requests))
+	}
+
+	// A next page elsewhere is never followed.
+	f = newFakeVaultServer(t)
+	f.handle = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"value":[{"attributes":{"created":1}}],"nextLink":"https://attacker.example/secrets/contoso-secret/versions"}`))
+	}
+	if _, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret"); KeyVaultProblemOf(err) != KeyVaultFailed || len(f.requests) != 1 {
+		t.Errorf("Check followed a link elsewhere: %v, %d requests", err, len(f.requests))
+	}
+
+	// No secret yet.
+	f = newFakeVaultServer(t)
+	f.handle = kvError(404, "SecretNotFound", "")
+	if state, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret"); err != nil || state.Exists {
+		t.Errorf("Check of a missing secret = %+v, %v", state, err)
 	}
 }

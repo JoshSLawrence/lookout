@@ -66,8 +66,10 @@ type TenantGraph interface {
 	// displayName and expiring at end, and returns it with its value. The
 	// value exists only in the result: hold it in memory, never store or
 	// log it. It fails with ErrNotFound if the app registration is gone.
-	// It's never retried after Graph may have acted, so a failure never
-	// leaves two new client secrets behind.
+	// It's never retried after Graph may have acted, so it never creates
+	// two. But a failure whose answer was lost, such as a server error or
+	// timeout, may still have created one: the caller finds it again by its
+	// display name and expiry.
 	AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (NewClientSecret, error)
 	// RemovePassword deletes a client secret from an app registration. An
 	// app registration that's gone is fine; a key ID Graph doesn't know

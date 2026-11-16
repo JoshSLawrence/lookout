@@ -53,6 +53,8 @@ UPDATE rotation_bindings SET
     deletion_warning_offset_days = sqlc.narg(deletion_warning_offset_days)::integer,
     extra_recipients = @extra_recipients::text[],
     rotation_requested_at = CASE WHEN @request_rotation::boolean THEN now() ELSE rotation_requested_at END,
+    -- A new vault or name hasn't been written to yet.
+    vault_verified_at = CASE WHEN @request_rotation::boolean THEN NULL ELSE vault_verified_at END,
     updated_at = now()
 WHERE id = @id
 RETURNING *;
@@ -145,8 +147,12 @@ SELECT organization_id FROM rotation_bindings WHERE id = @id;
 
 -- name: LockBindingForRotation :one
 -- Locks a binding for a rotation, with what the rotation needs to know of
--- its app registration, Entra tenant and Organization.
+-- its app registration, Entra tenant and Organization. lease_active is
+-- whether another rotation's lease, younger than lease_secs by the
+-- database's clock, is still held.
 SELECT b.*,
+    (b.rotation_started_at IS NOT NULL
+        AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))::boolean AS lease_active,
     a.object_id, a.app_id, a.display_name AS app_registration_name, a.entra_tenant_id,
     a.deleted_in_entra_at, a.is_entra_connection, a.is_mail_connection, a.write_access, a.team_id, a.team_name,
     t.write_mode, t.password_lifetime_status, t.password_lifetime_days, t.display_name AS entra_tenant_name,
@@ -158,7 +164,7 @@ JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-WHERE b.id = @id
+WHERE b.id = sqlc.arg(id)::uuid
 FOR NO KEY UPDATE OF b;
 
 -- name: InsertPendingClientSecret :exec
@@ -173,8 +179,10 @@ DELETE FROM rotation_pending_client_secrets WHERE binding_id = @binding_id AND k
 SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORDER BY created_at, key_id;
 
 -- name: TakeRotationLease :exec
--- Marks a rotation of the binding as in progress, under its row lock.
-UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now()
+-- Marks a rotation of the binding as in progress, under its row lock, with
+-- the client secret it will ask Graph for.
+UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(),
+    rotation_attempt_name = sqlc.narg(attempt_name)::text, rotation_attempt_end = sqlc.narg(attempt_end)::timestamptz
 WHERE id = @id;
 
 -- name: RecordRotationSucceeded :exec
@@ -185,7 +193,9 @@ UPDATE rotation_bindings SET
     state = 'active', failing_since = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = now(),
     rotation_requested_at = CASE WHEN rotation_requested_at > rotation_started_at THEN rotation_requested_at END,
-    rotation_lease = NULL, rotation_started_at = NULL, updated_at = now()
+    vault_verified_at = CASE WHEN @verified::boolean THEN now() ELSE vault_verified_at END,
+    rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
+    updated_at = now()
 WHERE id = @id;
 
 -- name: RecordRotationFailed :one
@@ -198,7 +208,7 @@ UPDATE rotation_bindings SET
     last_attempt_at = now(),
     state = CASE WHEN @failing::boolean THEN 'failing' ELSE state END,
     failing_since = CASE WHEN @failing::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
-    rotation_lease = NULL, rotation_started_at = NULL,
+    rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     updated_at = now()
 WHERE id = @id
 RETURNING *;
@@ -237,3 +247,24 @@ JOIN accounts ON accounts.id = team_members.account_id
 WHERE team_members.organization_id = $1 AND team_members.team_id = $2
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
 ORDER BY accounts.id;
+
+-- name: ListTrackedKeyIDs :many
+-- The key IDs of an app registration's client secrets that a binding
+-- tracks, as current, superseded or pending.
+SELECT m.key_id FROM binding_client_secrets m WHERE m.app_registration_id = @app_registration_id
+UNION
+SELECT p.key_id FROM rotation_pending_client_secrets p
+JOIN rotation_bindings b ON b.id = p.binding_id
+WHERE b.app_registration_id = @app_registration_id;
+
+-- name: LockBindingsForRelease :many
+-- Locks an app registration's bindings for releasing it, so no rotation
+-- can take a lease meanwhile, and says which are rotating now: held by a
+-- lease younger than lease_secs, by the database's clock.
+SELECT id,
+    (rotation_started_at IS NOT NULL
+        AND rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))::boolean AS rotating
+FROM rotation_bindings
+WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id
+ORDER BY id
+FOR UPDATE;

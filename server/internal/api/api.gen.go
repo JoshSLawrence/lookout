@@ -1015,6 +1015,12 @@ type CreateRotationBindingRequest struct {
 	// a Locked default can't be overridden.
 	Overrides *BindingOverrides `json:"overrides,omitempty"`
 
+	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
+	// Lookout didn't write, may be overwritten by this binding's rotations.
+	// Needed only when the request otherwise answers 409
+	// `key_vault_secret_exists`.
+	OverwriteExisting *OverwriteExisting `json:"overwriteExisting,omitempty"`
+
 	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
 	// a DNS suffix the deployment allows for sovereign clouds. Lookout
 	// stores it lowercase, with a trailing slash.
@@ -1471,6 +1477,12 @@ type OrganizationName struct {
 // Example: contoso
 type OrganizationSlug = string
 
+// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
+// Lookout didn't write, may be overwritten by this binding's rotations.
+// Needed only when the request otherwise answers 409
+// `key_vault_secret_exists`.
+type OverwriteExisting = bool
+
 // OwnerCheck How Lookout checked that the Team owner claiming is one of the app registration's Entra owners.
 type OwnerCheck struct {
 	// Message Why the mirrored Entra owners were used, when they were.
@@ -1645,6 +1657,11 @@ type RotationBinding struct {
 	SupersededClientSecrets []ManagedClientSecret `json:"supersededClientSecrets"`
 	UpdatedAt               time.Time             `json:"updatedAt"`
 	VaultUri                string                `json:"vaultUri"`
+
+	// Warning Set until a rotation has written to the binding's current vault
+	// and Key Vault secret name: the pre-check proves Lookout can reach
+	// and read the vault, but only a write proves it may write.
+	Warning *string `json:"warning"`
 }
 
 // SendTestEmailRequest defines model for SendTestEmailRequest.
@@ -1808,6 +1825,12 @@ type UpdateRotationBindingRequest struct {
 	// for itself, in days. Null or missing takes the Organization default;
 	// a Locked default can't be overridden.
 	Overrides *BindingOverrides `json:"overrides,omitempty"`
+
+	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
+	// Lookout didn't write, may be overwritten by this binding's rotations.
+	// Needed only when the request otherwise answers 409
+	// `key_vault_secret_exists`.
+	OverwriteExisting *OverwriteExisting `json:"overwriteExisting,omitempty"`
 
 	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
 	// a DNS suffix the deployment allows for sovereign clouds. Lookout
@@ -9428,6 +9451,20 @@ func (response DeleteTeam404JSONResponse) VisitDeleteTeamResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTeam409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DeleteTeam409JSONResponse) VisitDeleteTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }

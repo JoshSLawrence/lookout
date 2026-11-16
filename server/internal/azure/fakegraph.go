@@ -105,6 +105,9 @@ type fakeTenant struct {
 	// added and removed count the addPassword and removePassword calls it
 	// answered; failAdd and failRemove are how many more of them fail.
 	added, removed, failAdd, failRemove int
+	// lostAdd is how many more addPassword calls create the client secret
+	// but lose the answer.
+	lostAdd int
 	// home is the tenant that owns the connection's app registration.
 	home uuid.UUID
 }
@@ -632,6 +635,10 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 	a.app.ClientSecrets = append(a.app.ClientSecrets, s)
 	t.changed(a)
 	t.added++
+	if t.lostAdd > 0 {
+		t.lostAdd--
+		return NewClientSecret{}, &ConnectionError{ProblemUnreachable, &GraphError{Status: 504, Code: "gatewayTimeout", Message: "fake: addPassword acted, but its answer was lost"}}
+	}
 	return NewClientSecret{ClientSecret: s, Value: logging.Secret(value)}, nil
 }
 
@@ -682,6 +689,15 @@ func (g *FakeGraph) FailNextAddPasswords(tenantID uuid.UUID, n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.mustTenant(tenantID).failAdd = n
+}
+
+// LoseNextAddPasswordAnswers makes the next n addPassword calls to a tenant
+// create the client secret, as Graph would, and then fail as if the answer
+// were lost on the way back.
+func (g *FakeGraph) LoseNextAddPasswordAnswers(tenantID uuid.UUID, n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).lostAdd = n
 }
 
 // FailNextRemovePasswords makes the next n removePassword calls to a

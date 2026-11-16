@@ -200,6 +200,7 @@ function BindingCard({
         <p className="mt-2 text-amber-900">Last rotation failed: {b.lastError}</p>
       )}
       {b.invalidReason && <Notice>{b.invalidReason}</Notice>}
+      {b.warning && <p className="mt-2 text-amber-900">{b.warning}</p>}
 
       <dl className="mt-3 grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
         <dt className="text-stone-500">Current client secret</dt>
@@ -418,6 +419,9 @@ function BindingForm({
   );
   const [note, setNote] = useState("");
   const [adopt, setAdopt] = useState(false);
+  // Set once the API says the Key Vault secret exists and Lookout didn't
+  // write it: the person must confirm it may be overwritten.
+  const [overwrite, setOverwrite] = useState(false);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -426,6 +430,7 @@ function BindingForm({
         keyVaultSecretName: name.trim(),
         overrides,
         extraRecipients: parseRecipients(recipients),
+        ...(overwrite ? { overwriteExisting: true } : {}),
       };
       if (binding) {
         await updateRotationBinding(orgSlug, app.id, binding.id, body);
@@ -468,6 +473,8 @@ function BindingForm({
     errors.note = [`Notes are up to ${String(NOTE_MAX_LENGTH)} characters.`];
   if (save.error instanceof ValidationFailedError) addViolations(errors, save.error.violations);
   const invalid = Object.keys(errors).length > 0;
+  const secretExists =
+    save.error instanceof ApiError && save.error.code === "key_vault_secret_exists";
   const label = binding ? `Edit ${binding.keyVaultSecretName}` : "Create a Rotation binding";
 
   const lockNote = (key: keyof Days) =>
@@ -525,6 +532,9 @@ function BindingForm({
             className={`${inputStyles} w-full`}
             onChange={(ev) => {
               setVaultUri(ev.target.value);
+              // A confirmation was for the Key Vault secret as it was.
+              setOverwrite(false);
+              save.reset();
             }}
           />
         )}
@@ -541,6 +551,8 @@ function BindingForm({
             className={`${inputStyles} w-full`}
             onChange={(ev) => {
               setName(ev.target.value);
+              setOverwrite(false);
+              save.reset();
             }}
           />
         )}
@@ -648,17 +660,49 @@ function BindingForm({
                 rotates at once: it creates a new client secret, writes it to the vault, and the
                 selected one is superseded, valid until it expires.
               </span>
+              {adopt && (
+                <span className="block text-amber-900">
+                  Lookout checks it can reach and read the vault before saving, but write permission
+                  is verified only at the first rotation.
+                </span>
+              )}
             </span>
           </label>
         </>
       )}
+      {(secretExists || overwrite) && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+          <p>
+            The Key Vault secret {name.trim()} already exists in this vault, and Lookout didn’t
+            write it. Every rotation will overwrite it with this app registration’s new client
+            secret, so whatever reads it now will get that instead.
+          </p>
+          <label className="mt-2 flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={overwrite}
+              onChange={(ev) => {
+                setOverwrite(ev.target.checked);
+              }}
+            />
+            <span>Overwrite the existing Key Vault secret</span>
+          </label>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="primary" disabled={invalid || save.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={invalid || save.isPending || (secretExists && !overwrite)}
+        >
           {save.isPending ? "Saving…" : binding ? "Save" : adopt ? "Create" : "Create and rotate"}
         </Button>
         <Button onClick={onCancel}>Cancel</Button>
       </div>
-      {!(save.error instanceof ValidationFailedError) && <ErrorAlert error={save.error} />}
+      {!(save.error instanceof ValidationFailedError) && !secretExists && (
+        <ErrorAlert error={save.error} />
+      )}
     </form>
   );
 }

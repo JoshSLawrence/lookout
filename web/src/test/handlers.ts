@@ -402,6 +402,36 @@ export const handlers = {
       () => HttpResponse.json({ code, message }, { status }),
     ),
 
+  /**
+   * Answers 409 key_vault_secret_exists unless the request confirms
+   * overwriteExisting, then 201 with body.
+   */
+  createRotationBindingOverExisting: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings",
+      "post",
+      201
+    >,
+    onRequest: (sent: unknown) => void,
+  ) =>
+    http.post(
+      apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings"),
+      async ({ request }) => {
+        const sent = (await request.clone().json()) as { overwriteExisting?: boolean };
+        onRequest(sent);
+        if (!sent.overwriteExisting) {
+          return HttpResponse.json(
+            {
+              code: "key_vault_secret_exists",
+              message: "This Key Vault secret already exists, and Lookout didn't write it.",
+            },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json(body, { status: 201 });
+      },
+    ),
+
   forceRotation: (
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate",

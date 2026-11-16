@@ -424,7 +424,10 @@ export interface paths {
          * Delete a Team
          * @description Team owners, and Organization admins for any Team. `confirmName` must
          *     be the Team's name, exactly, or it answers 400. Deleting a Team ends
-         *     every membership of it.
+         *     every membership of it, and releases every app registration it
+         *     claims, deleting their Rotation bindings. While one of those is
+         *     rotating, it answers 409 `rotation_in_progress`: try again in a
+         *     minute.
          */
         post: operations["deleteTeam"];
         delete?: never;
@@ -938,7 +941,9 @@ export interface paths {
          *     deletes its Rotation bindings. Nothing changes in Entra or Key
          *     Vault: the client secrets those bindings managed become unmanaged
          *     and stay valid until they expire. Its Notes stay. Team owners of
-         *     the claiming Team, and Organization admins, can.
+         *     the claiming Team, and Organization admins, can. While one of its
+         *     Rotation bindings is rotating, it answers 409
+         *     `rotation_in_progress`: try again in a minute.
          */
         post: operations["releaseAppRegistration"];
         delete?: never;
@@ -1018,7 +1023,16 @@ export interface paths {
          *     vault, and `rotationQueued` is true until then. With
          *     `adoptCurrentValue`, the vault already holds the selected client
          *     secret's value, so it becomes current as it is and nothing is
-         *     written.
+         *     written. The pre-check reads the vault but can't prove Lookout may
+         *     write to it: until the first rotation does, the binding's `warning`
+         *     says so.
+         *
+         *     If the Key Vault secret already exists, the tags on its latest
+         *     version decide: one whose `lookout-app-id` names another app
+         *     registration answers 409 `key_vault_secret_in_use`, since binding it
+         *     would overwrite that app registration's client secret; one Lookout
+         *     didn't write answers 409 `key_vault_secret_exists` unless
+         *     `overwriteExisting` confirms it may be overwritten.
          */
         post: operations["createRotationBinding"];
         delete?: never;
@@ -1039,8 +1053,8 @@ export interface paths {
          * Edit a Rotation binding
          * @description Replaces a Rotation binding's settings, under the same rules as
          *     creating one. A new vault or Key Vault secret name is pre-checked,
-         *     and a rotation is queued so the new Key Vault secret holds the
-         *     current value. Team owners of the claiming Team, and Organization
+         *     including the checks of an existing Key Vault secret, and a rotation
+         *     is queued so the new Key Vault secret holds the current value. Team owners of the claiming Team, and Organization
          *     admins, can.
          */
         put: operations["updateRotationBinding"];
@@ -2300,6 +2314,12 @@ export interface components {
             /** @description Newest first. */
             supersededClientSecrets: components["schemas"]["ManagedClientSecret"][];
             note: components["schemas"]["Note"];
+            /**
+             * @description Set until a rotation has written to the binding's current vault
+             *     and Key Vault secret name: the pre-check proves Lookout can reach
+             *     and read the vault, but only a write proves it may write.
+             */
+            warning: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -2323,13 +2343,23 @@ export interface components {
              * @default false
              */
             adoptCurrentValue: boolean;
+            overwriteExisting?: components["schemas"]["OverwriteExisting"];
         };
         UpdateRotationBindingRequest: {
             vaultUri: components["schemas"]["VaultUri"];
             keyVaultSecretName: components["schemas"]["KeyVaultSecretName"];
             overrides?: components["schemas"]["BindingOverrides"];
             extraRecipients?: components["schemas"]["ExtraRecipients"];
+            overwriteExisting?: components["schemas"]["OverwriteExisting"];
         };
+        /**
+         * @description Confirms that a Key Vault secret that already exists, and that
+         *     Lookout didn't write, may be overwritten by this binding's rotations.
+         *     Needed only when the request otherwise answers 409
+         *     `key_vault_secret_exists`.
+         * @default false
+         */
+        OverwriteExisting: boolean;
         /**
          * @description The app registration default: what pre-fills its new Rotation
          *     bindings. It never names a Key Vault secret; new bindings are named
@@ -2571,9 +2601,12 @@ export interface components {
          *     `key_vault_unreachable` (DNS, TCP or TLS: check private endpoint
          *     and DNS line-of-sight), `key_vault_firewall` (the vault's firewall
          *     or public access setting blocks Lookout), `key_vault_forbidden`
-         *     (grant the Entra connection Key Vault Secrets Officer on the vault),
-         *     `key_vault_connection` (the Entra connection itself fails) or
-         *     `key_vault_failed`. The message says what to do.
+         *     (grant the Entra connection Key Vault Secrets Officer on the vault,
+         *     or Get, List and Set secret permissions on an access-policy vault),
+         *     `key_vault_wrong_tenant` (the vault isn't in the app registration's
+         *     Entra tenant), `key_vault_connection` (the Entra connection itself
+         *     fails), `key_vault_deleted_secret` or `key_vault_failed`. The
+         *     message says what to do.
          */
         KeyVaultFailed: {
             headers: {
@@ -3198,6 +3231,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listTeamMembers: {

@@ -314,6 +314,9 @@ type RotationBinding struct {
 	RotationRequestedAt       *time.Time
 	RotationLease             *uuid.UUID
 	RotationStartedAt         *time.Time
+	RotationAttemptName       *string
+	RotationAttemptEnd        *time.Time
+	VaultVerifiedAt           *time.Time
 	CreatedBy                 *uuid.UUID
 	CreatedAt                 time.Time
 	UpdatedAt                 time.Time

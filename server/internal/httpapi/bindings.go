@@ -30,7 +30,7 @@ func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotati
 	}
 	b := req.Body
 	n := bindings.NewBinding{
-		Settings:       settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients),
+		Settings:       settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting),
 		ClientSecretID: b.ClientSecretId,
 	}
 	if b.AdoptCurrentValue != nil {
@@ -61,7 +61,7 @@ func (s *Server) UpdateRotationBinding(ctx context.Context, req api.UpdateRotati
 	}
 	b := req.Body
 	updated, err := s.Bindings.Update(ctx, m, req.AppRegistrationId, req.BindingId,
-		settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients))
+		settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting))
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.UpdateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
 	}
@@ -130,13 +130,20 @@ func (s *Server) SetAppRegistrationDefault(ctx context.Context, req api.SetAppRe
 	return api.SetAppRegistrationDefault200JSONResponse(appDefaultJSON(d)), nil
 }
 
-func settingsFromJSON(vault, name string, o *api.BindingOverrides, recipients *api.ExtraRecipients) bindings.Settings {
+func settingsFromJSON(vault, name string, o *api.BindingOverrides, recipients *api.ExtraRecipients, overwrite *bool) bindings.Settings {
 	s := bindings.Settings{VaultURI: vault, KeyVaultSecretName: name, Overrides: overridesFromJSON(o)}
 	if recipients != nil {
 		s.ExtraRecipients = *recipients
 	}
+	if overwrite != nil {
+		s.OverwriteExisting = *overwrite
+	}
 	return s
 }
+
+// unverifiedWarning is a binding's warning until a rotation has written to
+// its vault and Key Vault secret name.
+const unverifiedWarning = "Lookout hasn't written to this Key Vault secret yet. The pre-check proved it can reach the vault and read the secret's versions, but only a write proves it may write: that's verified at the first rotation."
 
 func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
 	if o == nil {
@@ -208,6 +215,10 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	if out.ExtraRecipients == nil {
 		out.ExtraRecipients = []string{}
 	}
+	if b.VaultVerifiedAt == nil {
+		w := unverifiedWarning
+		out.Warning = &w
+	}
 	if b.Effective != nil {
 		out.Effective = &api.EffectiveValues{
 			LifetimeDays: b.Effective.LifetimeDays, RotationThresholdDays: b.Effective.RotationThresholdDays,
@@ -244,6 +255,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 			azure.KeyVaultFirewall:      "key_vault_firewall",
 			azure.KeyVaultForbidden:     "key_vault_forbidden",
 			azure.KeyVaultConnection:    "key_vault_connection",
+			azure.KeyVaultWrongTenant:   "key_vault_wrong_tenant",
 			azure.KeyVaultDeletedSecret: "key_vault_deleted_secret",
 		}[pre.KeyVault.Problem]
 		if code == "" {
@@ -251,6 +263,11 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 		}
 		return apiError{status: http.StatusBadGateway, code: code,
 			message: "Lookout checked the vault before saving, and the check failed. " + pre.KeyVault.Advice()}, nil
+	}
+	if inUse, ok := errors.AsType[*bindings.SecretInUseError](err); ok {
+		return apiError{status: http.StatusConflict, code: "key_vault_secret_in_use", message: fmt.Sprintf(
+			"This Key Vault secret holds the client secret of another app registration (application ID %s), which Lookout rotates into it. Binding it here would overwrite that app's credential: choose another Key Vault secret name.",
+			inUse.AppID)}, nil
 	}
 	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
 		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.WriteModeAdvice(wm.Mode)}, nil
@@ -284,6 +301,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 		{bindings.ErrClientSecretNotFound, http.StatusNotFound, "client_secret_not_found", "This app registration has no client secret with this ID. It may have been removed in Entra since; reload the app registration and choose another."},
 		{bindings.ErrAlreadyManaged, http.StatusConflict, "client_secret_managed", "This client secret already belongs to a Rotation binding. Choose an unmanaged client secret, or edit that binding instead."},
 		{bindings.ErrVaultSecretTaken, http.StatusConflict, "key_vault_secret_taken", "Another Rotation binding in this Organization already writes this Key Vault secret in this vault. Choose another Key Vault secret name, or another vault."},
+		{bindings.ErrVaultSecretExists, http.StatusConflict, "key_vault_secret_exists", "This Key Vault secret already exists, and Lookout didn't write it. Its rotations will overwrite it: if whatever reads it should get this app registration's client secret, confirm that it may be overwritten and save again. Otherwise choose another Key Vault secret name."},
 		{bindings.ErrBindingChanged, http.StatusConflict, "binding_changed", "Someone changed this Rotation binding's vault or Key Vault secret name while you were editing it. Reload it, check it, and save again."},
 	} {
 		if errors.Is(err, k.err) {

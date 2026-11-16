@@ -692,7 +692,11 @@ func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Members
 }
 
 // precheck makes a real data-plane call to the vault with the Entra
-// connection's credentials, before a binding points at it.
+// connection's credentials, before a binding points at it. A Key Vault
+// secret that already exists must be this app registration's, by the tags
+// on its latest version; one another app registration's rotation writes is
+// refused, and one Lookout didn't write needs overwrite, the person's
+// confirmation that it may be overwritten.
 func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.AppRegistrationView, c cleaned) error {
 	t, err := s.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -707,14 +711,44 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 	}
 	ctx, cancel := context.WithTimeout(ctx, precheckTimeout)
 	defer cancel()
-	err = s.keyVault.Tenant(creds).Check(ctx, c.vault, c.name)
+	state, err := s.keyVault.Tenant(creds).Check(ctx, c.vault, c.name)
 	var kv *azure.KeyVaultError
 	if errors.As(err, &kv) {
 		s.log.InfoContext(ctx, "a Key Vault pre-check failed", "organization_id", m.OrgID, "app_registration_id", app.ID,
 			"vault", c.vault.String(), "problem", kv.Problem, "error", err)
 		return &PrecheckError{KeyVault: kv}
 	}
-	return err
+	if err != nil || !state.Exists {
+		return err
+	}
+	owner := strings.TrimSpace(state.Tags[azure.TagAppID])
+	switch {
+	case owner != "" && !strings.EqualFold(owner, app.AppID.String()):
+		s.log.WarnContext(ctx, "refused to bind a Key Vault secret another app registration's rotation writes",
+			"organization_id", m.OrgID, "app_registration_id", app.ID, "vault", c.vault.String(), "secret_app_id", owner)
+		return &SecretInUseError{AppID: owner}
+	case owner == "" && !c.overwrite:
+		return ErrVaultSecretExists
+	}
+	return nil
+}
+
+// ErrVaultSecretExists means the Key Vault secret already exists and
+// Lookout didn't write it: binding it overwrites it at the next rotation,
+// which the person must confirm.
+var ErrVaultSecretExists = errors.New("the Key Vault secret already exists, and Lookout didn't write it")
+
+// SecretInUseError means the Key Vault secret's latest version is another
+// app registration's client secret, written by Lookout: binding it would
+// overwrite that app registration's credential.
+type SecretInUseError struct {
+	// AppID is the other app registration's application (client) ID, from
+	// the lookout-app-id tag.
+	AppID string
+}
+
+func (e *SecretInUseError) Error() string {
+	return "the Key Vault secret holds the client secret of app " + e.AppID
 }
 
 // queueRotation queues a rotation of a binding in tx. A rotation already

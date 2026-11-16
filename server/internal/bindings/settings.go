@@ -39,6 +39,10 @@ type Settings struct {
 	// default.
 	Overrides       rotationpolicy.Overrides
 	ExtraRecipients []string
+	// OverwriteExisting confirms that a Key Vault secret that already
+	// exists, which Lookout didn't write, may be overwritten. It's needed
+	// only when the pre-check finds one, and isn't kept.
+	OverwriteExisting bool
 }
 
 // cleaned are Settings that passed validation, normalized.
@@ -47,6 +51,7 @@ type cleaned struct {
 	name       string
 	overrides  rotationpolicy.Overrides
 	recipients []string
+	overwrite  bool
 }
 
 func (s Settings) clean(suffixes []string) (cleaned, error) {
@@ -62,7 +67,7 @@ func (s Settings) clean(suffixes []string) (cleaned, error) {
 	if err != nil {
 		return cleaned{}, err
 	}
-	return cleaned{vault: vault, name: name, overrides: s.Overrides, recipients: recipients}, nil
+	return cleaned{vault: vault, name: name, overrides: s.Overrides, recipients: recipients, overwrite: s.OverwriteExisting}, nil
 }
 
 // cleanRecipients checks that each extra recipient is one email address,

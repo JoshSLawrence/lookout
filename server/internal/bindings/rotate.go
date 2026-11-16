@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -103,6 +105,8 @@ const (
 type RotationError struct {
 	Message string
 	Err     error
+	// Failing is whether the binding is failing after it.
+	Failing bool
 }
 
 func (e *RotationError) Error() string { return e.Message + " (" + e.Err.Error() + ")" }
@@ -182,40 +186,60 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 //
 // If the Key Vault write fails, it removes the new client secret from
 // Entra again (ADR-0002) and returns a *RotationError, so the job retries
-// the whole rotation with backoff. After MaxFailures failures in a row, or
-// at the first once the current client secret expires within
-// FailingWithin, the binding becomes failing and Rotation failed goes to
-// its recipients and every Organization admin.
+// the whole rotation with backoff. If Graph's answer to addPassword is
+// lost, so Graph may have created a client secret Lookout never heard of,
+// it finds it by the name and expiry it recorded with its lease, and
+// removes it. If a rotation is interrupted, the next one finds what it
+// created the same way, and tracks it as superseded. After MaxFailures
+// failures in a row, or at the first once the current client secret
+// expires within FailingWithin, the binding becomes failing and Rotation
+// failed goes to its recipients and every Organization admin.
 func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, error) {
 	lease := uuid.New()
 	var row dbq.LockBindingForRotationRow
-	var defaults rotationpolicy.Defaults
+	var eff rotationpolicy.Effective
+	var effErr error
+	var attempt, interrupted *attemptKey
 	taken := false
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
 		var err error
-		row, err = q.LockBindingForRotation(ctx, bindingID)
+		row, err = q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: bindingID, LeaseSecs: int32(LeaseTimeout / time.Second)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("lock the Rotation binding: %w", err)
 		}
-		now := r.Now().UTC()
-		if row.RotationStartedAt != nil && now.Sub(*row.RotationStartedAt) < LeaseTimeout {
+		if row.LeaseActive {
 			// Another rotation of it is in progress.
 			return nil
 		}
+		now := r.Now().UTC()
 		d, err := tenancy.LoadDefaults(ctx, q, row.OrganizationID)
 		if err != nil {
 			return err
 		}
-		defaults = d.Defaults
-		threshold := thresholdDays(defaults, row.RotationThresholdDays)
+		threshold := thresholdDays(d.Defaults, row.RotationThresholdDays)
 		due := row.RotationRequestedAt != nil || (row.CurrentEndAt != nil && !row.CurrentEndAt.After(now.AddDate(0, 0, threshold)))
 		if !due {
 			return nil
 		}
-		if err := q.TakeRotationLease(ctx, dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease}); err != nil {
+		// A lease that's expired, with an attempt recorded, is a rotation
+		// that was interrupted: whatever it created is found again below.
+		if row.RotationStartedAt != nil && row.RotationAttemptName != nil && row.RotationAttemptEnd != nil {
+			interrupted = &attemptKey{name: *row.RotationAttemptName, end: *row.RotationAttemptEnd}
+		}
+		policy := tenantPolicy(row.EntraTenantName, row.PasswordLifetimeStatus, row.PasswordLifetimeDays)
+		eff, effErr = Effective(d.Defaults, overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays), policy)
+		params := dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease}
+		if effErr == nil {
+			attempt = &attemptKey{
+				name: fmt.Sprintf("Lookout: %s %s", row.KeyVaultSecretName, now.Format(time.DateOnly)),
+				end:  now.AddDate(0, 0, eff.LifetimeDays).Truncate(time.Second),
+			}
+			params.AttemptName, params.AttemptEnd = &attempt.name, &attempt.end
+		}
+		if err := q.TakeRotationLease(ctx, params); err != nil {
 			return fmt.Errorf("take the rotation lease: %w", err)
 		}
 		taken = true
@@ -228,11 +252,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 
 	// The lease is ours. Everything from here records its outcome, which
 	// ends the lease.
-	policy := tenantPolicy(row.EntraTenantName, row.PasswordLifetimeStatus, row.PasswordLifetimeDays)
-	eff, err := Effective(defaults, overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays), policy)
-	if err != nil {
+	if effErr != nil {
 		return r.fail(ctx, log, row, lease, "This Rotation binding's values no longer meet the Organization defaults or the Entra tenant's policy: "+
-			err.Error()+" Edit the binding so they do.", err)
+			effErr.Error()+" Edit the binding so they do.", effErr)
 	}
 	if err := rotatableRow(row); err != nil {
 		return r.fail(ctx, log, row, lease, describe(err), err)
@@ -249,12 +271,23 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 
 	ctx, cancel := context.WithTimeout(ctx, RotateTimeout)
 	defer cancel()
-	now := r.Now().UTC()
 	tg := r.graph.Tenant(creds)
-	displayName := fmt.Sprintf("Lookout: %s %s", row.KeyVaultSecretName, now.UTC().Format(time.DateOnly))
-	created, err := tg.AddPassword(ctx, row.ObjectID, displayName, now.AddDate(0, 0, eff.LifetimeDays))
+	if interrupted != nil {
+		// Its value may be in the vault already, so it stays valid: it's
+		// tracked as superseded once this rotation succeeds.
+		r.findOrphans(ctx, log, tg, row, *interrupted, 1, false)
+	}
+	created, err := tg.AddPassword(ctx, row.ObjectID, attempt.name, attempt.end)
 	if err != nil {
-		return r.fail(ctx, log, row, lease, describeGraph(err), err)
+		message := describeGraph(err)
+		if mayHaveActed(err) {
+			// Graph may have created it and lost the answer. No value for it
+			// went anywhere, so remove it.
+			if n := r.findOrphans(ctx, log, tg, row, *attempt, orphanReads, true); n > 0 {
+				message += fmt.Sprintf(" Graph had created %d client secret(s) anyway, without saying so; Lookout found and removed them.", n)
+			}
+		}
+		return r.fail(ctx, log, row, lease, message, err)
 	}
 	newSecret := created.ClientSecret
 	// Record it as pending, in its own transaction, before its value goes
@@ -271,11 +304,11 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, "Lookout couldn't record the rotation in its database, so it removed the client secret it had just created. It tries again.", err)
 	}
 	tags := map[string]string{
-		"lookout-app-id":    row.AppID.String(),
-		"lookout-tenant-id": row.EntraTenantID.String(),
-		"lookout-key-id":    newSecret.KeyID.String(),
+		azure.TagAppID:    row.AppID.String(),
+		azure.TagTenantID: row.EntraTenantID.String(),
+		azure.TagKeyID:    newSecret.KeyID.String(),
 	}
-	end := now.AddDate(0, 0, eff.LifetimeDays)
+	end := attempt.end
 	if newSecret.End != nil {
 		end = *newSecret.End
 	}
@@ -293,6 +326,97 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, message, err)
 	}
 	return r.succeed(ctx, log, row, lease, newSecret)
+}
+
+// attemptKey is how a rotation's client secret is found again in Entra
+// without its key ID: the display name and expiry it asked Graph for.
+type attemptKey struct {
+	name string
+	end  time.Time
+}
+
+// orphanReads is how often a rotation whose addPassword answer was lost
+// reads the app registration looking for the client secret, removeWait
+// apart: Graph's reads can lag its writes.
+const orphanReads = 3
+
+// orphanWindow is how far a client secret's expiry may be from the one
+// asked for and still count as that attempt's: Graph may round it.
+const orphanWindow = time.Hour
+
+// mayHaveActed reports whether an addPassword failure leaves it unclear
+// whether Graph created the client secret: a server error, a timeout or a
+// lost answer, rather than a refusal or a token failure.
+func mayHaveActed(err error) bool {
+	if errors.Is(err, azure.ErrNotFound) {
+		return false
+	}
+	var ge *azure.GraphError
+	if errors.As(err, &ge) {
+		return ge.Status >= 500 || ge.Status == http.StatusRequestTimeout
+	}
+	var ce *azure.ConnectionError
+	if errors.As(err, &ce) {
+		switch ce.Problem {
+		case azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemTenantNotFound,
+			azure.ProblemAppNotFound, azure.ProblemConsentMissing:
+			return false
+		}
+	}
+	return true
+}
+
+// findOrphans looks, up to reads times, for client secrets on the app
+// registration that match attempt, by display name and expiry, and that no
+// binding tracks. It records each as pending, so a successful rotation
+// tracks it as superseded, and with remove also removes it from Entra. It
+// returns how many it found, or with remove how many it removed.
+func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow,
+	attempt attemptKey, reads int, remove bool,
+) int {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	tracked, err := r.q.ListTrackedKeyIDs(ctx, row.AppRegistrationID)
+	if err != nil {
+		log.WarnContext(ctx, "couldn't list tracked client secrets", "error", err)
+		return 0
+	}
+	var found []azure.ClientSecret
+	for read := 1; read <= reads; read++ {
+		app, err := tg.Application(ctx, row.ObjectID)
+		if err != nil {
+			log.WarnContext(ctx, "couldn't read the app registration to look for a rotation's client secret", "error", err)
+			return 0
+		}
+		for _, s := range app.ClientSecrets {
+			if s.DisplayName != nil && *s.DisplayName == attempt.name && s.End != nil &&
+				s.End.Sub(attempt.end).Abs() <= orphanWindow && !slices.Contains(tracked, s.KeyID) {
+				found = append(found, s)
+			}
+		}
+		if len(found) > 0 || read == reads {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(removeWait):
+		}
+	}
+	removed := 0
+	for _, s := range found {
+		if err := r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{BindingID: row.ID, KeyID: s.KeyID, EndAt: s.End}); err != nil {
+			log.WarnContext(ctx, "couldn't record a rotation's client secret as pending", "key_id", s.KeyID, "error", err)
+			continue
+		}
+		log.WarnContext(ctx, "found a client secret a rotation created without hearing of it", "key_id", s.KeyID, "removing", remove)
+		if remove && r.remove(ctx, log, tg, row, s.KeyID) {
+			removed++
+		}
+	}
+	if remove {
+		return removed
+	}
+	return len(found)
 }
 
 // removeAttempts is how often a failed rotation tries to remove the client
@@ -337,7 +461,7 @@ func lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockBindingForRota
 	if err := q.LockOrganizationForKeyShare(ctx, row.OrganizationID); err != nil {
 		return row, false, fmt.Errorf("lock the Organization: %w", err)
 	}
-	cur, err := q.LockBindingForRotation(ctx, row.ID)
+	cur, err := q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, false, nil
 	}
@@ -398,7 +522,10 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		}); err != nil {
 			return fmt.Errorf("mirror the new client secret: %w", err)
 		}
-		if err := q.RecordRotationSucceeded(ctx, cur.ID); err != nil {
+		// The write proves Lookout may write to the binding's vault and
+		// name, unless they changed while it rotated.
+		verified := cur.VaultUri == row.VaultUri && cur.KeyVaultSecretName == row.KeyVaultSecretName
+		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{ID: cur.ID, Verified: verified}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
 		}
 		forced := cur.RotationRequestedAt != nil
@@ -459,6 +586,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		}
 		failures := cur.ConsecutiveFailures + 1
 		failing := failures >= MaxFailures || (cur.CurrentEndAt != nil && cur.CurrentEndAt.Before(r.Now().Add(FailingWithin)))
+		failure.Failing = failing || cur.State == stateFailing
 		updated, err := q.RecordRotationFailed(ctx, dbq.RecordRotationFailedParams{ID: cur.ID, LastError: &message, Failing: failing})
 		if err != nil {
 			return fmt.Errorf("record the failed rotation: %w", err)
@@ -625,8 +753,15 @@ func (w *RotateWorker) Timeout(*river.Job[RotateArgs]) time.Duration {
 
 // Work implements river.Worker. A failed rotation returns its error, so
 // River retries it with backoff.
+//
+// Once the binding is failing, a job tries once: it isn't retried, and the
+// scheduler tries again every RetryFailingEvery, or when someone asks.
 func (w *RotateWorker) Work(ctx context.Context, job *river.Job[RotateArgs]) error {
 	_, err := w.Rotator.Rotate(ctx, job.Args.BindingID)
+	var failure *RotationError
+	if errors.As(err, &failure) && failure.Failing {
+		return river.JobCancel(err)
+	}
 	return err
 }
 

@@ -1,6 +1,7 @@
 package azure
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -38,15 +39,32 @@ type KeyVault interface {
 // URI that ParseVaultURI accepted.
 type TenantKeyVault interface {
 	// Check makes a real data-plane call for the Key Vault secret name,
-	// without reading any value: it proves Lookout reaches the vault, gets
-	// past its firewall and is authorized. The secret not existing yet is
-	// fine.
-	Check(ctx context.Context, vault VaultURI, name string) error
+	// listing its versions without reading any value: it proves Lookout
+	// reaches the vault, gets past its firewall and may read it. It doesn't
+	// prove Lookout may write; only a write does. The secret not existing
+	// yet is fine. It returns whether the secret exists, and the tags of
+	// its latest version.
+	Check(ctx context.Context, vault VaultURI, name string) (SecretState, error)
 	// SetSecret writes value as a new version of the Key Vault secret
 	// name, as text/plain, expiring at expires, with tags. The value is
 	// never logged, kept or returned.
 	SetSecret(ctx context.Context, vault VaultURI, name string, value logging.Secret, expires time.Time, tags map[string]string) error
 }
+
+// SecretState is what Check found of a Key Vault secret.
+type SecretState struct {
+	// Exists is whether the secret has any version.
+	Exists bool
+	// Tags are the tags of its latest version.
+	Tags map[string]string
+}
+
+// The tags Lookout writes on each version of a Key Vault secret.
+const (
+	TagAppID    = "lookout-app-id"
+	TagTenantID = "lookout-tenant-id"
+	TagKeyID    = "lookout-key-id"
+)
 
 // KeyVaultSuffix is the DNS suffix of the global Azure cloud's Key Vaults.
 const KeyVaultSuffix = "vault.azure.net"
@@ -128,6 +146,9 @@ const (
 	// KeyVaultConnection is the Entra connection itself failing: no token,
 	// or a token Key Vault rejects.
 	KeyVaultConnection KeyVaultProblem = "connection"
+	// KeyVaultWrongTenant is a vault in another Entra tenant than the
+	// connection's, whose tokens it doesn't accept.
+	KeyVaultWrongTenant KeyVaultProblem = "wrong_tenant"
 	// KeyVaultDeletedSecret is a deleted Key Vault secret of the same name
 	// waiting to be recovered or purged.
 	KeyVaultDeletedSecret KeyVaultProblem = "deleted_secret"
@@ -158,7 +179,9 @@ func (e *KeyVaultError) Advice() string {
 	case KeyVaultFirewall:
 		return "The vault firewall/public access blocks Lookout: allow Lookout's network in the vault's networking settings, or reach the vault through a private endpoint, then try again."
 	case KeyVaultForbidden:
-		return "Grant Lookout's Entra connection Key Vault Secrets Officer on this vault (scoped to the vault only), then try again."
+		return "Grant Lookout's Entra connection Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again."
+	case KeyVaultWrongTenant:
+		return "This vault is not in the app registration's Entra tenant, so it doesn't accept the Entra connection's token. Lookout reaches a vault through the Entra connection of the app registration's own Entra tenant: use a vault in that tenant."
 	case KeyVaultConnection:
 		advice := "Key Vault rejected the Entra connection's token."
 		if e.Connection != "" && e.Connection != ProblemFailed {
@@ -275,19 +298,57 @@ func (t *keyVaultTenant) token(ctx context.Context, v VaultURI) (*oauth2.Token, 
 
 // Check implements TenantKeyVault. It lists the secret's versions, which
 // carry no values: a 404 means the secret doesn't exist yet, which is fine.
-func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) error {
+func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (SecretState, error) {
 	if !ValidKeyVaultSecretName(name) {
-		return fmt.Errorf("%q isn't a Key Vault secret name", name)
+		return SecretState{}, fmt.Errorf("%q isn't a Key Vault secret name", name)
 	}
-	res, err := t.do(ctx, v, http.MethodGet, "/secrets/"+name+"/versions", url.Values{"maxresults": {"1"}}, nil)
-	if err != nil {
-		return err
+	path, query := "/secrets/"+name+"/versions", url.Values{"maxresults": {"25"}}
+	var state SecretState
+	var latest int64
+	for page := 0; ; page++ {
+		res, err := t.do(ctx, v, http.MethodGet, path, query, nil, true)
+		if err != nil {
+			return SecretState{}, err
+		}
+		if res.status == http.StatusNotFound {
+			return SecretState{}, nil
+		}
+		if res.status >= 300 {
+			return SecretState{}, res.err(t.creds.TenantID.String())
+		}
+		// A version listing carries tags and dates, never values.
+		var list struct {
+			Value []struct {
+				Attributes struct {
+					Created int64 `json:"created"`
+				} `json:"attributes"`
+				Tags map[string]string `json:"tags"`
+			} `json:"value"`
+			NextLink *string `json:"nextLink"`
+		}
+		if err := json.Unmarshal(res.body, &list); err != nil {
+			return SecretState{}, &KeyVaultError{Problem: KeyVaultFailed, Err: fmt.Errorf("decode the version listing: %w", err)}
+		}
+		for _, item := range list.Value {
+			if !state.Exists || item.Attributes.Created >= latest {
+				state.Exists, latest, state.Tags = true, item.Attributes.Created, item.Tags
+			}
+		}
+		if list.NextLink == nil || *list.NextLink == "" || page >= maxVersionPages {
+			return state, nil
+		}
+		// Follow the next page only on the same vault and secret.
+		next, err := url.Parse(*list.NextLink)
+		if err != nil || next.Scheme != "https" || !strings.EqualFold(next.Host, v.Host()) || next.Path != path {
+			return SecretState{}, &KeyVaultError{Problem: KeyVaultFailed, Err: errors.New("the vault's version listing linked elsewhere, which Lookout never follows")}
+		}
+		query = next.Query()
+		query.Del("api-version")
 	}
-	if res.status == http.StatusNotFound || res.status < 300 {
-		return nil
-	}
-	return res.err()
 }
+
+// maxVersionPages bounds how many pages of a secret's versions Check reads.
+const maxVersionPages = 20
 
 // SetSecret implements TenantKeyVault.
 func (t *keyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name string, value logging.Secret, expires time.Time, tags map[string]string) error {
@@ -313,7 +374,9 @@ func (t *keyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name string,
 	if err != nil {
 		return fmt.Errorf("encode the Key Vault secret: %w", err)
 	}
-	res, err := t.do(ctx, v, http.MethodPut, "/secrets/"+name, nil, body)
+	res, err := t.do(ctx, v, http.MethodPut, "/secrets/"+name, nil, body, false)
+	// The request read body through a reader over it, not a copy, so this
+	// zeroes the only copy Lookout made of the value.
 	clear(body)
 	if err != nil {
 		return err
@@ -321,21 +384,34 @@ func (t *keyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name string,
 	if res.status < 300 {
 		return nil
 	}
-	return res.err()
+	return res.err(t.creds.TenantID.String())
 }
 
-// kvResponse is a vault's answer. On success the body isn't kept: a set
-// echoes the value back.
+// kvResponse is a vault's answer. A successful body is kept only when asked
+// for: a set echoes the value back.
 type kvResponse struct {
 	status int
 	code   string
 	inner  string
 	msg    string
+	// authority is the Entra authority a 401's WWW-Authenticate challenge
+	// names: the vault's own tenant.
+	authority string
+	body      []byte
 }
 
-func (r kvResponse) err() error {
+// challengeAuthority finds the authority in a WWW-Authenticate challenge,
+// such as Bearer authorization="https://login.microsoftonline.com/<tenant>".
+var challengeAuthority = regexp.MustCompile(`authorization(?:_uri)?="([^"]+)"`)
+
+// err classifies a failed answer. tenantID is the connection's Entra
+// tenant, which a 401 from a vault in another tenant names differently.
+func (r kvResponse) err(tenantID string) error {
 	detail := fmt.Errorf("the vault answered %d %s/%s: %s", r.status, r.code, r.inner, r.msg)
 	switch {
+	case r.status == http.StatusUnauthorized && (strings.Contains(r.msg, "AKV10032") ||
+		(r.authority != "" && !strings.Contains(strings.ToLower(r.authority), strings.ToLower(tenantID)))):
+		return &KeyVaultError{Problem: KeyVaultWrongTenant, Err: detail}
 	case r.status == http.StatusUnauthorized:
 		return &KeyVaultError{Problem: KeyVaultConnection, Err: detail}
 	case r.status == http.StatusForbidden && isFirewallCode(r.inner):
@@ -358,7 +434,9 @@ func isFirewallCode(code string) bool {
 	return false
 }
 
-func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string, query url.Values, body []byte) (kvResponse, error) {
+// do sends one request to the vault. keepBody keeps a successful answer's
+// body, for answers that never hold values.
+func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string, query url.Values, body []byte, keepBody bool) (kvResponse, error) {
 	tok, err := t.token(ctx, v)
 	if err != nil {
 		return kvResponse{}, err
@@ -373,7 +451,7 @@ func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string
 	}
 	var reader io.Reader
 	if body != nil {
-		reader = strings.NewReader(string(body))
+		reader = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
@@ -393,9 +471,16 @@ func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string
 		return kvResponse{}, transportError(method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	out := kvResponse{status: res.StatusCode}
+	out := kvResponse{status: res.StatusCode, authority: firstMatch(challengeAuthority, res.Header.Get("WWW-Authenticate"))}
 	if res.StatusCode < 300 {
-		// Never read a successful body: a set echoes the value back.
+		if keepBody {
+			out.body, err = io.ReadAll(io.LimitReader(res.Body, 4<<20))
+			if err != nil {
+				return kvResponse{}, transportError(method, path, err)
+			}
+			return out, nil
+		}
+		// Otherwise never read it: a set echoes the value back.
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 		return out, nil
 	}
@@ -418,6 +503,13 @@ func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string
 		out.inner = e.Error.InnerError.Code
 	}
 	return out, nil
+}
+
+func firstMatch(re *regexp.Regexp, s string) string {
+	if m := re.FindStringSubmatch(s); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // transportError classifies a request that got no HTTP answer: DNS, TCP

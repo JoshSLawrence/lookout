@@ -122,6 +122,7 @@ const binding: RotationBinding = {
     },
   ],
   note: emptyNote,
+  warning: null,
   createdAt: "2026-11-16T09:59:00Z",
   updatedAt: "2026-11-16T10:00:00Z",
 };
@@ -260,6 +261,42 @@ describe("creating a Rotation binding", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     expect(await screen.findByText(/connection can’t create client secrets/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
+  });
+});
+
+describe("binding an existing Key Vault secret", () => {
+  it("warns, and asks to confirm overwriting it, when Lookout didn't write it", async () => {
+    const sent: unknown[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail()),
+      handlers.createRotationBindingOverExisting(
+        { ...binding, warning: "Lookout hasn't written to this Key Vault secret yet." },
+        (b) => sent.push(b),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    await userEvent.click(
+      within(form).getByLabelText(/This vault already holds the current value/),
+    );
+    expect(form).toHaveTextContent("write permission is verified only at the first rotation");
+    await userEvent.click(within(form).getByRole("button", { name: "Create" }));
+
+    expect(await within(form).findByText(/already exists in this vault/)).toBeInTheDocument();
+    const create = within(form).getByRole("button", { name: "Create" });
+    expect(create).toBeDisabled();
+    await userEvent.click(within(form).getByLabelText("Overwrite the existing Key Vault secret"));
+    await userEvent.click(create);
+    expect(await screen.findByRole("status")).toHaveTextContent("Created");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).not.toHaveProperty("overwriteExisting");
+    expect(sent[1]).toMatchObject({ overwriteExisting: true, adoptCurrentValue: true });
   });
 });
 

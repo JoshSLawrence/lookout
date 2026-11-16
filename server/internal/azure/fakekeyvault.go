@@ -94,20 +94,33 @@ func fakeFailure(p KeyVaultProblem) error {
 }
 
 // Check implements TenantKeyVault.
-func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string) error {
+func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (SecretState, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return SecretState{}, err
 	}
 	if f.creds.ClientSecret.Reveal() == "" {
-		return &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemInvalidSecret, Err: errors.New("fake: no client secret")}
+		return SecretState{}, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemInvalidSecret, Err: errors.New("fake: no client secret")}
 	}
 	f.k.mu.Lock()
 	defer f.k.mu.Unlock()
 	f.k.checks++
 	if p, ok := f.k.problems[v.Name]; ok {
-		return fakeFailure(p)
+		return SecretState{}, fakeFailure(p)
 	}
-	return nil
+	versions := f.k.secrets[secretKey(v, name)]
+	if len(versions) == 0 {
+		return SecretState{}, nil
+	}
+	return SecretState{Exists: true, Tags: maps.Clone(versions[len(versions)-1].Tags)}, nil
+}
+
+// SeedSecret adds a version of a Key Vault secret, as something other than
+// Lookout would, with tags and no value Lookout knows.
+func (k *FakeKeyVault) SeedSecret(vault VaultURI, name string, tags map[string]string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	key := secretKey(vault, name)
+	k.secrets[key] = append(k.secrets[key], FakeSecretVersion{Value: "seeded", ContentType: "text/plain", Tags: maps.Clone(tags)})
 }
 
 // SetSecret implements TenantKeyVault.
