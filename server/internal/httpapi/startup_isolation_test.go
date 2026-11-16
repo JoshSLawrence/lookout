@@ -2,12 +2,15 @@ package httpapi_test
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
@@ -251,7 +254,7 @@ func TestWrongKeyringStopsTheWorker(t *testing.T) {
 	}{
 		{"a version dropped too soon", onlyNew, false, []string{"master key version 1", "doesn't list", "LOOKOUT_MASTER_KEY"}},
 		{"a keyring older than api's", h.keys, true, []string{"master key version 2", "newer than version 1", "LOOKOUT_MASTER_KEY"}},
-		{"the wrong keys", wrong, false, []string{"none of the 3 connection client secrets decrypts", "LOOKOUT_MASTER_KEY"}},
+		{"the wrong keys", wrong, false, []string{"none of the 3 values sealed with master key version 1 decrypts", "LOOKOUT_MASTER_KEY"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.newer {
@@ -352,4 +355,111 @@ func (h *harness) mailConnection(b *browser) api.MailConnection {
 	res := h.get(b.Client, "/api/v1/orgs/contoso/mail-connection")
 	wantStatus(h.t, res, http.StatusOK)
 	return decode[api.MailConnection](h.t, res)
+}
+
+// TestKeyringWithOneWrongKeyStopsTheWorker covers a keyring with the right
+// master key versions but the wrong key for one of them: api has 2:A,1:M
+// and the worker 2:B,1:M. None of the values sealed with version 2
+// decrypts, so the worker refuses to start, and marks and reseals nothing:
+// it must not reseal the version 1 values under its wrong version 2 key.
+func TestKeyringWithOneWrongKeyStopsTheWorker(t *testing.T) {
+	o := newSelfRotationOrg(t)
+	h := o.h
+	apiKeys, _ := masterKeys(h)
+	workerKeys, err := secretbox.Parse("2:" + testMasterKey(t) + ",1:" + h.masterKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// api saved Contoso's Entra connection under its version 2 key;
+	// Fabrikam's and the Mail connection are still under version 1.
+	version, ciphertext, err := entra.SealClientSecret(apiKeys, o.contoso, logging.Secret(contosoSeed.ClientSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`UPDATE entra_tenants SET client_secret_key_version = $2, client_secret_ciphertext = $3 WHERE tenant_id = $1`,
+		o.contoso, version, ciphertext)
+	before := h.sealedSnapshot()
+
+	err = reseal.Secrets(t.Context(), h.pool, workerKeys, slog.New(slog.DiscardHandler))
+	if err == nil || !strings.Contains(err.Error(), "master key version 2") || !strings.Contains(err.Error(), "wrong key") ||
+		!strings.Contains(err.Error(), "LOOKOUT_MASTER_KEY") {
+		t.Fatalf("the start-up reseal with a wrong version 2 key: %v; want it to refuse, naming version 2 and LOOKOUT_MASTER_KEY", err)
+	}
+	if after := h.sealedSnapshot(); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("the refused reseal changed stored client secrets:\nbefore %v\nafter  %v", before, after)
+	}
+	if n := h.count(`SELECT (SELECT count(*) FROM entra_tenants WHERE client_secret_unreadable_at IS NOT NULL)
+		+ (SELECT count(*) FROM mail_connections WHERE client_secret_unreadable_at IS NOT NULL)`); n != 0 {
+		t.Errorf("%d connections marked unreadable", n)
+	}
+	// Nothing was damaged: api's keyring still opens every one.
+	if got := h.openSealed(apiKeys); len(got) != 3 {
+		t.Errorf("api's keyring opens %d client secrets, want 3", len(got))
+	}
+}
+
+// sealedSnapshot is every connection's sealed client secret: its master key
+// version and ciphertext, by where it's stored.
+func (h *harness) sealedSnapshot() map[string]string {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `
+		SELECT 'entra ' || tenant_id, client_secret_key_version, encode(client_secret_ciphertext, 'hex') FROM entra_tenants
+		UNION ALL
+		SELECT 'mail ' || organization_id, client_secret_key_version, encode(client_secret_ciphertext, 'hex') FROM mail_connections`)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var where, ciphertext string
+		var version int32
+		if err := rows.Scan(&where, &version, &ciphertext); err != nil {
+			h.t.Fatal(err)
+		}
+		out[where] = fmt.Sprintf("%d:%s", version, ciphertext)
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	return out
+}
+
+// TestSelfRotationClearsUnreadableMark covers a self-rotation switching a
+// connection to a new client secret, sealed afresh: it clears the
+// connection's unreadable mark, for the Entra connection and the Mail
+// connection.
+func TestSelfRotationClearsUnreadableMark(t *testing.T) {
+	o := newSelfRotationOrg(t)
+	h := o.h
+	ctx := t.Context()
+
+	// The Mail connection's app registration is in Contoso, whose Entra
+	// connection can rotate its client secret.
+	mailApp := h.graph.AddApplication(o.contoso, azure.FakeApp{DisplayName: "Lookout mail"})
+	created, err := h.graph.Tenant(azure.FakeConnection(o.contoso)).AddPassword(ctx, mailApp.ObjectID, "mail", time.Now().AddDate(0, 0, 90))
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := created.Value.Reveal()
+	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", api.SetMailConnectionRequest{
+		TenantId: o.contoso, ClientId: mailApp.AppID, SenderMailbox: "lookout@contoso.example", ClientSecret: &value,
+	}), http.StatusOK)
+	h.sync(o.contoso)
+	entraID, mailID := h.entraSelfRotationID(o.contoso), h.mailSelfRotationID(o.orgID)
+	h.mustSelfRotate(entraID, false, selfrotation.OutcomeChecked)
+	h.mustSelfRotate(mailID, false, selfrotation.OutcomeChecked)
+
+	// Both are marked, as a start that couldn't decrypt them leaves them.
+	h.exec(`UPDATE entra_tenants SET client_secret_unreadable_at = now(), client_secret_unreadable_reason = 'unreadable' WHERE tenant_id = $1`, o.contoso)
+	h.exec(`UPDATE mail_connections SET client_secret_unreadable_at = now(), client_secret_unreadable_reason = 'unreadable' WHERE organization_id = $1`, o.orgID)
+
+	h.mustSelfRotate(entraID, true, selfrotation.OutcomeRotated)
+	if u := h.entraTenant(o.avery, "contoso", o.contoso).Connection.ClientSecretUnreadable; u != nil {
+		t.Errorf("Contoso's Entra connection is still marked unreadable after its self-rotation: %+v", u)
+	}
+	h.mustSelfRotate(mailID, true, selfrotation.OutcomeRotated)
+	if u := h.mailConnection(o.avery).ClientSecretUnreadable; u != nil {
+		t.Errorf("the Mail connection is still marked unreadable after its self-rotation: %+v", u)
+	}
 }

@@ -689,10 +689,10 @@ stored client secret records the version that encrypted it.
 3. As `worker` starts, it checks that every Entra connection's and Mail
    connection's client secret decrypts, re-encrypts ("reseals") each one
    under the newest key, and logs how many it resealed. If the keyring is
-   wrong for the whole deployment, because a stored value was sealed with a
-   key version it doesn't list, or none of the connections' client secrets
-   decrypts with it, `worker` refuses to start and says which version is
-   missing. If only some client secrets don't open, such as one that was
+   wrong, because a stored value was sealed with a key version it doesn't
+   list, or none of the values sealed with some version decrypts with its
+   key for that version, `worker` refuses to start, changing nothing, and
+   says which version. If only some client secrets don't open, such as one that was
    tampered with, it logs an error naming the Organization or Entra tenant,
    skips them, and starts anyway: only those connections stop working. The
    Entra tenants page or the Mail connection page shows the client secret as
@@ -809,9 +809,10 @@ tampered with, or restored from another deployment: an Organization admin
 enters the connection's client secret again.
 
 **`worker` exits with `master key version N, which LOOKOUT_MASTER_KEY
-doesn't list`, `newer than version N`, or `none of the … connection client
-secrets decrypts`.** The worker's keyring is wrong for the whole deployment,
-so it won't start rather than treat every connection as broken. Put the
+doesn't list`, `newer than version N`, or `none of the … values sealed with
+master key version N decrypts`.** The worker's keyring is wrong: missing a
+version, or holding a different key for one. It won't start rather than
+mark connections as broken or reseal values under the wrong key. Put the
 missing version back in the keyring, alongside the current one, give
 `worker` the same keyring as `api`, and see
 [Rotating the master key](#rotating-the-master-key).

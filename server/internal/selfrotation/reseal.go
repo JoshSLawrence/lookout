@@ -87,6 +87,25 @@ func logPendingUnreadable(ctx context.Context, keys *secretbox.Keyring, log *slo
 	log.ErrorContext(ctx, "can't decrypt the client secret an interrupted self-rotation stored: skipped it, and the rotation can't finish until it's fixed", attrs...)
 }
 
+// TallyPendingSecrets adds whether each pending client secret decrypts to
+// tally, by master key version, for package reseal, which refuses to start
+// the worker if none sealed with some version does. It changes nothing.
+func TallyPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, tally secretbox.Tally) error {
+	rows, err := dbq.New(pool).ListPendingConnectionClientSecrets(ctx)
+	if err != nil {
+		return fmt.Errorf("list pending connection client secrets to check: %w", err)
+	}
+	for _, r := range rows {
+		t, err := resealTarget(r)
+		if err != nil {
+			return err
+		}
+		_, err = t.open(keys, *r.PendingKeyVersion, r.PendingCiphertext)
+		tally.Add(int(*r.PendingKeyVersion), err == nil)
+	}
+	return nil
+}
+
 // resealTarget is as much of a target as sealing for its connection needs.
 func resealTarget(r dbq.ConnectionSelfRotation) (target, error) {
 	t := target{row: r, connection: Connection(r.Connection)}

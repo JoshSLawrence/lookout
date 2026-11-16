@@ -174,6 +174,29 @@ func (k *Keyring) CheckVersion(version int) error {
 		ErrKeyNotConfigured, version, k.source)
 }
 
+// Tally counts stored values, by the master key version that sealed them,
+// that open and that don't, so a caller can tell a keyring with a wrong
+// key from one value that was tampered with.
+type Tally map[int]*Counts
+
+// Counts is how many values sealed with one master key version open, and
+// how many don't.
+type Counts struct{ Open, Unopenable int }
+
+// Add counts one value sealed with version, which opened if opened.
+func (t Tally) Add(version int, opened bool) {
+	c := t[version]
+	if c == nil {
+		c = &Counts{}
+		t[version] = c
+	}
+	if opened {
+		c.Open++
+	} else {
+		c.Unopenable++
+	}
+}
+
 // Reason is why a value didn't open, from an error wrapping ErrOpen,
 // without what wraps it.
 func Reason(err error) string {

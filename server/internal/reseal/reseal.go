@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -25,9 +27,10 @@ import (
 // and fails if a migration adds one that Secrets doesn't reseal.
 //
 // First it checks the keyring, and fails, changing nothing, if it's wrong
-// for the whole deployment rather than for one connection: if a stored
-// value was sealed with a master key version the keyring doesn't have, or
-// if no connection's client secret decrypts. Otherwise a value that doesn't
+// rather than one connection being broken: if a stored value was sealed
+// with a master key version the keyring doesn't have, or if, for some
+// version, none of the values sealed with it decrypts, so the keyring's key
+// for that version is the wrong one. Otherwise a value that doesn't
 // decrypt, such as one that was tampered with, fails only its own
 // connection: it's logged, the connection is marked as unreadable, and the
 // rest are still resealed, so the worker starts.
@@ -49,7 +52,8 @@ func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, l
 
 // checkKeyring fails if keys can't be the keyring that sealed the stored
 // values: one was sealed with a version it doesn't have, or none of the
-// connections' client secrets decrypts with it.
+// values sealed with some version decrypts with its key for that version.
+// It reads everything before the reseal writes anything.
 func checkKeyring(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring) error {
 	versions, err := dbq.New(pool).ListSealedKeyVersions(ctx)
 	if err != nil {
@@ -60,20 +64,24 @@ func checkKeyring(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyri
 			return fmt.Errorf("%w; the worker won't start until it can, rather than treat every connection as broken", err)
 		}
 	}
-	readable, unreadable := 0, 0
-	for _, count := range []func(context.Context, *pgxpool.Pool, *secretbox.Keyring) (int, int, error){
-		entra.CountReadable,
-		mailconn.CountReadable,
+	// A version whose values all fail to open has the wrong key: one
+	// tampered value among others that open is that value's problem.
+	tally := secretbox.Tally{}
+	for _, add := range []func(context.Context, *pgxpool.Pool, *secretbox.Keyring, secretbox.Tally) error{
+		entra.TallySecrets,
+		mailconn.TallySecrets,
+		selfrotation.TallyPendingSecrets,
 	} {
-		r, u, err := count(ctx, pool, keys)
-		if err != nil {
+		if err := add(ctx, pool, keys, tally); err != nil {
 			return err
 		}
-		readable, unreadable = readable+r, unreadable+u
 	}
-	if readable == 0 && unreadable > 0 {
-		return fmt.Errorf("none of the %d connection client secrets decrypts with the master keys in %s: give the worker the keyring that saved them, the same as api's; "+
-			"the worker won't start until it can, rather than treat every connection as broken", unreadable, keys.Source())
+	for _, v := range slices.Sorted(maps.Keys(tally)) {
+		if c := tally[v]; c.Open == 0 && c.Unopenable > 0 {
+			return fmt.Errorf("none of the %d values sealed with master key version %d decrypts with the version %d key in %s, so it's the wrong key: "+
+				"give the worker the same keyring as api; the worker won't start until it can, rather than mark those connections broken or reseal values under the wrong key",
+				c.Unopenable, v, v, keys.Source())
+		}
 	}
 	return nil
 }

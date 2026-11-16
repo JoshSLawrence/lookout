@@ -9,6 +9,63 @@ import (
 	"context"
 )
 
+const listPendingConnectionClientSecrets = `-- name: ListPendingConnectionClientSecrets :many
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at FROM connection_self_rotations
+WHERE pending_key_version IS NOT NULL
+ORDER BY id
+`
+
+// Every self-rotation with a pending client secret, whatever master key
+// version sealed it.
+func (q *Queries) ListPendingConnectionClientSecrets(ctx context.Context) ([]ConnectionSelfRotation, error) {
+	rows, err := q.db.Query(ctx, listPendingConnectionClientSecrets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ConnectionSelfRotation
+	for rows.Next() {
+		var i ConnectionSelfRotation
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.Connection,
+			&i.EntraTenantID,
+			&i.MailOrganizationID,
+			&i.Enabled,
+			&i.Generation,
+			&i.KeyID,
+			&i.EndAt,
+			&i.ExpiryStatus,
+			&i.ExpiryUnknownNotifiedAt,
+			&i.ExpiryWarnedOffset,
+			&i.Blocked,
+			&i.PendingKeyID,
+			&i.PendingEndAt,
+			&i.PendingKeyVersion,
+			&i.PendingCiphertext,
+			&i.Lease,
+			&i.StartedAt,
+			&i.AttemptName,
+			&i.AttemptEnd,
+			&i.ConsecutiveFailures,
+			&i.FailingSince,
+			&i.LastError,
+			&i.LastAttemptAt,
+			&i.LastRotatedAt,
+			&i.LastCheckedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSealedKeyVersions = `-- name: ListSealedKeyVersions :many
 
 SELECT client_secret_key_version AS key_version FROM entra_tenants

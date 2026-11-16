@@ -109,23 +109,20 @@ func markUnreadable(ctx context.Context, q *dbq.Queries, keys *secretbox.Keyring
 	return nil
 }
 
-// CountReadable counts the Mail connections whose client secret decrypts,
-// and those whose doesn't, for package reseal, which refuses to start the
-// worker if none does. It changes nothing.
-func CountReadable(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring) (readable, unreadable int, err error) {
+// TallySecrets adds whether each Mail connection's client secret decrypts
+// to tally, by master key version, for package reseal, which refuses to
+// start the worker if none sealed with some version does. It changes
+// nothing.
+func TallySecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, tally secretbox.Tally) error {
 	rows, err := dbq.New(pool).ListMailConnectionSecrets(ctx)
 	if err != nil {
-		return 0, 0, fmt.Errorf("list Mail connection client secrets to check: %w", err)
+		return fmt.Errorf("list Mail connection client secrets to check: %w", err)
 	}
 	for _, r := range rows {
 		sealed := secretbox.Sealed{KeyVersion: int(r.ClientSecretKeyVersion), Ciphertext: r.ClientSecretCiphertext}
 		plain, err := keys.Open(sealed, aad(r.OrganizationID))
 		clear(plain)
-		if err != nil {
-			unreadable++
-		} else {
-			readable++
-		}
+		tally.Add(sealed.KeyVersion, err == nil)
 	}
-	return readable, unreadable, nil
+	return nil
 }
