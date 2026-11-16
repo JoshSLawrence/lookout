@@ -109,14 +109,16 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 // sort of the master list answers within perfBudget, and that the page
 // queries use their indexes rather than scanning tables.
 func TestMasterListPerformance(t *testing.T) {
-	pool := dbtest.Pool(t)
+	d := dbtest.Migrated(t)
+	pool := d.App
 	ctx := t.Context()
 	m := seedPerfOrganization(t, pool, "perf", perfAppRegistrations)
 	// Other Organizations hold three times as much, so reading only this
 	// one's rows takes an index.
 	seedPerfOrganization(t, pool, "neighbour", 3*perfAppRegistrations)
-	// Fresh statistics and a visibility map, as autovacuum keeps them.
-	if _, err := pool.Exec(ctx, `VACUUM ANALYZE`); err != nil {
+	// Fresh statistics and a visibility map, as autovacuum keeps them. Only
+	// the owner role may vacuum the tables.
+	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE`); err != nil {
 		t.Fatal(err)
 	}
 	var apps, secrets int

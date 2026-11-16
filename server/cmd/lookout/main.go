@@ -70,7 +70,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return 2
 	}
 	var cmd func(context.Context, config.Config, *slog.Logger) error
-	load := config.Load
+	var load func(func(string) string) (config.Config, error)
 	switch args[0] {
 	case "api":
 		cmd = runAPI
@@ -80,6 +80,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		load = config.LoadWorker
 	case "migrate":
 		cmd = runMigrate
+		load = config.LoadMigrate
 	case "-h", "--help", "help":
 		_, _ = fmt.Fprint(stdout, usage)
 		return 0
@@ -126,7 +127,7 @@ func runMigrate(ctx context.Context, cfg config.Config, log *slog.Logger) error 
 		return err
 	}
 	defer pool.Close()
-	return db.Migrate(ctx, pool, log)
+	return db.Migrate(ctx, pool, cfg.DatabaseAppRole, log)
 }
 
 func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
@@ -144,6 +145,10 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	// Everything below needs the schema `lookout migrate` creates.
 	if err := db.CheckSchema(ctx, pool); err != nil {
+		return err
+	}
+	// Refuse a role that could alter the schema or the audit log.
+	if err := db.CheckAppRole(ctx, pool); err != nil {
 		return err
 	}
 	log.InfoContext(ctx, "sign-in", "public_base_url", cfg.PublicBaseURL, "redirect_uri", cfg.SignInRedirectURI(),
@@ -209,6 +214,10 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	// Everything below needs the schema `lookout migrate` creates.
 	if err := db.CheckSchema(ctx, pool); err != nil {
+		return err
+	}
+	// Refuse a role that could alter the schema or the audit log.
+	if err := db.CheckAppRole(ctx, pool); err != nil {
 		return err
 	}
 	// Retire old master keys: reseal what they sealed under the current one.
