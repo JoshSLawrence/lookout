@@ -6,6 +6,22 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+// A Tailwind colour utility with a palette colour, such as bg-stone-100 or
+// text-white, as an esquery regex.
+const rawPaletteClass =
+  "/\\b(?:bg|text|border(?:-[xytrblse])?|ring(?:-offset)?|divide|outline|from|via|to|fill|stroke|decoration|placeholder|caret|accent)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\\d+)\\b/";
+
+// The files that use only the design tokens, where the rule above is on.
+const migratedToTokens = [
+  "src/components/AppShell.tsx",
+  "src/components/ThemeToggle.tsx",
+  "src/components/ThemeToggle.test.tsx",
+  "src/pages/SignInPage.tsx",
+  "src/theme.ts",
+  "src/theme.test.ts",
+  "src/tokens.test.ts",
+];
+
 export default defineConfig([
   globalIgnores(["dist", "coverage", "playwright-report", "test-results", "src/**/*.gen.ts"]),
   {
@@ -22,6 +38,27 @@ export default defineConfig([
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
+    },
+  },
+  {
+    // Colours come from the design tokens (docs/design/direction.md), never
+    // raw Tailwind palette classes. The rule applies only to files already
+    // moved to the tokens, so a small fix elsewhere needn't migrate a whole
+    // file: each migration (#64–#69) adds its files, and #71 applies it to
+    // all of src.
+    files: migratedToTokens,
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          `Literal[value=${rawPaletteClass}]`,
+          `TemplateElement[value.raw=${rawPaletteClass}]`,
+        ].map((selector) => ({
+          selector,
+          message:
+            "Raw palette class: use a semantic token class, such as bg-surface, text-fg-2 or border-border, from docs/design/direction.md.",
+        })),
+      ],
     },
   },
   {

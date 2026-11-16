@@ -84,6 +84,14 @@ Three levels, expressed with background and a hairline rather than heavy shadows
 | 2 | popover, dropdown, toast | `--surface`, border, `--shadow-md` |
 | 3 | dialog | `--surface`, `--shadow-lg`, scrim |
 
+The shadows are tokens too, darker in dark mode so they still read against `--bg`:
+
+| Token | Light | Dark |
+|---|---|---|
+| `--shadow-sm` | `0 1px 2px rgba(28,25,23,.06)` | `0 1px 2px rgba(0,0,0,.4)` |
+| `--shadow-md` | `0 4px 12px -2px rgba(28,25,23,.1), 0 1px 3px rgba(28,25,23,.06)` | `0 4px 12px -2px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4)` |
+| `--shadow-lg` | `0 20px 40px -12px rgba(28,25,23,.25)` | `0 20px 40px -12px rgba(0,0,0,.7)` |
+
 **When a card, when a table.** A table when the rows are the same shape and you compare across them (master list, client secrets, members, requests, audit, deliveries). A card when one object has internal structure or its own actions (Rotation binding, Entra tenant, Subscription, Note, summary rail). Never a card per table row. The master list stays a table; the expanded row is a nested mini-table on `--surface-2`.
 
 ## 3. Component patterns
@@ -193,7 +201,7 @@ Three states: `system` (default), `light`, `dark`, persisted per browser in `loc
 }
 ```
 
-Then components use `bg-surface text-fg border-border rounded-lg` and never a raw palette class. An ESLint rule (`no-restricted-syntax` on `/\b(bg|text|border)-(stone|orange|red|green|amber|blue)-\d+/` in JSX class strings) keeps raw palette classes out after migration.
+Then components use `bg-surface text-fg border-border rounded-lg` and never a raw palette class. An ESLint rule (`no-restricted-syntax` in `web/eslint.config.js`, matching any Tailwind colour utility with a palette colour, such as `bg-stone-100`, `text-orange-600` or `text-white`, in string literals) keeps raw palette classes out after migration.
 
 ## 6. Libraries
 

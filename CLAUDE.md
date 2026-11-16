@@ -16,4 +16,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Web UI
 
-`docs/design/direction.md` is the design system: colour, type, spacing, components and motion, for light and dark themes. Colours come only from its semantic tokens, such as `bg-surface`, `text-fg-2` and `--accent`. Never use raw palette classes (`bg-stone-100`, `text-orange-600`) or hex values in components. To add a colour, add a token for both themes in `web/src/index.css` and in `direction.md` in the same change.
+`docs/design/direction.md` is the design system: colour, type, spacing, components and motion, for light and dark themes. Colours come only from its semantic tokens, such as `bg-surface`, `text-fg-2` and `--accent`. Never use raw palette classes (`bg-stone-100`, `text-orange-600`) or hex values in components. To add a colour, add a token for both themes in `web/src/index.css` and in `direction.md` in the same change; `web/src/tokens.test.ts` fails if the two disagree. ESLint fails on raw palette classes in the files listed in `migratedToTokens` in `web/eslint.config.js`; when you move a file to the tokens, add it there.
