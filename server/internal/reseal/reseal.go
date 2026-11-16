@@ -18,24 +18,11 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
-// Column is a sealed column: a table's ciphertext column and the column
-// holding the master key version that sealed it.
-type Column struct {
-	Table, KeyVersion, Ciphertext string
-}
-
-// Columns are the sealed columns Secrets reseals: every one in the schema.
-// A test fails if a migration adds another, until Secrets reseals it too.
-var Columns = []Column{
-	{"entra_tenants", "client_secret_key_version", "client_secret_ciphertext"},
-	{"mail_connections", "client_secret_key_version", "client_secret_ciphertext"},
-	{"connection_self_rotations", "pending_key_version", "pending_ciphertext"},
-}
-
 // Secrets reseals every sealed value under the current master key: the
 // client secrets of Entra connections and Mail connections, and the pending
 // client secrets of self-rotations. A value that changed meanwhile is left
-// for the next run.
+// for the next run. A test seeds every sealed column it finds in the schema
+// and fails if a migration adds one that Secrets doesn't reseal.
 func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) error {
 	for _, reseal := range []func(context.Context, *pgxpool.Pool, *secretbox.Keyring, *slog.Logger) (int, error){
 		entra.ResealSecrets,

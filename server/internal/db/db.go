@@ -107,7 +107,7 @@ func CheckSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	current, target, err := provider.GetVersions(ctx)
 	if err != nil {
-		return ErrSchemaOutOfDate
+		return fmt.Errorf("%w (can't read the schema version: %w)", ErrSchemaOutOfDate, err)
 	}
 	return fmt.Errorf("%w (the database is at version %d, and this release needs %d)", ErrSchemaOutOfDate, current, target)
 }
