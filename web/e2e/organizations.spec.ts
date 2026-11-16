@@ -90,17 +90,24 @@ test("an Organization admin changes and locks the Organization defaults", async 
 
   await headsUp.fill("45");
   await page.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+  const syncInterval = page.getByRole("textbox", { name: "Sync interval (seconds)" });
+  await expect(syncInterval).toHaveValue("60");
+  await syncInterval.fill("20");
+  await expect(syncInterval).toHaveAccessibleDescription(/from 30 to 3600/);
+  await expect(save).toBeDisabled();
+  await syncInterval.fill("120");
   await save.click();
   await expect(page.getByRole("status")).toHaveText("Saved.");
 
   await page.reload();
   await expect(threshold).toHaveValue("40");
   await expect(page.getByRole("checkbox", { name: "Lock the rotation threshold" })).toBeChecked();
+  await expect(syncInterval).toHaveValue("120");
 
   await orgTab(page, "Audit log").click();
   await expect(
     page.getByRole("row", {
-      name: /Changed the Organization defaults: rotation threshold, heads-up offset/,
+      name: /Changed the Organization defaults: rotation threshold, heads-up offset, sync interval/,
     }),
   ).toContainText("Avery Operator");
 });

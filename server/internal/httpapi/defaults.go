@@ -6,6 +6,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // GetOrganizationDefaults implements GET /api/v1/orgs/{orgSlug}/defaults.
@@ -47,7 +48,7 @@ func validationFailed(code string, v rotationpolicy.Violations) api.ValidationFa
 	return out
 }
 
-func defaultsJSON(d rotationpolicy.Defaults) api.OrganizationDefaults {
+func defaultsJSON(d tenancy.OrganizationDefaults) api.OrganizationDefaults {
 	allowed := make([]api.LifetimeDays, len(d.Lifetime.AllowedDays))
 	for i, x := range d.Lifetime.AllowedDays {
 		allowed[i] = api.LifetimeDays(x)
@@ -62,10 +63,11 @@ func defaultsJSON(d rotationpolicy.Defaults) api.OrganizationDefaults {
 		HeadsUpOffset:                 api.DaysDefault(d.HeadsUpOffset),
 		DeletionWarningOffset:         api.DaysDefault(d.DeletionWarningOffset),
 		UnmanagedExpiryWarningOffsets: api.OffsetsDefault{Days: offsets},
+		SyncIntervalSeconds:           d.SyncIntervalSeconds,
 	}
 }
 
-func defaultsFromJSON(b api.OrganizationDefaults) rotationpolicy.Defaults {
+func defaultsFromJSON(b api.OrganizationDefaults) tenancy.OrganizationDefaults {
 	allowed := make([]int, len(b.Lifetime.AllowedDays))
 	for i, x := range b.Lifetime.AllowedDays {
 		allowed[i] = int(x)
@@ -74,11 +76,14 @@ func defaultsFromJSON(b api.OrganizationDefaults) rotationpolicy.Defaults {
 	if offsets == nil {
 		offsets = []int{}
 	}
-	return rotationpolicy.Defaults{
-		Lifetime:                      rotationpolicy.LifetimeDefault{Days: int(b.Lifetime.Days), Locked: b.Lifetime.Locked, AllowedDays: allowed},
-		RotationThreshold:             rotationpolicy.DaysDefault(b.RotationThreshold),
-		HeadsUpOffset:                 rotationpolicy.DaysDefault(b.HeadsUpOffset),
-		DeletionWarningOffset:         rotationpolicy.DaysDefault(b.DeletionWarningOffset),
-		UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: offsets},
+	return tenancy.OrganizationDefaults{
+		Defaults: rotationpolicy.Defaults{
+			Lifetime:                      rotationpolicy.LifetimeDefault{Days: int(b.Lifetime.Days), Locked: b.Lifetime.Locked, AllowedDays: allowed},
+			RotationThreshold:             rotationpolicy.DaysDefault(b.RotationThreshold),
+			HeadsUpOffset:                 rotationpolicy.DaysDefault(b.HeadsUpOffset),
+			DeletionWarningOffset:         rotationpolicy.DaysDefault(b.DeletionWarningOffset),
+			UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: offsets},
+		},
+		SyncIntervalSeconds: b.SyncIntervalSeconds,
 	}
 }

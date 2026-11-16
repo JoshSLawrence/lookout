@@ -23,3 +23,22 @@ ON CONFLICT (organization_id) DO UPDATE SET
     deletion_warning_offset_locked = EXCLUDED.deletion_warning_offset_locked,
     unmanaged_expiry_warning_offset_days = EXCLUDED.unmanaged_expiry_warning_offset_days,
     updated_at = now();
+
+-- name: GetOrganizationSyncInterval :one
+-- How often the worker syncs each of the Organization's Entra tenants.
+SELECT sync_interval_seconds FROM organizations WHERE id = @organization_id;
+
+-- name: SetOrganizationSyncInterval :exec
+UPDATE organizations SET sync_interval_seconds = @sync_interval_seconds
+WHERE id = @organization_id;
+
+-- name: ListEntraTenantPasswordLifetimes :many
+-- The passwordLifetime limits Lookout knows of the Organization's Entra
+-- tenants, which the Organization defaults must meet. An Entra tenant
+-- whose policy Lookout doesn't know, or that sets none, isn't listed.
+SELECT display_name, password_lifetime_days::integer AS password_lifetime_days
+FROM entra_tenants
+WHERE organization_id = @organization_id
+  AND password_lifetime_status = 'set'
+  AND password_lifetime_days IS NOT NULL
+ORDER BY display_name, tenant_id;

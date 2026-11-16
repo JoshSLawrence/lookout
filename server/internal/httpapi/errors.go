@@ -103,6 +103,8 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrReplacementNotMember, http.StatusConflict, "replacement_not_member", "The Account you named to take over as Team owner isn't a member of this Organization. Reload the list of members and choose another."},
 		{tenancy.ErrReplacementNotNeeded, http.StatusConflict, "replacement_not_needed", "Name a replacement Team owner only when demoting or removing a Team owner, and only for Teams they're a Team owner of. Reload the page and try again."},
 		{tenancy.ErrTransferPlanChanged, http.StatusConflict, "transfer_plan_changed", "Team ownership changed since the preview, so nothing was transferred. Preview the transfer again and check it before applying it."},
+		{tenancy.ErrInvalidSyncInterval, http.StatusBadRequest, "invalid_sync_interval", fmt.Sprintf(
+			"Set a sync interval of %d to %d seconds.", tenancy.MinSyncIntervalSeconds, tenancy.MaxSyncIntervalSeconds)},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
 		{mailconn.ErrNotConfigured, http.StatusNotFound, "mail_connection_not_configured", "This Organization has no Mail connection yet. Set one up on the Mail connection page first."},
 		{mailconn.ErrClientSecretRequired, http.StatusBadRequest, "client_secret_required", "Enter a client secret of the app registration: a new Mail connection needs one."},

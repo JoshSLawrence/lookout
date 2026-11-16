@@ -18,9 +18,9 @@ import (
 type vectors struct {
 	Comment          []string `json:"$comment"`
 	ValidateDefaults []struct {
-		Name     string                      `json:"name"`
-		Defaults json.RawMessage             `json:"defaults"`
-		Policy   rotationpolicy.TenantPolicy `json:"policy"`
+		Name     string                        `json:"name"`
+		Defaults json.RawMessage               `json:"defaults"`
+		Policies []rotationpolicy.TenantPolicy `json:"policies"`
 		expectation
 	} `json:"validateDefaults"`
 	Resolve []struct {
@@ -140,7 +140,7 @@ func defaultsFrom(t *testing.T, patch json.RawMessage) rotationpolicy.Defaults {
 func TestValidateDefaultsVectors(t *testing.T) {
 	for _, tc := range loadVectors(t).ValidateDefaults {
 		t.Run(tc.Name, func(t *testing.T) {
-			tc.check(t, rotationpolicy.ValidateDefaults(defaultsFrom(t, tc.Defaults), tc.Policy))
+			tc.check(t, rotationpolicy.ValidateDefaults(defaultsFrom(t, tc.Defaults), tc.Policies))
 		})
 	}
 }
@@ -238,10 +238,27 @@ func TestNormalizedAndEqual(t *testing.T) {
 	if d.Equal(rotationpolicy.Builtin()) {
 		t.Error("defaults differing in a lock are Equal")
 	}
+
+	l := rotationpolicy.LifetimeDefault{Days: 180, AllowedDays: []int{365, 180}}
+	if !l.Equal(rotationpolicy.LifetimeDefault{Days: 180, AllowedDays: []int{180, 365}}) {
+		t.Error("Lifetimes differing only in the order of the allowed Lifetimes aren't Equal")
+	}
+	for _, o := range []rotationpolicy.LifetimeDefault{
+		{Days: 365, AllowedDays: []int{180, 365}},
+		{Days: 180, Locked: true, AllowedDays: []int{180, 365}},
+		{Days: 180, AllowedDays: []int{180}},
+	} {
+		if l.Equal(o) {
+			t.Errorf("%+v is Equal to %+v", l, o)
+		}
+	}
+	if l.AllowedDays[0] != 365 {
+		t.Error("Equal sorted the allowed Lifetimes it was called on")
+	}
 }
 
 func TestBuiltinIsValid(t *testing.T) {
-	if err := rotationpolicy.ValidateDefaults(rotationpolicy.Builtin(), rotationpolicy.TenantPolicy{}); err != nil {
+	if err := rotationpolicy.ValidateDefaults(rotationpolicy.Builtin(), nil); err != nil {
 		t.Fatal(err)
 	}
 	// Builtin returns a fresh copy each time.

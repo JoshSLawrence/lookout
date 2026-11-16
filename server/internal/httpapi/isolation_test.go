@@ -200,10 +200,22 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
-		// Valid and different from the target's, so a write would show.
+		// Valid, within every fixture Entra tenant's passwordLifetime
+		// policy, and different from the target's, sync interval included,
+		// so a write would show.
 		d := builtinDefaults()
+		d.Lifetime.AllowedDays = []api.LifetimeDays{90, 180, 365}
 		d.RotationThreshold = api.DaysDefault{Days: 21, Locked: true}
+		d.SyncIntervalSeconds = 45
 		return d
+	}).with(func(from, _ *orgFixture) []attack {
+		// Defaults that only the target's Entra tenants' policies would
+		// refuse are checked against the attacker's own Entra tenants, and
+		// a refusal names none of the target's (the leak check).
+		d := builtinDefaults()
+		d.Lifetime = api.LifetimeDefault{Days: 730, AllowedDays: []api.LifetimeDays{730}}
+		d.RotationThreshold = api.DaysDefault{Days: 22}
+		return []attack{{path: "/api/v1/orgs/" + from.slug + "/defaults", body: d}}
 	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/mail-connection", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/mail-connection", func(*orgFixture) any {

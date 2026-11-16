@@ -14,34 +14,72 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 )
 
+// The sync interval's bounds, in seconds. The database refuses anything
+// under MinSyncIntervalSeconds too.
+const (
+	// DefaultSyncIntervalSeconds is the sync interval an Organization
+	// starts with.
+	DefaultSyncIntervalSeconds = 60
+	// MinSyncIntervalSeconds is the platform minimum.
+	MinSyncIntervalSeconds = 30
+	// MaxSyncIntervalSeconds is an hour. The nightly full sync runs
+	// whatever the interval.
+	MaxSyncIntervalSeconds = 3600
+)
+
+// ErrInvalidSyncInterval means a sync interval outside
+// MinSyncIntervalSeconds to MaxSyncIntervalSeconds.
+var ErrInvalidSyncInterval = errors.New("sync interval out of range")
+
+// OrganizationDefaults are the Organization defaults for rotation and
+// notification timing, and the Organization's sync interval: everything an
+// Organization admin sets on the Defaults page. The JSON form, which the
+// audit log records, is the API's.
+type OrganizationDefaults struct {
+	rotationpolicy.Defaults
+	// SyncIntervalSeconds is how often the worker runs a delta sync of each
+	// of the Organization's Entra tenants.
+	SyncIntervalSeconds int `json:"syncIntervalSeconds"`
+}
+
+// Normalized returns d with its lists in a canonical order, as
+// rotationpolicy.Defaults.Normalized does.
+func (d OrganizationDefaults) Normalized() OrganizationDefaults {
+	d.Defaults = d.Defaults.Normalized()
+	return d
+}
+
+// Equal reports whether d and o are the same, ignoring the order of their
+// lists.
+func (d OrganizationDefaults) Equal(o OrganizationDefaults) bool {
+	return d.Defaults.Equal(o.Defaults) && d.SyncIntervalSeconds == o.SyncIntervalSeconds
+}
+
 // Defaults returns the Organization defaults for rotation and notification
-// timing. Any Organization member can read them: Team owners need them to
-// create Rotation bindings.
-func (s *Service) Defaults(ctx context.Context, m Membership) (rotationpolicy.Defaults, error) {
+// timing, and the sync interval. Any Organization member can read them:
+// Team owners need them to create Rotation bindings.
+func (s *Service) Defaults(ctx context.Context, m Membership) (OrganizationDefaults, error) {
 	return loadDefaults(ctx, s.q, m.OrgID)
 }
 
-// SetDefaults replaces the Organization defaults. Only Organization admins
-// can. Defaults that break a rule fail with rotationpolicy.Violations and
-// change nothing. A change is audited with the old and new defaults; saving
-// the same defaults again changes and records nothing.
-//
-// The Entra tenants' passwordLifetime policies don't apply here yet: each
-// Entra tenant has its own, and Resolve checks a Rotation binding's
-// effective Lifetime against its Entra tenant's policy.
-func (s *Service) SetDefaults(ctx context.Context, m Membership, d rotationpolicy.Defaults) (rotationpolicy.Defaults, error) {
+// SetDefaults replaces the Organization defaults and the sync interval.
+// Only Organization admins can. A sync interval out of range fails with
+// ErrInvalidSyncInterval. Defaults that break a rule, including a changed
+// Lifetime whose days or allowed Lifetimes are longer than the
+// passwordLifetime policy of any of the Organization's Entra tenants that
+// Lookout knows, fail with
+// rotationpolicy.Violations. Either way nothing changes. A change is
+// audited with the old and new values; saving the same ones again changes
+// and records nothing.
+func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationDefaults) (OrganizationDefaults, error) {
 	if !m.IsAdmin() {
-		return rotationpolicy.Defaults{}, ErrForbidden
+		return OrganizationDefaults{}, ErrForbidden
 	}
-	if err := rotationpolicy.ValidateDefaults(d, rotationpolicy.TenantPolicy{}); err != nil {
-		return rotationpolicy.Defaults{}, err
+	if d.SyncIntervalSeconds < MinSyncIntervalSeconds || d.SyncIntervalSeconds > MaxSyncIntervalSeconds {
+		return OrganizationDefaults{}, ErrInvalidSyncInterval
 	}
 	d = d.Normalized()
-	row, err := defaultsRow(m.OrgID, d)
-	if err != nil {
-		return rotationpolicy.Defaults{}, err
-	}
-	err = s.inTx(ctx, func(q *dbq.Queries) error {
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
 		if err := lockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
@@ -49,11 +87,42 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d rotationpolic
 		if err != nil {
 			return err
 		}
+		// The Entra tenants' policies, as they are now, apply only to a
+		// change of Lifetime. Saved Lifetimes that a policy has since
+		// tightened below don't block saving anything else: the Defaults
+		// page warns about them, and each Rotation binding is held to its
+		// own Entra tenant's policy.
+		var policies []rotationpolicy.TenantPolicy
+		if !old.Lifetime.Equal(d.Lifetime) {
+			if policies, err = tenantPolicies(ctx, q, m.OrgID); err != nil {
+				return err
+			}
+		}
+		if err := rotationpolicy.ValidateDefaults(d.Defaults, policies); err != nil {
+			return err
+		}
 		if old.Equal(d) {
 			return nil
 		}
-		if err := q.UpsertOrganizationDefaults(ctx, row); err != nil {
-			return fmt.Errorf("save the Organization defaults: %w", err)
+		if !old.Defaults.Equal(d.Defaults) {
+			row, err := defaultsRow(m.OrgID, d.Defaults)
+			if err != nil {
+				return err
+			}
+			if err := q.UpsertOrganizationDefaults(ctx, row); err != nil {
+				return fmt.Errorf("save the Organization defaults: %w", err)
+			}
+		}
+		if old.SyncIntervalSeconds != d.SyncIntervalSeconds {
+			seconds, err := int32s([]int{d.SyncIntervalSeconds})
+			if err != nil {
+				return err
+			}
+			if err := q.SetOrganizationSyncInterval(ctx, dbq.SetOrganizationSyncIntervalParams{
+				OrganizationID: m.OrgID, SyncIntervalSeconds: seconds[0],
+			}); err != nil {
+				return fmt.Errorf("save the sync interval: %w", err)
+			}
 		}
 		return audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
@@ -65,22 +134,45 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d rotationpolic
 		})
 	})
 	if err != nil {
-		return rotationpolicy.Defaults{}, err
+		return OrganizationDefaults{}, err
 	}
 	return d, nil
 }
 
-// loadDefaults reads the Organization's defaults: its saved ones, or the
-// built-in ones if it has never saved any.
-func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (rotationpolicy.Defaults, error) {
-	r, err := q.GetOrganizationDefaults(ctx, orgID)
+// tenantPolicies are the passwordLifetime limits Lookout knows of the
+// Organization's Entra tenants, each named by its display name.
+func tenantPolicies(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) ([]rotationpolicy.TenantPolicy, error) {
+	rows, err := q.ListEntraTenantPasswordLifetimes(ctx, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("read the Entra tenants' passwordLifetime policies: %w", err)
+	}
+	policies := make([]rotationpolicy.TenantPolicy, len(rows))
+	for i, r := range rows {
+		days := int(r.PasswordLifetimeDays)
+		policies[i] = rotationpolicy.TenantPolicy{EntraTenant: r.DisplayName, MaxPasswordLifetimeDays: &days}
+	}
+	return policies, nil
+}
+
+// loadDefaults reads the Organization's defaults, its saved ones or the
+// built-in ones if it has never saved any, and its sync interval.
+func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (OrganizationDefaults, error) {
+	interval, err := q.GetOrganizationSyncInterval(ctx, orgID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return rotationpolicy.Builtin(), nil
+		return OrganizationDefaults{}, ErrNotFound
 	}
 	if err != nil {
-		return rotationpolicy.Defaults{}, fmt.Errorf("read the Organization defaults: %w", err)
+		return OrganizationDefaults{}, fmt.Errorf("read the sync interval: %w", err)
 	}
-	return rotationpolicy.Defaults{
+	d := OrganizationDefaults{Defaults: rotationpolicy.Builtin(), SyncIntervalSeconds: int(interval)}
+	r, err := q.GetOrganizationDefaults(ctx, orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, nil
+	}
+	if err != nil {
+		return OrganizationDefaults{}, fmt.Errorf("read the Organization defaults: %w", err)
+	}
+	d.Defaults = rotationpolicy.Defaults{
 		Lifetime: rotationpolicy.LifetimeDefault{
 			Days: int(r.LifetimeDays), Locked: r.LifetimeLocked, AllowedDays: ints(r.AllowedLifetimeDays),
 		},
@@ -88,7 +180,8 @@ func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (rotatio
 		HeadsUpOffset:                 rotationpolicy.DaysDefault{Days: int(r.HeadsUpOffsetDays), Locked: r.HeadsUpOffsetLocked},
 		DeletionWarningOffset:         rotationpolicy.DaysDefault{Days: int(r.DeletionWarningOffsetDays), Locked: r.DeletionWarningOffsetLocked},
 		UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: ints(r.UnmanagedExpiryWarningOffsetDays)},
-	}, nil
+	}
+	return d, nil
 }
 
 // defaultsRow is d as a row, for defaults that have passed validation.
