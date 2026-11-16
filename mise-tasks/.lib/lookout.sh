@@ -32,6 +32,8 @@ load_env() {
   fi
 
   export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-lookout}"
+  export POSTGRES_OWNER_PASSWORD="${POSTGRES_OWNER_PASSWORD:-lookout}"
+  export POSTGRES_APP_PASSWORD="${POSTGRES_APP_PASSWORD:-lookout}"
   export LOOKOUT_POSTGRES_PORT="${LOOKOUT_POSTGRES_PORT:-54329}"
   export LOOKOUT_WEB_PORT="${LOOKOUT_WEB_PORT:-8080}"
   export LOOKOUT_API_PORT="${LOOKOUT_API_PORT:-8081}"
@@ -40,7 +42,16 @@ load_env() {
   export LOOKOUT_FAKE_MAIL_SMTP_ADDR="${LOOKOUT_FAKE_MAIL_SMTP_ADDR:-localhost:${LOOKOUT_MAILPIT_SMTP_PORT}}"
   export LOOKOUT_AZURE="${LOOKOUT_AZURE:-fake}"
   export LOOKOUT_PUBLIC_BASE_URL="${LOOKOUT_PUBLIC_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT}}"
-  export LOOKOUT_DATABASE_URL="${LOOKOUT_DATABASE_URL:-postgres://lookout:${POSTGRES_PASSWORD}@localhost:${LOOKOUT_POSTGRES_PORT}/lookout?sslmode=disable}"
+  # The roles Compose's init script creates: migrate connects as the owner
+  # role, and api and worker as the app role. A _FILE variant replaces its
+  # default.
+  local db="localhost:${LOOKOUT_POSTGRES_PORT}/lookout?sslmode=disable"
+  if [[ -z "${LOOKOUT_DATABASE_URL_FILE:-}" ]]; then
+    export LOOKOUT_DATABASE_URL="${LOOKOUT_DATABASE_URL:-postgres://lookout_app:${POSTGRES_APP_PASSWORD}@${db}}"
+  fi
+  if [[ -z "${LOOKOUT_MIGRATE_DATABASE_URL_FILE:-}" ]]; then
+    export LOOKOUT_MIGRATE_DATABASE_URL="${LOOKOUT_MIGRATE_DATABASE_URL:-postgres://lookout_owner:${POSTGRES_OWNER_PASSWORD}@${db}}"
+  fi
   use_worktree_compose_subnet
 }
 

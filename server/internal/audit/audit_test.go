@@ -11,9 +11,12 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 )
 
-// The audit log is append-only in Postgres itself, whoever connects.
+// The audit log is append-only in Postgres itself, whoever connects: even
+// the owner role, which holds every privilege on the table, is refused by
+// its trigger. (The app role, which api and worker connect as, holds no
+// privilege to change it at all; see the db package's tests.)
 func TestAuditLogIsAppendOnly(t *testing.T) {
-	pool := dbtest.Pool(t)
+	pool := dbtest.Migrated(t).Owner
 	ctx := t.Context()
 	q := dbq.New(pool)
 	org := uuid.New()

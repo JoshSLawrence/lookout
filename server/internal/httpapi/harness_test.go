@@ -55,12 +55,16 @@ import (
 // identity provider and the fake Mailer. Every request and response is
 // validated against openapi.yaml.
 type harness struct {
-	t        *testing.T
-	srv      *httptest.Server
-	base     string
+	t    *testing.T
+	srv  *httptest.Server
+	base string
+	// pool connects as the app role, as the API does.
 	pool     *pgxpool.Pool
 	sessions *session.Store
 	client   *http.Client
+	// db holds the owner role's pool too, for tests that migrate; nil when
+	// the harness shares another's pool.
+	db *dbtest.DB
 	// lastLogin is the response to the last GET /auth/login.
 	lastLogin *response
 	// graph is the fake Microsoft Graph behind the API and syncer.
@@ -147,8 +151,10 @@ type harnessOptions struct {
 func newHarness(t *testing.T, opts harnessOptions) *harness {
 	t.Helper()
 	pool := opts.pool
+	var d *dbtest.DB
 	if pool == nil {
-		pool = dbtest.Pool(t)
+		d = dbtest.Migrated(t)
+		pool = d.App
 	}
 
 	// The listener exists before the server starts, so its URL can go into
@@ -265,7 +271,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	t.Cleanup(srv.Close)
 
 	return &harness{
-		t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv),
+		t: t, srv: srv, base: base, pool: pool, db: d, sessions: sessions, client: newBrowser(t, srv),
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: syncer,
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,

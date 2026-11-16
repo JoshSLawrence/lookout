@@ -37,7 +37,15 @@ const (
 
 // Environment variable names.
 const (
-	EnvDatabaseURL       = "LOOKOUT_DATABASE_URL"
+	EnvDatabaseURL     = "LOOKOUT_DATABASE_URL"
+	EnvDatabaseURLFile = "LOOKOUT_DATABASE_URL_FILE"
+	// EnvMigrateDatabaseURL is the owner role's connection string, which
+	// only `lookout migrate` reads.
+	EnvMigrateDatabaseURL     = "LOOKOUT_MIGRATE_DATABASE_URL"
+	EnvMigrateDatabaseURLFile = "LOOKOUT_MIGRATE_DATABASE_URL_FILE"
+	// EnvDatabaseAppRole names the app role, which `lookout migrate` grants
+	// api's and worker's privileges to.
+	EnvDatabaseAppRole   = "LOOKOUT_DATABASE_APP_ROLE"
 	EnvAzure             = "LOOKOUT_AZURE"
 	EnvAPIListenAddr     = "LOOKOUT_API_LISTEN_ADDR"
 	EnvWorkerListenAddr  = "LOOKOUT_WORKER_LISTEN_ADDR"
@@ -58,9 +66,11 @@ const (
 	defaultAPIListen     = ":8081"
 	defaultWorkerListen  = ":8082"
 	defaultLogLevel      = "info"
+	defaultAppRole       = "lookout_app"
 	defaultAzureMode     = AzureReal
 	defaultFakeBaseURL   = "http://localhost:8080"
-	exampleDatabaseURL   = "postgres://lookout:<password>@localhost:5432/lookout?sslmode=disable"
+	exampleDatabaseURL   = "postgres://lookout_app:<password>@localhost:5432/lookout?sslmode=disable"
+	exampleMigrateURL    = "postgres://lookout_owner:<password>@localhost:5432/lookout?sslmode=disable"
 	examplePublicBaseURL = "https://lookout.contoso.example"
 	exampleOperator      = "<tenant ID>:<object ID>"
 	listenAddrHintFormat = "set %s to a host:port such as %q, or unset it to use the default"
@@ -84,8 +94,14 @@ type EntraIdentity struct {
 
 // Config is Lookout's validated deployment configuration.
 type Config struct {
-	// DatabaseURL is the Postgres connection string.
+	// DatabaseURL is the Postgres connection string the command connects
+	// with: the app role's, from LOOKOUT_DATABASE_URL, for api and worker,
+	// and the owner role's, from LOOKOUT_MIGRATE_DATABASE_URL, for migrate.
 	DatabaseURL string
+	// DatabaseAppRole is the app role, which api and worker connect as and
+	// migrate grants their privileges to. LoadMigrate reads it; the others
+	// leave it empty.
+	DatabaseAppRole string
 	// Azure selects real or fake Azure, mail and sign-in implementations.
 	Azure AzureMode
 	// APIListenAddr is where the api subcommand serves HTTP.
@@ -137,10 +153,17 @@ func (c Config) SignInRedirectURI() string {
 	return c.PublicBaseURL + "/api/v1/auth/callback"
 }
 
-// Load reads the configuration every command needs through getenv, normally
-// os.Getenv. It returns every problem it finds, joined into one error.
+// Load reads the configuration every command needs, with the app role's
+// database URL, through getenv, normally os.Getenv. It returns every problem
+// it finds, joined into one error.
 func Load(getenv func(string) string) (Config, error) {
 	return load(getenv, needs{})
+}
+
+// LoadMigrate is Load with the owner role's database URL in place of the app
+// role's, plus the app role's name, which `lookout migrate` needs.
+func LoadMigrate(getenv func(string) string) (Config, error) {
+	return load(getenv, needs{migrate: true})
 }
 
 // LoadAPI is Load plus the master key, the sign-in settings and the mail
@@ -158,8 +181,9 @@ func LoadWorker(getenv func(string) string) (Config, error) {
 }
 
 // needs are the settings beyond the common ones that a command reads.
-// signIn includes the public base URL.
-type needs struct{ signIn, masterKey, mail, baseURL bool }
+// signIn includes the public base URL. migrate swaps the app role's database
+// URL for the owner role's.
+type needs struct{ signIn, masterKey, mail, baseURL, migrate bool }
 
 func load(getenv func(string) string, n needs) (Config, error) {
 	var errs []error
@@ -171,14 +195,20 @@ func load(getenv func(string) string, n needs) (Config, error) {
 	}
 
 	cfg := Config{
-		DatabaseURL:      get(EnvDatabaseURL, ""),
 		Azure:            AzureMode(strings.ToLower(get(EnvAzure, string(defaultAzureMode)))),
 		APIListenAddr:    get(EnvAPIListenAddr, defaultAPIListen),
 		WorkerListenAddr: get(EnvWorkerListenAddr, defaultWorkerListen),
 	}
 
-	if err := validateDatabaseURL(cfg.DatabaseURL); err != nil {
-		errs = append(errs, err)
+	if n.migrate {
+		errs = append(errs, loadDatabaseURL(&cfg, get, EnvMigrateDatabaseURL, EnvMigrateDatabaseURLFile, exampleMigrateURL)...)
+		cfg.DatabaseAppRole = get(EnvDatabaseAppRole, defaultAppRole)
+		if len(cfg.DatabaseAppRole) > maxRoleNameLen {
+			errs = append(errs, fmt.Errorf("%s is %q, which is longer than Postgres's %d-byte limit on role names: set it to the app role's name",
+				EnvDatabaseAppRole, cfg.DatabaseAppRole, maxRoleNameLen))
+		}
+	} else {
+		errs = append(errs, loadDatabaseURL(&cfg, get, EnvDatabaseURL, EnvDatabaseURLFile, exampleDatabaseURL)...)
 	}
 
 	switch cfg.Azure {
@@ -268,15 +298,29 @@ func loadMasterKey(mode AzureMode, getenv func(string) string) (*secretbox.Keyri
 	return keys, err
 }
 
-func validateDatabaseURL(raw string) error {
+// maxRoleNameLen is Postgres's limit on identifiers, in bytes.
+const maxRoleNameLen = 63
+
+// loadDatabaseURL reads a database URL into cfg from the variable name, or
+// from the file that the variable nameFile points to.
+func loadDatabaseURL(cfg *Config, get func(name, fallback string) string, name, nameFile, example string) []error {
+	raw, err := readSecret(get, name, nameFile)
+	if err != nil {
+		return []error{err}
+	}
 	if raw == "" {
-		return fmt.Errorf("%s is not set: set it to a Postgres connection string such as %q", EnvDatabaseURL, exampleDatabaseURL)
+		return []error{fmt.Errorf("%s is not set: set it, or %s, to a Postgres connection string such as %q", name, nameFile, example)}
+	}
+	source := name
+	if get(nameFile, "") != "" {
+		source = nameFile
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
 		// Never echo the value: it usually contains a password.
-		return fmt.Errorf("%s is not a valid Postgres URL: use the form %q", EnvDatabaseURL, exampleDatabaseURL)
+		return []error{fmt.Errorf("%s is not a valid Postgres URL: use the form %q", source, example)}
 	}
+	cfg.DatabaseURL = raw
 	return nil
 }
 
@@ -385,7 +429,7 @@ func readSecret(get func(name, fallback string) string, name, nameFile string) (
 	}
 	secret := strings.TrimSpace(string(b))
 	if secret == "" {
-		return "", fmt.Errorf("%s is %q, which is an empty file: put the client secret in it", nameFile, file)
+		return "", fmt.Errorf("%s is %q, which is an empty file: put the value of %s in it", nameFile, file, name)
 	}
 	return secret, nil
 }

@@ -12,6 +12,7 @@ Replace them with your own.
 
 - [Architecture](#architecture)
 - [Configuration reference](#configuration-reference)
+- [Database roles](#database-roles)
 - [Setting up from scratch](#setting-up-from-scratch)
   1. [Create the sign-in app registration](#1-create-the-sign-in-app-registration)
   2. [Generate the master key](#2-generate-the-master-key)
@@ -37,7 +38,7 @@ is nginx serving the React app.
 
 | Container | Image and command                | What it does                                                                                                                                                                         | Port                               |
 | --------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-| `migrate` | `lookout-server` `migrate`       | Applies database migrations, then exits. Nothing else changes the schema, so it must finish before `api` and `worker` start.                                                         | none                               |
+| `migrate` | `lookout-server` `migrate`       | Applies database migrations, then exits. Nothing else changes the schema, so it must finish before `api` and `worker` start. It alone connects as the [owner role](#database-roles). | none                               |
 | `api`     | `lookout-server` `api`           | Serves the HTTP API under `/api/`, signs people in, and queues background jobs. Stateless: sessions live in Postgres, so you can run several.                                          | `8081`                             |
 | `worker`  | `lookout-server` `worker`        | Runs the background jobs: Entra sync, rotations, self-rotation, cleanup, notification events and email, and digests. You can run several; they share the work through Postgres.       | `8082` (health and metrics only)   |
 | `web`     | `lookout-web`                    | Serves the static web app and proxies `/api/` to `api`, so the browser sees a single origin. It serves plain HTTP: put TLS termination in front of it.                               | `8080`                             |
@@ -87,13 +88,16 @@ loud warning at start-up when it's on.
 ### Server settings
 
 "Commands" says which of `api`, `worker` and `migrate` use a setting. Every
-command checks `LOOKOUT_DATABASE_URL`, `LOOKOUT_AZURE`, `LOOKOUT_LOG_LEVEL`,
-both listen addresses and `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES`, even one it
-doesn't use, and ignores the settings it doesn't check.
+command checks `LOOKOUT_AZURE`, `LOOKOUT_LOG_LEVEL`, both listen addresses
+and `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES`, even one it doesn't use, and ignores
+the settings it doesn't check. `migrate` reads `LOOKOUT_MIGRATE_DATABASE_URL`
+and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 
 | Variable                           | Commands               | Required                                         | Default                                              | `_FILE` | Purpose |
 | ---------------------------------- | ---------------------- | ------------------------------------------------ | ---------------------------------------------------- | ------- | ------- |
-| `LOOKOUT_DATABASE_URL`             | all                    | Yes                                              | none                                                 | No      | Postgres connection string, `postgres://user:password@host:5432/lookout?sslmode=verify-full`. To keep the password out of it, see [Database password from a file](#database-password-from-a-file). |
+| `LOOKOUT_DATABASE_URL`             | `api`, `worker`        | Yes, this or its `_FILE`                         | none                                                 | Yes: `LOOKOUT_DATABASE_URL_FILE` | Postgres connection string of the [app role](#database-roles), `postgres://lookout_app:password@host:5432/lookout?sslmode=verify-full`. `api` and `worker` refuse to start if the role could change the schema or the audit log. See also [Database password from a file](#database-password-from-a-file). |
+| `LOOKOUT_MIGRATE_DATABASE_URL`     | `migrate`              | Yes, this or its `_FILE`                         | none                                                 | Yes: `LOOKOUT_MIGRATE_DATABASE_URL_FILE` | Postgres connection string of the [owner role](#database-roles), which owns the schema, `postgres://lookout_owner:password@host:5432/lookout?sslmode=verify-full`. Give it to `migrate` alone. |
+| `LOOKOUT_DATABASE_APP_ROLE`        | `migrate`              | No                                               | `lookout_app`                                        | No      | The name of the app role, which `migrate` grants `api`'s and `worker`'s privileges to. |
 | `LOOKOUT_AZURE`                    | all                    | No                                               | `real`                                               | No      | `real` or `fake`, as above. |
 | `LOOKOUT_LOG_LEVEL`                | all                    | No                                               | `info`                                               | No      | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout, with secrets redacted. |
 | `LOOKOUT_API_LISTEN_ADDR`          | `api`                  | No                                               | `:8081`                                              | No      | The `host:port` the API, its health checks and its metrics listen on. |
@@ -107,7 +111,7 @@ doesn't use, and ignores the settings it doesn't check.
 | `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections and Mail connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR`      | `api`, `worker`        | No; fake mode only                               | `localhost:1025` (`mailpit:1025` in Compose)         | No      | The SMTP server, normally Mailpit, that fake mode delivers notification email to instead of Graph. Real mode ignores it: each Organization's Mail connection sends through Graph. |
 
-**`_FILE` variants.** For the two settings that hold secrets, set either the
+**`_FILE` variants.** For the four settings that hold secrets, set either the
 variable or its `_FILE` variant, never both. A `_FILE` variant names a file
 holding the value; Lookout reads it once at start-up and ignores surrounding
 whitespace, so a trailing newline is fine. Use it with Compose secrets or
@@ -117,14 +121,20 @@ The file must be readable by the container's user: UID `65532` in the
 
 #### Database password from a file
 
-`LOOKOUT_DATABASE_URL` has no `_FILE` variant, but Lookout's Postgres driver
-(pgx) honours the `passfile` connection parameter. Leave the password out of
-the URL and point `passfile` at a
+The simplest way to keep a database password out of the environment is to
+put the whole URL in a file and point `LOOKOUT_DATABASE_URL_FILE` (or
+`LOOKOUT_MIGRATE_DATABASE_URL_FILE`) at it. A password in a URL must be
+URL-encoded; one from `openssl rand -hex 32` needs no encoding.
+
+Alternatively, Lookout's Postgres driver (pgx) honours the `passfile`
+connection parameter. Leave the password out of the URL and point `passfile`
+at a
 [`.pgpass`-format](https://www.postgresql.org/docs/current/libpq-pgpass.html)
-file, one line of `host:port:database:user:password`:
+file, one line of `host:port:database:user:password`. Give each role its own
+file, so `api` and `worker` never see the owner role's password:
 
 ```sh
-LOOKOUT_DATABASE_URL='postgres://lookout@db.contoso.example:5432/lookout?sslmode=verify-full&passfile=/run/secrets/pgpass'
+LOOKOUT_DATABASE_URL='postgres://lookout_app@db.contoso.example:5432/lookout?sslmode=verify-full&passfile=/run/secrets/pgpass'
 ```
 
 #### Client IPs
@@ -184,21 +194,80 @@ The `lookout-web` image's nginx renders these into its config as it starts.
 ### Development-only variables
 
 [`compose.yaml`](../compose.yaml), [`.env.example`](../.env.example) and the
-`mise` tasks also use variables the server never reads: `POSTGRES_PASSWORD`,
-the host ports `LOOKOUT_WEB_PORT`, `LOOKOUT_POSTGRES_PORT`,
-`LOOKOUT_MAILPIT_UI_PORT`, `LOOKOUT_MAILPIT_SMTP_PORT` and
-`LOOKOUT_API_PORT`, the image tag `LOOKOUT_IMAGE_TAG` and build version
+`mise` tasks also use variables the server never reads: the Compose
+Postgres's passwords `POSTGRES_PASSWORD` (its superuser, `lookout`),
+`POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD` (see
+[Database roles](#database-roles)), the host ports `LOOKOUT_WEB_PORT`,
+`LOOKOUT_POSTGRES_PORT`, `LOOKOUT_MAILPIT_UI_PORT`,
+`LOOKOUT_MAILPIT_SMTP_PORT` and `LOOKOUT_API_PORT`, the image tag `LOOKOUT_IMAGE_TAG` and build version
 `LOOKOUT_VERSION`, the Compose network's subnet `LOOKOUT_COMPOSE_SUBNET`
 (the `mise` tasks pick one per linked Git worktree, so stacks run side by
 side don't clash), and the opt-in test variables `LOOKOUT_TEST_*`,
 `LOOKOUT_DEV_*` and `LOOKOUT_E2E_*` that the [README](../README.md) describes.
 
+## Database roles
+
+Lookout connects to Postgres as two roles, so that the running app can't
+change its own schema, or switch off the trigger that keeps the audit log
+append-only:
+
+| Role           | Default name    | Connects as it                                            | What it may do |
+| -------------- | --------------- | --------------------------------------------------------- | -------------- |
+| The owner role | `lookout_owner` | `migrate`, through `LOOKOUT_MIGRATE_DATABASE_URL`         | Owns every table, and creates and changes them. |
+| The app role   | `lookout_app`   | `api` and `worker`, through `LOOKOUT_DATABASE_URL`        | Reads and writes rows. On the audit log it may only insert and read. It owns nothing, so it can't alter or drop a table, function or trigger. |
+
+Neither is a superuser. Lookout never creates roles, so it never needs
+administrator credentials: you create the two roles once, and each `migrate`
+run grants the app role its privileges on every table, revoking anything else
+it holds on them. If the app role isn't called `lookout_app`, name it in
+`LOOKOUT_DATABASE_APP_ROLE`. As they start, `api` and `worker` check the role
+they connect as, and refuse to start if it is a superuser, owns a table, the
+schema or the database, may create objects in the schema, or could change the
+audit log.
+
+River, the job queue, reindexes its jobs table every night from `worker`.
+`migrate` grants the app role the `MAINTAIN` privilege (Postgres 17 and
+later) on that table alone for it, which allows reindexing, vacuuming and
+locking it, but not altering it.
+
+**With Docker Compose**, `compose.yaml`'s Postgres creates both roles itself,
+with the passwords in `POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD`,
+when it first creates its data volume. A volume created before the roles
+existed needs [upgrading](#upgrading-to-separate-database-roles).
+
+**With your own Postgres**, such as a managed one, connect to Lookout's
+database with `psql` as an administrator (`CREATE DATABASE lookout;` first if
+it doesn't exist) and run the SQL below. `\password` prompts for each role's
+password without echoing it, so it stays out of your shell history; generate
+passwords with `openssl rand -hex 32`.
+
+```sql
+CREATE ROLE lookout_owner LOGIN;
+CREATE ROLE lookout_app LOGIN;
+\password lookout_owner
+\password lookout_app
+-- Only the owner role may create objects in the schema. (Postgres 15 and
+-- later already deny it to everyone else.)
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO lookout_owner;
+GRANT USAGE ON SCHEMA public TO lookout_app;
+```
+
+Run it as the database's owner, such as the administrator that created it;
+if Postgres warns `no privileges were granted`, you aren't. Don't make either
+role the database's owner: the owner of the database owns schema `public`,
+so it could drop the audit log, and `api` and `worker` refuse to start as it.
+
+Then give `migrate` the owner role's URL and `api` and `worker` the app
+role's, and run `migrate` before starting them.
+
 ## Setting up from scratch
 
 You need:
 
-- somewhere to run containers, and a Postgres 17 database (the Compose stack
-  includes one);
+- somewhere to run containers, and a Postgres 17 database with Lookout's two
+  [database roles](#database-roles) (the Compose stack includes one, and
+  creates them);
 - a DNS name for Lookout with a TLS certificate, such as
   `lookout.contoso.example`;
 - in your Entra tenant, someone who can create app registrations and grant
@@ -435,8 +504,13 @@ LOOKOUT_SIGNIN_CLIENT_ID=00000000-0000-0000-0000-000000000000
 LOOKOUT_SIGNIN_CLIENT_SECRET_FILE=/run/secrets/signin_client_secret
 LOOKOUT_MASTER_KEY_FILE=/run/secrets/master_key
 LOOKOUT_PLATFORM_OPERATORS=00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000
-# Set before the first start: Postgres takes it only when it creates its volume.
-POSTGRES_PASSWORD=<a long random password, such as openssl rand -hex 32 prints>
+# Set before the first start: Postgres takes them only when it creates its
+# volume. Three different long random passwords, such as openssl rand -hex 32
+# prints: the superuser's, the owner role's (migrate) and the app role's (api
+# and worker).
+POSTGRES_PASSWORD=<random password>
+POSTGRES_OWNER_PASSWORD=<another random password>
+POSTGRES_APP_PASSWORD=<another random password>
 # The image tag to build or pull. Use the release you deploy.
 LOOKOUT_IMAGE_TAG=1.0.0
 LOOKOUT_VERSION=1.0.0
@@ -497,12 +571,15 @@ Notes:
   `docker compose down` but not `down --volumes`. Back it up (see
   [Backups](#backups)). It's published only on `127.0.0.1:54329`, for
   `pg_dump` from the host.
-- **To use an external Postgres** instead, in the override file set
-  `LOOKOUT_DATABASE_URL` under `environment` for `migrate`, `api` and
-  `worker`, with `sslmode=verify-full` and a
-  [`passfile`](#database-password-from-a-file) mounted as another secret; give
-  `postgres` `profiles: [development]` so it doesn't start; and give `migrate`
-  `depends_on: !reset {}`.
+- **To use an external Postgres** instead, create the
+  [database roles](#database-roles) in it. In the override file, under
+  `environment`, set `LOOKOUT_MIGRATE_DATABASE_URL_FILE` for `migrate` and
+  `LOOKOUT_DATABASE_URL_FILE` for `api` and `worker`, each naming a URL with
+  `sslmode=verify-full` in a [file](#database-password-from-a-file) mounted as
+  another secret, mounted only into the service that uses it, and set
+  `LOOKOUT_MIGRATE_DATABASE_URL` and `LOOKOUT_DATABASE_URL` to `""` to clear
+  `compose.yaml`'s; give `postgres` `profiles: [development]` so it doesn't
+  start; and give `migrate` `depends_on: !reset {}`.
 - **TLS terminates in front of `web`**, which publishes plain HTTP on
   `127.0.0.1:8080` for a proxy on the host. Whatever terminates TLS must serve
   the name in `LOOKOUT_PUBLIC_BASE_URL`; consider adding an HSTS header there.
@@ -532,8 +609,9 @@ Lookout needs no operator or chart. Run:
 - `web` as a Deployment behind your ingress, which terminates TLS. Route
   everything to `web`: it proxies `/api/` to `api`. Don't expose `api`'s or
   `worker`'s ports outside the cluster, since they also serve `/metrics`.
-- **Secrets as mounted files**, through the `_FILE` variables and the
-  database `passfile`.
+- **Secrets as mounted files**, through the `_FILE` variables. Keep the
+  owner role's database URL in a Secret of its own, mounted only into the
+  `migrate` Job.
 
 **nginx needs fully qualified names.** nginx resolves `LOOKOUT_API_UPSTREAM`
 with its own resolver, which doesn't apply the pod's DNS search domains. Set
@@ -546,16 +624,22 @@ kubectl -n kube-system get service kube-dns -o jsonpath='{.spec.clusterIP}'
 ```
 
 A minimal example, in the `lookout` namespace, with Postgres outside the
-cluster. Create the Secret from the files of steps 1 and 2, and a `.pgpass`
-line for the database, so no secret is in a manifest or your shell history:
+cluster and its [database roles](#database-roles) created. Create the Secrets
+from the files of steps 1 and 2 and the two roles' database URLs, so no
+secret is in a manifest or your shell history:
 
 ```sh
-printf 'Database password: '; read -rs pw; echo
-(umask 077 && printf 'db.contoso.example:5432:lookout:lookout:%s\n' "$pw" > secrets/pgpass); unset pw
+db='db.contoso.example:5432/lookout?sslmode=verify-full'
+printf 'App role password: '; read -rs pw; echo
+(umask 077 && printf 'postgres://lookout_app:%s@%s\n' "$pw" "$db" > secrets/database_url)
+printf 'Owner role password: '; read -rs pw; echo
+(umask 077 && printf 'postgres://lookout_owner:%s@%s\n' "$pw" "$db" > secrets/migrate_database_url); unset pw
 kubectl -n lookout create secret generic lookout \
   --from-file=master-key=secrets/master_key \
   --from-file=signin-client-secret=secrets/signin_client_secret \
-  --from-file=pgpass=secrets/pgpass
+  --from-file=database-url=secrets/database_url
+kubectl -n lookout create secret generic lookout-migrate \
+  --from-file=database-url=secrets/migrate_database_url
 ```
 
 Then apply the rest. Replace the image tags, names and the resolver IP with
@@ -569,7 +653,8 @@ metadata:
   namespace: lookout
 data:
   LOOKOUT_AZURE: real
-  LOOKOUT_DATABASE_URL: postgres://lookout@db.contoso.example:5432/lookout?sslmode=verify-full&passfile=/etc/lookout/pgpass
+  # api and worker read it; migrate reads its own, set on the Job.
+  LOOKOUT_DATABASE_URL_FILE: /etc/lookout/database-url
   LOOKOUT_PUBLIC_BASE_URL: https://lookout.contoso.example
   LOOKOUT_SIGNIN_CLIENT_ID: 00000000-0000-0000-0000-000000000000
   LOOKOUT_SIGNIN_CLIENT_SECRET_FILE: /etc/lookout/signin-client-secret
@@ -598,13 +683,15 @@ spec:
           image: ghcr.io/joshslawrence/lookout-server:1.0.0
           args: [migrate]
           envFrom: [{ configMapRef: { name: lookout } }]
-          volumeMounts: [{ name: secrets, mountPath: /etc/lookout, readOnly: true }]
+          # The owner role's URL, which only this Job mounts.
+          env: [{ name: LOOKOUT_MIGRATE_DATABASE_URL_FILE, value: /etc/lookout-migrate/database-url }]
+          volumeMounts: [{ name: migrate-secrets, mountPath: /etc/lookout-migrate, readOnly: true }]
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
       volumes:
-        - { name: secrets, secret: { secretName: lookout, defaultMode: 0440 } }
+        - { name: migrate-secrets, secret: { secretName: lookout-migrate, defaultMode: 0440 } }
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -782,6 +869,128 @@ The old `api` and `worker` keep running while `migrate` runs, unless a
 release's notes say to stop them first. `worker` refuses to start until
 `migrate` has run. `GET /api/v1/meta` returns the running version.
 
+### Upgrading to separate database roles
+
+A deployment set up before Lookout split its
+[database roles](#database-roles) connects everything as one role, which
+owns the tables: with Compose, the superuser `lookout`. Once upgraded,
+`migrate` refuses to run until the app role exists, and `api` and `worker`
+refuse to start as a role that owns tables. Upgrade once, with `api` and
+`worker` stopped.
+
+**With Docker Compose:**
+
+1. [Back up](#backups) Postgres, and check out the new release.
+2. Add `POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD` to `.env`: two
+   new long random passwords, such as `openssl rand -hex 32` prints.
+3. Stop `api` and `worker`, and recreate Postgres with the new settings. Its
+   volume, and your data, stay.
+
+   ```sh
+   docker compose stop api worker
+   docker compose up -d --wait --no-deps postgres
+   ```
+
+4. Create the roles, with the script a new volume runs, then hand the owner
+   role Lookout's tables with the SQL below:
+
+   ```sh
+   docker compose exec postgres /docker-entrypoint-initdb.d/10-lookout-roles.sh
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U lookout -d lookout <<'SQL'
+   <the SQL below>
+   SQL
+   ```
+
+5. Start everything, with the same `docker compose up -d` you normally use.
+   `migrate` now connects as `lookout_owner` and grants `lookout_app` its
+   privileges, and `api` and `worker` connect as `lookout_app`.
+
+A development stack whose data you don't need can start afresh instead:
+`docker compose down --volumes`.
+
+**With your own Postgres**, such as a managed one, where the role Lookout
+used until now (`lookout_legacy` below) owns the database and its tables:
+
+1. [Back up](#backups) Postgres, and stop `api` and `worker`.
+2. Connect to Lookout's database with `psql` as an administrator that may
+   create roles and databases and holds ADMIN OPTION on the legacy role. On
+   Postgres 16 and later, that normally means the administrator that created
+   the legacy role. Run everything below in that one session. First, act for
+   the legacy role, which owns the database and its tables:
+
+   ```sql
+   -- The role Lookout connected as until now.
+   \set legacy lookout_legacy
+   GRANT :"legacy" TO CURRENT_USER;
+   ```
+
+   If Postgres refuses that, you lack ADMIN OPTION on the legacy role.
+   Nothing has changed yet: connect as an administrator that has it, or a
+   superuser, and start this step again.
+
+3. Create the new roles, and act for the owner role too:
+
+   ```sql
+   CREATE ROLE lookout_owner LOGIN;
+   CREATE ROLE lookout_app LOGIN;
+   \password lookout_owner
+   \password lookout_app
+   -- Act for the owner role too, to hand it the tables.
+   GRANT lookout_owner TO CURRENT_USER;
+   REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+   GRANT USAGE, CREATE ON SCHEMA public TO lookout_owner;
+   GRANT USAGE ON SCHEMA public TO lookout_app;
+   ```
+
+4. Run the SQL below, which hands the tables to `lookout_owner`.
+5. Take the database from the legacy role too, since its owner owns schema
+   `public` and could drop the audit log, and drop the legacy role:
+
+   ```sql
+   ALTER DATABASE :"DBNAME" OWNER TO CURRENT_USER;
+   REVOKE :"legacy", lookout_owner FROM CURRENT_USER;
+   -- Refused, changing nothing, if the role still owns anything.
+   DROP ROLE :"legacy";
+   ```
+
+6. Set `LOOKOUT_MIGRATE_DATABASE_URL` for `migrate` and
+   `LOOKOUT_DATABASE_URL` for `api` and `worker` to the new roles' URLs, run
+   `migrate`, and start `api` and `worker`.
+
+If Lookout connected as the administrator itself, skip the `GRANT` in step
+2, leave `:"legacy",` out of the `REVOKE`, and skip the `ALTER DATABASE` and
+`DROP ROLE`.
+
+The SQL hands every table, view, sequence, function and type in the `public`
+schema to `lookout_owner`:
+
+```sql
+DO $$
+DECLARE
+  o record;
+BEGIN
+  FOR o IN
+    SELECT format('ALTER %s %s OWNER TO lookout_owner',
+                  CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,
+                  c.oid::regclass) AS stmt
+    FROM pg_class c
+    WHERE c.relnamespace = 'public'::regnamespace
+      AND c.relkind IN ('r', 'p', 'v', 'S')
+      -- Sequences that belong to a column move with their table.
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                      WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i'))
+    UNION ALL
+    SELECT format('ALTER ROUTINE %s OWNER TO lookout_owner', p.oid::regprocedure)
+    FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+    UNION ALL
+    SELECT format('ALTER TYPE %s OWNER TO lookout_owner', t.oid::regtype)
+    FROM pg_type t WHERE t.typnamespace = 'public'::regnamespace AND t.typtype IN ('e', 'd')
+  LOOP
+    EXECUTE o.stmt;
+  END LOOP;
+END $$;
+```
+
 ## Backups
 
 Back up three things, separately:
@@ -817,7 +1026,8 @@ setting that's wrong and how to fix it. Common ones:
 
 | Message says                                                                   | Fix |
 | ------------------------------------------------------------------------------ | --- |
-| `LOOKOUT_DATABASE_URL is not set` or `is not a valid Postgres URL`             | Set a `postgres://` URL with a host. |
+| `LOOKOUT_DATABASE_URL is not set` or `is not a valid Postgres URL`             | Set a `postgres://` URL with a host, for `api` and `worker`. |
+| `LOOKOUT_MIGRATE_DATABASE_URL is not set`                                      | Set the owner role's URL for `migrate`; see [Database roles](#database-roles). |
 | `LOOKOUT_PUBLIC_BASE_URL is not set`                                           | Set it for `api`; real mode has no default. |
 | `LOOKOUT_PUBLIC_BASE_URL is "http://…": use https`                             | Use `https`; plain HTTP works only for `localhost`. |
 | `LOOKOUT_PUBLIC_BASE_URL is "…": set it to a URL with no path`                 | Drop any path, query or trailing segment: Lookout must be served at the root of its own host name. |
@@ -840,7 +1050,29 @@ default; if you set `LOOKOUT_TRUSTED_PROXIES` yourself, change the subnet in
 it too.
 
 **`can't reach Postgres`.** Check Postgres is running, and the host, port,
-credentials and `sslmode` in `LOOKOUT_DATABASE_URL`.
+credentials and `sslmode` in `LOOKOUT_DATABASE_URL`, or for `migrate`,
+`LOOKOUT_MIGRATE_DATABASE_URL`. With Compose, `password authentication
+failed for user "lookout_owner"` (or `"lookout_app"`) usually means the
+volume predates the database roles: see
+[Upgrading to separate database roles](#upgrading-to-separate-database-roles).
+
+**`api` or `worker` exits saying the database role `has more privileges than
+api and worker need`.** It connects as a superuser, or as a role that owns
+tables, the schema or the database, may create objects in the schema, or
+could change the audit log, such as the owner role or the role Lookout used
+before the split. The message says which. Point
+`LOOKOUT_DATABASE_URL` at the app role; see [Database roles](#database-roles),
+and [Upgrading to separate database roles](#upgrading-to-separate-database-roles)
+for a deployment that predates them.
+
+**`migrate` exits saying `the app role "lookout_app" doesn't exist`, or with
+`must be owner of table`.** The database roles don't exist yet, or the
+owner role doesn't own Lookout's tables: see
+[Upgrading to separate database roles](#upgrading-to-separate-database-roles).
+If you created the app role under another name, as
+[Database roles](#database-roles) describes, set `LOOKOUT_DATABASE_APP_ROLE`
+to it. Don't point it at the role Lookout used before the split: that role
+owns the tables or the database, and `migrate` refuses it.
 
 **Postgres rejects the password, or asks for one, with `passfile` set.**
 Lookout's driver silently ignores a `passfile` it can't read, or with no
