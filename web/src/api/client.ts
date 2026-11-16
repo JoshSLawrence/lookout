@@ -15,6 +15,9 @@ export type MyInvitation = Schemas["MyInvitation"];
 export type PlatformOperator = Schemas["PlatformOperator"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type AuditPage = Schemas["AuditPage"];
+export type MailConnection = Schemas["MailConnection"];
+export type SetMailConnectionRequest = Schemas["SetMailConnectionRequest"];
+export type NotificationDelivery = Schemas["NotificationDelivery"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,

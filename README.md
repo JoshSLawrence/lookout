@@ -82,6 +82,8 @@ a message saying what to fix, if any are wrong.
 | `LOOKOUT_SIGNIN_CLIENT_ID`   | none (a fake ID in fake mode) | Client ID of the sign-in app registration          |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`, `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | none (unused in fake mode) | Its client secret, or a file holding it. Set one, not both |
 | `LOOKOUT_PLATFORM_OPERATORS` | none (the seeded fake operator in fake mode) | Comma-separated `<tenant ID>:<object ID>` pairs that are Platform operators |
+| `LOOKOUT_MASTER_KEY`, `LOOKOUT_MASTER_KEY_FILE` | none (a fixed, public key in fake mode) | Base64 of 32 random bytes (`openssl rand -base64 32`), or a file holding it, that encrypts connection client secrets. The api and worker need it. Set one, not both |
+| `LOOKOUT_FAKE_MAIL_SMTP_ADDR` | `localhost:1025` (`mailpit:1025` in Compose) | Fake mode only: the SMTP server, Mailpit, that notification email goes to instead of Graph |
 
 ### Sign-in
 
@@ -131,8 +133,26 @@ operator creates each one in the operator console and becomes its first
 Organization admin; being a Platform operator gives no access to any other
 Organization. Organization admins invite people by email, promote, demote and
 remove members, and read the Organization's audit log. Invitations expire
-after 14 days and can be resent or revoked. Lookout doesn't email them yet:
-invitees accept them from their Account page.
+after 14 days and can be resent or revoked. Lookout emails each one, with a
+link to the Account page, where invitees accept it.
+
+### Mail connection and notifications
+
+Each Organization sends notification email through its own **Mail
+connection** ([ADR-0003](docs/adr/0003-per-tenant-connections.md)): an app
+registration with `Mail.Send`, limited by Exchange RBAC for Applications to
+one shared mailbox. An Organization admin enters it on the Mail connection
+tab and can send a test email from there;
+[docs/setup/mail-connection.md](docs/setup/mail-connection.md) explains the
+setup. Its client secret is encrypted with AES-256-GCM under
+`LOOKOUT_MASTER_KEY` and never returned by the API.
+
+Every notification goes through one pipeline. The change that causes it
+records the event and its River job in the same transaction. The worker
+then resolves the recipients, sends each person at most one email per
+event, retries failures that might pass with backoff, and records every
+delivery on the Email deliveries tab. In fake mode, email goes to Mailpit
+instead of Graph.
 
 Every Organization's API lives under `/api/v1/orgs/{orgSlug}/`. One
 authorization layer resolves the signed-in Account's membership for each of

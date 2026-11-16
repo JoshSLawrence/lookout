@@ -24,5 +24,6 @@ log_step "Playwright"
 cd web
 run pnpm exec playwright install chromium
 export LOOKOUT_E2E_BASE_URL="${LOOKOUT_E2E_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT}}"
+export LOOKOUT_E2E_MAILPIT_URL="${LOOKOUT_E2E_MAILPIT_URL:-http://localhost:${LOOKOUT_MAILPIT_UI_PORT}}"
 run pnpm exec playwright test
 log_ok "End-to-end tests passed. The stack is still running; stop it with 'docker compose down'."

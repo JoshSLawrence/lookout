@@ -1,4 +1,4 @@
-import type { AuditEntry, Invitation, Role } from "./api/client";
+import type { AuditEntry, Invitation, NotificationDelivery, Role } from "./api/client";
 
 /** How the UI names each role, in the glossary's words. */
 export const roleLabel: Record<Role, string> = {
@@ -12,6 +12,17 @@ export const invitationStatusLabel: Record<Invitation["status"], string> = {
   accepted: "Accepted",
   declined: "Declined",
   revoked: "Revoked",
+};
+
+export const deliveryStatusLabel: Record<NotificationDelivery["status"], string> = {
+  pending: "Pending",
+  sent: "Sent",
+  failed: "Failed",
+};
+
+export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> = {
+  invitation: "Invitation",
+  mail_connection_test: "Test email",
 };
 
 export const actingRoleLabel: Record<AuditEntry["actingRole"], string> = {
@@ -52,6 +63,12 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Accepted the Invitation to ${text(d, "email")}`;
     case "invitation.declined":
       return `Declined the Invitation to ${text(d, "email")}`;
+    case "mail_connection.created":
+      return `Set up the Mail connection, sending as ${text(d, "senderMailbox")}`;
+    case "mail_connection.updated":
+      return d.clientSecretChanged === true
+        ? `Changed the Mail connection and its client secret, sending as ${text(d, "senderMailbox")}`
+        : `Changed the Mail connection, sending as ${text(d, "senderMailbox")}`;
     default:
       return e.action;
   }

@@ -62,6 +62,12 @@ export function OrgLayout() {
                 <Link to="/o/$orgSlug/invitations" params={{ orgSlug }} className={tab}>
                   Invitations
                 </Link>
+                <Link to="/o/$orgSlug/mail" params={{ orgSlug }} className={tab}>
+                  Mail connection
+                </Link>
+                <Link to="/o/$orgSlug/deliveries" params={{ orgSlug }} className={tab}>
+                  Email deliveries
+                </Link>
                 <Link to="/o/$orgSlug/audit" params={{ orgSlug }} className={tab}>
                   Audit log
                 </Link>
