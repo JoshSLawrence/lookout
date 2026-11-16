@@ -124,10 +124,13 @@ describe("Organization digest", () => {
     );
     const form = await screen.findByRole("form", { name: "Organization digest" });
     expect(within(form).getByText("It’s off.")).toBeInTheDocument();
+    // Nothing to save until something changes.
+    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
     await userEvent.selectOptions(
       within(form).getByRole("combobox", { name: "How often" }),
       "weekly",
     );
+    expect(within(form).getByRole("button", { name: "Save" })).toBeEnabled();
     await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Day" }), "tuesday");
     const time = within(form).getByLabelText("Time of day");
     await userEvent.clear(time);

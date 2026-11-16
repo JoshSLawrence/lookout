@@ -597,7 +597,8 @@ func (s *Service) decideAsAdmin(ctx context.Context, m tenancy.Membership, reque
 // submitted it can, as long as it's still an Organization member.
 func (s *Service) Cancel(ctx context.Context, m tenancy.Membership, requestID uuid.UUID) (Request, error) {
 	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		if _, err := tenancy.LockAsMember(ctx, q, m); err != nil {
+		role, err := tenancy.LockAsMember(ctx, q, m)
+		if err != nil {
 			return err
 		}
 		r, err := q.GetClaimRequestForUpdate(ctx, dbq.GetClaimRequestForUpdateParams{OrganizationID: m.OrgID, ID: requestID})
@@ -622,7 +623,7 @@ func (s *Service) Cancel(ctx context.Context, m tenancy.Membership, requestID uu
 		if err != nil {
 			return err
 		}
-		return s.decide(ctx, tx, q, m, app, r, StatusCancelled, "", false, audit.Account(m.AccountID, audit.RoleOrganizationMember))
+		return s.decide(ctx, tx, q, m, app, r, StatusCancelled, "", false, m.MemberActor(role))
 	})
 	if err != nil {
 		return Request{}, err

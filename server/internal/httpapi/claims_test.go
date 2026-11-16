@@ -611,6 +611,16 @@ func TestCancelClaimRequest(t *testing.T) {
 	wantError(t, h.decideClaimRequest(o.blake, other.Id, "cancel", ""), http.StatusNotFound, "claim_request_not_found")
 	// A new request can follow a cancelled one.
 	wantStatus(t, h.requestClaim(o.blake, o.export.Id, o.payments.Id, "Mine, again"), http.StatusCreated)
+
+	// Each cancellation is audited in its requester's Organization role:
+	// Blake as a plain member, Avery, cancelling her own, as admin.
+	wantStatus(t, h.decideClaimRequest(o.avery, other.Id, "cancel", ""), http.StatusOK)
+	for id, want := range map[uuid.UUID]string{r.Id: "organization_member", other.Id: "organization_admin"} {
+		if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'claim_request.cancelled'
+			AND target_id = $1 AND acting_role = $2`, id.String(), want); n != 1 {
+			t.Errorf("%d claim_request.cancelled entries for %s as %s, want 1", n, id, want)
+		}
+	}
 }
 
 func TestClaimRequestValidation(t *testing.T) {

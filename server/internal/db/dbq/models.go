@@ -145,6 +145,7 @@ type ClientSecret struct {
 	StartAt           *time.Time
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
+	Superseded        bool
 }
 
 type ClientSecretView struct {
@@ -157,6 +158,7 @@ type ClientSecretView struct {
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
 	Managed           *bool
+	Superseded        bool
 }
 
 type ConnectionSelfRotation struct {

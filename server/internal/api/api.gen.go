@@ -880,7 +880,7 @@ type AppRegistration struct {
 	// Managed Whether it's managed, which is whether a Team claims it.
 	Managed bool `json:"managed"`
 
-	// NextExpiryAt When its next client secret expires. Null if none is still to expire.
+	// NextExpiryAt When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
 	NextExpiryAt *time.Time `json:"nextExpiryAt"`
 
 	// ObjectId The application object's ID in Entra.
@@ -1149,6 +1149,13 @@ type ClientSecret struct {
 	// Managed Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded.
 	Managed bool       `json:"managed"`
 	StartAt *time.Time `json:"startAt"`
+
+	// Superseded Whether it's a superseded client secret: one a Rotation binding,
+	// or a connection's Self-rotation, has replaced. It stays valid
+	// until it expires and is then cleaned up, so it's expected to
+	// expire and doesn't count towards `nextExpiryAt` or the master
+	// list's expiry filters.
+	Superseded bool `json:"superseded"`
 }
 
 // ClientSecretNote defines model for ClientSecretNote.
@@ -1593,6 +1600,23 @@ type MyOrganization struct {
 	//
 	// Example: contoso
 	Slug OrganizationSlug `json:"slug"`
+}
+
+// MyTeam A Team the signed-in Account is on, and its role there.
+type MyTeam struct {
+	// OrganizationSlug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+	//
+	// Example: contoso
+	OrganizationSlug OrganizationSlug `json:"organizationSlug"`
+
+	// Role A Team member's role in the Team. Team owners manage the Team.
+	Role TeamRole `json:"role"`
+	Team TeamName `json:"team"`
+}
+
+// MyTeamList defines model for MyTeamList.
+type MyTeamList struct {
+	Teams []MyTeam `json:"teams"`
 }
 
 // Note A Note: shared Markdown text that Lookout keeps and never writes
@@ -2639,10 +2663,10 @@ type ListAppRegistrationsParams struct {
 	// MaxClientSecrets Only app registrations with at most this many client secrets.
 	MaxClientSecrets *int `form:"maxClientSecrets,omitempty" json:"maxClientSecrets,omitempty"`
 
-	// ExpiringWithinDays Only app registrations with a client secret that hasn't expired yet but will within this many days.
+	// ExpiringWithinDays Only app registrations with a client secret that hasn't expired yet but will within this many days. Superseded client secrets don't count.
 	ExpiringWithinDays *int `form:"expiringWithinDays,omitempty" json:"expiringWithinDays,omitempty"`
 
-	// HasExpiredClientSecrets Only app registrations with (true), or without (false), a client secret that has expired.
+	// HasExpiredClientSecrets Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one.
 	HasExpiredClientSecrets *bool `form:"hasExpiredClientSecrets,omitempty" json:"hasExpiredClientSecrets,omitempty"`
 
 	// WriteAccess Only app registrations whose client secrets Lookout can (true),
@@ -2880,6 +2904,9 @@ type ServerInterface interface {
 	// DeclineInvitation Decline an Invitation
 	// (POST /api/v1/me/invitations/{invitationId}/decline)
 	DeclineInvitation(w http.ResponseWriter, r *http.Request, invitationId InvitationId)
+	// ListMyTeams List the Account's Teams
+	// (GET /api/v1/me/teams)
+	ListMyTeams(w http.ResponseWriter, r *http.Request)
 	// GetMeta Get deployment metadata
 	// (GET /api/v1/meta)
 	GetMeta(w http.ResponseWriter, r *http.Request)
@@ -3388,6 +3415,20 @@ func (siw *ServerInterfaceWrapper) DeclineInvitation(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeclineInvitation(w, r, invitationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMyTeams operation middleware
+func (siw *ServerInterfaceWrapper) ListMyTeams(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyTeams(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6267,6 +6308,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/me", wrapper.GetMe)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/me/default-organization", wrapper.SetDefaultOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/me/invitations", wrapper.ListMyInvitations)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/me/teams", wrapper.ListMyTeams)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/me/invitations/{invitationId}/accept", wrapper.AcceptInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/me/invitations/{invitationId}/decline", wrapper.DeclineInvitation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}", wrapper.GetOrganization)
@@ -6838,6 +6880,41 @@ func (response DeclineInvitation404JSONResponse) VisitDeclineInvitationResponse(
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyTeamsRequestObject struct {
+}
+
+type ListMyTeamsResponseObject interface {
+	VisitListMyTeamsResponse(w http.ResponseWriter) error
+}
+
+type ListMyTeams200JSONResponse MyTeamList
+
+func (response ListMyTeams200JSONResponse) VisitListMyTeamsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyTeams401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListMyTeams401JSONResponse) VisitListMyTeamsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13099,6 +13176,9 @@ type StrictServerInterface interface {
 	// DeclineInvitation Decline an Invitation
 	// (POST /api/v1/me/invitations/{invitationId}/decline)
 	DeclineInvitation(ctx context.Context, request DeclineInvitationRequestObject) (DeclineInvitationResponseObject, error)
+	// ListMyTeams List the Account's Teams
+	// (GET /api/v1/me/teams)
+	ListMyTeams(ctx context.Context, request ListMyTeamsRequestObject) (ListMyTeamsResponseObject, error)
 	// GetMeta Get deployment metadata
 	// (GET /api/v1/meta)
 	GetMeta(ctx context.Context, request GetMetaRequestObject) (GetMetaResponseObject, error)
@@ -13589,6 +13669,30 @@ func (sh *strictHandler) DeclineInvitation(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DeclineInvitationResponseObject); ok {
 		if err := validResponse.VisitDeclineInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMyTeams operation middleware
+func (sh *strictHandler) ListMyTeams(w http.ResponseWriter, r *http.Request) {
+	var request ListMyTeamsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMyTeams(ctx, request.(ListMyTeamsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMyTeams")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMyTeamsResponseObject); ok {
+		if err := validResponse.VisitListMyTeamsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

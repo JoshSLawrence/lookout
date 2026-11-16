@@ -1,6 +1,7 @@
 import type {
   AppRegistration,
   AuditEntry,
+  ClientSecret,
   ClaimRequest,
   EntraTenant,
   Invitation,
@@ -332,7 +333,19 @@ export const writeModeHelp: Record<WriteMode, string> = {
     "The connection can’t read every app registration. Grant it Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy.",
 };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * A span of time, rounded for reading: hours under two days, so "1 day"
+ * never stands for 47 hours, and otherwise the nearest day, so a client
+ * secret created a moment ago for 180 days reads "180 days", not 179.
+ */
+function describeSpan(ms: number): string {
+  return ms < 2 * DAY_MS
+    ? plural(Math.max(1, Math.round(ms / HOUR_MS)), "hour")
+    : plural(Math.round(ms / DAY_MS), "day");
+}
 
 /**
  * When a client secret or certificate expires, from now: "Expired 3 days
@@ -341,12 +354,44 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function describeExpiry(endAt: string | null | undefined, now = Date.now()): string {
   if (!endAt) return "No expiry";
   const ms = new Date(endAt).getTime() - now;
-  const abs = Math.abs(ms);
-  const amount =
-    abs < DAY_MS
-      ? plural(Math.max(1, Math.round(abs / (60 * 60 * 1000))), "hour")
-      : plural(Math.floor(abs / DAY_MS), "day");
+  const amount = describeSpan(Math.abs(ms));
   return ms <= 0 ? `Expired ${amount} ago` : `Expires in ${amount}`;
+}
+
+/**
+ * When a superseded client secret is cleaned up, which is when it expires:
+ * "Cleanup in 12 days", or "Cleanup due" once it has expired. It's
+ * expected, so it isn't a warning.
+ */
+export function describeCleanup(endAt: string | null | undefined, now = Date.now()): string {
+  if (!endAt) return "No expiry, so no cleanup";
+  const ms = new Date(endAt).getTime() - now;
+  return ms <= 0 ? "Cleanup due" : `Cleanup in ${describeSpan(ms)}`;
+}
+
+/** Whether the app registration is one of Lookout's own connections. */
+export function isConnection(app: AppRegistration): boolean {
+  return app.isEntraConnection || app.isMailConnection;
+}
+
+/** Which of Lookout's connections the app registration is. */
+export function connectionKind(app: AppRegistration): string {
+  return app.isMailConnection ? "Mail connection" : "Entra connection";
+}
+
+/**
+ * A client secret's badge: superseded; the one a connection's Self-rotation
+ * keeps, which no Rotation binding manages but Lookout rotates all the same;
+ * otherwise managed or unmanaged. Until Self-rotation has matched the
+ * connection's client secret, a connection's are all Lookout's.
+ */
+export function clientSecretBadge(secret: ClientSecret, app: AppRegistration): string {
+  if (secret.superseded) return "Superseded";
+  if (app.selfRotation) {
+    if (app.selfRotation.clientSecretKeyId === secret.keyId) return "Self-rotated";
+    if (app.selfRotation.clientSecretKeyId === null) return "Lookout connection";
+  }
+  return secret.managed ? "Managed" : "Unmanaged";
 }
 
 /** Whether something expiring at endAt has expired, or will within days. */

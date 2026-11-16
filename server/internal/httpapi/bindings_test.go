@@ -987,6 +987,69 @@ func TestMasterListManagedClientSecrets(t *testing.T) {
 	}
 }
 
+// TestMasterListIgnoresSupersededExpiry covers superseded client secrets,
+// which are expected to expire and then be cleaned up: they're flagged,
+// and left out of an app registration's next expiry and the expiring and
+// expired filters, so a healthy managed app registration doesn't look due.
+func TestMasterListIgnoresSupersededExpiry(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	ml := o.masterListOrg
+	const build = "contoso/Contoso Build Pipeline"
+	ciNextEnd := func() time.Time {
+		for _, s := range o.detail(o.build.Id).AppRegistration.ClientSecrets {
+			if *s.DisplayName == "ci-next" {
+				return *s.EndAt
+			}
+		}
+		t.Fatal("Build Pipeline has no ci-next")
+		return time.Time{}
+	}()
+
+	// ci expires in 6 days, so Build Pipeline is due.
+	if got := ml.names(t, "expiringWithinDays=30"); !slices.Contains(got, build) {
+		t.Fatalf("before rotating, expiring within 30 days: %v", got)
+	}
+
+	// Rotating it supersedes ci. The next expiry is now unmanaged
+	// ci-next's, 90 days on, and it's no longer expiring within 30 days.
+	b := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{})
+	ci := b.SupersededClientSecrets[0].KeyId
+	app := o.detail(o.build.Id).AppRegistration
+	if app.NextExpiryAt == nil || !app.NextExpiryAt.Equal(ciNextEnd) {
+		t.Errorf("next expiry %v, want ci-next's %v", app.NextExpiryAt, ciNextEnd)
+	}
+	for _, s := range app.ClientSecrets {
+		if s.Superseded != (s.KeyId == ci) {
+			t.Errorf("%s: superseded %v", *s.DisplayName, s.Superseded)
+		}
+	}
+	for _, a := range h.appRegistrations(o.blake, "contoso", "name=build") {
+		if a.NextExpiryAt == nil || !a.NextExpiryAt.Equal(ciNextEnd) {
+			t.Errorf("master list next expiry %v, want ci-next's %v", a.NextExpiryAt, ciNextEnd)
+		}
+	}
+	if got := ml.names(t, "expiringWithinDays=30"); slices.Contains(got, build) {
+		t.Errorf("after rotating, expiring within 30 days: %v", got)
+	}
+	if got := ml.names(t, "expiringWithinDays=100"); !slices.Contains(got, build) {
+		t.Errorf("ci-next, unmanaged, still counts: expiring within 100 days: %v", got)
+	}
+	if got := sorted(ml.names(t, "sort=nextExpiry&name=build")); !slices.Equal(got, []string{build}) {
+		t.Errorf("sorted by next expiry: %v", got)
+	}
+
+	// Once ci has expired, before its cleanup, it isn't an expired client
+	// secret to worry about either.
+	h.exec(`UPDATE client_secrets SET end_at = now() - interval '1 hour' WHERE app_registration_id = $1 AND key_id = $2`, o.build.Id, ci)
+	if got := ml.names(t, "hasExpiredClientSecrets=true"); slices.Contains(got, build) {
+		t.Errorf("with expired client secrets: %v", got)
+	}
+	if got := ml.names(t, "hasExpiredClientSecrets=false"); !slices.Contains(got, build) {
+		t.Errorf("without expired client secrets: %v", got)
+	}
+}
+
 // TestBindingRoutesNeedTheClaimingTeam proves every route that changes
 // rotation, open to every member at the authorization layer, refuses the
 // Team owner of another Team, and a Team member who isn't a Team owner,

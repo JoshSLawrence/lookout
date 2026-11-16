@@ -125,7 +125,7 @@ describe("self-rotation", () => {
     const section = await screen.findByRole("group", {
       name: "Self-rotation of the Entra connection of Contoso",
     });
-    expect(within(section).getByText("Self-rotation: On")).toBeInTheDocument();
+    expect(within(section).getByText("On", { exact: true })).toBeInTheDocument();
     expect(within(section).getByText("6d6d6d6d-0000-4000-8000-000000000001")).toBeInTheDocument();
     expect(within(section).queryByRole("alert")).not.toBeInTheDocument();
     await userEvent.click(
@@ -163,7 +163,7 @@ describe("self-rotation", () => {
     const section = await screen.findByRole("group", {
       name: "Self-rotation of the Mail connection",
     });
-    expect(within(section).getByText("Self-rotation: Failing")).toBeInTheDocument();
+    expect(within(section).getByText("Failing", { exact: true })).toBeInTheDocument();
     expect(within(section).getByRole("alert")).toHaveTextContent(
       "The last self-rotation failed (5 in a row): Entra didn't issue a token",
     );
@@ -187,6 +187,46 @@ describe("self-rotation", () => {
     if (!row) throw new Error("the connection app registration has no row");
     expect(within(row).getByText("Self-rotation: Can’t rotate")).toBeInTheDocument();
     expect(within(row).getByText(/needs attention/)).toBeInTheDocument();
+    // It's a Lookout connection, not managed or unmanaged, and the line
+    // beneath doesn't repeat the self-rotation status.
+    expect(within(row).getByText("Lookout connection")).toBeInTheDocument();
+    expect(within(row).queryByText(/^(Managed|Unmanaged)$/)).toBeNull();
+    expect(within(row).getByText(/^Entra connection/)).not.toHaveTextContent(/self-rotation/i);
+  });
+
+  it("badges the connection's own client secret as self-rotated, not unmanaged", async () => {
+    useOrg();
+    const secret = (keyId: string, displayName: string) => ({
+      id: keyId.replace("5e5e5e5e", "5f5f5f5f"),
+      keyId,
+      displayName,
+      hint: "abc",
+      startAt: null,
+      endAt: "2027-05-01T00:00:00Z",
+      managed: false,
+      superseded: false,
+    });
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: {
+            ...connectionApp,
+            selfRotation: selfRotation(),
+            clientSecrets: [
+              secret("5e5e5e5e-0000-4000-8000-000000000001", "the connection’s own"),
+              secret("5e5e5e5e-0000-4000-8000-000000000002", "added by hand"),
+            ],
+          },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
+    const own = (await screen.findByText("the connection’s own")).parentElement;
+    if (!own) throw new Error("no row for the connection's client secret");
+    expect(within(own).getByText("Self-rotated")).toBeInTheDocument();
+    const other = screen.getByText("added by hand").parentElement;
+    if (!other) throw new Error("no row for the other client secret");
+    expect(within(other).getByText("Unmanaged")).toBeInTheDocument();
   });
 
   it("never offers a Rotation binding on a connection's app registration", async () => {

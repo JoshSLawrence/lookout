@@ -326,6 +326,25 @@ paths:
                 $ref: "#/components/schemas/MyInvitationList"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/v1/me/teams:
+    get:
+      operationId: listMyTeams
+      summary: List the Account's Teams
+      description: |
+        Every Team the signed-in Account is on, across all of its
+        Organizations, with its Team role on each, so the Account page
+        lists them in one request.
+      tags:
+        - accounts
+      responses:
+        "200":
+          description: The Teams, by Organization slug and then Team name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTeamList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /api/v1/me/invitations/{invitationId}/accept:
     post:
       operationId: acceptInvitation
@@ -1627,14 +1646,14 @@ paths:
             maximum: 10000
         - name: expiringWithinDays
           in: query
-          description: Only app registrations with a client secret that hasn't expired yet but will within this many days.
+          description: Only app registrations with a client secret that hasn't expired yet but will within this many days. Superseded client secrets don't count.
           schema:
             type: integer
             minimum: 1
             maximum: 3650
         - name: hasExpiredClientSecrets
           in: query
-          description: Only app registrations with (true), or without (false), a client secret that has expired.
+          description: Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one.
           schema:
             type: boolean
         - name: writeAccess
@@ -3982,6 +4001,31 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MyInvitation"
+    MyTeam:
+      type: object
+      additionalProperties: false
+      description: A Team the signed-in Account is on, and its role there.
+      required:
+        - organizationSlug
+        - team
+        - role
+      properties:
+        organizationSlug:
+          $ref: "#/components/schemas/OrganizationSlug"
+        team:
+          $ref: "#/components/schemas/TeamName"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+    MyTeamList:
+      type: object
+      additionalProperties: false
+      required:
+        - teams
+      properties:
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/MyTeam"
     PlatformOperator:
       type: object
       additionalProperties: false
@@ -4843,6 +4887,7 @@ components:
         - startAt
         - endAt
         - managed
+        - superseded
       properties:
         id:
           type: string
@@ -4868,6 +4913,14 @@ components:
         managed:
           type: boolean
           description: Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded.
+        superseded:
+          type: boolean
+          description: |
+            Whether it's a superseded client secret: one a Rotation binding,
+            or a connection's Self-rotation, has replaced. It stays valid
+            until it expires and is then cleaned up, so it's expected to
+            expire and doesn't count towards `nextExpiryAt` or the master
+            list's expiry filters.
     Certificate:
       type: object
       additionalProperties: false
@@ -5011,7 +5064,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When its next client secret expires. Null if none is still to expire.
+          description: When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
         clientSecrets:
           type: array
           description: Its client secrets, soonest to expire first.

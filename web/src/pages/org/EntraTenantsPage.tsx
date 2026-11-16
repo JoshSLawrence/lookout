@@ -12,7 +12,16 @@ import {
   updateEntraTenant,
 } from "../../api/queries";
 import { SelfRotationStatus } from "../../components/SelfRotation";
-import { Badge, Button, ErrorAlert, Loading, Notice, Time, inputStyles } from "../../components/ui";
+import {
+  Badge,
+  Button,
+  ErrorAlert,
+  Loading,
+  Notice,
+  Time,
+  inputStyles,
+  pageWidth,
+} from "../../components/ui";
 import { formatLag, writeModeHelp, writeModeLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -28,7 +37,7 @@ export function EntraTenantsPage() {
   const isAdmin = org.data?.role === "admin";
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <div className="flex items-center justify-between gap-4">
         <h2 className="text-lg font-semibold text-stone-900">Entra tenants</h2>
         {isAdmin && !adding && (

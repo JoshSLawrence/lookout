@@ -1,5 +1,6 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { CSRF_HEADER } from "../api/client";
@@ -74,5 +75,70 @@ describe("AccountPage", () => {
     await waitFor(() => {
       expect(sent).toEqual([{ slug: "fabrikam" }]);
     });
+  });
+
+  it("lists every role: Platform operator, each Organization's, and each Team's", async () => {
+    let asked = 0;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      handlers.organizationDigest({
+        cadence: "off",
+        time: "08:00",
+        weekday: "monday",
+        timeZone: "UTC",
+        nextDigestAt: null,
+      }),
+      handlers.myTeams(
+        {
+          teams: [
+            {
+              organizationSlug: "contoso",
+              team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
+              role: "owner",
+            },
+            {
+              organizationSlug: "fabrikam",
+              team: { id: "7e7e7e7e-0000-4000-8000-000000000002", name: "Operations" },
+              role: "member",
+            },
+          ],
+        },
+        () => {
+          asked++;
+        },
+      ),
+    );
+    renderApp("/account");
+    const roles = await screen.findByRole("list", { name: "Your roles" });
+    expect(within(roles).getByText("Platform operator")).toBeInTheDocument();
+    expect(roles).toHaveTextContent("Organization admin of Contoso");
+    expect(roles).toHaveTextContent("Organization member of Fabrikam");
+    expect(await within(roles).findByRole("link", { name: "Payments" })).toHaveAttribute(
+      "href",
+      "/o/contoso/teams/7e7e7e7e-0000-4000-8000-000000000001",
+    );
+    expect(roles).toHaveTextContent("Team owner of Payments");
+    expect(roles).toHaveTextContent("Team member of Operations");
+    // One request for every Organization's Teams.
+    expect(asked).toBe(1);
+  });
+
+  it("says when it can't load the Account's Teams", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      http.get("*/api/v1/me/teams", () =>
+        HttpResponse.json(
+          { code: "bad_request", message: "Lookout couldn't list your Teams." },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderApp("/account");
+    expect(await screen.findByRole("list", { name: "Your roles" })).toHaveTextContent(
+      "Organization admin of Contoso",
+    );
+    expect(await screen.findByText(/couldn't list your Teams/)).toBeInTheDocument();
   });
 });

@@ -8,7 +8,7 @@ import {
 } from "../../api/client";
 import { entraTenantsQuery, orgDefaultsQuery, setOrgDefaults } from "../../api/queries";
 import { OrganizationTimeZoneSection } from "../../components/Digests";
-import { Button, ErrorAlert, Loading, inputStyles } from "../../components/ui";
+import { Button, ErrorAlert, Loading, inputStyles, pageWidth } from "../../components/ui";
 import {
   ALLOWED_LIFETIMES_FIELD,
   LIFETIMES,
@@ -29,7 +29,7 @@ export function DefaultsPage() {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h2 className="text-lg font-semibold text-stone-900">Organization defaults</h2>
       <p className="mt-1 text-sm text-stone-600">
         These apply to every Rotation binding that doesn’t set its own. Lock one and every Rotation
@@ -383,7 +383,8 @@ function Setting({
   return (
     <div className="border-b border-stone-200 pb-6">
       <div className="flex flex-wrap items-end gap-6">
-        <div className="flex flex-col gap-1">
+        {/* A fixed width where there's a lock, so every Locked checkbox lines up. */}
+        <div className={`flex flex-col gap-1 ${lock ? "w-64" : ""}`}>
           <label htmlFor={id} className="text-sm font-medium text-stone-900">
             {label}
           </label>

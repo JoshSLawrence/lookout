@@ -263,7 +263,7 @@ func (q *Queries) ListCertificatesOf(ctx context.Context, appRegistrationIds []u
 }
 
 const listClientSecretsOf = `-- name: ListClientSecretsOf :many
-SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, managed FROM client_secret_view
+SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, managed, superseded FROM client_secret_view
 WHERE app_registration_id = ANY ($1::uuid[])
 ORDER BY app_registration_id, end_at NULLS LAST, key_id
 `
@@ -288,6 +288,7 @@ func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []
 			&i.EndAt,
 			&i.FirstSyncedAt,
 			&i.Managed,
+			&i.Superseded,
 		); err != nil {
 			return nil, err
 		}

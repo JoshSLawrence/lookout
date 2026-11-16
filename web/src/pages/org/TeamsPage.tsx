@@ -3,7 +3,15 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { createTeam, teamsQuery } from "../../api/queries";
-import { Button, Cell, ErrorAlert, Loading, Table, inputStyles } from "../../components/ui";
+import {
+  Button,
+  Cell,
+  ErrorAlert,
+  Loading,
+  Table,
+  inputStyles,
+  pageWidth,
+} from "../../components/ui";
 import { teamRoleLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -25,7 +33,7 @@ export function TeamsPage() {
   });
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h2 className="text-lg font-semibold text-stone-900">Create a Team</h2>
       <p className="mt-1 text-sm text-stone-600">
         You become its first Team owner, and can then add other members of this Organization.

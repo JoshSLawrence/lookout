@@ -123,6 +123,13 @@ export const myInvitationsQuery = queryOptions({
   retry: retryTransient,
 });
 
+/** Every Team the Account is on, across its Organizations. */
+export const myTeamsQuery = queryOptions({
+  queryKey: ["me", "teams"],
+  queryFn: async () => unwrap("Loading your Teams", await api.GET("/api/v1/me/teams")).teams,
+  retry: retryTransient,
+});
+
 export async function setDefaultOrganization(slug: string) {
   check(
     "Setting your Default Organization",

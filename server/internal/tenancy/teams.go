@@ -199,6 +199,28 @@ func (s *Service) MemberTeams(ctx context.Context, m Membership, accountID uuid.
 	return member, teams, nil
 }
 
+// MyTeam is a Team an Account is on, in one of its Organizations.
+type MyTeam struct {
+	OrganizationSlug string
+	ID               uuid.UUID
+	Name             string
+	Role             TeamRole
+}
+
+// MyTeams returns the Teams an Account is on in every Organization it's a
+// member of, by Organization slug and then Team name.
+func (s *Service) MyTeams(ctx context.Context, accountID uuid.UUID) ([]MyTeam, error) {
+	rows, err := s.q.ListAccountTeamsEverywhere(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list your Teams: %w", err)
+	}
+	out := make([]MyTeam, len(rows))
+	for i, r := range rows {
+		out[i] = MyTeam{OrganizationSlug: r.OrganizationSlug, ID: r.ID, Name: r.Name, Role: TeamRole(r.Role)}
+	}
+	return out, nil
+}
+
 func accountTeams(ctx context.Context, q *dbq.Queries, orgID, accountID uuid.UUID) ([]MemberTeam, error) {
 	rows, err := q.ListAccountTeams(ctx, dbq.ListAccountTeamsParams{OrganizationID: orgID, AccountID: accountID})
 	if err != nil {
@@ -221,7 +243,8 @@ func (s *Service) CreateTeam(ctx context.Context, m Membership, name string) (Te
 	}
 	var teamID uuid.UUID
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
-		if _, err := lockAsMember(ctx, q, m); err != nil {
+		role, err := lockAsMember(ctx, q, m)
+		if err != nil {
 			return err
 		}
 		team, err := q.CreateTeam(ctx, dbq.CreateTeamParams{OrganizationID: m.OrgID, Name: name, CreatedBy: m.AccountID})
@@ -237,7 +260,7 @@ func (s *Service) CreateTeam(ctx context.Context, m Membership, name string) (Te
 		}); err != nil {
 			return fmt.Errorf("make the creator the first Team owner: %w", err)
 		}
-		return recordTeam(ctx, q, m.OrgID, audit.Account(m.AccountID, audit.RoleOrganizationMember), audit.TeamCreated,
+		return recordTeam(ctx, q, m.OrgID, m.MemberActor(role), audit.TeamCreated,
 			team.ID, map[string]any{"team": team.Name})
 	})
 	if err != nil {

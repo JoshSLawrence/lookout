@@ -160,6 +160,40 @@ func TestAnyMemberCreatesATeamAndOwnsIt(t *testing.T) {
 	if got := h.teamAudit(team.Id); !slices.Equal(got, []string{"team.created as organization_member"}) {
 		t.Errorf("audit = %v", got)
 	}
+
+	// An Organization admin creating a Team acts as one.
+	platform := h.createTeam(o.avery, "contoso", "Platform")
+	if got := h.teamAudit(platform.Id); !slices.Equal(got, []string{"team.created as organization_admin"}) {
+		t.Errorf("audit of an Organization admin's Team = %v", got)
+	}
+}
+
+// TestMyTeams lists the signed-in Account's Teams across its Organizations,
+// for the Account page, and only its own.
+func TestMyTeams(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	payments := h.createTeam(o.blake, "contoso", "Payments")
+	platform := h.createTeam(o.avery, "contoso", "Platform")
+	wantStatus(t, h.addTeamMember(o.avery, "contoso", platform.Id, o.blake.accountID, api.TeamRoleMember), http.StatusCreated)
+	// Another Organization of Avery's, where Blake isn't a member.
+	h.createOrg(o.avery, "Fabrikam", "fabrikam")
+	h.createTeam(o.avery, "fabrikam", "Operations")
+
+	res := h.get(o.blake.Client, "/api/v1/me/teams")
+	wantStatus(t, res, http.StatusOK)
+	got := decode[api.MyTeamList](t, res).Teams
+	want := []api.MyTeam{
+		{OrganizationSlug: "contoso", Team: api.TeamName{Id: payments.Id, Name: "Payments"}, Role: api.TeamRoleOwner},
+		{OrganizationSlug: "contoso", Team: api.TeamName{Id: platform.Id, Name: "Platform"}, Role: api.TeamRoleMember},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Blake's Teams = %+v, want %+v", got, want)
+	}
+	if n := len(decode[api.MyTeamList](t, h.get(o.avery.Client, "/api/v1/me/teams")).Teams); n != 2 {
+		t.Errorf("Avery has %d Teams, want Platform and Operations", n)
+	}
+	wantStatus(t, h.get(newBrowser(t, h.srv), "/api/v1/me/teams"), http.StatusUnauthorized)
 }
 
 func TestTeamNames(t *testing.T) {

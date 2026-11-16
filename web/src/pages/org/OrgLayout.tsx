@@ -3,12 +3,11 @@ import { Link, Outlet } from "@tanstack/react-router";
 
 import { ApiError } from "../../api/client";
 import { claimRequestsQuery, orgQuery } from "../../api/queries";
-import { Badge, ErrorAlert, Loading } from "../../components/ui";
+import { Badge, ErrorAlert, Loading, pageWidth, TabNav, tabStyles } from "../../components/ui";
 import { roleLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
-const tab =
-  "border-b-2 border-transparent pb-2 hover:text-stone-900 [&.active]:border-orange-600 [&.active]:text-stone-900";
+const tab = tabStyles;
 
 /** The frame around an Organization's pages: its name and tabs. */
 export function OrgLayout() {
@@ -17,7 +16,7 @@ export function OrgLayout() {
 
   if (org.isPending) {
     return (
-      <main className="mx-auto max-w-4xl px-6 py-8">
+      <main className={`${pageWidth} py-8`}>
         <Loading />
       </main>
     );
@@ -25,7 +24,7 @@ export function OrgLayout() {
   if (org.isError) {
     const notFound = org.error instanceof ApiError && org.error.status === 404;
     return (
-      <main className="mx-auto max-w-4xl px-6 py-8">
+      <main className={`${pageWidth} py-8`}>
         <h1 className="text-2xl font-semibold tracking-tight text-stone-900">
           {notFound ? "Organization not found" : "Couldn’t load the Organization"}
         </h1>
@@ -38,14 +37,14 @@ export function OrgLayout() {
   return (
     <div>
       <div className="border-b border-stone-200">
-        <div className="mx-auto max-w-4xl px-6 pt-6">
+        <div className={`${pageWidth} pt-6`}>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-semibold tracking-tight text-stone-900">
               {org.data.name}
             </h1>
             <Badge>{roleLabel[org.data.role]}</Badge>
           </div>
-          <nav aria-label="Organization" className="mt-4 flex gap-6 text-sm text-stone-600">
+          <TabNav label="Organization">
             <Link
               to="/o/$orgSlug"
               params={{ orgSlug }}
@@ -89,7 +88,7 @@ export function OrgLayout() {
                 </Link>
               </>
             )}
-          </nav>
+          </TabNav>
         </div>
       </div>
       <Outlet />

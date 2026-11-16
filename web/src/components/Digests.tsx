@@ -182,6 +182,11 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
   );
 }
 
+/** Whether a draft schedule is the saved one, so there's nothing to save. */
+function sameSchedule(a: Schedule, b: Schedule): boolean {
+  return a.cadence === b.cadence && a.time === b.time && a.weekday === b.weekday;
+}
+
 function TeamDigestForm({
   orgSlug,
   teamId,
@@ -229,7 +234,11 @@ function TeamDigestForm({
           disabled={!saved.canManage || save.isPending}
         />
         {saved.canManage && (
-          <Button type="submit" variant="primary" disabled={save.isPending}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={save.isPending || sameSchedule(draft, saved)}
+          >
             Save
           </Button>
         )}
@@ -343,7 +352,13 @@ function OrganizationDigestForm({
             disabled={save.isPending}
           />
         )}
-        <Button type="submit" variant="primary" disabled={save.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={
+            save.isPending || (sameSchedule(draft, saved) && draft.timeZone === saved.timeZone)
+          }
+        >
           Save
         </Button>
       </div>

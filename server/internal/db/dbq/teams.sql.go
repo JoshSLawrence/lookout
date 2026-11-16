@@ -227,6 +227,51 @@ func (q *Queries) ListAccountTeams(ctx context.Context, arg ListAccountTeamsPara
 	return items, nil
 }
 
+const listAccountTeamsEverywhere = `-- name: ListAccountTeamsEverywhere :many
+SELECT organizations.slug AS organization_slug, teams.id, teams.name, team_members.role
+FROM team_members
+JOIN teams ON teams.id = team_members.team_id
+JOIN organizations ON organizations.id = team_members.organization_id
+JOIN organization_members ON organization_members.organization_id = team_members.organization_id
+    AND organization_members.account_id = team_members.account_id
+WHERE team_members.account_id = $1
+ORDER BY organizations.slug, lower(teams.name), teams.id
+`
+
+type ListAccountTeamsEverywhereRow struct {
+	OrganizationSlug string
+	ID               uuid.UUID
+	Name             string
+	Role             string
+}
+
+// The Teams an Account is on in every Organization it's a member of, with
+// its role, by Organization slug and then Team name.
+func (q *Queries) ListAccountTeamsEverywhere(ctx context.Context, accountID uuid.UUID) ([]ListAccountTeamsEverywhereRow, error) {
+	rows, err := q.db.Query(ctx, listAccountTeamsEverywhere, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAccountTeamsEverywhereRow
+	for rows.Next() {
+		var i ListAccountTeamsEverywhereRow
+		if err := rows.Scan(
+			&i.OrganizationSlug,
+			&i.ID,
+			&i.Name,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTeamMembers = `-- name: ListTeamMembers :many
 SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
     team_members.role, team_members.added_at

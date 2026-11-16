@@ -23,6 +23,17 @@ func LockAsAdmin(ctx context.Context, q *dbq.Queries, m Membership) error {
 // admin.
 func (m Membership) Actor() audit.Actor { return m.actor() }
 
+// MemberActor is the audit actor for a change any Organization member may
+// make, in role, the Organization role the member holds now, as
+// LockAsMember read it. An Organization admin is recorded as one, not as a
+// plain Organization member.
+func (m Membership) MemberActor(role Role) audit.Actor {
+	if role == RoleAdmin {
+		return audit.Account(m.AccountID, audit.RoleOrganizationAdmin)
+	}
+	return audit.Account(m.AccountID, audit.RoleOrganizationMember)
+}
+
 // LockAsMember locks the Organization in m against membership changes,
 // including every change to its Teams, then reads the acting Account's
 // Organization role again inside the caller's transaction q. It fails with

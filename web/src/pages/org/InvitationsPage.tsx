@@ -17,6 +17,7 @@ import {
   Table,
   Time,
   inputStyles,
+  pageWidth,
 } from "../../components/ui";
 import { invitationStatusLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
@@ -47,7 +48,7 @@ export function InvitationsPage() {
   });
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h2 className="text-lg font-semibold text-stone-900">Invite someone</h2>
       <form
         className="mt-3 flex flex-wrap items-end gap-3"

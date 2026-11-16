@@ -70,7 +70,7 @@ export const unmappedFilterReason: Record<UnmappedFilter, string> = {
   maxClientSecrets:
     "“Client secrets, at most” counts client secrets as they are right now, and the count changes as they come and go, so a rule can’t follow it.",
   expiringWithinDays:
-    "“Expiring within days” is a window from today. A Subscription chooses events instead: Expiry warnings arrive at your Organization’s offsets before each unmanaged client secret expires, and Heads-ups before each managed one is rotated.",
+    "“Expiring within (days)” is a window from today. A Subscription chooses events instead: Expiry warnings arrive at your Organization’s offsets before each unmanaged client secret expires, and Heads-ups before each managed one is rotated.",
   hasExpiredClientSecrets:
     "“Expired client secrets” describes an app registration as it is right now. Keep the Expired event to hear as each client secret expires.",
   writeAccess:

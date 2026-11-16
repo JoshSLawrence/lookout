@@ -23,6 +23,7 @@ import {
   Table,
   Time,
   inputStyles,
+  pageWidth,
 } from "../../components/ui";
 import { describeTransferTeam, roleLabel, teamRoleLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
@@ -45,14 +46,14 @@ export function MemberPage() {
 
   if (detail.isPending) {
     return (
-      <main className="mx-auto max-w-4xl px-6 py-8">
+      <main className={`${pageWidth} py-8`}>
         <Loading />
       </main>
     );
   }
   if (detail.isError) {
     return (
-      <main className="mx-auto max-w-4xl px-6 py-8">
+      <main className={`${pageWidth} py-8`}>
         <ErrorAlert error={detail.error} />
       </main>
     );
@@ -64,7 +65,7 @@ export function MemberPage() {
     .map((m) => ({ id: m.account.id, name: m.account.displayName }));
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <div className="flex items-center gap-3">
         <h2 className="text-lg font-semibold text-stone-900">{member.account.displayName}</h2>
         <Badge>{roleLabel[member.role]}</Badge>

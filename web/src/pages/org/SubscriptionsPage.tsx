@@ -9,6 +9,7 @@ import {
   validateSubscriptionDraft,
 } from "../../subscriptions";
 import { useOrgSlug } from "./useOrgSlug";
+import { pageWidth } from "../../components/ui";
 
 /**
  * The signed-in Account's own Subscriptions in this Organization: the same
@@ -31,7 +32,7 @@ export function SubscriptionsPage() {
   }, [key]);
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       <h2 className="text-lg font-semibold text-stone-900">My Subscriptions</h2>
       <p className="mt-1 text-sm text-stone-600">
         Subscriptions email you about notification events in this Organization, as they happen, by

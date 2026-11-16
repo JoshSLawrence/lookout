@@ -8,9 +8,19 @@ import { RotationBindings } from "../../components/Bindings";
 import { SelfRotationStatus } from "../../components/SelfRotation";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import { NoteEditor } from "../../components/NoteEditor";
-import { Badge, Button, Cell, ErrorAlert, Loading, Notice, Table, Time } from "../../components/ui";
-import { describeExpiry, expiresWithin, writeAccessLabel, writeModeLabel } from "../../labels";
-import { AppRegistrationBadges } from "../../components/AppRegistrationParts";
+import {
+  Badge,
+  Button,
+  Cell,
+  ErrorAlert,
+  Loading,
+  Notice,
+  Table,
+  Time,
+  pageWidth,
+} from "../../components/ui";
+import { clientSecretBadge, describeExpiry, writeAccessLabel, writeModeLabel } from "../../labels";
+import { AppRegistrationBadges, ClientSecretExpiry } from "../../components/AppRegistrationParts";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -50,7 +60,7 @@ export function AppRegistrationPage() {
   );
   if (detail.isPending) {
     return (
-      <main className="mx-auto max-w-4xl px-6 py-8">
+      <main className={`${pageWidth} py-8`}>
         {back}
         <Loading />
       </main>
@@ -58,7 +68,7 @@ export function AppRegistrationPage() {
   }
   if (detail.isError) {
     return (
-      <main className="mx-auto max-w-4xl px-6 py-8">
+      <main className={`${pageWidth} py-8`}>
         {back}
         <ErrorAlert error={detail.error} />
       </main>
@@ -80,7 +90,7 @@ export function AppRegistrationPage() {
     refresh.error instanceof ApiError && refresh.error.status === 429 ? refresh.error : null;
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className={`${pageWidth} py-8`}>
       {back}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <h2 className="text-xl font-semibold text-stone-900">{app.displayName}</h2>
@@ -232,9 +242,14 @@ export function AppRegistrationPage() {
           Entra owners
         </h3>
         <p className="mt-1 text-sm text-stone-600">
-          {app.lookoutIsOwner
-            ? "Lookout’s Entra connection is one of them."
-            : "Lookout’s Entra connection isn’t one of them."}{" "}
+          {/* Only an Owned-only Entra connection needs to be an Entra owner to rotate. */}
+          {tenant?.writeMode.mode === "owned_only" && (
+            <>
+              {app.lookoutIsOwner
+                ? "Lookout’s Entra connection is one of them, so it can rotate client secrets here."
+                : "Lookout’s Entra connection isn’t one of them, so it can’t rotate client secrets here."}{" "}
+            </>
+          )}
           Lookout shows their object IDs; look them up in the Entra admin center.
         </p>
         {app.ownerObjectIds.length === 0 ? (
@@ -265,12 +280,8 @@ export function AppRegistrationPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-stone-900">{name}</span>
                     {s.hint && <code className="text-stone-600">{s.hint}…</code>}
-                    <Badge>{s.managed ? "Managed" : "Unmanaged"}</Badge>
-                    <span
-                      className={`ml-auto ${expiresWithin(s.endAt, 30) ? "text-red-700" : "text-stone-600"}`}
-                    >
-                      {describeExpiry(s.endAt)}
-                    </span>
+                    <Badge>{clientSecretBadge(s, app)}</Badge>
+                    <ClientSecretExpiry secret={s} className="ml-auto" />
                     <Link
                       to="/o/$orgSlug/subscriptions"
                       params={{ orgSlug }}

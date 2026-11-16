@@ -76,6 +76,23 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 		SELECT a.id, @org, (SELECT id FROM teams WHERE organization_id = @org), 'organization_admin'
 		FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org) AS a
 		WHERE a.n % 7 = 0`,
+		// Each claimed app registration has a Rotation binding, whose
+		// soonest-to-expire client secret is superseded and the next one
+		// current, so the expiry columns and filters leave superseded ones
+		// out at scale.
+		`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name)
+		SELECT @org, c.app_registration_id, 'https://perf.vault.azure.net/', 'perf-' || row_number() OVER (ORDER BY c.app_registration_id)
+		FROM claims c WHERE c.organization_id = @org`,
+		`INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
+		SELECT b.id, s.app_registration_id, s.key_id, CASE WHEN s.n = 1 THEN 'superseded' ELSE 'current' END, s.end_at,
+			CASE WHEN s.n = 1 THEN now() END
+		FROM rotation_bindings b
+		CROSS JOIN LATERAL (
+			SELECT x.app_registration_id, x.key_id, x.end_at, row_number() OVER (ORDER BY x.end_at, x.key_id) AS n
+			FROM client_secrets x WHERE x.app_registration_id = b.app_registration_id
+			ORDER BY x.end_at, x.key_id LIMIT 2
+		) s
+		WHERE b.organization_id = @org`,
 	} {
 		if _, err := pool.Exec(ctx, q, pgx.NamedArgs{
 			"org": orgID, "account": accountID, "tenant_wide": tenantWide, "owned_only": ownedOnly, "sp": sp,

@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 
 import { orgQuery } from "../../api/queries";
 import { useOrgSlug } from "./useOrgSlug";
+import { pageWidth } from "../../components/ui";
 
 /** An Organization's overview. */
 export function OrgHomePage() {
@@ -11,7 +12,7 @@ export function OrgHomePage() {
   if (!org.data) return null;
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8 text-sm text-stone-600">
+    <main className={`${pageWidth} py-8 text-sm text-stone-600`}>
       <p>
         You’re {org.data.role === "admin" ? "an Organization admin" : "a member"} of{" "}
         <span className="font-medium text-stone-900">{org.data.name}</span>.

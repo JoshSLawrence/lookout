@@ -267,6 +267,14 @@ func TestOrganizationDigestSettings(t *testing.T) {
 	if got := h.auditActions(o.orgID)[before:]; !slices.Equal(got, []string{"organization_digest.changed"}) {
 		t.Errorf("audited %v, want one change", got)
 	}
+	// Each change is audited in the Organization role its member holds.
+	wantStatus(t, h.call(o.avery, http.MethodPut, path, optIn), http.StatusOK)
+	for who, want := range map[uuid.UUID]string{o.blake.accountID: "organization_member", o.avery.accountID: "organization_admin"} {
+		if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_digest.changed'
+			AND actor_account_id = $1 AND acting_role = $2`, who, want); n != 1 {
+			t.Errorf("%d organization_digest.changed entries by %s as %s, want 1", n, who, want)
+		}
+	}
 	// Dana's is her own, still off.
 	res = h.call(o.dana, http.MethodGet, path, nil)
 	wantStatus(t, res, http.StatusOK)

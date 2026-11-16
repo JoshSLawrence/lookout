@@ -1,22 +1,55 @@
-import type { AppRegistration } from "../api/client";
-import { describeExpiry, expiresWithin } from "../labels";
+import type { AppRegistration, ClientSecret } from "../api/client";
+import {
+  clientSecretBadge,
+  describeCleanup,
+  describeExpiry,
+  expiresWithin,
+  isConnection,
+} from "../labels";
 import { SelfRotationBadge } from "./SelfRotation";
 import { Badge, Cell, Table } from "./ui";
 
-/** Badges for what's notable about an app registration. */
+/**
+ * Badges for what's notable about an app registration. No Team can claim a
+ * connection's app registration, so it's a Lookout connection rather than
+ * managed or unmanaged.
+ */
 export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
   return (
     <>
-      {app.isEntraConnection && <Badge>Entra connection</Badge>}
-      {app.isMailConnection && <Badge>Mail connection</Badge>}
+      <Badge>
+        {isConnection(app) ? "Lookout connection" : app.managed ? "Managed" : "Unmanaged"}
+      </Badge>
       {app.selfRotation && <SelfRotationBadge selfRotation={app.selfRotation} />}
       {app.deletedInEntraAt && (
         <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
           Deleted in Entra
         </span>
       )}
-      <Badge>{app.managed ? "Managed" : "Unmanaged"}</Badge>
     </>
+  );
+}
+
+/**
+ * When a client secret expires, in red if it's soon. A superseded one is
+ * expected to expire, and is cleaned up when it does, so it says when that
+ * is instead.
+ */
+export function ClientSecretExpiry({
+  secret,
+  className = "",
+}: {
+  secret: ClientSecret;
+  className?: string;
+}) {
+  if (secret.superseded) {
+    return <span className={`text-stone-600 ${className}`}>{describeCleanup(secret.endAt)}</span>;
+  }
+  const soon = expiresWithin(secret.endAt, 30);
+  return (
+    <span className={`${soon ? "text-red-700" : "text-stone-600"} ${className}`}>
+      {describeExpiry(secret.endAt)}
+    </span>
   );
 }
 
@@ -34,11 +67,11 @@ export function Credentials({ app }: { app: AppRegistration }) {
               <Cell>
                 <code>{s.hint ? `${s.hint}…` : "—"}</code>
               </Cell>
-              <Cell className={expiresWithin(s.endAt, 30) ? "text-red-700" : ""}>
-                {describeExpiry(s.endAt)}
+              <Cell>
+                <ClientSecretExpiry secret={s} />
               </Cell>
               <Cell>
-                <Badge>{s.managed ? "Managed" : "Unmanaged"}</Badge>
+                <Badge>{clientSecretBadge(s, app)}</Badge>
               </Cell>
             </tr>
           ))}

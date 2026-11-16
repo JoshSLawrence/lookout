@@ -207,6 +207,16 @@ func TestEntraConnectionSelfRotation(t *testing.T) {
 	if a == nil || a.SelfRotation == nil || a.SelfRotation.LastRotatedAt == nil || a.ClientSecretCount != 2 {
 		t.Fatalf("the master list's connection app registration = %+v", a)
 	}
+	// The old client secret is superseded, so the next expiry is the new
+	// one's.
+	for _, s := range a.ClientSecrets {
+		if s.Superseded != (s.KeyId == seeded.KeyID) {
+			t.Errorf("connection client secret %s: superseded %v", s.KeyId, s.Superseded)
+		}
+	}
+	if a.NextExpiryAt == nil || created.End == nil || !a.NextExpiryAt.Equal(*created.End) {
+		t.Errorf("the connection's next expiry is %v, want the new client secret's %v", a.NextExpiryAt, created.End)
+	}
 	if p := findApp(apps, "Contoso Payroll API"); p == nil || p.SelfRotation != nil {
 		t.Fatalf("an ordinary app registration has a self-rotation: %+v", p)
 	}

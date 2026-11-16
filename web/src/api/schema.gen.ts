@@ -194,6 +194,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Account's Teams
+         * @description Every Team the signed-in Account is on, across all of its
+         *     Organizations, with its Team role on each, so the Account page
+         *     lists them in one request.
+         */
+        get: operations["listMyTeams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/invitations/{invitationId}/accept": {
         parameters: {
             query?: never;
@@ -2053,6 +2075,15 @@ export interface components {
         MyInvitationList: {
             invitations: components["schemas"]["MyInvitation"][];
         };
+        /** @description A Team the signed-in Account is on, and its role there. */
+        MyTeam: {
+            organizationSlug: components["schemas"]["OrganizationSlug"];
+            team: components["schemas"]["TeamName"];
+            role: components["schemas"]["TeamRole"];
+        };
+        MyTeamList: {
+            teams: components["schemas"]["MyTeam"][];
+        };
         PlatformOperator: {
             account: components["schemas"]["AccountSummary"];
             /** Format: date-time */
@@ -2505,6 +2536,14 @@ export interface components {
             endAt: string | null;
             /** @description Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded. */
             managed: boolean;
+            /**
+             * @description Whether it's a superseded client secret: one a Rotation binding,
+             *     or a connection's Self-rotation, has replaced. It stays valid
+             *     until it expires and is then cleaned up, so it's expected to
+             *     expire and doesn't count towards `nextExpiryAt` or the master
+             *     list's expiry filters.
+             */
+            superseded: boolean;
         };
         Certificate: {
             /** Format: uuid */
@@ -2590,7 +2629,7 @@ export interface components {
             clientSecretCount: number;
             /**
              * Format: date-time
-             * @description When its next client secret expires. Null if none is still to expire.
+             * @description When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
              */
             nextExpiryAt: string | null;
             /** @description Its client secrets, soonest to expire first. */
@@ -3473,6 +3512,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyInvitationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listMyTeams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Teams, by Organization slug and then Team name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTeamList"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -4601,9 +4661,9 @@ export interface operations {
                 minClientSecrets?: number;
                 /** @description Only app registrations with at most this many client secrets. */
                 maxClientSecrets?: number;
-                /** @description Only app registrations with a client secret that hasn't expired yet but will within this many days. */
+                /** @description Only app registrations with a client secret that hasn't expired yet but will within this many days. Superseded client secrets don't count. */
                 expiringWithinDays?: number;
-                /** @description Only app registrations with (true), or without (false), a client secret that has expired. */
+                /** @description Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one. */
                 hasExpiredClientSecrets?: boolean;
                 /**
                  * @description Only app registrations whose client secrets Lookout can (true),

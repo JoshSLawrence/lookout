@@ -145,6 +145,11 @@ export const handlers = {
   myInvitations: (body: ResponseBody<"/api/v1/me/invitations", "get", 200> = { invitations: [] }) =>
     json("get", "/api/v1/me/invitations", 200, body),
 
+  myTeams: (
+    body: ResponseBody<"/api/v1/me/teams", "get", 200> = { teams: [] },
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("get", "/api/v1/me/teams", 200, body, onRequest),
+
   acceptInvitation: (
     org: MyOrganization,
     onRequest?: (r: Request, p: Record<string, string>) => void,
