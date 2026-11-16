@@ -3,3 +3,39 @@
 //   sqlc v1.31.1
 
 package dbq
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Account struct {
+	ID                 uuid.UUID
+	EntraTenantID      uuid.UUID
+	EntraObjectID      uuid.UUID
+	DisplayName        string
+	Email              *string
+	Username           *string
+	IsPlatformOperator bool
+	CreatedAt          time.Time
+	LastSignInAt       time.Time
+}
+
+type Session struct {
+	TokenHash  []byte
+	AccountID  uuid.UUID
+	CsrfToken  string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
+}
+
+type SignInAttempt struct {
+	TokenHash    []byte
+	State        string
+	Nonce        string
+	CodeVerifier string
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+}

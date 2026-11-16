@@ -58,6 +58,10 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |
 
+`LOOKOUT_TEST_LIVE_ENTRA=1 mise run test:go ./internal/auth` also checks the
+real Entra authority's discovery document and signing keys; it needs network
+access to login.microsoftonline.com but no credentials.
+
 Generated code is committed. After changing `openapi.yaml` or a SQL query,
 run `mise run gen` and commit the result; CI fails if regenerating produces a
 diff.
@@ -74,6 +78,37 @@ a message saying what to fix, if any are wrong.
 | `LOOKOUT_API_LISTEN_ADDR`    | `:8081`                | Where `lookout api` listens                                |
 | `LOOKOUT_WORKER_LISTEN_ADDR` | `:8082`                | Where `lookout worker` serves health and metrics           |
 | `LOOKOUT_LOG_LEVEL`          | `info`                 | `debug`, `info`, `warn` or `error`                         |
+| `LOOKOUT_PUBLIC_BASE_URL`    | none (`http://localhost:8080` in fake mode) | The URL people open Lookout on, such as `https://lookout.contoso.example`. Plain http works only for localhost |
+| `LOOKOUT_SIGNIN_CLIENT_ID`   | none (a fake ID in fake mode) | Client ID of the sign-in app registration          |
+| `LOOKOUT_SIGNIN_CLIENT_SECRET`, `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | none (unused in fake mode) | Its client secret, or a file holding it. Set one, not both |
+| `LOOKOUT_PLATFORM_OPERATORS` | none (the seeded fake operator in fake mode) | Comma-separated `<tenant ID>:<object ID>` pairs that are Platform operators |
+
+### Sign-in
+
+Lookout signs people in with Entra only, through one **sign-in app
+registration** per deployment
+([ADR-0009](docs/adr/0009-entra-only-sign-in.md)):
+
+1. Register an app that accepts "accounts in any organizational directory".
+   Give it only the delegated `openid`, `profile` and `email` permissions.
+2. Add a **Web** redirect URI of `<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback`.
+3. Create a client secret, and set `LOOKOUT_SIGNIN_CLIENT_ID` and
+   `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE`.
+4. List the first Platform operator's home tenant ID and object ID in
+   `LOOKOUT_PLATFORM_OPERATORS`.
+
+Only `lookout api` reads these settings; `worker` and `migrate` start
+without them. `LOOKOUT_PLATFORM_OPERATORS` is authoritative: removing an
+Account from it takes the Platform operator role away at that Account's next
+sign-in, and ends its other sessions.
+
+Until Organizations exist, only Platform operators can sign in. Personal
+Microsoft accounts never can. Sessions live in Postgres behind an HttpOnly,
+Secure, SameSite=Lax cookie; they end after 12 hours, or 2 hours unused.
+
+In fake mode, **Sign in with Microsoft** opens a fake sign-in page that lists
+seeded identities instead: a Platform operator, someone whose Entra tenant
+isn't registered, and a personal Microsoft account.
 
 `.env.example` lists the settings for local development. Each process serves
 `/healthz`, `/readyz` and Prometheus `/metrics` on its listen address; the web

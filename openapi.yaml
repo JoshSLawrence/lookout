@@ -6,6 +6,15 @@ info:
     The HTTP API behind the Lookout web app. This file is the source of truth:
     the Go server interfaces and the TypeScript client are generated from it,
     and tests validate every request and response against it.
+
+    **Sessions.** Signing in sets an HttpOnly, Secure, SameSite=Lax session
+    cookie, `__Host-lookout_session`. It's an opaque reference to a row in
+    Postgres, so no token reaches the browser and signing out revokes it
+    server-side.
+
+    **CSRF.** Every request that isn't GET, HEAD or OPTIONS must send the
+    `X-Lookout-CSRF` header, or it's rejected with 403. With a session, the
+    header must be the session's `csrfToken` from GET /api/v1/me.
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
@@ -14,6 +23,12 @@ servers:
 tags:
   - name: meta
     description: Information about this Lookout deployment.
+  - name: auth
+    description: Signing in with Entra and signing out.
+  - name: accounts
+    description: The signed-in Account.
+security:
+  - session: []
 paths:
   /api/v1/meta:
     get:
@@ -30,7 +45,220 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Meta"
+  /api/v1/auth/login:
+    get:
+      operationId: startSignIn
+      summary: Start signing in
+      description: |
+        Starts the OpenID Connect authorization-code flow with PKCE against
+        the deployment's sign-in app registration. It records the flow's
+        state, nonce and PKCE verifier server-side, sets a short-lived
+        HttpOnly cookie that refers to them, and redirects the browser to
+        Entra. In fake mode it redirects to the fake sign-in page instead.
+
+        If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
+      tags:
+        - auth
+      security: []
+      responses:
+        "302":
+          description: Redirect to the identity provider, or to the sign-in page with an error.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Set-Cookie:
+              description: The short-lived `__Host-lookout_signin` cookie.
+              schema:
+                type: string
+  /api/v1/auth/callback:
+    get:
+      operationId: completeSignIn
+      summary: Finish signing in
+      description: |
+        The redirect URI of the sign-in app registration. It redeems the
+        authorization code, validates the ID token, applies the sign-in gate,
+        creates or updates the Account and starts a session.
+
+        It always redirects: to `/` with the session cookie set, or
+        to `/sign-in?error=<code>`, where the code says why sign-in failed:
+
+        - `tenant_not_registered`: the home Entra tenant isn't registered to
+          an Organization that lets its users sign in.
+        - `personal_account`: a personal Microsoft account, which Lookout
+          never accepts.
+        - `expired`: the sign-in took too long, or was started in another tab.
+        - `cancelled`: the person cancelled at the identity provider.
+        - `unavailable`: Lookout couldn't reach Entra.
+        - `failed`: anything else.
+      tags:
+        - auth
+      security: []
+      parameters:
+        - name: code
+          in: query
+          description: The authorization code from the identity provider.
+          schema:
+            type: string
+        - name: state
+          in: query
+          description: The state value sent with the authorization request.
+          schema:
+            type: string
+        - name: error
+          in: query
+          description: An OAuth error code, when the identity provider didn't sign the person in.
+          schema:
+            type: string
+        - name: error_description
+          in: query
+          description: The identity provider's explanation of `error`.
+          schema:
+            type: string
+        - name: __Host-lookout_signin
+          in: cookie
+          description: Refers to the sign-in flow that GET /api/v1/auth/login started.
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to the app, or to the sign-in page with an error.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Set-Cookie:
+              description: The session cookie on success; always clears the sign-in cookie.
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/auth/fake/authorize:
+    get:
+      operationId: showFakeSignInPage
+      summary: Show the fake sign-in page
+      description: |
+        Only in fake mode (`LOOKOUT_AZURE=fake`); otherwise it answers 404.
+        It stands in for Entra's authorize endpoint: an HTML page listing the
+        seeded identities, each a link back to GET /api/v1/auth/callback with
+        an authorization code, so everything after the identity provider
+        runs the real code path.
+      tags:
+        - auth
+      security: []
+      parameters:
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: nonce
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: code_challenge
+          in: query
+          required: true
+          description: The PKCE S256 code challenge.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{43}$"
+        - name: code_challenge_method
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - S256
+      responses:
+        "200":
+          description: The fake sign-in page.
+          content:
+            text/html:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/auth/logout:
+    post:
+      operationId: signOut
+      summary: Sign out
+      description: |
+        Deletes the session server-side, so the session cookie stops working
+        at once, and clears it from the browser.
+      tags:
+        - auth
+      security:
+        - session: []
+          csrf: []
+      responses:
+        "204":
+          description: Signed out.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/me:
+    get:
+      operationId: getMe
+      summary: Get the signed-in Account
+      tags:
+        - accounts
+      responses:
+        "200":
+          description: The signed-in Account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-lookout_session
+      description: The session cookie set by GET /api/v1/auth/callback.
+    csrf:
+      type: apiKey
+      in: header
+      name: X-Lookout-CSRF
+      description: The session's `csrfToken` from GET /api/v1/me.
+  headers:
+    Location:
+      description: Where the browser goes next.
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: The request doesn't match this API.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Not signed in, or the session has expired or been revoked.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: The `X-Lookout-CSRF` header is missing or isn't the session's CSRF token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   schemas:
     Meta:
       type: object
@@ -43,3 +271,78 @@ components:
           minLength: 1
           description: The version of the Lookout server, or `dev` for a local build.
           example: 0.1.0
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          minLength: 1
+          description: A stable, machine-readable error code.
+          example: unauthorized
+        message:
+          type: string
+          minLength: 1
+          description: What went wrong and what to do about it.
+          example: You're not signed in. Sign in and try again.
+    Me:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+        - isPlatformOperator
+        - csrfToken
+      properties:
+        account:
+          $ref: "#/components/schemas/Account"
+        isPlatformOperator:
+          type: boolean
+          description: Whether the Account holds the Platform operator role.
+        csrfToken:
+          type: string
+          minLength: 1
+          description: |
+            The session's CSRF token. Send it in the `X-Lookout-CSRF` header
+            on every request that isn't GET, HEAD or OPTIONS. Keep it in
+            memory only.
+    Account:
+      type: object
+      additionalProperties: false
+      description: One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
+      required:
+        - id
+        - entraTenantId
+        - entraObjectId
+        - displayName
+        - email
+        - username
+        - lastSignInAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        entraTenantId:
+          type: string
+          format: uuid
+          description: The ID of the Account's home Entra tenant.
+        entraObjectId:
+          type: string
+          format: uuid
+          description: The Account's object ID in its home Entra tenant.
+        displayName:
+          type: string
+          minLength: 1
+        email:
+          type: string
+          nullable: true
+          description: The email address from the ID token, if Entra supplied one.
+        username:
+          type: string
+          nullable: true
+          description: The `preferred_username` from the ID token, usually the user principal name (UPN).
+        lastSignInAt:
+          type: string
+          format: date-time

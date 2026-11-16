@@ -1,15 +1,22 @@
 // Package httpapi implements the HTTP API that openapi.yaml describes.
 //
 // The routes and request and response types are generated into package api.
-// This package supplies the handlers and mounts them on a ServeMux.
+// This package supplies the handlers, the session and CSRF middleware in
+// front of them, and mounts them on a ServeMux.
 package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 )
 
 // Server implements api.StrictServerInterface.
@@ -18,6 +25,15 @@ type Server struct {
 	Version string
 	// Log receives errors the generated handlers can't return to the client.
 	Log *slog.Logger
+	// PublicBaseURL is where redirects back into the web app point.
+	PublicBaseURL string
+	// Identity is the identity provider. The fake sign-in page is served
+	// only when it's an *auth.FakeIdentityProvider.
+	Identity auth.IdentityProvider
+	// SignIn runs sign-in.
+	SignIn *signin.Service
+	// Sessions holds sessions.
+	Sessions *session.Store
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -27,19 +43,19 @@ func (s *Server) GetMeta(context.Context, api.GetMetaRequestObject) (api.GetMeta
 	return api.GetMeta200JSONResponse{Version: s.Version}, nil
 }
 
-// Register mounts every API route on mux.
+// Register mounts every API route on mux, behind the session and CSRF
+// middleware.
 func Register(mux *http.ServeMux, s *Server) {
 	strict := api.NewStrictHandlerWithOptions(s, nil, api.StrictHTTPServerOptions{
-		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			s.Log.InfoContext(r.Context(), "bad request", "method", r.Method, "path", r.URL.Path, "error", err)
-			http.Error(w, "bad request", http.StatusBadRequest)
-		},
-		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			s.Log.ErrorContext(r.Context(), "handler failed", "method", r.Method, "path", r.URL.Path, "error", err)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
-		},
+		RequestErrorHandlerFunc:  s.badRequest,
+		ResponseErrorHandlerFunc: s.internalError,
 	})
-	api.HandlerWithOptions(strict, api.StdHTTPServerOptions{BaseRouter: mux})
+	routes := http.NewServeMux()
+	api.HandlerWithOptions(strict, api.StdHTTPServerOptions{
+		BaseRouter:       routes,
+		ErrorHandlerFunc: s.badRequest,
+	})
+	mux.Handle("/api/", s.sessions(routes))
 }
 
 // NewHandler returns a handler serving only the API routes.
@@ -47,4 +63,97 @@ func NewHandler(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	Register(mux, s)
 	return mux
+}
+
+func (s *Server) badRequest(w http.ResponseWriter, r *http.Request, err error) {
+	s.Log.InfoContext(r.Context(), "bad request", "method", r.Method, "path", r.URL.Path, "error", err)
+	writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("The request doesn't match the Lookout API: %v. Check it against openapi.yaml.", err))
+}
+
+func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	s.Log.ErrorContext(r.Context(), "handler failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(api.Error{Code: code, Message: message})
+}
+
+// sessions attaches the request's session, if it has one, to the context,
+// and enforces CSRF protection on every state-changing request.
+//
+// CSRF protection: a request that isn't GET, HEAD or OPTIONS must carry the
+// X-Lookout-CSRF header and, when it has a session, the header must equal
+// that session's CSRF token, which only GET /api/v1/me returns. A cross-site
+// page can't read that response, and can't send a custom header at all
+// without a CORS preflight, which Lookout never allows. SameSite=Lax on the
+// session cookie is another layer.
+func (s *Server) sessions(routes *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		// Unknown paths and methods get their 404 or 405 first.
+		if _, pattern := routes.Handler(r); pattern == "" {
+			routes.ServeHTTP(w, r)
+			return
+		}
+		ctx := r.Context()
+
+		sess, found, err := s.lookupSession(w, r)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if found {
+			ctx = session.WithSession(ctx, sess)
+		}
+
+		if !safeMethod(r.Method) {
+			header := r.Header.Get(session.CSRFHeader)
+			ok := header != ""
+			if found {
+				ok = constantTimeEqual(header, sess.CSRFToken)
+			}
+			if !ok {
+				s.Log.InfoContext(ctx, "rejected request without a valid CSRF token", "method", r.Method, "path", r.URL.Path)
+				writeError(w, http.StatusForbidden, "csrf_token_invalid",
+					"This request didn't include a valid "+session.CSRFHeader+" header. Reload the page and try again.")
+				return
+			}
+		}
+		routes.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// lookupSession returns the request's active session. If the request has a
+// session cookie that no longer works, it clears it.
+func (s *Server) lookupSession(w http.ResponseWriter, r *http.Request) (session.Session, bool, error) {
+	token := cookieValue(r, session.CookieName)
+	if token == "" || s.Sessions == nil {
+		return session.Session{}, false, nil
+	}
+	sess, err := s.Sessions.Lookup(r.Context(), token)
+	switch {
+	case errors.Is(err, session.ErrNotFound):
+		session.ClearCookie(w)
+		return session.Session{}, false, nil
+	case err != nil:
+		// Keep the cookies: the session may be fine once the database
+		// answers again.
+		return session.Session{}, false, err
+	}
+	return sess, true, nil
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+func cookieValue(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return c.Value
 }

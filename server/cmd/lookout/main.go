@@ -27,6 +27,8 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/version"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
@@ -53,9 +55,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return 2
 	}
 	var cmd func(context.Context, config.Config, *slog.Logger) error
+	load := config.Load
 	switch args[0] {
 	case "api":
 		cmd = runAPI
+		load = config.LoadAPI
 	case "worker":
 		cmd = runWorker
 	case "migrate":
@@ -68,7 +72,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return 2
 	}
 
-	cfg, err := config.Load(getenv)
+	cfg, err := load(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "lookout: %v\n", err)
 		return 1
@@ -110,7 +114,8 @@ func runMigrate(ctx context.Context, cfg config.Config, log *slog.Logger) error 
 }
 
 func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	if _, err := providers.New(cfg.Azure); err != nil {
+	set, err := providers.New(cfg)
+	if err != nil {
 		return err
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
@@ -119,14 +124,36 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	log.InfoContext(ctx, "sign-in", "public_base_url", cfg.PublicBaseURL, "redirect_uri", cfg.SignInRedirectURI(),
+		"platform_operators", len(cfg.PlatformOperators))
+	sessions := session.NewStore(pool)
+	signIn := signin.New(signin.Options{
+		Pool:              pool,
+		Identity:          set.Identity,
+		Tenants:           signin.NoRegisteredTenants{},
+		Sessions:          sessions,
+		PlatformOperators: cfg.PlatformOperators,
+		Log:               log,
+	})
+	// LOOKOUT_PLATFORM_OPERATORS may have changed since the last start.
+	if err := signIn.RevokeDelistedOperators(ctx); err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
-	httpapi.Register(mux, &httpapi.Server{Version: version.Version, Log: log})
+	httpapi.Register(mux, &httpapi.Server{
+		Version:       version.Version,
+		Log:           log,
+		PublicBaseURL: cfg.PublicBaseURL,
+		Identity:      set.Identity,
+		Sessions:      sessions,
+		SignIn:        signIn,
+	})
 	ops.Register(mux, ops.NewRegistry("api"), readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
 }
 
 func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	if _, err := providers.New(cfg.Azure); err != nil {
+	if _, err := providers.New(cfg); err != nil {
 		return err
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)

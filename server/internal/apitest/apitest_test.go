@@ -68,6 +68,23 @@ func TestWrongResponsesFail(t *testing.T) {
 	}
 }
 
+func TestAllowInvalidRequestsStillValidatesResponses(t *testing.T) {
+	rec := &recorder{}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/fake/authorize?state=s", nil)
+	h := respond(http.StatusOK, "application/json", `{"unexpected":true}`)
+	apitest.Validate(rec, h, apitest.AllowInvalidRequests()).ServeHTTP(httptest.NewRecorder(), req)
+	if len(rec.errs) != 1 || !strings.Contains(rec.errs[0], "response 200") {
+		t.Errorf("failures = %v, want exactly the invalid response", rec.errs)
+	}
+}
+
+func TestHTMLResponsesAreValidated(t *testing.T) {
+	const query = "?state=s&nonce=n&code_challenge_method=S256&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+	if rec := run(t, respond(http.StatusOK, "text/html; charset=utf-8", "<!doctype html>"), http.MethodGet, "/api/v1/auth/fake/authorize"+query); len(rec.errs) != 0 {
+		t.Errorf("a valid HTML page was rejected: %v", rec.errs)
+	}
+}
+
 func TestUndocumentedRequestFails(t *testing.T) {
 	ok := respond(http.StatusOK, "application/json", `{"version":"1"}`)
 	for _, tc := range []struct{ method, path string }{

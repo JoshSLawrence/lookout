@@ -1,0 +1,40 @@
+import { useQuery } from "@tanstack/react-query";
+import { useSearch } from "@tanstack/react-router";
+
+import { metaQuery } from "../api/queries";
+import { signInErrorMessage } from "../signInErrors";
+
+export function SignInPage() {
+  const { error } = useSearch({ from: "/sign-in" });
+  const meta = useQuery(metaQuery);
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6">
+      <h1 className="text-3xl font-semibold tracking-tight text-stone-900">Sign in to Lookout</h1>
+      <p className="text-stone-600">
+        Sign in with your work or school Microsoft account. Your Entra tenant must be registered to
+        a Lookout Organization.
+      </p>
+      {error !== undefined && (
+        <p
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          {signInErrorMessage(error)}
+        </p>
+      )}
+      {/* A full page navigation: the API redirects to Entra and back. */}
+      <a
+        href="/api/v1/auth/login"
+        className="rounded-md bg-orange-600 px-4 py-2 text-center font-medium text-white hover:bg-orange-700 focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 focus:outline-none"
+      >
+        Sign in with Microsoft
+      </a>
+      {meta.isSuccess && (
+        <p className="text-sm text-stone-500">
+          Server version <span className="font-mono text-stone-900">{meta.data.version}</span>
+        </p>
+      )}
+    </main>
+  );
+}

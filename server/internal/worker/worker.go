@@ -1,8 +1,10 @@
 // Package worker runs Lookout's background jobs on River.
 //
-// For now its only job is a no-op heartbeat that proves the worker is
-// running: it runs on start and then every minute, and counts itself in
-// lookout_worker_heartbeats_total.
+// Its jobs:
+//   - a no-op heartbeat that proves the worker is running: it runs on start
+//     and then every minute, and counts itself in
+//     lookout_worker_heartbeats_total;
+//   - a purge of expired sign-in attempts, every 15 minutes.
 package worker
 
 import (
@@ -16,6 +18,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
 // HeartbeatInterval is how often the heartbeat job runs.
@@ -56,6 +60,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) (*rive
 	if err := river.AddWorkerSafely(workers, &HeartbeatWorker{beats: beats, log: log}); err != nil {
 		return nil, fmt.Errorf("register heartbeat worker: %w", err)
 	}
+	if err := river.AddWorkerSafely(workers, &PurgeSignInAttemptsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
+		return nil, fmt.Errorf("register sign-in attempt purge worker: %w", err)
+	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:  log,
@@ -66,6 +73,11 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) (*rive
 				river.PeriodicInterval(HeartbeatInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
 				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(PurgeSignInAttemptsInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return PurgeSignInAttemptsArgs{}, nil },
+				nil,
 			),
 		},
 	})
