@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -41,6 +42,15 @@ func failure(err error, notFound string) (apiError, error) {
 			"This member is the last Team owner of %s. Every Team keeps at least one Team owner, so name a replacement Team owner for each of them.",
 			strings.Join(teams.Teams, ", "))}, nil
 	}
+	if rejected, ok := errors.AsType[*entra.ConnectionRejectedError](err); ok {
+		return apiError{http.StatusBadRequest, "connection_failed",
+			"Entra wouldn't issue a token for this connection in this Entra tenant, so Lookout can't confirm it belongs there. " + rejected.Problem.Advice()}, nil
+	}
+	if limited, ok := errors.AsType[*entra.RateLimitedError](err); ok {
+		return apiError{http.StatusTooManyRequests, "rate_limited",
+			fmt.Sprintf("Test connection runs at most once every %d seconds per Entra tenant. Try again in %d seconds.",
+				int(entra.TestInterval.Seconds()), int(limited.RetryAfter.Seconds())+1)}, nil
+	}
 	type known struct {
 		err     error
 		status  int
@@ -73,6 +83,18 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrReplacementNotNeeded, http.StatusConflict, "replacement_not_needed", "Name a replacement Team owner only when demoting or removing a Team owner, and only for Teams they're a Team owner of. Reload the page and try again."},
 		{tenancy.ErrTransferPlanChanged, http.StatusConflict, "transfer_plan_changed", "Team ownership changed since the preview, so nothing was transferred. Preview the transfer again and check it before applying it."},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
+		{entra.ErrAlreadyRegistered, http.StatusConflict, "entra_tenant_registered", "This Organization already has this Entra tenant. Edit it in the list instead."},
+		{entra.ErrCannotRegister, http.StatusConflict, "entra_tenant_unavailable", "Lookout can't register this Entra tenant. Check the tenant ID; if it's right, ask whoever runs Lookout."},
+		{entra.ErrConnectionNotConsented, http.StatusBadRequest, "connection_not_consented", "A tenant admin hasn't granted this connection a Microsoft Graph application permission that reads app registrations, so Lookout can't confirm it was set up by this tenant. Grant Application.ReadWrite.All (Tenant-wide), or Application.Read.All and Application.ReadWrite.OwnedBy (Owned-only), as application permissions with admin consent, then save again."},
+		{entra.ErrConnectionNotInTenant, http.StatusBadRequest, "connection_not_in_tenant", "This connection's app registration belongs to another Entra tenant. Create a single-tenant app registration in this tenant for the connection, as docs/setup/entra-connection.md describes, and enter its client ID and client secret."},
+		{entra.ErrConnectionChanged, http.StatusConflict, "connection_changed", "Someone changed this Entra connection while you were saving yours. Reload, check it, and save again."},
+		{entra.ErrInvalidDisplayName, http.StatusBadRequest, "invalid_display_name", "Give the Entra tenant a display name of 1 to 100 characters."},
+		{entra.ErrInvalidTenantID, http.StatusBadRequest, "invalid_tenant_id", "Enter the Entra tenant's ID, the GUID on its Overview page in the Entra admin center."},
+		{entra.ErrInvalidClientID, http.StatusBadRequest, "invalid_client_id", "Enter the client (application) ID of the connection's app registration, from its Overview page."},
+		{entra.ErrInvalidClientSecret, http.StatusBadRequest, "invalid_client_secret", "Enter the value of a client secret of the connection's app registration, not its ID."},
+		{entra.ErrClientSecretRequired, http.StatusBadRequest, "client_secret_required", "A new client ID needs a client secret of that app registration too. Enter both."},
+		{entra.ErrConfirmationMismatch, http.StatusBadRequest, "confirmation_mismatch", "To remove the Entra tenant, type its display name exactly as shown."},
+		{entra.ErrInvalidCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out. Use the nextCursor of the previous page, or leave it out."},
 	} {
 		if errors.Is(err, k.err) {
 			return apiError{k.status, k.code, k.message}, nil
@@ -102,6 +124,13 @@ func (e apiError) VisitListPlatformOperatorsResponse(w http.ResponseWriter) erro
 func (e apiError) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitListPlatformAuditResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitListEntraTenantsResponse(w http.ResponseWriter) error       { return e.visit(w) }
+func (e apiError) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitGetEntraTenantResponse(w http.ResponseWriter) error         { return e.visit(w) }
+func (e apiError) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitTestEntraConnectionResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitListAppRegistrationsResponse(w http.ResponseWriter) error   { return e.visit(w) }
 func (e apiError) VisitGetMemberResponse(w http.ResponseWriter) error              { return e.visit(w) }
 func (e apiError) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
 	return e.visit(w)

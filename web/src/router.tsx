@@ -12,6 +12,7 @@ import { meQuery } from "./api/queries";
 import { AppShell } from "./components/AppShell";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
+import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { InvitationsPage } from "./pages/org/InvitationsPage";
 import { MemberPage } from "./pages/org/MemberPage";
@@ -136,6 +137,12 @@ const invitationsRoute = createRoute({
   component: InvitationsPage,
 });
 
+const entraTenantsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/entra-tenants",
+  component: EntraTenantsPage,
+});
+
 const defaultsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/defaults",
@@ -185,6 +192,7 @@ export const routeTree = rootRoute.addChildren([
       teamsRoute,
       teamRoute,
       invitationsRoute,
+      entraTenantsRoute,
       defaultsRoute,
       orgAuditRoute,
     ]),

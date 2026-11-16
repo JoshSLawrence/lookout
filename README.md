@@ -82,6 +82,7 @@ a message saying what to fix, if any are wrong.
 | `LOOKOUT_SIGNIN_CLIENT_ID`   | none (a fake ID in fake mode) | Client ID of the sign-in app registration          |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`, `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | none (unused in fake mode) | Its client secret, or a file holding it. Set one, not both |
 | `LOOKOUT_PLATFORM_OPERATORS` | none (the seeded fake operator in fake mode) | Comma-separated `<tenant ID>:<object ID>` pairs that are Platform operators |
+| `LOOKOUT_MASTER_KEY`, `LOOKOUT_MASTER_KEY_FILE` | none (a well-known key in fake mode) | The master key that encrypts connection client secrets: a base64-encoded 32-byte key (`openssl rand -base64 32`), or a file holding it. `api` and `worker` need the same one. To rotate it, list `2:<new key>,1:<old key>`; the worker reseals stored values with the new key as it starts, and the old one can then be dropped. Set one, not both |
 
 ### Sign-in
 
@@ -97,7 +98,7 @@ registration** per deployment
 4. List the first Platform operator's home tenant ID and object ID in
    `LOOKOUT_PLATFORM_OPERATORS`.
 
-Only `lookout api` reads these settings; `worker` and `migrate` start
+Only `lookout api` reads the sign-in settings; `worker` and `migrate` start
 without them. `LOOKOUT_PLATFORM_OPERATORS` is authoritative for the role it
 grants: removing an Account from it takes that away when the API next starts
 or the Account next signs in, and ends its sessions. Platform operators can
@@ -106,8 +107,11 @@ Those grants are separate: config changes never touch them, and the console
 can't revoke a config-listed Platform operator.
 
 Lookout admits someone at sign-in if they're a Platform operator, a member of
-an Organization, or have a pending Invitation addressed to their UPN (user
-principal name, compared ignoring case). Personal Microsoft accounts never
+an Organization, have a pending Invitation addressed to their UPN (user
+principal name, compared ignoring case), or their home Entra tenant is
+registered to an Organization with "users may sign in" turned on. Signing in
+that way doesn't make anyone a member: that still takes an Invitation.
+Personal Microsoft accounts never
 get in. Invitations match only the UPN, never the `email` claim: any tenant
 admin can set a user's email to someone else's address, but Entra lets a
 tenant give its members UPNs only in domains it has verified, and a domain
@@ -154,6 +158,29 @@ ownership to someone else, after a preview. Team changes lock the
 Organization and read the acting Account's roles again inside the
 transaction, and a deferred Postgres trigger refuses to commit a Team with no
 Team owner.
+
+### Entra tenants
+
+Organization admins register each Entra tenant with its **Entra
+connection**, a single-tenant app registration there
+([ADR-0003](docs/adr/0003-per-tenant-connections.md)). Lookout detects the
+connection's write mode, Tenant-wide or Owned-only, from the permissions
+actually granted to it
+([ADR-0005](docs/adr/0005-write-mode-detected-from-consent.md)). The worker
+keeps a Postgres mirror of each Entra tenant's app registrations, client
+secrets and certificates: a delta sync every 60 seconds, and a full sync
+nightly ([ADR-0001](docs/adr/0001-postgres-mirror-of-entra.md)).
+[`docs/setup/entra-connection.md`](docs/setup/entra-connection.md) explains
+how to set a connection up.
+
+In fake mode, an in-memory Graph stands in for Entra, seeded with three Entra
+tenants: Contoso (Tenant-wide), Fabrikam (Owned-only) and Tailspin Toys
+(read-only). The setup page lists their connections.
+
+`LOOKOUT_TEST_LIVE_GRAPH=1 mise run test:go ./internal/entra` syncs a real
+Entra tenant through a real connection, read from `LOOKOUT_DEV_TENANT_ID`,
+`LOOKOUT_DEV_CONN_CLIENT_ID` and `LOOKOUT_DEV_CONN_CLIENT_SECRET`. It changes
+nothing in Entra.
 
 `.env.example` lists the settings for local development. Each process serves
 `/healthz`, `/readyz` and Prometheus `/metrics` on its listen address; the web

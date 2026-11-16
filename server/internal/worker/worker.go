@@ -4,7 +4,10 @@
 //   - a no-op heartbeat that proves the worker is running: it runs on start
 //     and then every minute, and counts itself in
 //     lookout_worker_heartbeats_total;
-//   - a purge of expired sign-in attempts, every 15 minutes.
+//   - a purge of expired sign-in attempts, every 15 minutes;
+//   - every ScheduleEntraSyncsInterval, a job that queues a sync of each
+//     Entra tenant whose Organization's sync interval has passed, and the
+//     sync jobs themselves (entrasync.go).
 package worker
 
 import (
@@ -20,6 +23,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 )
 
 // HeartbeatInterval is how often the heartbeat job runs.
@@ -46,8 +50,9 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 }
 
 // New returns a River client that runs every Lookout job. Start it with
-// Start and stop it with Stop.
-func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) (*river.Client[pgx.Tx], error) {
+// Start and stop it with Stop. syncer syncs Entra tenants; with nil, they
+// aren't synced.
+func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, syncer *entra.Syncer) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
 		Help: "Heartbeat jobs the worker has run. It rises once a minute while the worker is healthy.",
@@ -63,23 +68,37 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) (*rive
 	if err := river.AddWorkerSafely(workers, &PurgeSignInAttemptsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
 		return nil, fmt.Errorf("register sign-in attempt purge worker: %w", err)
 	}
+	periodic := []*river.PeriodicJob{
+		river.NewPeriodicJob(
+			river.PeriodicInterval(HeartbeatInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(PurgeSignInAttemptsInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return PurgeSignInAttemptsArgs{}, nil },
+			nil,
+		),
+	}
+	if syncer != nil {
+		if err := river.AddWorkerSafely(workers, &ScheduleEntraSyncsWorker{Syncer: syncer, Log: log}); err != nil {
+			return nil, fmt.Errorf("register Entra sync scheduler: %w", err)
+		}
+		if err := river.AddWorkerSafely(workers, &SyncEntraTenantWorker{Syncer: syncer, Log: log}); err != nil {
+			return nil, fmt.Errorf("register Entra tenant sync worker: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(ScheduleEntraSyncsInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return ScheduleEntraSyncsArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Logger:  log,
-		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
-		Workers: workers,
-		PeriodicJobs: []*river.PeriodicJob{
-			river.NewPeriodicJob(
-				river.PeriodicInterval(HeartbeatInterval),
-				func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
-				&river.PeriodicJobOpts{RunOnStart: true},
-			),
-			river.NewPeriodicJob(
-				river.PeriodicInterval(PurgeSignInAttemptsInterval),
-				func() (river.JobArgs, *river.InsertOpts) { return PurgeSignInAttemptsArgs{}, nil },
-				nil,
-			),
-		},
+		Logger:       log,
+		Queues:       map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
+		Workers:      workers,
+		PeriodicJobs: periodic,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create River client: %w", err)

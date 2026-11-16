@@ -217,6 +217,21 @@ export const handlers = {
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) => json("post", "/api/v1/orgs/{orgSlug}/invitations", 201, body, onRequest),
 
+  entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
+
+  registerEntraTenant: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/entra-tenants", 201, body, onRequest),
+
+  testEntraConnection: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", "post", 200>,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", 200, body),
+
+  removeEntraTenant: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("delete", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", onRequest),
+
   allOrganizations: (
     body: ResponseBody<"/api/v1/platform/organizations", "get", 200> = { organizations: [] },
   ) => json("get", "/api/v1/platform/organizations", 200, body),

@@ -70,6 +70,39 @@ func (e AuditEntryActingRole) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionProblem.
+const (
+	AppNotFound    ConnectionProblem = "app_not_found"
+	ConsentMissing ConnectionProblem = "consent_missing"
+	Failed         ConnectionProblem = "failed"
+	InvalidSecret  ConnectionProblem = "invalid_secret"
+	SecretExpired  ConnectionProblem = "secret_expired"
+	TenantNotFound ConnectionProblem = "tenant_not_found"
+	Unreachable    ConnectionProblem = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionProblem enum.
+func (e ConnectionProblem) Valid() bool {
+	switch e {
+	case AppNotFound:
+		return true
+	case ConsentMissing:
+		return true
+	case Failed:
+		return true
+	case InvalidSecret:
+		return true
+	case SecretExpired:
+		return true
+	case TenantNotFound:
+		return true
+	case Unreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvitationStatus.
 const (
 	Accepted InvitationStatus = "accepted"
@@ -157,6 +190,30 @@ func (e OwnershipTransferTeamTarget) Valid() bool {
 	case Promoted:
 		return true
 	case Unchanged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PasswordLifetimeStatus.
+const (
+	NotSet     PasswordLifetimeStatus = "not_set"
+	Set        PasswordLifetimeStatus = "set"
+	Unknown    PasswordLifetimeStatus = "unknown"
+	Unreadable PasswordLifetimeStatus = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the PasswordLifetimeStatus enum.
+func (e PasswordLifetimeStatus) Valid() bool {
+	switch e {
+	case NotSet:
+		return true
+	case Set:
+		return true
+	case Unknown:
+		return true
+	case Unreadable:
 		return true
 	default:
 		return false
@@ -271,6 +328,30 @@ func (e ViolationRule) Valid() bool {
 	}
 }
 
+// Defines values for WriteMode.
+const (
+	Insufficient WriteMode = "insufficient"
+	OwnedOnly    WriteMode = "owned_only"
+	ReadOnly     WriteMode = "read_only"
+	TenantWide   WriteMode = "tenant_wide"
+)
+
+// Valid indicates whether the value is a known member of the WriteMode enum.
+func (e WriteMode) Valid() bool {
+	switch e {
+	case Insufficient:
+		return true
+	case OwnedOnly:
+		return true
+	case ReadOnly:
+		return true
+	case TenantWide:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ShowFakeSignInPageParamsCodeChallengeMethod.
 const (
 	S256 ShowFakeSignInPageParamsCodeChallengeMethod = "S256"
@@ -334,6 +415,44 @@ type AddTeamMemberRequest struct {
 	Role TeamRole `json:"role"`
 }
 
+// AppRegistration defines model for AppRegistration.
+type AppRegistration struct {
+	// AppId The application (client) ID.
+	AppId            openapi_types.UUID `json:"appId"`
+	Certificates     []Certificate      `json:"certificates"`
+	ClientSecrets    []ClientSecret     `json:"clientSecrets"`
+	CreatedInEntraAt *time.Time         `json:"createdInEntraAt"`
+
+	// DeletedInEntraAt When a sync found it deleted in Entra. Null while it exists.
+	DeletedInEntraAt *time.Time         `json:"deletedInEntraAt"`
+	DisplayName      string             `json:"displayName"`
+	EntraTenantId    openapi_types.UUID `json:"entraTenantId"`
+
+	// Id Lookout's ID for the app registration.
+	Id openapi_types.UUID `json:"id"`
+
+	// IsEntraConnection Whether this is the app registration of the Entra tenant's Entra connection.
+	IsEntraConnection bool      `json:"isEntraConnection"`
+	LastSyncedAt      time.Time `json:"lastSyncedAt"`
+
+	// LookoutIsOwner Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
+	LookoutIsOwner bool `json:"lookoutIsOwner"`
+
+	// ObjectId The application object's ID in Entra.
+	ObjectId openapi_types.UUID `json:"objectId"`
+
+	// OwnerObjectIds The object IDs of its Entra owners.
+	OwnerObjectIds []openapi_types.UUID `json:"ownerObjectIds"`
+}
+
+// AppRegistrationPage defines model for AppRegistrationPage.
+type AppRegistrationPage struct {
+	AppRegistrations []AppRegistration `json:"appRegistrations"`
+
+	// NextCursor Pass it as `cursor` to get the next page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+}
+
 // AuditActor defines model for AuditActor.
 type AuditActor struct {
 	// Account The Account that acted. Null when the system did.
@@ -390,6 +509,62 @@ type AuditTarget struct {
 	Type string `json:"type"`
 }
 
+// Certificate defines model for Certificate.
+type Certificate struct {
+	DisplayName *string            `json:"displayName"`
+	EndAt       *time.Time         `json:"endAt"`
+	Id          openapi_types.UUID `json:"id"`
+	KeyId       openapi_types.UUID `json:"keyId"`
+}
+
+// ClientSecret A client secret on an app registration, as Entra describes it. Lookout never sees its value.
+type ClientSecret struct {
+	DisplayName *string    `json:"displayName"`
+	EndAt       *time.Time `json:"endAt"`
+
+	// Hint The first characters of the value, as Entra shows them.
+	Hint    *string            `json:"hint"`
+	Id      openapi_types.UUID `json:"id"`
+	KeyId   openapi_types.UUID `json:"keyId"`
+	StartAt *time.Time         `json:"startAt"`
+}
+
+// ClientSecretValue The value of a client secret of the connection's app registration.
+// Lookout stores it encrypted and never returns it.
+type ClientSecretValue = string
+
+// ConnectionProblem Why an Entra connection doesn't work, or null if it does.
+type ConnectionProblem string
+
+// ConnectionTest defines model for ConnectionTest.
+type ConnectionTest struct {
+	GrantedPermissions []string `json:"grantedPermissions"`
+
+	// Message What the test found and, if something's wrong, what to do.
+	Message string `json:"message"`
+
+	// Ok Whether Lookout can sync the Entra tenant through the connection.
+	Ok bool `json:"ok"`
+
+	// Problem Why an Entra connection doesn't work, or null if it does.
+	Problem *ConnectionProblem `json:"problem"`
+
+	// WriteMode What the Entra connection may change, detected from the Microsoft
+	// Graph application permissions granted to it, or null if that isn't
+	// known yet:
+	//
+	// - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+	//   client secrets on every app registration.
+	// - `owned_only`: `Application.Read.All` and
+	//   `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+	//   only on app registrations it's an Entra owner of.
+	// - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+	//   Entra tenant but can't rotate.
+	// - `insufficient`: Lookout can't read every app registration, so it
+	//   can't sync the Entra tenant.
+	WriteMode *WriteMode `json:"writeMode"`
+}
+
 // CreateInvitationRequest defines model for CreateInvitationRequest.
 type CreateInvitationRequest struct {
 	// Email The address to invite. The invitee must sign in with an Entra account whose UPN is this address, ignoring case.
@@ -429,6 +604,70 @@ type DefaultDays = int
 type DeleteTeamRequest struct {
 	// ConfirmName The Team's name, typed to confirm.
 	ConfirmName string `json:"confirmName"`
+}
+
+// EntraConnection The app registration Lookout reaches the Entra tenant through. Its client secret is write-only.
+type EntraConnection struct {
+	// ClientId The client (application) ID of the connection's app registration.
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecretSetAt When its client secret was last saved.
+	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
+}
+
+// EntraTenant defines model for EntraTenant.
+type EntraTenant struct {
+	// AppRegistrationCount How many app registrations Lookout mirrors for it, not counting those deleted in Entra.
+	AppRegistrationCount int `json:"appRegistrationCount"`
+
+	// Connection The app registration Lookout reaches the Entra tenant through. Its client secret is write-only.
+	Connection EntraConnection `json:"connection"`
+	CreatedAt  time.Time       `json:"createdAt"`
+
+	// DisplayName What Lookout calls the Entra tenant.
+	//
+	// Example: Contoso production
+	DisplayName EntraTenantDisplayName `json:"displayName"`
+
+	// PasswordLifetime The `passwordLifetime` restriction of the Entra tenant's default app
+	// management policy, which caps how long client secrets can live.
+	// `unreadable` means the connection may not read the policy: grant it
+	// `Policy.Read.ApplicationConfiguration` to let it.
+	PasswordLifetime PasswordLifetime   `json:"passwordLifetime"`
+	Sync             EntraTenantSync    `json:"sync"`
+	TenantId         openapi_types.UUID `json:"tenantId"`
+
+	// UsersMaySignIn Whether people whose home Entra tenant this is may sign in to Lookout.
+	UsersMaySignIn bool            `json:"usersMaySignIn"`
+	WriteMode      WriteModeStatus `json:"writeMode"`
+}
+
+// EntraTenantDisplayName What Lookout calls the Entra tenant.
+//
+// Example: Contoso production
+type EntraTenantDisplayName = string
+
+// EntraTenantList defines model for EntraTenantList.
+type EntraTenantList struct {
+	EntraTenants []EntraTenant `json:"entraTenants"`
+}
+
+// EntraTenantSync defines model for EntraTenantSync.
+type EntraTenantSync struct {
+	InProgress bool `json:"inProgress"`
+
+	// LagSeconds Seconds since the last successful sync. Null if it has never synced.
+	LagSeconds *int `json:"lagSeconds"`
+
+	// LastError Why the last sync failed, and what to do about it. Null if it succeeded.
+	LastError   *string    `json:"lastError"`
+	LastErrorAt *time.Time `json:"lastErrorAt"`
+
+	// LastFinishedAt When the last sync finished, whether it succeeded or not.
+	LastFinishedAt  *time.Time `json:"lastFinishedAt"`
+	LastFullSyncAt  *time.Time `json:"lastFullSyncAt"`
+	LastStartedAt   *time.Time `json:"lastStartedAt"`
+	LastSucceededAt *time.Time `json:"lastSucceededAt"`
 }
 
 // Error defines model for Error.
@@ -688,6 +927,22 @@ type OwnershipTransferTeamSource string
 // already a Team owner.
 type OwnershipTransferTeamTarget string
 
+// PasswordLifetime The `passwordLifetime` restriction of the Entra tenant's default app
+// management policy, which caps how long client secrets can live.
+// `unreadable` means the connection may not read the policy: grant it
+// `Policy.Read.ApplicationConfiguration` to let it.
+type PasswordLifetime struct {
+	// Days maxLifetime in whole days.
+	Days *int `json:"days"`
+
+	// MaxLifetime The ISO 8601 duration Entra reports, such as `P90D`.
+	MaxLifetime *string                `json:"maxLifetime"`
+	Status      PasswordLifetimeStatus `json:"status"`
+}
+
+// PasswordLifetimeStatus defines model for PasswordLifetime.Status.
+type PasswordLifetimeStatus string
+
 // PlatformOperator defines model for PlatformOperator.
 type PlatformOperator struct {
 	Account AccountSummary `json:"account"`
@@ -709,6 +964,22 @@ type PlatformOperatorGrant struct {
 // PlatformOperatorList defines model for PlatformOperatorList.
 type PlatformOperatorList struct {
 	Operators []PlatformOperator `json:"operators"`
+}
+
+// RegisterEntraTenantRequest defines model for RegisterEntraTenantRequest.
+type RegisterEntraTenantRequest struct {
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecret The value of a client secret of the connection's app registration.
+	// Lookout stores it encrypted and never returns it.
+	ClientSecret *ClientSecretValue `json:"clientSecret,omitempty"`
+
+	// DisplayName What Lookout calls the Entra tenant.
+	//
+	// Example: Contoso production
+	DisplayName    EntraTenantDisplayName `json:"displayName"`
+	TenantId       openapi_types.UUID     `json:"tenantId"`
+	UsersMaySignIn *bool                  `json:"usersMaySignIn,omitempty"`
 }
 
 // Role An Organization member's role.
@@ -801,6 +1072,21 @@ type TransferOwnershipRequest struct {
 	TeamIds []openapi_types.UUID `json:"teamIds"`
 }
 
+// UpdateEntraTenantRequest defines model for UpdateEntraTenantRequest.
+type UpdateEntraTenantRequest struct {
+	ClientId *openapi_types.UUID `json:"clientId,omitempty"`
+
+	// ClientSecret The value of a client secret of the connection's app registration.
+	// Lookout stores it encrypted and never returns it.
+	ClientSecret *ClientSecretValue `json:"clientSecret,omitempty"`
+
+	// DisplayName What Lookout calls the Entra tenant.
+	//
+	// Example: Contoso production
+	DisplayName    *EntraTenantDisplayName `json:"displayName,omitempty"`
+	UsersMaySignIn *bool                   `json:"usersMaySignIn,omitempty"`
+}
+
 // ValidationError defines model for ValidationError.
 type ValidationError struct {
 	// Code Example: invalid_organization_defaults
@@ -834,6 +1120,44 @@ type Violation struct {
 // of a Locked Organization default) apply to Rotation bindings.
 type ViolationRule string
 
+// WriteMode What the Entra connection may change, detected from the Microsoft
+// Graph application permissions granted to it, or null if that isn't
+// known yet:
+//
+//   - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+//     client secrets on every app registration.
+//   - `owned_only`: `Application.Read.All` and
+//     `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+//     only on app registrations it's an Entra owner of.
+//   - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+//     Entra tenant but can't rotate.
+//   - `insufficient`: Lookout can't read every app registration, so it
+//     can't sync the Entra tenant.
+type WriteMode string
+
+// WriteModeStatus defines model for WriteModeStatus.
+type WriteModeStatus struct {
+	CheckedAt *time.Time `json:"checkedAt"`
+
+	// GrantedPermissions The Microsoft Graph application permissions granted to the connection, by name.
+	GrantedPermissions []string `json:"grantedPermissions"`
+
+	// Mode What the Entra connection may change, detected from the Microsoft
+	// Graph application permissions granted to it, or null if that isn't
+	// known yet:
+	//
+	// - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+	//   client secrets on every app registration.
+	// - `owned_only`: `Application.Read.All` and
+	//   `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+	//   only on app registrations it's an Entra owner of.
+	// - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+	//   Entra tenant but can't rotate.
+	// - `insufficient`: Lookout can't read every app registration, so it
+	//   can't sync the Entra tenant.
+	Mode *WriteMode `json:"mode"`
+}
+
 // AccountId defines model for AccountId.
 type AccountId = openapi_types.UUID
 
@@ -842,6 +1166,9 @@ type AuditCursor = string
 
 // AuditLimit defines model for AuditLimit.
 type AuditLimit = int
+
+// EntraTenantId defines model for EntraTenantId.
+type EntraTenantId = openapi_types.UUID
 
 // InvitationId defines model for InvitationId.
 type InvitationId = openapi_types.UUID
@@ -868,6 +1195,9 @@ type Forbidden = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
+
+// TooManyRequests defines model for TooManyRequests.
+type TooManyRequests = Error
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
@@ -906,6 +1236,18 @@ type ShowFakeSignInPageParams struct {
 // ShowFakeSignInPageParamsCodeChallengeMethod defines parameters for ShowFakeSignInPage.
 type ShowFakeSignInPageParamsCodeChallengeMethod string
 
+// ListAppRegistrationsParams defines parameters for ListAppRegistrations.
+type ListAppRegistrationsParams struct {
+	// EntraTenantId Only app registrations in this Entra tenant.
+	EntraTenantId *openapi_types.UUID `form:"entraTenantId,omitempty" json:"entraTenantId,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many app registrations to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListOrganizationAuditParams defines parameters for ListOrganizationAudit.
 type ListOrganizationAuditParams struct {
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
@@ -913,6 +1255,12 @@ type ListOrganizationAuditParams struct {
 
 	// Limit How many entries to return.
 	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// RemoveEntraTenantParams defines parameters for RemoveEntraTenant.
+type RemoveEntraTenantParams struct {
+	// Confirm The Entra tenant's display name, as the Organization admin typed it to confirm.
+	Confirm string `form:"confirm" json:"confirm"`
 }
 
 // RemoveMemberParams defines parameters for RemoveMember.
@@ -956,6 +1304,12 @@ type SetDefaultOrganizationJSONRequestBody = SetDefaultOrganizationRequest
 
 // SetOrganizationDefaultsJSONRequestBody defines body for SetOrganizationDefaults for application/json ContentType.
 type SetOrganizationDefaultsJSONRequestBody = OrganizationDefaults
+
+// RegisterEntraTenantJSONRequestBody defines body for RegisterEntraTenant for application/json ContentType.
+type RegisterEntraTenantJSONRequestBody = RegisterEntraTenantRequest
+
+// UpdateEntraTenantJSONRequestBody defines body for UpdateEntraTenant for application/json ContentType.
+type UpdateEntraTenantJSONRequestBody = UpdateEntraTenantRequest
 
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
@@ -1019,6 +1373,9 @@ type ServerInterface interface {
 	// GetOrganization Get an Organization
 	// (GET /api/v1/orgs/{orgSlug})
 	GetOrganization(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ListAppRegistrations List mirrored app registrations
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations)
+	ListAppRegistrations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListAppRegistrationsParams)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
@@ -1028,6 +1385,24 @@ type ServerInterface interface {
 	// SetOrganizationDefaults Change the Organization defaults
 	// (PUT /api/v1/orgs/{orgSlug}/defaults)
 	SetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ListEntraTenants List the Organization's Entra tenants
+	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
+	ListEntraTenants(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RegisterEntraTenant Register an Entra tenant
+	// (POST /api/v1/orgs/{orgSlug}/entra-tenants)
+	RegisterEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RemoveEntraTenant Remove an Entra tenant
+	// (DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	RemoveEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId, params RemoveEntraTenantParams)
+	// GetEntraTenant Get an Entra tenant
+	// (GET /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	GetEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
+	// UpdateEntraTenant Change an Entra tenant or its Entra connection
+	// (PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	UpdateEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
+	// TestEntraConnection Test an Entra connection
+	// (POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test)
+	TestEntraConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
 	// ListInvitations List the Organization's Invitations
 	// (GET /api/v1/orgs/{orgSlug}/invitations)
 	ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -1432,6 +1807,74 @@ func (siw *ServerInterfaceWrapper) GetOrganization(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListAppRegistrations operation middleware
+func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAppRegistrationsParams
+
+	// ------------- Optional query parameter "entraTenantId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "entraTenantId", r.URL.Query(), &params.EntraTenantId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "entraTenantId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "entraTenantId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAppRegistrations(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListOrganizationAudit operation middleware
 func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, r *http.Request) {
 
@@ -1530,6 +1973,214 @@ func (siw *ServerInterfaceWrapper) SetOrganizationDefaults(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetOrganizationDefaults(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListEntraTenants operation middleware
+func (siw *ServerInterfaceWrapper) ListEntraTenants(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListEntraTenants(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterEntraTenant operation middleware
+func (siw *ServerInterfaceWrapper) RegisterEntraTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterEntraTenant(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveEntraTenant operation middleware
+func (siw *ServerInterfaceWrapper) RemoveEntraTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveEntraTenantParams
+
+	// ------------- Required query parameter "confirm" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "confirm", r.URL.Query(), &params.Confirm, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "confirm"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "confirm", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveEntraTenant(w, r, orgSlug, tenantId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetEntraTenant operation middleware
+func (siw *ServerInterfaceWrapper) GetEntraTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetEntraTenant(w, r, orgSlug, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateEntraTenant operation middleware
+func (siw *ServerInterfaceWrapper) UpdateEntraTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateEntraTenant(w, r, orgSlug, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestEntraConnection operation middleware
+func (siw *ServerInterfaceWrapper) TestEntraConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId EntraTenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", r.PathValue("tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestEntraConnection(w, r, orgSlug, tenantId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2483,6 +3134,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit", wrapper.ListOrganizationAudit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.GetOrganizationDefaults)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.SetOrganizationDefaults)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.ListEntraTenants)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.RegisterEntraTenant)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.RemoveEntraTenant)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.GetEntraTenant)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.UpdateEntraTenant)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", wrapper.TestEntraConnection)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.ListAllOrganizations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.CreateOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/operators", wrapper.ListPlatformOperators)
@@ -2500,6 +3158,8 @@ type ConflictJSONResponse Error
 type ForbiddenJSONResponse Error
 
 type NotFoundJSONResponse Error
+
+type TooManyRequestsJSONResponse Error
 
 type UnauthorizedJSONResponse Error
 
@@ -3060,6 +3720,71 @@ func (response GetOrganization404JSONResponse) VisitGetOrganizationResponse(w ht
 	return err
 }
 
+type ListAppRegistrationsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListAppRegistrationsParams
+}
+
+type ListAppRegistrationsResponseObject interface {
+	VisitListAppRegistrationsResponse(w http.ResponseWriter) error
+}
+
+type ListAppRegistrations200JSONResponse AppRegistrationPage
+
+func (response ListAppRegistrations200JSONResponse) VisitListAppRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAppRegistrations400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListAppRegistrations400JSONResponse) VisitListAppRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAppRegistrations401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListAppRegistrations401JSONResponse) VisitListAppRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAppRegistrations404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListAppRegistrations404JSONResponse) VisitListAppRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListOrganizationAuditRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Params  ListOrganizationAuditParams
@@ -3292,6 +4017,489 @@ func (response SetOrganizationDefaults422JSONResponse) VisitSetOrganizationDefau
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEntraTenantsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListEntraTenantsResponseObject interface {
+	VisitListEntraTenantsResponse(w http.ResponseWriter) error
+}
+
+type ListEntraTenants200JSONResponse EntraTenantList
+
+func (response ListEntraTenants200JSONResponse) VisitListEntraTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEntraTenants400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListEntraTenants400JSONResponse) VisitListEntraTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEntraTenants401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListEntraTenants401JSONResponse) VisitListEntraTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEntraTenants404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListEntraTenants404JSONResponse) VisitListEntraTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenantRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *RegisterEntraTenantJSONRequestBody
+}
+
+type RegisterEntraTenantResponseObject interface {
+	VisitRegisterEntraTenantResponse(w http.ResponseWriter) error
+}
+
+type RegisterEntraTenant201JSONResponse EntraTenant
+
+func (response RegisterEntraTenant201JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RegisterEntraTenant400JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RegisterEntraTenant401JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RegisterEntraTenant403JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RegisterEntraTenant404JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterEntraTenant409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RegisterEntraTenant409JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveEntraTenantRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+	Params   RemoveEntraTenantParams
+}
+
+type RemoveEntraTenantResponseObject interface {
+	VisitRemoveEntraTenantResponse(w http.ResponseWriter) error
+}
+
+type RemoveEntraTenant204Response struct {
+}
+
+func (response RemoveEntraTenant204Response) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveEntraTenant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveEntraTenant400JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveEntraTenant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveEntraTenant401JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveEntraTenant403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveEntraTenant403JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveEntraTenant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveEntraTenant404JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEntraTenantRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+}
+
+type GetEntraTenantResponseObject interface {
+	VisitGetEntraTenantResponse(w http.ResponseWriter) error
+}
+
+type GetEntraTenant200JSONResponse EntraTenant
+
+func (response GetEntraTenant200JSONResponse) VisitGetEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEntraTenant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetEntraTenant400JSONResponse) VisitGetEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEntraTenant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetEntraTenant401JSONResponse) VisitGetEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEntraTenant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetEntraTenant404JSONResponse) VisitGetEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenantRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+	Body     *UpdateEntraTenantJSONRequestBody
+}
+
+type UpdateEntraTenantResponseObject interface {
+	VisitUpdateEntraTenantResponse(w http.ResponseWriter) error
+}
+
+type UpdateEntraTenant200JSONResponse EntraTenant
+
+func (response UpdateEntraTenant200JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateEntraTenant400JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateEntraTenant401JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateEntraTenant403JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateEntraTenant404JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEntraTenant409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateEntraTenant409JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnectionRequestObject struct {
+	OrgSlug  OrgSlug       `json:"orgSlug"`
+	TenantId EntraTenantId `json:"tenantId"`
+}
+
+type TestEntraConnectionResponseObject interface {
+	VisitTestEntraConnectionResponse(w http.ResponseWriter) error
+}
+
+type TestEntraConnection200JSONResponse ConnectionTest
+
+func (response TestEntraConnection200JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TestEntraConnection400JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TestEntraConnection401JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TestEntraConnection403JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response TestEntraConnection404JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestEntraConnection429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response TestEntraConnection429JSONResponse) VisitTestEntraConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5244,6 +6452,9 @@ type StrictServerInterface interface {
 	// GetOrganization Get an Organization
 	// (GET /api/v1/orgs/{orgSlug})
 	GetOrganization(ctx context.Context, request GetOrganizationRequestObject) (GetOrganizationResponseObject, error)
+	// ListAppRegistrations List mirrored app registrations
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations)
+	ListAppRegistrations(ctx context.Context, request ListAppRegistrationsRequestObject) (ListAppRegistrationsResponseObject, error)
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
@@ -5253,6 +6464,24 @@ type StrictServerInterface interface {
 	// SetOrganizationDefaults Change the Organization defaults
 	// (PUT /api/v1/orgs/{orgSlug}/defaults)
 	SetOrganizationDefaults(ctx context.Context, request SetOrganizationDefaultsRequestObject) (SetOrganizationDefaultsResponseObject, error)
+	// ListEntraTenants List the Organization's Entra tenants
+	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
+	ListEntraTenants(ctx context.Context, request ListEntraTenantsRequestObject) (ListEntraTenantsResponseObject, error)
+	// RegisterEntraTenant Register an Entra tenant
+	// (POST /api/v1/orgs/{orgSlug}/entra-tenants)
+	RegisterEntraTenant(ctx context.Context, request RegisterEntraTenantRequestObject) (RegisterEntraTenantResponseObject, error)
+	// RemoveEntraTenant Remove an Entra tenant
+	// (DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	RemoveEntraTenant(ctx context.Context, request RemoveEntraTenantRequestObject) (RemoveEntraTenantResponseObject, error)
+	// GetEntraTenant Get an Entra tenant
+	// (GET /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	GetEntraTenant(ctx context.Context, request GetEntraTenantRequestObject) (GetEntraTenantResponseObject, error)
+	// UpdateEntraTenant Change an Entra tenant or its Entra connection
+	// (PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId})
+	UpdateEntraTenant(ctx context.Context, request UpdateEntraTenantRequestObject) (UpdateEntraTenantResponseObject, error)
+	// TestEntraConnection Test an Entra connection
+	// (POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test)
+	TestEntraConnection(ctx context.Context, request TestEntraConnectionRequestObject) (TestEntraConnectionResponseObject, error)
 	// ListInvitations List the Organization's Invitations
 	// (GET /api/v1/orgs/{orgSlug}/invitations)
 	ListInvitations(ctx context.Context, request ListInvitationsRequestObject) (ListInvitationsResponseObject, error)
@@ -5647,6 +6876,33 @@ func (sh *strictHandler) GetOrganization(w http.ResponseWriter, r *http.Request,
 	}
 }
 
+// ListAppRegistrations operation middleware
+func (sh *strictHandler) ListAppRegistrations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListAppRegistrationsParams) {
+	var request ListAppRegistrationsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAppRegistrations(ctx, request.(ListAppRegistrationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAppRegistrations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAppRegistrationsResponseObject); ok {
+		if err := validResponse.VisitListAppRegistrationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListOrganizationAudit operation middleware
 func (sh *strictHandler) ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams) {
 	var request ListOrganizationAuditRequestObject
@@ -5726,6 +6982,181 @@ func (sh *strictHandler) SetOrganizationDefaults(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrganizationDefaultsResponseObject); ok {
 		if err := validResponse.VisitSetOrganizationDefaultsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListEntraTenants operation middleware
+func (sh *strictHandler) ListEntraTenants(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListEntraTenantsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListEntraTenants(ctx, request.(ListEntraTenantsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEntraTenants")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListEntraTenantsResponseObject); ok {
+		if err := validResponse.VisitListEntraTenantsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterEntraTenant operation middleware
+func (sh *strictHandler) RegisterEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request RegisterEntraTenantRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body RegisterEntraTenantJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterEntraTenant(ctx, request.(RegisterEntraTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterEntraTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterEntraTenantResponseObject); ok {
+		if err := validResponse.VisitRegisterEntraTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveEntraTenant operation middleware
+func (sh *strictHandler) RemoveEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId, params RemoveEntraTenantParams) {
+	var request RemoveEntraTenantRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveEntraTenant(ctx, request.(RemoveEntraTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveEntraTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveEntraTenantResponseObject); ok {
+		if err := validResponse.VisitRemoveEntraTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetEntraTenant operation middleware
+func (sh *strictHandler) GetEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId) {
+	var request GetEntraTenantRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetEntraTenant(ctx, request.(GetEntraTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetEntraTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetEntraTenantResponseObject); ok {
+		if err := validResponse.VisitGetEntraTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateEntraTenant operation middleware
+func (sh *strictHandler) UpdateEntraTenant(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId) {
+	var request UpdateEntraTenantRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+
+	var body UpdateEntraTenantJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateEntraTenant(ctx, request.(UpdateEntraTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateEntraTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateEntraTenantResponseObject); ok {
+		if err := validResponse.VisitUpdateEntraTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestEntraConnection operation middleware
+func (sh *strictHandler) TestEntraConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId) {
+	var request TestEntraConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TenantId = tenantId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TestEntraConnection(ctx, request.(TestEntraConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestEntraConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestEntraConnectionResponseObject); ok {
+		if err := validResponse.VisitTestEntraConnectionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

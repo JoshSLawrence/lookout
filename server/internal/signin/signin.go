@@ -63,18 +63,10 @@ func fail(reason Reason, format string, args ...any) *Error {
 // TenantPolicy reports whether an Entra tenant's users may sign in: whether
 // it's registered to an Organization with "users may sign in" turned on.
 // It's the last rule of the sign-in gate (see Service.admit).
+// *entra.Service implements it from the registered Entra tenants.
 type TenantPolicy interface {
 	AllowsSignIn(ctx context.Context, tenantID uuid.UUID) (bool, error)
 }
-
-// NoRegisteredTenants is the TenantPolicy until Entra tenants can be
-// registered to Organizations (#9): no Entra tenant is, so the gate admits
-// only Platform operators, Organization members and people with a pending
-// Invitation.
-type NoRegisteredTenants struct{}
-
-// AllowsSignIn implements TenantPolicy.
-func (NoRegisteredTenants) AllowsSignIn(context.Context, uuid.UUID) (bool, error) { return false, nil }
 
 // Service signs people in.
 type Service struct {
@@ -345,8 +337,8 @@ func auditConfigRevoked(ctx context.Context, q *dbq.Queries, accountID uuid.UUID
 //  3. someone with a pending, unexpired Invitation addressed to their
 //     verified UPN (auth.VerifiedUPN), ignoring case. Never their email
 //     claim, which their tenant admin can set to anyone's address;
-//  4. someone whose home Entra tenant TenantPolicy allows. Registering
-//     Entra tenants to Organizations comes in #9; until then it allows none.
+//  4. someone whose home Entra tenant TenantPolicy allows: one registered
+//     to an Organization with "users may sign in" turned on.
 func (s *Service) admit(ctx context.Context, id auth.Identity, isOperator bool) error {
 	if isOperator {
 		return nil

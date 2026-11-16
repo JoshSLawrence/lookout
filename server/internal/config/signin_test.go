@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"bytes"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,14 +14,20 @@ import (
 )
 
 // realSignIn is the sign-in config that LoadAPI requires in real mode, plus
-// the database URL.
+// the database URL and the master key.
 func realSignIn() map[string]string {
 	return map[string]string{
 		config.EnvDatabaseURL:    validDB,
 		config.EnvPublicBaseURL:  "https://lookout.contoso.example",
 		config.EnvSignInClientID: "11111111-2222-3333-4444-555555555555",
 		config.EnvSignInSecret:   "not-a-real-secret",
+		config.EnvMasterKey:      testMasterKey(),
 	}
+}
+
+// testMasterKey is a well-formed master key that protects nothing.
+func testMasterKey() string {
+	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 }
 
 func with(base map[string]string, kv ...string) map[string]string {
@@ -69,6 +77,7 @@ func TestLoadSignInRealModeRequiresEverything(t *testing.T) {
 		"LOOKOUT_PUBLIC_BASE_URL is not set",
 		"LOOKOUT_SIGNIN_CLIENT_ID is not set",
 		"neither LOOKOUT_SIGNIN_CLIENT_SECRET nor LOOKOUT_SIGNIN_CLIENT_SECRET_FILE is set",
+		"no master key: set LOOKOUT_MASTER_KEY or LOOKOUT_MASTER_KEY_FILE",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q doesn't mention %q", err, want)
@@ -157,6 +166,48 @@ func TestLoadSignInAllowsPlainHTTPOnLoopback(t *testing.T) {
 		if _, err := config.LoadAPI(env(with(realSignIn(), config.EnvPublicBaseURL, base))); err != nil {
 			t.Errorf("Load with %s: %v", base, err)
 		}
+	}
+}
+
+func TestLoadMasterKey(t *testing.T) {
+	// The worker needs the master key in real mode, and says so.
+	_, err := config.LoadWorker(env(map[string]string{config.EnvDatabaseURL: validDB}))
+	if err == nil || !strings.Contains(err.Error(), config.EnvMasterKey) {
+		t.Errorf("LoadWorker without a master key: err = %v, want one naming %s", err, config.EnvMasterKey)
+	}
+	cfg, err := config.LoadWorker(env(map[string]string{config.EnvDatabaseURL: validDB, config.EnvMasterKey: testMasterKey()}))
+	if err != nil || cfg.MasterKey == nil {
+		t.Fatalf("LoadWorker: %v", err)
+	}
+	if cfg.PublicBaseURL != "" {
+		t.Error("LoadWorker read the sign-in settings")
+	}
+	_, err = config.LoadWorker(env(map[string]string{config.EnvDatabaseURL: validDB, config.EnvMasterKey: "not a key"}))
+	if err == nil || strings.Contains(err.Error(), "not a key") {
+		t.Errorf("LoadWorker with a bad master key: err = %v, want an error that doesn't echo it", err)
+	}
+
+	// Fake mode falls back to a well-known key, the same in every process.
+	fake := map[string]string{config.EnvDatabaseURL: validDB, config.EnvAzure: "fake"}
+	worker, err := config.LoadWorker(env(fake))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := config.LoadAPI(env(fake))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := api.MasterKey.Seal([]byte("value"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := worker.MasterKey.Open(sealed, nil); err != nil || string(got) != "value" {
+		t.Errorf("the worker can't open what the API sealed in fake mode: %q, %v", got, err)
+	}
+
+	// migrate never needs it.
+	if cfg, err := config.Load(env(map[string]string{config.EnvDatabaseURL: validDB})); err != nil || cfg.MasterKey != nil {
+		t.Errorf("Load read the master key: %v", err)
 	}
 }
 

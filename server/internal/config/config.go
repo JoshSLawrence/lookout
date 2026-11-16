@@ -5,6 +5,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
@@ -42,6 +45,8 @@ const (
 	EnvSignInSecret      = "LOOKOUT_SIGNIN_CLIENT_SECRET"
 	EnvSignInSecretFile  = "LOOKOUT_SIGNIN_CLIENT_SECRET_FILE"
 	EnvPlatformOperators = "LOOKOUT_PLATFORM_OPERATORS"
+	EnvMasterKey         = secretbox.EnvKey
+	EnvMasterKeyFile     = secretbox.EnvKeyFile
 	defaultAPIListen     = ":8081"
 	defaultWorkerListen  = ":8082"
 	defaultLogLevel      = "info"
@@ -81,8 +86,8 @@ type Config struct {
 	WorkerListenAddr string
 	// LogLevel is the minimum level written to the log.
 	LogLevel slog.Level
-	// The sign-in settings below are read only by LoadAPI; Load leaves them
-	// empty.
+	// The sign-in settings below are read only by LoadAPI; Load and
+	// LoadWorker leave them empty.
 
 	// PublicBaseURL is the origin people open Lookout on, such as
 	// https://lookout.contoso.example, with no trailing slash.
@@ -96,6 +101,10 @@ type Config struct {
 	// PlatformOperators are the Accounts that deployment config makes
 	// Platform operators.
 	PlatformOperators []EntraIdentity
+
+	// MasterKey encrypts connection client secrets in Postgres. LoadAPI and
+	// LoadWorker read it; Load leaves it nil.
+	MasterKey *secretbox.Keyring
 }
 
 // SignInRedirectURI is the redirect URI to register on the sign-in app
@@ -107,15 +116,25 @@ func (c Config) SignInRedirectURI() string {
 // Load reads the configuration every command needs through getenv, normally
 // os.Getenv. It returns every problem it finds, joined into one error.
 func Load(getenv func(string) string) (Config, error) {
-	return load(getenv, false)
+	return load(getenv, needs{})
 }
 
-// LoadAPI is Load plus the sign-in settings, which only `lookout api` needs.
+// LoadAPI is Load plus the master key and the sign-in settings, which
+// `lookout api` needs.
 func LoadAPI(getenv func(string) string) (Config, error) {
-	return load(getenv, true)
+	return load(getenv, needs{signIn: true, masterKey: true})
 }
 
-func load(getenv func(string) string, signIn bool) (Config, error) {
+// LoadWorker is Load plus the master key, which `lookout worker` needs to
+// reach Entra through each Entra connection.
+func LoadWorker(getenv func(string) string) (Config, error) {
+	return load(getenv, needs{masterKey: true})
+}
+
+// needs are the settings beyond the common ones that a command reads.
+type needs struct{ signIn, masterKey bool }
+
+func load(getenv func(string) string, n needs) (Config, error) {
 	var errs []error
 	get := func(name, fallback string) string {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
@@ -155,7 +174,14 @@ func load(getenv func(string) string, signIn bool) (Config, error) {
 		errs = append(errs, fmt.Errorf("%s is %q: set it to debug, info, warn or error", EnvLogLevel, level))
 	}
 
-	if signIn {
+	if n.masterKey {
+		key, err := loadMasterKey(cfg.Azure, getenv)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		cfg.MasterKey = key
+	}
+	if n.signIn {
 		errs = append(errs, loadSignIn(&cfg, get)...)
 	}
 
@@ -163,6 +189,23 @@ func load(getenv func(string) string, signIn bool) (Config, error) {
 		return Config{}, fmt.Errorf("invalid configuration:\n%w", errors.Join(errs...))
 	}
 	return cfg, nil
+}
+
+// fakeMasterKeySeed derives the master key that fake mode uses when none is
+// configured. It's public knowledge, so it protects nothing: fake mode never
+// holds real credentials.
+const fakeMasterKeySeed = "lookout fake mode master key, which protects nothing"
+
+// loadMasterKey reads the master key. Real mode requires one; fake mode
+// falls back to a well-known key, because fake connections hold no real
+// client secrets.
+func loadMasterKey(mode AzureMode, getenv func(string) string) (*secretbox.Keyring, error) {
+	unset := strings.TrimSpace(getenv(EnvMasterKey)) == "" && strings.TrimSpace(getenv(EnvMasterKeyFile)) == ""
+	if unset && mode == AzureFake {
+		sum := sha256.Sum256([]byte(fakeMasterKeySeed))
+		return secretbox.Parse(base64.StdEncoding.EncodeToString(sum[:]))
+	}
+	return secretbox.FromEnv(getenv)
 }
 
 func validateDatabaseURL(raw string) error {

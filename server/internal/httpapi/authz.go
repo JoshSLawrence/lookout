@@ -41,6 +41,11 @@ var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/teams":                  true,
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}":         true,
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/members": true,
+	// Members browse the master list, which names each app registration's
+	// Entra tenant. Changing Entra tenants is for admins.
+	"GET " + OrgPrefix + "{orgSlug}/entra-tenants":            true,
+	"GET " + OrgPrefix + "{orgSlug}/entra-tenants/{tenantId}": true,
+	"GET " + OrgPrefix + "{orgSlug}/app-registrations":        true,
 	// Team owners need the Organization defaults to create Rotation
 	// bindings. Only Organization admins change them.
 	"GET " + OrgPrefix + "{orgSlug}/defaults": true,

@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
 
@@ -95,6 +97,49 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants", nil),
+	{
+		// Registering another Organization's Entra tenant is refused, even
+		// with a working connection there, and the refusal names nothing of
+		// that Organization, not even that it has the tenant.
+		method: http.MethodPost, path: "/api/v1/orgs/{orgSlug}/entra-tenants",
+		attacks: func(from, to *orgFixture) []attack {
+			body := api.RegisterEntraTenantRequest{
+				TenantId: to.tenantID, DisplayName: "Attacker", ClientId: to.connectionClientID, ClientSecret: new(to.connectionSecret),
+			}
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/entra-tenants", body: body, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/entra-tenants", body: body, want: []int{http.StatusConflict, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", nil),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", func(*orgFixture) any {
+		return api.UpdateEntraTenantRequest{DisplayName: new("Hijacked"), UsersMaySignIn: new(true), ClientSecret: new("attacker-secret")}
+	}),
+	{
+		method: http.MethodDelete, path: "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}",
+		attacks: func(from, to *orgFixture) []attack {
+			rest := "/entra-tenants/" + to.tenantID.String() + "?confirm=" + url.QueryEscape(to.tenantName)
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + rest, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + rest, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", nil),
+	{
+		// Filtering the mirror by another Organization's Entra tenant finds
+		// nothing.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/app-registrations",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/app-registrations", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/app-registrations?entraTenantId=" + to.tenantID.String(), want: []int{http.StatusOK}},
+				{path: "/api/v1/orgs/" + from.slug + "/app-registrations"},
+			}
+		},
+	},
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
 		// Valid and different from the target's, so a write would show.
@@ -200,10 +245,12 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{accountId}", to.memberID.String(),
 			"{invitationId}", to.invitationID.String(),
 			"{teamId}", to.teamID.String(),
+			"{tenantId}", to.tenantID.String(),
 			"{adminId}", to.admin.accountID.String(),
 		).Replace(target)
 	}
-	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") || strings.Contains(path, "{teamId}")
+	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
+		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -227,12 +274,21 @@ type orgFixture struct {
 	id, memberID, invitationID, teamID uuid.UUID
 	slug, name, inviteEmail, teamName  string
 	admin, member                      *browser
+	// An Entra tenant, synced from the fake Graph, and one of its app
+	// registrations.
+	tenantID            uuid.UUID
+	tenantName, appName string
+	connectionClientID  uuid.UUID
+	connectionSecret    string
 }
 
 // secrets are the things that no response to anyone outside the
 // Organization may contain.
 func (f *orgFixture) secrets() []string {
-	return []string{f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName}
+	return []string{
+		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
+		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
+	}
 }
 
 // TestOrganizationIsolation proves that an Account in one Organization can't
@@ -275,6 +331,26 @@ func TestOrganizationIsolation(t *testing.T) {
 		}
 		f.teamID = h.createTeam(f.admin, f.slug, f.teamName).Id
 		wantStatus(t, h.addTeamMember(f.admin, f.slug, f.teamID, f.memberID, api.TeamRoleOwner), http.StatusCreated)
+	}
+
+	// Each registers one of the fake Graph's Entra tenants, which syncs.
+	for _, reg := range []struct {
+		f    *orgFixture
+		seed azure.FakeTenantSeed
+		app  string
+	}{
+		{alpha, azure.FakeTenants[0], "Contoso Payroll API"},
+		{bravo, azure.FakeTenants[1], "Fabrikam Orders"},
+	} {
+		f := reg.f
+		f.tenantID, f.connectionClientID, f.appName = reg.seed.TenantID, reg.seed.ClientID, reg.app
+		f.connectionSecret = reg.seed.ClientSecret
+		f.tenantName = reg.seed.DisplayName + " tenant of " + f.slug
+		h.registerFakeTenant(f.admin, f.slug, reg.seed, f.tenantName)
+		h.sync(f.tenantID)
+		if !slices.ContainsFunc(h.appRegistrations(f.admin, f.slug, ""), func(a api.AppRegistration) bool { return a.DisplayName == f.appName }) {
+			t.Fatalf("%s's Entra tenant didn't sync %q", f.slug, f.appName)
+		}
 	}
 
 	for _, tc := range []struct {
@@ -387,7 +463,11 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'teamMembers', (SELECT jsonb_agg(tm ORDER BY tm.team_id, tm.account_id) FROM team_members tm WHERE tm.organization_id = $1),
 		'audit', (SELECT count(*) FROM audit_entries a WHERE a.organization_id = $1),
 		'rotationDefaults', (SELECT to_jsonb(d) FROM organization_defaults d WHERE d.organization_id = $1),
-		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1)
+		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1),
+		'entraTenants', (SELECT jsonb_agg(e ORDER BY e.tenant_id) FROM entra_tenants e WHERE e.organization_id = $1),
+		'appRegistrations', (SELECT jsonb_agg(r ORDER BY r.id) FROM app_registrations r WHERE r.organization_id = $1),
+		'clientSecrets', (SELECT count(*) FROM client_secrets s
+			JOIN app_registrations r ON r.id = s.app_registration_id WHERE r.organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {
 		t.Fatal(err)

@@ -23,6 +23,9 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	own := &orgFixture{slug: "contoso", admin: avery, memberID: avery.accountID, teamName: "Contoso Payments"}
 	own.invitationID = h.invite(avery, "contoso", "pending@contoso.example").Id
 	own.teamID = h.createTeam(avery, "contoso", own.teamName).Id
+	// An Entra tenant to name in requests, so they're valid.
+	own.tenantID, own.tenantName = contosoSeed.TenantID, "Contoso"
+	own.connectionClientID, own.connectionSecret = contosoSeed.ClientID, contosoSeed.ClientSecret
 
 	if !httpapi.OrgMemberRoutes["GET /api/v1/orgs/{orgSlug}/defaults"] {
 		t.Error("OrgMemberRoutes is missing GET /api/v1/orgs/{orgSlug}/defaults: Team owners need the Organization defaults")

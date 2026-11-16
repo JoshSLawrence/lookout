@@ -17,7 +17,7 @@ func TestHeartbeatRunsOnStart(t *testing.T) {
 	pool := dbtest.Pool(t)
 	log := slog.New(slog.DiscardHandler)
 
-	client, err := worker.New(pool, log, prometheus.NewRegistry())
+	client, err := worker.New(pool, log, prometheus.NewRegistry(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

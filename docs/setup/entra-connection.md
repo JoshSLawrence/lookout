@@ -1,0 +1,196 @@
+# Setting up an Entra connection
+
+Lookout reaches each Entra tenant through an **Entra connection**: a
+single-tenant app registration in that tenant, and a client secret for it
+([ADR-0003](../adr/0003-per-tenant-connections.md)). An Organization admin
+registers the Entra tenant and its connection in Lookout, and Lookout's
+worker then keeps a copy of the tenant's app registrations, client secrets
+and certificates in Postgres ([ADR-0001](../adr/0001-postgres-mirror-of-entra.md)).
+
+This page covers creating the connection, choosing its write mode, making it
+an owner of its own app registration, and registering it in Lookout. The
+examples use the Azure CLI (`az`), signed in to the Entra tenant as someone
+who can create app registrations and grant admin consent.
+
+## 1. Create the app registration
+
+Create a single-tenant app registration, its service principal (the
+"enterprise app" that permissions are granted to) and a client secret:
+
+```sh
+az ad app create --display-name "Lookout Entra connection" --sign-in-audience AzureADMyOrg \
+  --query appId -o tsv                      # prints the client ID
+az ad sp create --id <client-id>
+az ad app credential reset --id <client-id> --display-name "Lookout" --years 1 --append \
+  --query password -o tsv                   # prints the client secret's value
+```
+
+Keep the client secret's value for step 4: Entra shows it only once. In the
+Entra admin center the same steps are **App registrations → New
+registration** (accounts in this organizational directory only), then
+**Certificates & secrets → New client secret**.
+
+## 2. Choose a write mode
+
+Lookout never asks which write mode to use. It reads the Microsoft Graph
+application permissions actually granted to the connection and shows the
+result ([ADR-0005](../adr/0005-write-mode-detected-from-consent.md)):
+
+| Write mode     | Application permissions                                   | Lookout can rotate client secrets on              |
+| -------------- | --------------------------------------------------------- | ------------------------------------------------- |
+| **Tenant-wide** | `Application.ReadWrite.All`                               | every app registration in the Entra tenant        |
+| **Owned-only** | `Application.Read.All` and `Application.ReadWrite.OwnedBy` | only app registrations the connection is an Entra owner of |
+
+**The trade-off.** Tenant-wide is simpler: every app registration a Team
+claims can be rotated at once. But `Application.ReadWrite.All` lets whoever
+holds the connection's client secret add credentials to *any* app
+registration, including highly privileged ones, so a compromise of Lookout,
+or a bug in it, reaches the whole tenant. Owned-only limits that to the app
+registrations you've made the connection an owner of, at the cost of one
+extra step per app registration: until the connection owns it, Lookout can
+show it but won't let a Team create a rotation binding on it. Prefer
+Owned-only unless that step is impractical for you.
+
+Grant the permissions as **application** permissions, with admin consent:
+
+```sh
+# Tenant-wide: Application.ReadWrite.All
+az ad app permission add --id <client-id> --api 00000003-0000-0000-c000-000000000000 \
+  --api-permissions 1bfefb4e-e0b5-418b-a88f-73c46d2cc8e9=Role
+
+# Or Owned-only: Application.Read.All and Application.ReadWrite.OwnedBy
+az ad app permission add --id <client-id> --api 00000003-0000-0000-c000-000000000000 \
+  --api-permissions 9a5d68dd-52b0-4cc2-bd40-abcf44ac3a30=Role 18a4783c-866b-4cc7-a460-3d5e5662c884=Role
+
+az ad app permission admin-consent --id <client-id>
+```
+
+In the admin center: **API permissions → Add a permission → Microsoft Graph →
+Application permissions**, then **Grant admin consent**.
+
+A connection with only `Application.Read.All` works too: Lookout shows the
+tenant's app registrations as **Read-only** and rotates nothing. Without
+`Application.Read.All` (or `Application.ReadWrite.All`) Lookout can't read
+every app registration, so it can't sync the tenant and says so.
+
+**Optional:** grant `Policy.Read.ApplicationConfiguration` as well, so
+Lookout can read the tenant's default app management policy. When the policy
+sets a `passwordLifetime`, Lookout shows it with the Entra tenant, and the
+client secrets Lookout creates must not outlive it. Without the permission,
+Lookout shows the limit as unknown.
+
+Permissions changes reach Lookout on its own: the worker checks the granted
+permissions again every few minutes and on every full sync.
+
+## 3. Make the connection an owner of its own app registration
+
+Lookout rotates each connection's own client secret through that same
+connection. In Owned-only mode that only works if the connection's service
+principal is an Entra **owner of its own app registration**, so add it:
+
+```sh
+sp=$(az ad sp show --id <client-id> --query id -o tsv)
+az ad app owner add --id <client-id> --owner-object-id "$sp"
+```
+
+Do the same for every other app registration you want Lookout to rotate in
+Owned-only mode: `az ad app owner add --id <their client ID> --owner-object-id
+"$sp"`. Lookout shows, for each app registration, whether the connection is
+one of its owners. In Tenant-wide mode none of this is needed, but it does no
+harm.
+
+Lookout recognises the connection's own app registration by its client ID and
+marks it with a badge. Teams can't claim it.
+
+## 4. Register the Entra tenant in Lookout
+
+As an Organization admin, open **Entra tenants → Register an Entra tenant**
+and enter:
+
+- **Tenant ID:** the directory ID on the tenant's Overview page.
+- **Display name:** what Lookout calls the tenant.
+- **Client ID** and **Client secret** from step 1.
+- **Users may sign in:** whether people whose home Entra tenant this is may
+  sign in to Lookout. They still need an Invitation to join an Organization.
+
+Before saving, Lookout checks that you control the tenant, because a tenant
+ID is public. It needs all of these, and otherwise saves nothing and says
+what to fix:
+
+- Entra issues a token for the connection in that tenant (the problems
+  below say why it might not).
+- A tenant admin has granted the connection a Microsoft Graph application
+  permission that reads app registrations: `Application.Read.All` or
+  `Application.ReadWrite.All`, as in step 2. Grant permissions before
+  registering.
+- The connection's app registration is homed in that tenant, as the
+  single-tenant app registration from step 1 is. A multi-tenant app from
+  another tenant is refused, even if someone here consented to it.
+
+Changing the client ID or client secret later is checked the same way.
+
+An Entra tenant can belong to only one Organization. Lookout stores the client
+secret encrypted with the deployment's master key (`LOOKOUT_MASTER_KEY`) and
+never shows it again: to change it, edit the Entra tenant and enter a new one.
+When the master key is rotated, the worker reseals stored client secrets with
+the new key as it starts; after that, the old key can be dropped.
+
+Then choose **Test connection**, at most once every 10 seconds per tenant. It
+gets a new token through the connection and reads its permissions, and
+either shows the write mode or says what's wrong:
+
+| Problem              | What to do                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| Invalid client secret | Enter the client secret's *value*, not its ID, for this client ID                 |
+| Client secret expired | Create a new client secret and save it in Lookout                                  |
+| Tenant not found     | Check the tenant ID                                                                |
+| App not found        | Check the client ID, and that the app registration is in this tenant               |
+| Consent missing      | Grant the permissions in step 2 as application permissions, with admin consent     |
+| Unreachable          | Check that Lookout can reach `login.microsoftonline.com` and `graph.microsoft.com` |
+
+## Sync
+
+The worker syncs each Entra tenant with a Microsoft Graph delta query every
+60 seconds (an Organization setting; 30 seconds at least), and runs a full
+sync after 02:00 UTC each night, after a connection change, and whenever
+Graph no longer accepts the last delta link. A full sync also notices app
+registrations deleted in Entra that a delta query missed. An app registration
+deleted in Entra stays in Lookout, marked deleted, and comes back if it's
+restored. Lookout honours Graph's throttling (`Retry-After`).
+
+Delta queries don't report changes to app registrations' Entra owners. So a
+delta sync reads the owners of only the app registrations that changed, and
+every app registration's owners are read on each full sync and every 15
+minutes, in a few paged requests. **An owner change on its own can therefore
+take up to 15 minutes to show in Lookout.** Refreshing a single app
+registration, and the ownership check when a Team claims one, read its
+owners live, so they never act on stale owners.
+
+Each Entra tenant shows when it last synced, when it last had a full sync,
+and, if the last sync failed, why. The worker's `/metrics` export
+`lookout_entra_sync_lag_seconds` (seconds since each tenant last synced),
+`lookout_entra_syncs_total` and `lookout_entra_sync_duration_seconds`, and
+`lookout_graph_throttled_total` and `lookout_graph_throttle_wait_seconds_total`
+for Graph throttling.
+
+Removing an Entra tenant deletes its connection and Lookout's copy of its app
+registrations. It changes nothing in Entra.
+
+## Fake mode
+
+With `LOOKOUT_AZURE=fake`, an in-memory Graph stands in for Entra. It knows
+three Entra tenants, the home tenants of the fake sign-in page's people:
+
+| Tenant        | Tenant ID                              | Client ID                              | Client secret                     | Write mode  |
+| ------------- | -------------------------------------- | -------------------------------------- | --------------------------------- | ----------- |
+| Contoso       | `ec843c53-e1e9-48c9-92cf-65c23f43a754` | `5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2` | `fake-contoso-connection-secret`  | Tenant-wide |
+| Fabrikam      | `2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f` | `6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3` | `fake-fabrikam-connection-secret` | Owned-only  |
+| Tailspin Toys | `7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c` | `7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4` | `fake-tailspin-connection-secret` | Read-only   |
+
+Any other tenant ID also works with one of these connections, as a copy of
+that tenant whose connection is homed there, so several Organizations can
+each register one. Registering
+Contoso with "users may sign in" lets the fake sign-in page's Blake Member
+sign in. Tests control the fake through `azure.FakeGraph`: they add and remove
+app registrations and client secrets, change owners, and change a tenant's
+write mode.

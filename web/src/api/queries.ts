@@ -7,8 +7,10 @@ import {
   api,
   setCsrfToken,
   type AuditPage,
+  type RegisterEntraTenantRequest,
   type OrganizationDefaults,
   type Role,
+  type UpdateEntraTenantRequest,
   type TeamRole,
   type Violation,
 } from "./client";
@@ -394,6 +396,61 @@ export const orgAuditQuery = (orgSlug: string) =>
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     retry: retryTransient,
   });
+
+// --- Entra tenants -----------------------------------------------------------
+
+export const entraTenantsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "entra-tenants"],
+    queryFn: async () =>
+      unwrap(
+        "Loading Entra tenants",
+        await api.GET("/api/v1/orgs/{orgSlug}/entra-tenants", { params: { path: { orgSlug } } }),
+      ).entraTenants,
+    retry: retryTransient,
+  });
+
+export async function registerEntraTenant(orgSlug: string, body: RegisterEntraTenantRequest) {
+  return unwrap(
+    "Registering the Entra tenant",
+    await api.POST("/api/v1/orgs/{orgSlug}/entra-tenants", { params: { path: { orgSlug } }, body }),
+  );
+}
+
+export async function updateEntraTenant(
+  orgSlug: string,
+  tenantId: string,
+  body: UpdateEntraTenantRequest,
+) {
+  return unwrap(
+    "Saving the Entra tenant",
+    await api.PATCH("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", {
+      params: { path: { orgSlug, tenantId } },
+      body,
+    }),
+  );
+}
+
+/** Removes an Entra tenant. confirm is its display name, as typed. */
+export async function removeEntraTenant(orgSlug: string, tenantId: string, confirm: string) {
+  check(
+    "Removing the Entra tenant",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", {
+      params: { path: { orgSlug, tenantId }, query: { confirm } },
+    }),
+  );
+}
+
+export async function testEntraConnection(orgSlug: string, tenantId: string) {
+  return unwrap(
+    "Testing the connection",
+    await api.POST("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", {
+      params: { path: { orgSlug, tenantId } },
+    }),
+  );
+}
+
+// --- Organization defaults ---------------------------------------------------
 
 export const orgDefaultsQuery = (orgSlug: string) =>
   queryOptions({

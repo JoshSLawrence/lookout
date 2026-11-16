@@ -1,0 +1,160 @@
+-- Entra tenants and their Entra connections. Every query from the API takes
+-- the Organization's ID; the worker's sync queries take only the Entra
+-- tenant ID, which is unique across Organizations.
+
+-- name: CreateEntraTenant :one
+INSERT INTO entra_tenants (
+    tenant_id, organization_id, display_name, users_may_sign_in,
+    client_id, client_secret_key_version, client_secret_ciphertext, created_by
+) VALUES (
+    @tenant_id, @organization_id, @display_name, @users_may_sign_in,
+    @client_id, @client_secret_key_version, @client_secret_ciphertext, @created_by
+)
+RETURNING *;
+
+-- name: GetEntraTenant :one
+SELECT * FROM entra_tenants
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
+
+-- name: GetEntraTenantForUpdate :one
+SELECT * FROM entra_tenants
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id
+FOR UPDATE;
+
+-- name: ListEntraTenants :many
+SELECT * FROM entra_tenants
+WHERE organization_id = @organization_id
+ORDER BY display_name, tenant_id;
+
+-- name: CountAppRegistrationsByEntraTenant :many
+-- How many app registrations the mirror holds for each of the
+-- Organization's Entra tenants, not counting those deleted in Entra.
+SELECT entra_tenant_id, count(*) AS app_registrations
+FROM app_registrations
+WHERE organization_id = @organization_id AND deleted_in_entra_at IS NULL
+GROUP BY entra_tenant_id;
+
+-- name: UpdateEntraTenant :one
+UPDATE entra_tenants
+SET display_name = @display_name, users_may_sign_in = @users_may_sign_in, updated_at = now()
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id
+RETURNING *;
+
+-- name: SetEntraConnection :one
+-- Replaces the Entra connection. What Lookout learned through the old one
+-- no longer holds: the write mode is checked again, and the next sync, due
+-- at once, is a full sync.
+UPDATE entra_tenants
+SET client_id = @client_id,
+    client_secret_key_version = @client_secret_key_version,
+    client_secret_ciphertext = @client_secret_ciphertext,
+    client_secret_set_at = now(),
+    updated_at = now(),
+    write_mode = NULL,
+    granted_permissions = '{}',
+    service_principal_id = NULL,
+    write_mode_checked_at = NULL,
+    password_lifetime_status = 'unknown',
+    password_max_lifetime = NULL,
+    password_lifetime_days = NULL,
+    delta_link = NULL,
+    last_sync_finished_at = NULL,
+    last_sync_error = NULL,
+    last_sync_error_at = NULL
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id
+RETURNING *;
+
+-- name: DeleteEntraTenant :execrows
+-- Deletes the Entra tenant and, by cascade, Lookout's mirror of it.
+DELETE FROM entra_tenants
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
+
+-- name: EntraTenantAllowsSignIn :one
+-- The sign-in gate: whether the Entra tenant is registered to an
+-- Organization that lets its users sign in.
+SELECT EXISTS (
+    SELECT 1 FROM entra_tenants WHERE tenant_id = @tenant_id AND users_may_sign_in
+);
+
+-- name: RecordWriteMode :exec
+-- Stores the write mode detected through the connection whose client
+-- secret was set at connection_set_at. If the connection has changed since,
+-- the result is stale and nothing changes.
+UPDATE entra_tenants
+SET write_mode = @write_mode,
+    granted_permissions = @granted_permissions,
+    service_principal_id = @service_principal_id,
+    write_mode_checked_at = now()
+WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
+
+-- name: RecordPasswordLifetime :exec
+UPDATE entra_tenants
+SET password_lifetime_status = @status,
+    password_max_lifetime = @max_lifetime,
+    password_lifetime_days = @days
+WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
+
+-- name: ListEntraTenantsDueForSync :many
+-- The Entra tenants whose last sync finished at least their
+-- Organization's sync interval ago, or that have never synced.
+SELECT entra_tenants.tenant_id
+FROM entra_tenants
+JOIN organizations ON organizations.id = entra_tenants.organization_id
+WHERE entra_tenants.last_sync_finished_at IS NULL
+   OR entra_tenants.last_sync_finished_at <= now() - make_interval(secs => organizations.sync_interval_seconds)
+ORDER BY entra_tenants.last_sync_finished_at NULLS FIRST, entra_tenants.tenant_id;
+
+-- name: ListEntraTenantSyncTimes :many
+-- For the sync lag metric.
+SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants;
+
+-- name: GetEntraTenantForSync :one
+SELECT tenant_id, organization_id, client_id, client_secret_key_version, client_secret_ciphertext,
+    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at
+FROM entra_tenants
+WHERE tenant_id = @tenant_id;
+
+-- name: RecordSyncStarted :exec
+UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id;
+
+-- name: RecordSyncSucceeded :execrows
+-- Records a sync through the connection whose client secret was set at
+-- connection_set_at. If the connection changed while it ran, nothing
+-- changes, so the next sync starts afresh with the new connection.
+UPDATE entra_tenants
+SET delta_link = @delta_link,
+    last_sync_finished_at = now(),
+    last_sync_succeeded_at = now(),
+    last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN now() ELSE last_full_sync_at END,
+    owners_refreshed_at = CASE WHEN sqlc.arg(owners_refreshed)::boolean THEN now() ELSE owners_refreshed_at END,
+    last_sync_error = NULL,
+    last_sync_error_at = NULL
+WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
+
+-- name: RecordSyncFailed :exec
+-- Records a failed sync. If the delta link has expired, forget it, so the
+-- next sync is a full sync.
+UPDATE entra_tenants
+SET last_sync_finished_at = now(),
+    last_sync_error = @error,
+    last_sync_error_at = now(),
+    delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE delta_link END
+WHERE tenant_id = @tenant_id;
+
+-- name: ListEntraConnectionsToReseal :many
+-- Connection client secrets sealed with a master key version other than
+-- the current one.
+SELECT tenant_id, client_secret_key_version, client_secret_ciphertext
+FROM entra_tenants
+WHERE client_secret_key_version <> sqlc.arg(current_version)::integer;
+
+-- name: ResealEntraConnectionSecret :execrows
+-- Replaces a sealed client secret with the same value sealed under the
+-- current master key, unless it has changed since it was read. It leaves
+-- client_secret_set_at alone: the connection itself is unchanged.
+UPDATE entra_tenants
+SET client_secret_key_version = sqlc.arg(new_version)::integer,
+    client_secret_ciphertext = sqlc.arg(new_ciphertext)::bytea
+WHERE tenant_id = sqlc.arg(tenant_id)::uuid
+  AND client_secret_key_version = sqlc.arg(old_version)::integer
+  AND client_secret_ciphertext = sqlc.arg(old_ciphertext)::bytea;

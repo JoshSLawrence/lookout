@@ -1,4 +1,11 @@
-import type { AuditEntry, Invitation, OwnershipTransfer, Role, TeamRole } from "./api/client";
+import type {
+  AuditEntry,
+  Invitation,
+  OwnershipTransfer,
+  Role,
+  TeamRole,
+  WriteMode,
+} from "./api/client";
 
 /** How the UI names each role, in the glossary's words. */
 export const roleLabel: Record<Role, string> = {
@@ -76,6 +83,12 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Accepted the Invitation to ${text(d, "email")}`;
     case "invitation.declined":
       return `Declined the Invitation to ${text(d, "email")}`;
+    case "entra_tenant.registered":
+      return `Registered the Entra tenant ${text(d, "displayName")}`;
+    case "entra_tenant.updated":
+      return `Changed the Entra tenant ${text(d, "displayName")}${describeEntraChanges(d.changes)}`;
+    case "entra_tenant.removed":
+      return `Removed the Entra tenant ${text(d, "displayName")}`;
     case "team.created":
       return `Created the Team ${text(d, "team")}`;
     case "team.deleted":
@@ -96,6 +109,48 @@ export function describeAuditEntry(e: AuditEntry): string {
     default:
       return e.action;
   }
+}
+
+const entraChangeNames: Record<string, string> = {
+  displayName: "display name",
+  usersMaySignIn: "sign-in setting",
+  clientId: "client ID",
+  clientSecret: "client secret",
+};
+
+/** Lists what an entra_tenant.updated entry changed, such as ": client secret". */
+function describeEntraChanges(changes: unknown): string {
+  if (typeof changes !== "object" || changes === null) return "";
+  const names = Object.keys(changes).map((k) => entraChangeNames[k] ?? k);
+  return names.length > 0 ? `: ${names.join(", ")}` : "";
+}
+
+/** How the UI names each write mode, in the spec's words. */
+export const writeModeLabel: Record<WriteMode, string> = {
+  tenant_wide: "Tenant-wide",
+  owned_only: "Owned-only",
+  read_only: "Read-only",
+  insufficient: "Insufficient",
+};
+
+/** What each write mode lets Lookout do. */
+export const writeModeHelp: Record<WriteMode, string> = {
+  tenant_wide:
+    "Application.ReadWrite.All: Lookout can rotate client secrets on every app registration.",
+  owned_only:
+    "Application.Read.All and Application.ReadWrite.OwnedBy: Lookout can rotate client secrets only on app registrations it’s an Entra owner of.",
+  read_only:
+    "Application.Read.All only: Lookout shows the app registrations but can’t rotate client secrets.",
+  insufficient:
+    "The connection can’t read every app registration. Grant it Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy.",
+};
+
+/** A sync lag, such as "45 s" or "3 min". */
+export function formatLag(seconds: number): string {
+  if (seconds < 120) return `${String(seconds)} s`;
+  if (seconds < 7200) return `${String(Math.floor(seconds / 60))} min`;
+  if (seconds < 172800) return `${String(Math.floor(seconds / 3600))} h`;
+  return `${String(Math.floor(seconds / 86400))} days`;
 }
 
 const defaultNames: Record<string, string> = {
