@@ -112,9 +112,17 @@ func (g *GraphClient) Tenant(c Credentials) TenantGraph {
 	}
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, g.opts.HTTPClient)
 	t := &graphTenant{g: g, creds: c, tokens: cc.TokenSource(ctx)}
+	// Replaced connections leave stale entries behind; start afresh now and
+	// then rather than let them pile up.
+	if len(g.tenants) >= maxCachedConnections {
+		clear(g.tenants)
+	}
 	g.tenants[key] = t
 	return t
 }
+
+// maxCachedConnections bounds GraphClient's cache of connections.
+const maxCachedConnections = 1000
 
 type graphTenant struct {
 	g      *GraphClient

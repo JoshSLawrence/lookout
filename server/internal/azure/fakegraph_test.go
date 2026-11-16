@@ -56,13 +56,39 @@ func TestFakeGraphChecksCredentials(t *testing.T) {
 	}{
 		"wrong secret": {func(c *azure.Credentials) { c.ClientSecret = logging.Secret("nope") }, azure.ProblemInvalidSecret},
 		"wrong client": {func(c *azure.Credentials) { c.ClientID = uuid.New() }, azure.ProblemAppNotFound},
-		"wrong tenant": {func(c *azure.Credentials) { c.TenantID = uuid.New() }, azure.ProblemTenantNotFound},
+		"wrong tenant": {func(c *azure.Credentials) { c.TenantID, c.ClientID = uuid.New(), uuid.New() }, azure.ProblemTenantNotFound},
 	} {
 		c := good
 		tc.mutate(&c)
 		if err := g.Tenant(c).CheckToken(t.Context()); azure.ProblemOf(err) != tc.want {
 			t.Errorf("%s: problem = %s, want %s (%v)", name, azure.ProblemOf(err), tc.want, err)
 		}
+	}
+}
+
+// Any other tenant ID works with a seeded connection, as a copy of its
+// tenant, the same in every process.
+func TestFakeGraphCopiesTenantsForSeededConnections(t *testing.T) {
+	c := azure.FakeConnection(azure.FakeTenants[1].TenantID)
+	c.TenantID = uuid.New()
+	names := func(g *azure.FakeGraph) []string {
+		d, err := g.Tenant(c).ApplicationsDelta(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, a := range d.Changed {
+			out = append(out, a.ObjectID.String()+" "+a.DisplayName)
+		}
+		return out
+	}
+	a, b := names(azure.NewFakeGraph()), names(azure.NewFakeGraph())
+	if len(a) != len(azure.NewFakeGraph().Applications(azure.FakeTenants[1].TenantID)) || !slices.Equal(a, b) {
+		t.Errorf("copies differ or aren't Fabrikam's: %v / %v", a, b)
+	}
+	p, err := azure.NewFakeGraph().Tenant(c).Permissions(t.Context())
+	if err != nil || p.WriteMode != azure.WriteModeOwnedOnly {
+		t.Errorf("the copy's write mode = %v, %v", p.WriteMode, err)
 	}
 }
 

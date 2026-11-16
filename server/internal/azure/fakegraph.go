@@ -233,6 +233,9 @@ type fakeTenantGraph struct {
 func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
 	f.g.mu.Lock()
 	t, ok := f.g.tenants[f.creds.TenantID]
+	if !ok {
+		t, ok = f.g.copyTenant(f.creds)
+	}
 	switch {
 	case !ok:
 		f.g.mu.Unlock()
@@ -252,6 +255,22 @@ func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
 		f.g.Metrics.throttled(t.seed.TenantID, 0)
 	}
 	return t, nil
+}
+
+// copyTenant makes any other tenant ID work with a seeded tenant's
+// connection, as a copy of that tenant, so that several Organizations in
+// one fake deployment can each register an Entra tenant. Every process
+// makes the same copy. It reports false if c isn't a seeded connection.
+// g.mu must be held.
+func (g *FakeGraph) copyTenant(c Credentials) (*fakeTenant, bool) {
+	for _, s := range FakeTenants {
+		if s.ClientID == c.ClientID && s.ClientSecret == c.ClientSecret.Reveal() {
+			s.TenantID = c.TenantID
+			g.seed(s)
+			return g.tenants[c.TenantID], true
+		}
+	}
+	return nil, false
 }
 
 // CheckToken implements TenantGraph.
