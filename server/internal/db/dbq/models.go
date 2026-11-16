@@ -155,7 +155,7 @@ type ClientSecretView struct {
 	StartAt           *time.Time
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
-	Managed           bool
+	Managed           *bool
 }
 
 type EntraTenant struct {
@@ -328,10 +328,11 @@ type RotationBinding struct {
 }
 
 type RotationPendingClientSecret struct {
-	BindingID uuid.UUID
-	KeyID     uuid.UUID
-	EndAt     *time.Time
-	CreatedAt time.Time
+	BindingID         uuid.UUID
+	KeyID             uuid.UUID
+	EndAt             *time.Time
+	CreatedAt         time.Time
+	AppRegistrationID uuid.UUID
 }
 
 type Session struct {

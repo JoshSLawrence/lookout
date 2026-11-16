@@ -97,6 +97,10 @@ func TestFalseBrokenClearsItself(t *testing.T) {
 	if got := o.binding(o.hr.Id, b.Id); got.State != api.Active {
 		t.Errorf("a stale mirror broke the binding: %+v", got)
 	}
+	// What Graph had goes back into the mirror, so it isn't read again.
+	if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, current); n != 1 {
+		t.Error("the mirror didn't get back the client secret Graph has")
+	}
 	if n := len(h.mailTo("Broken binding:")); n != 0 {
 		t.Errorf("%d Broken binding emails", n)
 	}

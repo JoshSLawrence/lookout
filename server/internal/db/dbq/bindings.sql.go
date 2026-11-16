@@ -592,19 +592,25 @@ func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindi
 }
 
 const insertPendingClientSecret = `-- name: InsertPendingClientSecret :exec
-INSERT INTO rotation_pending_client_secrets (binding_id, key_id, end_at)
-VALUES ($1, $2, $3::timestamptz)
+INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at)
+VALUES ($1, $2, $3, $4::timestamptz)
 ON CONFLICT DO NOTHING
 `
 
 type InsertPendingClientSecretParams struct {
-	BindingID uuid.UUID
-	KeyID     uuid.UUID
-	EndAt     *time.Time
+	BindingID         uuid.UUID
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	EndAt             *time.Time
 }
 
 func (q *Queries) InsertPendingClientSecret(ctx context.Context, arg InsertPendingClientSecretParams) error {
-	_, err := q.db.Exec(ctx, insertPendingClientSecret, arg.BindingID, arg.KeyID, arg.EndAt)
+	_, err := q.db.Exec(ctx, insertPendingClientSecret,
+		arg.BindingID,
+		arg.AppRegistrationID,
+		arg.KeyID,
+		arg.EndAt,
+	)
 	return err
 }
 
@@ -870,7 +876,7 @@ func (q *Queries) ListBindingsOf(ctx context.Context, arg ListBindingsOfParams) 
 }
 
 const listBrokenCandidates = `-- name: ListBrokenCandidates :many
-SELECT b.id, a.object_id, c.key_id
+SELECT b.id, b.app_registration_id, a.object_id, c.key_id
 FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registrations a ON a.id = b.app_registration_id
@@ -894,9 +900,10 @@ type ListBrokenCandidatesParams struct {
 }
 
 type ListBrokenCandidatesRow struct {
-	ID       uuid.UUID
-	ObjectID uuid.UUID
-	KeyID    uuid.UUID
+	ID                uuid.UUID
+	AppRegistrationID uuid.UUID
+	ObjectID          uuid.UUID
+	KeyID             uuid.UUID
 }
 
 // The bindings whose current client secret has gone from the Entra
@@ -917,7 +924,12 @@ func (q *Queries) ListBrokenCandidates(ctx context.Context, arg ListBrokenCandid
 	var items []ListBrokenCandidatesRow
 	for rows.Next() {
 		var i ListBrokenCandidatesRow
-		if err := rows.Scan(&i.ID, &i.ObjectID, &i.KeyID); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppRegistrationID,
+			&i.ObjectID,
+			&i.KeyID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -929,7 +941,7 @@ func (q *Queries) ListBrokenCandidates(ctx context.Context, arg ListBrokenCandid
 }
 
 const listPendingClientSecrets = `-- name: ListPendingClientSecrets :many
-SELECT binding_id, key_id, end_at, created_at FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
+SELECT binding_id, key_id, end_at, created_at, app_registration_id FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
 `
 
 func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.UUID) ([]RotationPendingClientSecret, error) {
@@ -946,6 +958,7 @@ func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.U
 			&i.KeyID,
 			&i.EndAt,
 			&i.CreatedAt,
+			&i.AppRegistrationID,
 		); err != nil {
 			return nil, err
 		}
@@ -1055,9 +1068,7 @@ func (q *Queries) ListTeamMemberRecipients(ctx context.Context, arg ListTeamMemb
 const listTrackedKeyIDs = `-- name: ListTrackedKeyIDs :many
 SELECT m.key_id FROM binding_client_secrets m WHERE m.app_registration_id = $1
 UNION
-SELECT p.key_id FROM rotation_pending_client_secrets p
-JOIN rotation_bindings b ON b.id = p.binding_id
-WHERE b.app_registration_id = $1
+SELECT p.key_id FROM rotation_pending_client_secrets p WHERE p.app_registration_id = $1
 `
 
 // The key IDs of an app registration's client secrets that a binding

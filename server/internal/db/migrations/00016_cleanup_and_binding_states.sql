@@ -40,10 +40,25 @@ ALTER TABLE binding_client_secrets
 -- The cleanup scheduler reads superseded client secrets' expiry.
 CREATE INDEX binding_client_secrets_superseded_end_at_idx ON binding_client_secrets (end_at) WHERE role = 'superseded';
 
+-- A pending client secret records its binding's app registration too, so
+-- it's found by app registration and key ID, as tracked ones are, without
+-- a join: by client_secret_view below, and through the index by
+-- ListTrackedKeyIDs.
+ALTER TABLE rotation_pending_client_secrets ADD COLUMN app_registration_id uuid;
+UPDATE rotation_pending_client_secrets p SET app_registration_id = b.app_registration_id
+FROM rotation_bindings b WHERE b.id = p.binding_id;
+ALTER TABLE rotation_pending_client_secrets
+    ALTER COLUMN app_registration_id SET NOT NULL,
+    ADD CONSTRAINT rotation_pending_client_secrets_binding_app_fkey FOREIGN KEY (binding_id, app_registration_id)
+        REFERENCES rotation_bindings (id, app_registration_id) ON DELETE CASCADE;
+CREATE INDEX rotation_pending_client_secrets_app_key_idx ON rotation_pending_client_secrets (app_registration_id, key_id);
+
 -- client_secret_view, now with a client secret that a rotation has created
 -- and not yet recorded (pending) counted as managed too: it belongs to that
 -- binding's rotation, which may yet remove it, so nothing else may adopt
--- it.
+-- it. Pending ones are few, so they're an uncorrelated IN, which Postgres
+-- hashes once per query, rather than a second subquery run for every
+-- client secret the master list reads.
 CREATE OR REPLACE VIEW client_secret_view AS
 SELECT
     s.id,
@@ -54,14 +69,12 @@ SELECT
     s.start_at,
     s.end_at,
     s.first_synced_at,
-    EXISTS (
+    (EXISTS (
         SELECT 1 FROM binding_client_secrets m
         WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
-        UNION ALL
-        SELECT 1 FROM rotation_pending_client_secrets p
-        JOIN rotation_bindings b ON b.id = p.binding_id
-        WHERE b.app_registration_id = s.app_registration_id AND p.key_id = s.key_id
-    ) AS managed
+    ) OR (s.app_registration_id, s.key_id) IN (
+        SELECT p.app_registration_id, p.key_id FROM rotation_pending_client_secrets p
+    )) AS managed
 FROM client_secrets s;
 
 -- +goose Down
@@ -80,6 +93,8 @@ SELECT
         WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
     ) AS managed
 FROM client_secrets s;
+DROP INDEX rotation_pending_client_secrets_app_key_idx;
+ALTER TABLE rotation_pending_client_secrets DROP COLUMN app_registration_id;
 DROP INDEX binding_client_secrets_superseded_end_at_idx;
 ALTER TABLE binding_client_secrets
     DROP CONSTRAINT binding_client_secrets_cleanup_superseded,

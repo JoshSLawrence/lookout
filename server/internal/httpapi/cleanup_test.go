@@ -107,7 +107,8 @@ func TestCleanupTouchesOnlySupersededExpiredClientSecrets(t *testing.T) {
 	ciNext := keyOf(t, o.build, "ci-next")
 	// A rotation's client secret it never recorded, expired already.
 	pending := h.graph.AddClientSecret(o.contoso, o.build.ObjectId, azure.FakeCredential{DisplayName: "Lookout: interrupted", Lifetime: -time.Hour})
-	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, key_id, end_at) VALUES ($1, $2, $3)`, b.Id, pending.KeyID, *pending.End)
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at) VALUES ($1, $2, $3, $4)`,
+		b.Id, o.build.Id, pending.KeyID, *pending.End)
 	removed := h.graph.PasswordsRemoved(o.contoso)
 
 	// Nothing has expired yet: nothing is due, and a cleanup does nothing.
@@ -307,7 +308,8 @@ func TestForcedCleanup(t *testing.T) {
 	old := b.SupersededClientSecrets[0]
 	confirm := api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}
 	pending := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: "Lookout: interrupted", Lifetime: time.Hour})
-	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, key_id, end_at) VALUES ($1, $2, $3)`, b.Id, pending.KeyID, *pending.End)
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at) VALUES ($1, $2, $3, $4)`,
+		b.Id, o.hr.Id, pending.KeyID, *pending.End)
 
 	// A Team member who isn't a Team owner can't.
 	wantError(t, h.call(o.dana, http.MethodPost, cleanupPath(o.hr.Id, b.Id, old.KeyId), confirm), http.StatusForbidden, "forbidden")
@@ -588,7 +590,7 @@ func TestDeletedInEntraPausesBindings(t *testing.T) {
 	// Deleted again, and not restored within 30 days: it's dropped, with
 	// its binding, everything that tracked, and the binding's Note.
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id)+"/note", api.SetNoteRequest{Body: "note", Version: 0}), http.StatusOK)
-	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, key_id) VALUES ($1, gen_random_uuid())`, b.Id)
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id) VALUES ($1, $2, gen_random_uuid())`, b.Id, o.hr.Id)
 	h.graph.RemoveApplication(o.contoso, o.hr.ObjectId)
 	h.sync(o.contoso)
 	h.syncer.Now = func() time.Time { return time.Now().Add(entra.DeletedRetention + time.Hour) }

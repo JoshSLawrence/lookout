@@ -578,7 +578,8 @@ func TestRotationRecoversInterruptedRotation(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 	orphan := uuid.New()
-	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, key_id, end_at) VALUES ($1, $2, now() + interval '1 day')`, b.Id, orphan)
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at) VALUES ($1, $2, $3, now() + interval '1 day')`,
+		b.Id, o.hr.Id, orphan)
 
 	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
 	o.mustRotate()

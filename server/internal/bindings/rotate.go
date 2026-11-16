@@ -299,7 +299,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// Record it as pending, in its own transaction, before its value goes
 	// anywhere: if the rotation is interrupted from here on, the next one
 	// finds it.
-	err = r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{BindingID: row.ID, KeyID: newSecret.KeyID, EndAt: newSecret.End})
+	err = r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{
+		BindingID: row.ID, AppRegistrationID: row.AppRegistrationID, KeyID: newSecret.KeyID, EndAt: newSecret.End,
+	})
 	if err != nil {
 		created.Value = ""
 		r.remove(ctx, log, tg, row, newSecret.KeyID)
@@ -410,7 +412,9 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	}
 	removed := 0
 	for _, s := range found {
-		if err := r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{BindingID: row.ID, KeyID: s.KeyID, EndAt: s.End}); err != nil {
+		if err := r.q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{
+			BindingID: row.ID, AppRegistrationID: row.AppRegistrationID, KeyID: s.KeyID, EndAt: s.End,
+		}); err != nil {
 			log.WarnContext(ctx, "couldn't record a rotation's client secret as pending", "key_id", s.KeyID, "error", err)
 			continue
 		}

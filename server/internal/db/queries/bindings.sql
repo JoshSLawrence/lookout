@@ -169,8 +169,8 @@ WHERE b.id = sqlc.arg(id)::uuid
 FOR NO KEY UPDATE OF b;
 
 -- name: InsertPendingClientSecret :exec
-INSERT INTO rotation_pending_client_secrets (binding_id, key_id, end_at)
-VALUES (@binding_id, @key_id, sqlc.narg(end_at)::timestamptz)
+INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at)
+VALUES (@binding_id, @app_registration_id, @key_id, sqlc.narg(end_at)::timestamptz)
 ON CONFLICT DO NOTHING;
 
 -- name: DeletePendingClientSecret :exec
@@ -257,9 +257,7 @@ ORDER BY accounts.id;
 -- tracks, as current, superseded or pending.
 SELECT m.key_id FROM binding_client_secrets m WHERE m.app_registration_id = @app_registration_id
 UNION
-SELECT p.key_id FROM rotation_pending_client_secrets p
-JOIN rotation_bindings b ON b.id = p.binding_id
-WHERE b.app_registration_id = @app_registration_id;
+SELECT p.key_id FROM rotation_pending_client_secrets p WHERE p.app_registration_id = @app_registration_id;
 
 -- name: LockBindingsForRelease :many
 -- Locks an app registration's bindings for releasing it, so no rotation
@@ -404,7 +402,7 @@ RETURNING b.id, b.app_registration_id;
 -- sync, which succeeded, started more than grace_secs after the binding
 -- began to manage it; and never while a rotation or cleanup holds the
 -- binding's lease, younger than lease_secs.
-SELECT b.id, a.object_id, c.key_id
+SELECT b.id, b.app_registration_id, a.object_id, c.key_id
 FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registrations a ON a.id = b.app_registration_id

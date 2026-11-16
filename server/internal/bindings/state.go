@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -168,8 +169,10 @@ func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
 // client secret the mirror has lost, and reads each one's app registration
 // live from Graph: only those whose client secret Graph doesn't have
 // either are returned. A mirror that missed a client secret, by a sync
-// racing a rotation or reading a lagging replica, never breaks a binding.
-// An app registration Graph can't read now is left for the next sync.
+// racing a rotation or reading a lagging replica, never breaks a binding:
+// the client secret goes back into the mirror, so the next sync needn't
+// read Graph for it again. An app registration Graph can't read now is
+// left for the next sync.
 func (r *Rotator) confirmBroken(ctx context.Context, tenantID uuid.UUID) ([]dbq.ListBrokenCandidatesRow, error) {
 	candidates, err := r.q.ListBrokenCandidates(ctx, dbq.ListBrokenCandidatesParams{
 		EntraTenantID: tenantID, GraceSecs: int32(BrokenGrace / time.Second), LeaseSecs: int32(LeaseTimeout / time.Second),
@@ -194,30 +197,38 @@ func (r *Rotator) confirmBroken(ctx context.Context, tenantID uuid.UUID) ([]dbq.
 	tg := r.graph.Tenant(creds)
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	apps := map[uuid.UUID][]uuid.UUID{}
+	apps := map[uuid.UUID]*azure.Application{}
 	var out []dbq.ListBrokenCandidatesRow
 	for _, c := range candidates {
-		keys, ok := apps[c.ObjectID]
+		app, ok := apps[c.ObjectID]
 		if !ok {
-			app, err := tg.Application(ctx, c.ObjectID)
+			a, err := tg.Application(ctx, c.ObjectID)
 			if err != nil {
 				// Deleted in Entra, which pauses it instead, or Graph is
 				// failing: the next sync looks again.
 				r.log.InfoContext(ctx, "couldn't confirm a binding's current client secret is gone from Entra",
 					"binding_id", c.ID, "error", err)
-				apps[c.ObjectID] = nil
-				continue
+			} else {
+				app = &a
 			}
-			keys = make([]uuid.UUID, 0, len(app.ClientSecrets))
-			for _, s := range app.ClientSecrets {
-				keys = append(keys, s.KeyID)
-			}
-			apps[c.ObjectID] = keys
+			apps[c.ObjectID] = app
 		}
-		if keys == nil || slices.Contains(keys, c.KeyID) {
+		if app == nil {
 			continue
 		}
-		out = append(out, c)
+		i := slices.IndexFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == c.KeyID })
+		if i < 0 {
+			out = append(out, c)
+			continue
+		}
+		cs := app.ClientSecrets[i]
+		if err := r.q.UpsertClientSecret(ctx, dbq.UpsertClientSecretParams{
+			AppRegistrationID: c.AppRegistrationID, KeyID: cs.KeyID, DisplayName: cs.DisplayName, Hint: cs.Hint,
+			StartAt: cs.Start, EndAt: cs.End,
+		}); err != nil {
+			r.log.WarnContext(ctx, "couldn't mirror a binding's current client secret that Graph still has",
+				"binding_id", c.ID, "key_id", c.KeyID, "error", err)
+		}
 	}
 	return out, nil
 }
