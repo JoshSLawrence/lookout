@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
@@ -48,6 +49,9 @@ const (
 	EnvMasterKey         = secretbox.EnvKey
 	EnvMasterKeyFile     = secretbox.EnvKeyFile
 	EnvFakeMailSMTPAddr  = "LOOKOUT_FAKE_MAIL_SMTP_ADDR"
+	// EnvKeyVaultSuffixes lists DNS suffixes, besides vault.azure.net,
+	// that Rotation bindings' vault URIs may use, for sovereign clouds.
+	EnvKeyVaultSuffixes  = "LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"
 	defaultFakeSMTPAddr  = "localhost:1025"
 	defaultAPIListen     = ":8081"
 	defaultWorkerListen  = ":8082"
@@ -88,12 +92,19 @@ type Config struct {
 	WorkerListenAddr string
 	// LogLevel is the minimum level written to the log.
 	LogLevel slog.Level
+	// KeyVaultSuffixes are the DNS suffixes, besides vault.azure.net, that
+	// a Rotation binding's vault URI may use, such as vault.azure.cn for a
+	// sovereign cloud. None by default.
+	KeyVaultSuffixes []string
+	// PublicBaseURL is the origin people open Lookout on, such as
+	// https://lookout.contoso.example, with no trailing slash. LoadAPI
+	// requires it in real mode. LoadWorker reads it if it's set, so the
+	// worker's emails link back to Lookout; Load leaves it empty.
+	PublicBaseURL string
+
 	// The sign-in settings below are read only by LoadAPI; Load and
 	// LoadWorker leave them empty.
 
-	// PublicBaseURL is the origin people open Lookout on, such as
-	// https://lookout.contoso.example, with no trailing slash.
-	PublicBaseURL string
 	// SignInClientID is the client ID of the deployment's sign-in app
 	// registration.
 	SignInClientID string
@@ -131,15 +142,17 @@ func LoadAPI(getenv func(string) string) (Config, error) {
 	return load(getenv, needs{signIn: true, masterKey: true, mail: true})
 }
 
-// LoadWorker is Load plus the master key and the mail settings, which
-// `lookout worker` needs to reach Entra through each Entra connection and
-// to send notifications.
+// LoadWorker is Load plus the master key, the mail settings and the public
+// base URL, which `lookout worker` needs to reach Entra and Key Vault
+// through each Entra connection and to send notifications that link back
+// to Lookout.
 func LoadWorker(getenv func(string) string) (Config, error) {
-	return load(getenv, needs{masterKey: true, mail: true})
+	return load(getenv, needs{masterKey: true, mail: true, baseURL: true})
 }
 
 // needs are the settings beyond the common ones that a command reads.
-type needs struct{ signIn, masterKey, mail bool }
+// signIn includes the public base URL.
+type needs struct{ signIn, masterKey, mail, baseURL bool }
 
 func load(getenv func(string) string, n needs) (Config, error) {
 	var errs []error
@@ -181,6 +194,12 @@ func load(getenv func(string) string, n needs) (Config, error) {
 		errs = append(errs, fmt.Errorf("%s is %q: set it to debug, info, warn or error", EnvLogLevel, level))
 	}
 
+	suffixes, err := parseKeyVaultSuffixes(get(EnvKeyVaultSuffixes, ""))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.KeyVaultSuffixes = suffixes
+
 	if n.masterKey {
 		key, err := loadMasterKey(cfg.Azure, getenv)
 		if err != nil {
@@ -190,6 +209,19 @@ func load(getenv func(string) string, n needs) (Config, error) {
 	}
 	if n.signIn {
 		errs = append(errs, loadSignIn(&cfg, get)...)
+	} else if n.baseURL {
+		// Optional here: without it, the worker's emails don't link back.
+		fallback := ""
+		if cfg.Azure == AzureFake {
+			fallback = defaultFakeBaseURL
+		}
+		if raw := get(EnvPublicBaseURL, fallback); raw != "" {
+			base, err := parsePublicBaseURL(raw)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			cfg.PublicBaseURL = base
+		}
 	}
 	if n.mail {
 		errs = append(errs, loadMail(&cfg, get)...)
@@ -343,6 +375,32 @@ func readSecret(get func(name, fallback string) string, name, nameFile string) (
 		return "", fmt.Errorf("%s is %q, which is an empty file: put the client secret in it", nameFile, file)
 	}
 	return secret, nil
+}
+
+// keyVaultSuffix is a DNS suffix such as vault.azure.cn: two or more DNS
+// labels.
+var keyVaultSuffix = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+// parseKeyVaultSuffixes reads a comma-separated list of extra Key Vault DNS
+// suffixes, such as "vault.azure.cn,vault.usgovcloudapi.net".
+func parseKeyVaultSuffixes(raw string) ([]string, error) {
+	var out, bad []string
+	for s := range strings.SplitSeq(raw, ",") {
+		s = strings.ToLower(strings.Trim(strings.TrimSpace(s), "."))
+		if s == "" {
+			continue
+		}
+		if !keyVaultSuffix.MatchString(s) || len(s) > 200 {
+			bad = append(bad, fmt.Sprintf("%q", s))
+			continue
+		}
+		out = append(out, s)
+	}
+	if len(bad) > 0 {
+		return nil, fmt.Errorf("%s has entries that aren't DNS suffixes such as vault.azure.cn: %s. Separate entries with commas",
+			EnvKeyVaultSuffixes, strings.Join(bad, ", "))
+	}
+	return out, nil
 }
 
 func parsePlatformOperators(raw string) ([]EntraIdentity, error) {

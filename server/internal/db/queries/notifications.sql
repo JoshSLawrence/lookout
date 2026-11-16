@@ -1,6 +1,7 @@
 -- name: InsertNotificationEvent :one
-INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of)
-VALUES ($1, $2, sqlc.arg(addresses)::text[], $3, sqlc.arg(to_organization_admins)::boolean, sqlc.narg(to_team_owners_of)::uuid)
+INSERT INTO notification_events (organization_id, kind, addresses, data, to_organization_admins, to_team_owners_of, to_team_members_of)
+VALUES ($1, $2, sqlc.arg(addresses)::text[], $3, sqlc.arg(to_organization_admins)::boolean, sqlc.narg(to_team_owners_of)::uuid,
+    sqlc.narg(to_team_members_of)::uuid)
 RETURNING *;
 
 -- name: ListOrganizationAdminRecipients :many

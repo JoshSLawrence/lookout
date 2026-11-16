@@ -39,6 +39,19 @@ type AppRegistration struct {
 	RefreshedAt      *time.Time
 }
 
+type AppRegistrationRotationDefault struct {
+	AppRegistrationID         uuid.UUID
+	OrganizationID            uuid.UUID
+	VaultUri                  *string
+	LifetimeDays              *int32
+	RotationThresholdDays     *int32
+	HeadsUpOffsetDays         *int32
+	DeletionWarningOffsetDays *int32
+	ExtraRecipients           []string
+	UpdatedBy                 *uuid.UUID
+	UpdatedAt                 time.Time
+}
+
 type AppRegistrationView struct {
 	ID                uuid.UUID
 	OrganizationID    uuid.UUID
@@ -73,6 +86,16 @@ type AuditEntry struct {
 	TargetID       string
 	Details        []byte
 	CreatedAt      time.Time
+}
+
+type BindingClientSecret struct {
+	BindingID         uuid.UUID
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	Role              string
+	EndAt             *time.Time
+	AddedAt           time.Time
+	SupersededAt      *time.Time
 }
 
 type Certificate struct {
@@ -196,6 +219,7 @@ type Note struct {
 	Version           int32
 	UpdatedBy         *uuid.UUID
 	UpdatedAt         time.Time
+	BindingID         *uuid.UUID
 }
 
 type NotificationDelivery struct {
@@ -223,6 +247,7 @@ type NotificationEvent struct {
 	CreatedAt            time.Time
 	ToOrganizationAdmins bool
 	ToTeamOwnersOf       *uuid.UUID
+	ToTeamMembersOf      *uuid.UUID
 }
 
 type Organization struct {
@@ -267,6 +292,38 @@ type RefreshBudget struct {
 	SubjectID       uuid.UUID
 	WindowStartedAt time.Time
 	Used            int32
+}
+
+type RotationBinding struct {
+	ID                        uuid.UUID
+	OrganizationID            uuid.UUID
+	AppRegistrationID         uuid.UUID
+	VaultUri                  string
+	KeyVaultSecretName        string
+	LifetimeDays              *int32
+	RotationThresholdDays     *int32
+	HeadsUpOffsetDays         *int32
+	DeletionWarningOffsetDays *int32
+	ExtraRecipients           []string
+	State                     string
+	FailingSince              *time.Time
+	ConsecutiveFailures       int32
+	LastError                 *string
+	LastAttemptAt             *time.Time
+	LastRotatedAt             *time.Time
+	RotationRequestedAt       *time.Time
+	RotationLease             *uuid.UUID
+	RotationStartedAt         *time.Time
+	CreatedBy                 *uuid.UUID
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
+}
+
+type RotationPendingClientSecret struct {
+	BindingID uuid.UUID
+	KeyID     uuid.UUID
+	EndAt     *time.Time
+	CreatedAt time.Time
 }
 
 type Session struct {

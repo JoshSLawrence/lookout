@@ -58,6 +58,14 @@ tags:
       otherwise the Team submits a claim request, which an Organization
       admin approves or denies. Organization admins can claim directly for
       any Team. Releasing ends a claim.
+  - name: bindings
+    description: |
+      Rotation bindings: which Key Vault secret a claimed app registration's
+      client secret is rotated into, when, and who hears about it, and the
+      app registration default that pre-fills new ones. Team owners of the
+      claiming Team, and Organization admins, create and edit them and
+      force rotations. Lookout never returns, stores or logs a client
+      secret's value.
   - name: mail
     description: The Organization's Mail connection, and the notification email sent through it.
   - name: platform
@@ -1355,7 +1363,7 @@ paths:
             type: boolean
         - name: hasUnmanagedClientSecrets
           in: query
-          description: Only app registrations with (true), or without (false), a client secret that no Rotation binding manages.
+          description: Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages.
           schema:
             type: boolean
         - name: minClientSecrets
@@ -1750,6 +1758,241 @@ paths:
           $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings:
+    post:
+      operationId: createRotationBinding
+      summary: Create a Rotation binding
+      description: |
+        Binds one of the app registration's client secrets to a Key Vault
+        secret. Team owners of the claiming Team, and Organization admins,
+        can.
+
+        The app registration must be claimed, mustn't be a connection's
+        (`isEntraConnection` or `isMailConnection`), mustn't be deleted in
+        Entra, and its Entra tenant's write mode must let Lookout create
+        client secrets on it: Tenant-wide, or Owned-only with Lookout one of
+        its Entra owners. Otherwise it answers 409 with a code saying which.
+
+        `vaultUri` must be `https://<vault name>.vault.azure.net/`, or under
+        a suffix the deployment allows for sovereign clouds; Lookout calls
+        nothing else. A vault and Key Vault secret name pair can be used by
+        one binding in the Organization, and a client secret can belong to
+        one binding. The overrides must resolve against the Organization
+        defaults and the Entra tenant's passwordLifetime policy, as for
+        `PUT /defaults`, and a Locked default can't be overridden (422
+        `locked`).
+
+        Before creating it, Lookout pre-checks the vault with a real
+        data-plane call through the Entra connection, and answers 502 if it
+        fails: `key_vault_unreachable` (DNS, TCP or TLS),
+        `key_vault_firewall`, `key_vault_forbidden` (no Key Vault Secrets
+        Officer role) or `key_vault_connection`.
+
+        By default creating it queues a rotation at once (ADR-0006): the
+        selected client secret becomes superseded when the new one is in the
+        vault, and `rotationQueued` is true until then. With
+        `adoptCurrentValue`, the vault already holds the selected client
+        secret's value, so it becomes current as it is and nothing is
+        written.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRotationBindingRequest"
+      responses:
+        "201":
+          description: The Rotation binding.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationBinding"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "502":
+          $ref: "#/components/responses/KeyVaultFailed"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}:
+    put:
+      operationId: updateRotationBinding
+      summary: Edit a Rotation binding
+      description: |
+        Replaces a Rotation binding's settings, under the same rules as
+        creating one. A new vault or Key Vault secret name is pre-checked,
+        and a rotation is queued so the new Key Vault secret holds the
+        current value. Team owners of the claiming Team, and Organization
+        admins, can.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/BindingId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRotationBindingRequest"
+      responses:
+        "200":
+          description: The Rotation binding as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationBinding"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "502":
+          $ref: "#/components/responses/KeyVaultFailed"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate:
+    post:
+      operationId: forceRotation
+      summary: Force a rotation
+      description: |
+        Queues a rotation of the Rotation binding now, through the same job
+        as a scheduled one, and answers with the binding, `rotationQueued`
+        true until it's done. Team owners of the claiming Team, and
+        Organization admins, can.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/BindingId"
+      responses:
+        "202":
+          description: The rotation is queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationBinding"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note:
+    put:
+      operationId: setRotationBindingNote
+      summary: Edit a Rotation binding's Note
+      description: |
+        Replaces the Note on one of the app registration's Rotation
+        bindings, as for the app registration's own Note.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/BindingId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetNoteRequest"
+      responses:
+        "200":
+          description: The Note as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default:
+    put:
+      operationId: setAppRegistrationDefault
+      summary: Set the app registration default
+      description: |
+        Replaces the app registration default: a template that pre-fills
+        the app registration's new Rotation bindings with a vault, overrides
+        and extra recipients. Every field is optional, and it never names a
+        Key Vault secret. The vault URI and overrides follow the same rules
+        as a binding's. Leaving everything empty clears it. Team owners of
+        the claiming Team, and Organization admins, can.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetAppRegistrationDefaultRequest"
+      responses:
+        "200":
+          description: The app registration default as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppRegistrationDefault"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
   /api/v1/orgs/{orgSlug}/claim-requests:
     get:
       operationId: listClaimRequests
@@ -2262,6 +2505,14 @@ components:
       schema:
         type: string
         format: uuid
+    BindingId:
+      name: bindingId
+      in: path
+      required: true
+      description: Lookout's ID for the Rotation binding.
+      schema:
+        type: string
+        format: uuid
     ClaimRequestId:
       name: claimRequestId
       in: path
@@ -2356,6 +2607,19 @@ components:
           schema:
             type: integer
             minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    KeyVaultFailed:
+      description: |
+        The Key Vault pre-check failed. The code says how:
+        `key_vault_unreachable` (DNS, TCP or TLS: check private endpoint
+        and DNS line-of-sight), `key_vault_firewall` (the vault's firewall
+        or public access setting blocks Lookout), `key_vault_forbidden`
+        (grant the Entra connection Key Vault Secrets Officer on the vault),
+        `key_vault_connection` (the Entra connection itself fails) or
+        `key_vault_failed`. The message says what to do.
       content:
         application/json:
           schema:
@@ -3636,7 +3900,7 @@ components:
           nullable: true
         managed:
           type: boolean
-          description: Whether a Rotation binding manages it.
+          description: Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding.
     Certificate:
       type: object
       additionalProperties: false
@@ -3810,6 +4074,9 @@ components:
         - clientSecretNotes
         - canEditNotes
         - claimRequests
+        - bindings
+        - appRegistrationDefault
+        - canManageBindings
       properties:
         appRegistration:
           $ref: "#/components/schemas/AppRegistration"
@@ -3831,6 +4098,19 @@ components:
             Teams the Account is on and its own. Oldest first.
           items:
             $ref: "#/components/schemas/ClaimRequest"
+        bindings:
+          type: array
+          description: Its Rotation bindings, oldest first.
+          items:
+            $ref: "#/components/schemas/RotationBinding"
+        appRegistrationDefault:
+          $ref: "#/components/schemas/AppRegistrationDefault"
+        canManageBindings:
+          type: boolean
+          description: |
+            Whether the signed-in Account may create and edit its Rotation
+            bindings and app registration default, and force rotations: a
+            Team owner of the claiming Team, or an Organization admin.
     ClientSecretNote:
       type: object
       additionalProperties: false
@@ -3977,10 +4257,320 @@ components:
       additionalProperties: false
       required:
         - id
+        - vaultUri
+        - keyVaultSecretName
       properties:
         id:
           type: string
           format: uuid
+        vaultUri:
+          type: string
+        keyVaultSecretName:
+          type: string
+    VaultUri:
+      type: string
+      minLength: 1
+      maxLength: 300
+      description: |
+        A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
+        a DNS suffix the deployment allows for sovereign clouds. Lookout
+        stores it lowercase, with a trailing slash.
+      example: https://contoso-prod.vault.azure.net/
+    KeyVaultSecretName:
+      type: string
+      minLength: 1
+      maxLength: 200
+      description: A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
+      example: contoso-payroll-api-client-secret
+    ExtraRecipients:
+      type: array
+      maxItems: 20
+      description: Email addresses that hear about the binding's events, besides the claiming Team's members.
+      items:
+        type: string
+        minLength: 1
+        maxLength: 254
+    BindingOverrides:
+      type: object
+      additionalProperties: false
+      description: |
+        The values a Rotation binding, or an app registration default, sets
+        for itself, in days. Null or missing takes the Organization default;
+        a Locked default can't be overridden.
+      properties:
+        lifetimeDays:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 730
+          description: The Lifetime, one of the Organization's allowed Lifetimes.
+        rotationThresholdDays:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 730
+        headsUpOffsetDays:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 730
+        deletionWarningOffsetDays:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 730
+    EffectiveValues:
+      type: object
+      additionalProperties: false
+      description: A Rotation binding's values once its overrides are resolved against the Organization defaults.
+      required:
+        - lifetimeDays
+        - rotationThresholdDays
+        - headsUpOffsetDays
+        - deletionWarningOffsetDays
+      properties:
+        lifetimeDays:
+          type: integer
+        rotationThresholdDays:
+          type: integer
+        headsUpOffsetDays:
+          type: integer
+        deletionWarningOffsetDays:
+          type: integer
+    BindingState:
+      type: string
+      description: |
+        `active`: Lookout rotates it on schedule. `failing`: rotation has
+        failed repeatedly, or failed with the current client secret close to
+        expiry; Lookout keeps trying, and `lastError` says what to fix.
+      enum:
+        - active
+        - failing
+    ManagedClientSecret:
+      type: object
+      additionalProperties: false
+      description: |
+        A client secret a Rotation binding manages, by key ID, with what
+        Lookout's mirror knows of it. `clientSecretId`, `displayName` and
+        `hint` are null while the mirror doesn't have it.
+      required:
+        - keyId
+        - clientSecretId
+        - displayName
+        - hint
+        - endAt
+        - addedAt
+        - supersededAt
+      properties:
+        keyId:
+          type: string
+          format: uuid
+        clientSecretId:
+          type: string
+          format: uuid
+          nullable: true
+        displayName:
+          type: string
+          nullable: true
+        hint:
+          type: string
+          nullable: true
+        endAt:
+          type: string
+          format: date-time
+          nullable: true
+        addedAt:
+          type: string
+          format: date-time
+          description: When the binding began to manage it.
+        supersededAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was superseded. Null for the current client secret.
+    RotationBinding:
+      type: object
+      additionalProperties: false
+      description: |
+        A standing rotation arrangement on an app registration: which Key
+        Vault secret to write, when to rotate, and who to notify. It has
+        one current client secret, and tracks the superseded ones it
+        replaced, which stay valid until they expire.
+      required:
+        - id
+        - appRegistrationId
+        - vaultUri
+        - keyVaultSecretName
+        - overrides
+        - effective
+        - invalidReason
+        - extraRecipients
+        - state
+        - failingSince
+        - consecutiveFailures
+        - lastError
+        - lastAttemptAt
+        - lastRotatedAt
+        - rotationQueued
+        - currentClientSecret
+        - supersededClientSecrets
+        - note
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        appRegistrationId:
+          type: string
+          format: uuid
+        vaultUri:
+          type: string
+        keyVaultSecretName:
+          type: string
+        overrides:
+          $ref: "#/components/schemas/BindingOverrides"
+        effective:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/EffectiveValues"
+          nullable: true
+          description: The values it rotates with now. Null if they no longer resolve, as `invalidReason` explains.
+        invalidReason:
+          type: string
+          nullable: true
+          description: Why its values no longer meet the Organization defaults or the Entra tenant's policy, if they don't.
+        extraRecipients:
+          type: array
+          items:
+            type: string
+        state:
+          $ref: "#/components/schemas/BindingState"
+        failingSince:
+          type: string
+          format: date-time
+          nullable: true
+        consecutiveFailures:
+          type: integer
+          minimum: 0
+        lastError:
+          type: string
+          nullable: true
+          description: Why the last rotation failed, and what to do. Null once one succeeds.
+        lastAttemptAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastRotatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        rotationQueued:
+          type: boolean
+          description: Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
+        currentClientSecret:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ManagedClientSecret"
+          nullable: true
+          description: Its current client secret, the one most recently written to its Key Vault secret.
+        supersededClientSecrets:
+          type: array
+          description: Newest first.
+          items:
+            $ref: "#/components/schemas/ManagedClientSecret"
+        note:
+          $ref: "#/components/schemas/Note"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateRotationBindingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - clientSecretId
+        - vaultUri
+        - keyVaultSecretName
+      properties:
+        clientSecretId:
+          type: string
+          format: uuid
+          description: Lookout's ID for the client secret to start from.
+        vaultUri:
+          $ref: "#/components/schemas/VaultUri"
+        keyVaultSecretName:
+          $ref: "#/components/schemas/KeyVaultSecretName"
+        overrides:
+          $ref: "#/components/schemas/BindingOverrides"
+        extraRecipients:
+          $ref: "#/components/schemas/ExtraRecipients"
+        note:
+          $ref: "#/components/schemas/NoteBody"
+        adoptCurrentValue:
+          type: boolean
+          default: false
+          description: |
+            The vault already holds the selected client secret's value: adopt
+            it as current, and write nothing. Otherwise Lookout rotates at
+            once.
+    UpdateRotationBindingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - vaultUri
+        - keyVaultSecretName
+      properties:
+        vaultUri:
+          $ref: "#/components/schemas/VaultUri"
+        keyVaultSecretName:
+          $ref: "#/components/schemas/KeyVaultSecretName"
+        overrides:
+          $ref: "#/components/schemas/BindingOverrides"
+        extraRecipients:
+          $ref: "#/components/schemas/ExtraRecipients"
+    AppRegistrationDefault:
+      type: object
+      additionalProperties: false
+      description: |
+        The app registration default: what pre-fills its new Rotation
+        bindings. It never names a Key Vault secret; new bindings are named
+        `<app registration name>-client-secret` until someone changes it.
+      required:
+        - vaultUri
+        - overrides
+        - extraRecipients
+        - updatedAt
+      properties:
+        vaultUri:
+          type: string
+          nullable: true
+        overrides:
+          $ref: "#/components/schemas/BindingOverrides"
+        extraRecipients:
+          type: array
+          items:
+            type: string
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Null if nobody has set it.
+    SetAppRegistrationDefaultRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        vaultUri:
+          type: string
+          nullable: true
+          maxLength: 300
+          description: Empty or null for none.
+        overrides:
+          $ref: "#/components/schemas/BindingOverrides"
+        extraRecipients:
+          $ref: "#/components/schemas/ExtraRecipients"
     CreateClaimRequestRequest:
       type: object
       additionalProperties: false
@@ -4218,6 +4808,8 @@ components:
             - mail_connection_test
             - claim_request_submitted
             - claim_request_decided
+            - rotated
+            - rotation_failed
         recipient:
           type: string
           minLength: 1

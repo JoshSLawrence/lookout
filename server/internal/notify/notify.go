@@ -55,6 +55,14 @@ const (
 	// approving or denying a claim request. It goes to the requesting
 	// Team's Team owners.
 	KindClaimRequestDecided Kind = "claim_request_decided"
+	// KindRotated is a Rotation binding's client secret being rotated. It
+	// goes to the owning Team's members and the binding's extra
+	// recipients.
+	KindRotated Kind = "rotated"
+	// KindRotationFailed is a Rotation binding becoming failing. It goes to
+	// the owning Team's members, the binding's extra recipients and every
+	// Organization admin.
+	KindRotationFailed Kind = "rotation_failed"
 )
 
 // MaxAttempts is how many times the worker tries to deliver an event
@@ -97,6 +105,9 @@ type Event struct {
 	// TeamOwnersOf, if set, sends it to the Team owners of that Team, as
 	// they are when it's delivered (TeamOwners).
 	TeamOwnersOf *uuid.UUID
+	// TeamMembersOf, if set, sends it to every Team member of that Team,
+	// Team owners included, as they are when it's delivered (TeamMembers).
+	TeamMembersOf *uuid.UUID
 	// Data is what the email says: the Kind's data type, such as
 	// InvitationData. It's stored as JSON, so it must never hold secrets.
 	Data any
@@ -158,6 +169,7 @@ func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) 
 		Data:                 data,
 		ToOrganizationAdmins: e.OrganizationAdmins,
 		ToTeamOwnersOf:       e.TeamOwnersOf,
+		ToTeamMembersOf:      e.TeamMembersOf,
 	})
 	if err != nil {
 		return dbq.NotificationEvent{}, fmt.Errorf("record the %s notification: %w", e.Kind, err)

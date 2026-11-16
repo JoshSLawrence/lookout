@@ -707,6 +707,13 @@ func recordWriteMode(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, co
 	return nil
 }
 
+// OpenCredentials opens an Entra connection's sealed client secret, as
+// stored on its entra_tenants row, for the packages that reach Azure
+// through the connection: package bindings, for Graph and Key Vault.
+func OpenCredentials(keys *secretbox.Keyring, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
+	return credentials(keys, tenantID, clientID, version, ciphertext)
+}
+
 // credentials opens a connection's sealed client secret.
 func credentials(keys *secretbox.Keyring, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
 	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(tenantID))

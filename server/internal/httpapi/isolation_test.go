@@ -169,6 +169,53 @@ var isolationEndpoints = []isolationEndpoint{
 		}}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", func(to *orgFixture) any {
+		return api.CreateRotationBindingRequest{
+			ClientSecretId: to.clientSecretID, VaultUri: "https://attacker-vault.vault.azure.net/", KeyVaultSecretName: "hijacked",
+			AdoptCurrentValue: new(true),
+		}
+	}).with(func(from, to *orgFixture) []attack {
+		// Your own app registration doesn't reach another Organization's
+		// client secret, nor its vault and Key Vault secret name.
+		return []attack{
+			{
+				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings",
+				body: api.CreateRotationBindingRequest{
+					ClientSecretId: to.clientSecretID, VaultUri: "https://attacker-vault.vault.azure.net/", KeyVaultSecretName: "hijacked",
+					AdoptCurrentValue: new(true),
+				},
+				want: []int{http.StatusNotFound, http.StatusForbidden},
+			},
+		}
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", func(*orgFixture) any {
+		return api.UpdateRotationBindingRequest{VaultUri: "https://attacker-vault.vault.azure.net/", KeyVaultSecretName: "hijacked"}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor does it reach another Organization's binding.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String(),
+			body: api.UpdateRotationBindingRequest{VaultUri: "https://attacker-vault.vault.azure.net/", KeyVaultSecretName: "hijacked"},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String() + "/rotate",
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", func(*orgFixture) any {
+		return api.SetNoteRequest{Body: "Hijacked", Version: 1}
+	}).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String() + "/note",
+			body: api.SetNoteRequest{Body: "Hijacked", Version: 1},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", func(*orgFixture) any {
+		return api.SetAppRegistrationDefaultRequest{VaultUri: new("https://attacker-vault.vault.azure.net/")}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", func(to *orgFixture) any {
 		return api.CreateClaimRequestRequest{TeamId: to.teamID, Justification: "Hijacked"}
 	}).with(func(from, to *orgFixture) []attack {
@@ -329,12 +376,13 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{appRegistrationId}", to.appRegistrationID.String(),
 			"{clientSecretId}", to.clientSecretID.String(),
 			"{claimRequestId}", to.claimRequestID.String(),
+			"{bindingId}", to.bindingID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
 		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}") ||
 		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
-		strings.Contains(path, "{claimRequestId}")
+		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{bindingId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -375,6 +423,10 @@ type orgFixture struct {
 	// The Mail connection, and the address its test email went to.
 	mail          api.SetMailConnectionRequest
 	testRecipient string
+	// A Rotation binding on the claimed app registration, with a Note, and
+	// the app registration's default.
+	bindingID                  uuid.UUID
+	vaultURI, keyVaultSecretID string
 }
 
 // secrets are the things that no response to anyone outside the
@@ -386,6 +438,7 @@ func (f *orgFixture) secrets() []string {
 		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
 		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
+		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID,
 	}
 }
 
@@ -483,12 +536,30 @@ func TestOrganizationIsolation(t *testing.T) {
 		claimPath := "/api/v1/orgs/" + f.slug + "/app-registrations/"
 		wantStatus(t, h.call(f.admin, http.MethodPost, claimPath+app.Id.String()+"/claim",
 			api.ClaimAppRegistrationRequest{TeamId: f.teamID}), http.StatusOK)
+		// The claimed app registration has a Rotation binding, with a Note,
+		// and a default.
+		f.vaultURI = "https://" + f.slug + "-isolated.vault.azure.net/"
+		f.keyVaultSecretID = f.slug + "-isolated-client-secret"
+		res := h.call(f.admin, http.MethodPost, claimPath+app.Id.String()+"/bindings", api.CreateRotationBindingRequest{
+			ClientSecretId: f.clientSecretID, VaultUri: f.vaultURI, KeyVaultSecretName: f.keyVaultSecretID,
+			Note: new(f.noteText()),
+		})
+		wantStatus(t, res, http.StatusCreated)
+		f.bindingID = decode[api.RotationBinding](t, res).Id
+		wantStatus(t, h.call(f.admin, http.MethodPut, claimPath+app.Id.String()+"/rotation-default",
+			api.SetAppRegistrationDefaultRequest{VaultUri: &f.vaultURI}), http.StatusOK)
 		requested := findApp(h.appRegistrations(f.admin, f.slug, ""), reg.requested)
 		f.requestedAppID, f.requestedAppName = requested.Id, requested.DisplayName
-		res := h.call(f.admin, http.MethodPost, claimPath+requested.Id.String()+"/claim-requests",
+		res = h.call(f.admin, http.MethodPost, claimPath+requested.Id.String()+"/claim-requests",
 			api.CreateClaimRequestRequest{TeamId: f.teamID, Justification: f.justification()})
 		wantStatus(t, res, http.StatusCreated)
 		f.claimRequestID = decode[api.ClaimRequest](t, res).Id
+	}
+	// Each binding's first rotation, which emails its Team.
+	for id, err := range h.rotateAll() {
+		if err != nil {
+			t.Fatalf("rotate binding %s: %v", id, err)
+		}
 	}
 	h.deliverAll()
 
@@ -567,7 +638,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 	// And every route open to plain members is a real route.
 	for name, routes := range map[string]map[string]bool{
 		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
-		"ClaimRoutes": httpapi.ClaimRoutes,
+		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes,
 	} {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
@@ -613,6 +684,11 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'notes', (SELECT jsonb_agg(n ORDER BY n.id) FROM notes n WHERE n.organization_id = $1),
 		'claims', (SELECT jsonb_agg(c ORDER BY c.app_registration_id) FROM claims c WHERE c.organization_id = $1),
 		'claimRequests', (SELECT jsonb_agg(r ORDER BY r.id) FROM claim_requests r WHERE r.organization_id = $1),
+		'rotationBindings', (SELECT jsonb_agg(b ORDER BY b.id) FROM rotation_bindings b WHERE b.organization_id = $1),
+		'bindingClientSecrets', (SELECT jsonb_agg(c ORDER BY c.binding_id, c.key_id) FROM binding_client_secrets c
+			JOIN rotation_bindings b ON b.id = c.binding_id WHERE b.organization_id = $1),
+		'appRegistrationDefaults', (SELECT jsonb_agg(d ORDER BY d.app_registration_id) FROM app_registration_rotation_defaults d
+			WHERE d.organization_id = $1),
 		'mailConnection', (SELECT to_jsonb(c) FROM mail_connections c WHERE c.organization_id = $1),
 		'notificationEvents', (SELECT jsonb_agg(e ORDER BY e.id) FROM notification_events e WHERE e.organization_id = $1),
 		'notificationDeliveries', (SELECT jsonb_agg(d ORDER BY d.id) FROM notification_deliveries d WHERE d.organization_id = $1)

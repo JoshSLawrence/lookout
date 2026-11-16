@@ -58,6 +58,47 @@ type ClaimRequestDecidedData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// RotatedData is what the email about a rotated client secret says. It
+// names the client secrets by key ID; their values never reach an event.
+type RotatedData struct {
+	OrganizationName    string `json:"organizationName"`
+	TeamName            string `json:"teamName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	VaultURI            string `json:"vaultUri"`
+	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// NewKeyID is the new current client secret's, which expires at
+	// ExpiresAt.
+	NewKeyID  string    `json:"newKeyId"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	// SupersededKeyID is the client secret it replaced, which stays valid
+	// until it expires, if there was one.
+	SupersededKeyID string `json:"supersededKeyId,omitempty"`
+	// Forced is whether someone asked for it, rather than the rotation
+	// threshold.
+	Forced bool `json:"forced"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
+// RotationFailedData is what the email about a failing Rotation binding
+// says.
+type RotationFailedData struct {
+	OrganizationName    string `json:"organizationName"`
+	TeamName            string `json:"teamName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	VaultURI            string `json:"vaultUri"`
+	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// Failures is how many rotations in a row have failed.
+	Failures int `json:"failures"`
+	// Error says what failed and what to do about it.
+	Error string `json:"error"`
+	// CurrentExpiresAt is when the current client secret expires, if
+	// Lookout knows.
+	CurrentExpiresAt *time.Time `json:"currentExpiresAt,omitempty"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -91,6 +132,8 @@ var kinds = map[Kind]kind{
 	KindMailConnectionTest:    parse("mail_connection_test", func() any { return &TestData{} }),
 	KindClaimRequestSubmitted: parse("claim_request_submitted", func() any { return &ClaimRequestSubmittedData{} }),
 	KindClaimRequestDecided:   parse("claim_request_decided", func() any { return &ClaimRequestDecidedData{} }),
+	KindRotated:               parse("rotated", func() any { return &RotatedData{} }),
+	KindRotationFailed:        parse("rotation_failed", func() any { return &RotationFailedData{} }),
 }
 
 // render renders an event of kind k, whose data is raw, for one recipient.

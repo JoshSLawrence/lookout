@@ -62,6 +62,23 @@ type TenantGraph interface {
 	// PasswordLifetime reads the passwordLifetime restriction of the
 	// tenant's default app management policy.
 	PasswordLifetime(ctx context.Context) (PasswordLifetime, error)
+	// AddPassword creates a client secret on an app registration, named
+	// displayName and expiring at end, and returns it with its value. The
+	// value exists only in the result: hold it in memory, never store or
+	// log it. It fails with ErrNotFound if the app registration is gone.
+	// It's never retried after Graph may have acted, so a failure never
+	// leaves two new client secrets behind.
+	AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (NewClientSecret, error)
+	// RemovePassword deletes a client secret from an app registration. One
+	// that's already gone is fine.
+	RemovePassword(ctx context.Context, objectID, keyID uuid.UUID) error
+}
+
+// NewClientSecret is a client secret AddPassword just created, with its
+// value.
+type NewClientSecret struct {
+	ClientSecret
+	Value logging.Secret
 }
 
 // Application is an app registration as Graph returns it.

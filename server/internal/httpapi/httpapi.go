@@ -15,6 +15,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -54,6 +55,8 @@ type Server struct {
 	Notes *notes.Service
 	// Claims manages claims, claim requests and releases.
 	Claims *claims.Service
+	// Bindings manages Rotation bindings and app registration defaults.
+	Bindings *bindings.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)

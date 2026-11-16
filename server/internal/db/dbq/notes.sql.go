@@ -24,9 +24,10 @@ func (q *Queries) GetEditorName(ctx context.Context, id uuid.UUID) (string, erro
 }
 
 const getNoteForUpdate = `-- name: GetNoteForUpdate :one
-SELECT id, organization_id, app_registration_id, client_secret_id, body, version, updated_by, updated_at FROM notes
+SELECT id, organization_id, app_registration_id, client_secret_id, body, version, updated_by, updated_at, binding_id FROM notes
 WHERE organization_id = $1 AND app_registration_id = $2
   AND client_secret_id IS NOT DISTINCT FROM $3::uuid
+  AND binding_id IS NOT DISTINCT FROM $4::uuid
 FOR UPDATE
 `
 
@@ -34,10 +35,16 @@ type GetNoteForUpdateParams struct {
 	OrganizationID    uuid.UUID
 	AppRegistrationID uuid.UUID
 	ClientSecretID    *uuid.UUID
+	BindingID         *uuid.UUID
 }
 
 func (q *Queries) GetNoteForUpdate(ctx context.Context, arg GetNoteForUpdateParams) (Note, error) {
-	row := q.db.QueryRow(ctx, getNoteForUpdate, arg.OrganizationID, arg.AppRegistrationID, arg.ClientSecretID)
+	row := q.db.QueryRow(ctx, getNoteForUpdate,
+		arg.OrganizationID,
+		arg.AppRegistrationID,
+		arg.ClientSecretID,
+		arg.BindingID,
+	)
 	var i Note
 	err := row.Scan(
 		&i.ID,
@@ -48,50 +55,70 @@ func (q *Queries) GetNoteForUpdate(ctx context.Context, arg GetNoteForUpdatePara
 		&i.Version,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.BindingID,
 	)
 	return i, err
 }
 
 const getNoteTarget = `-- name: GetNoteTarget :one
-SELECT a.display_name AS app_registration_name, s.display_name AS client_secret_name, s.key_id AS client_secret_key_id
+SELECT a.display_name AS app_registration_name, s.display_name AS client_secret_name, s.key_id AS client_secret_key_id,
+    b.vault_uri AS binding_vault_uri, b.key_vault_secret_name AS binding_key_vault_secret_name
 FROM app_registrations a
 LEFT JOIN client_secrets s ON s.app_registration_id = a.id AND s.id = $1::uuid
-WHERE a.organization_id = $2 AND a.id = $3
+LEFT JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.id = $2::uuid
+WHERE a.organization_id = $3 AND a.id = $4
   AND ($1::uuid IS NULL OR s.id IS NOT NULL)
+  AND ($2::uuid IS NULL OR b.id IS NOT NULL)
 `
 
 type GetNoteTargetParams struct {
 	ClientSecretID    *uuid.UUID
+	BindingID         *uuid.UUID
 	OrganizationID    uuid.UUID
 	AppRegistrationID uuid.UUID
 }
 
 type GetNoteTargetRow struct {
-	AppRegistrationName string
-	ClientSecretName    *string
-	ClientSecretKeyID   *uuid.UUID
+	AppRegistrationName       string
+	ClientSecretName          *string
+	ClientSecretKeyID         *uuid.UUID
+	BindingVaultUri           *string
+	BindingKeyVaultSecretName *string
 }
 
-// The app registration, or one of its client secrets, that a Note is on,
-// named as the audit log records it. No row means the Organization has no
-// such app registration or client secret.
+// The app registration, or one of its client secrets or Rotation
+// bindings, that a Note is on, named as the audit log records it. No row
+// means the Organization has no such app registration, client secret or
+// binding.
 func (q *Queries) GetNoteTarget(ctx context.Context, arg GetNoteTargetParams) (GetNoteTargetRow, error) {
-	row := q.db.QueryRow(ctx, getNoteTarget, arg.ClientSecretID, arg.OrganizationID, arg.AppRegistrationID)
+	row := q.db.QueryRow(ctx, getNoteTarget,
+		arg.ClientSecretID,
+		arg.BindingID,
+		arg.OrganizationID,
+		arg.AppRegistrationID,
+	)
 	var i GetNoteTargetRow
-	err := row.Scan(&i.AppRegistrationName, &i.ClientSecretName, &i.ClientSecretKeyID)
+	err := row.Scan(
+		&i.AppRegistrationName,
+		&i.ClientSecretName,
+		&i.ClientSecretKeyID,
+		&i.BindingVaultUri,
+		&i.BindingKeyVaultSecretName,
+	)
 	return i, err
 }
 
 const insertNote = `-- name: InsertNote :one
-INSERT INTO notes (organization_id, app_registration_id, client_secret_id, body, version, updated_by)
-VALUES ($1, $2, $3::uuid, $4, 1, $5)
-RETURNING id, organization_id, app_registration_id, client_secret_id, body, version, updated_by, updated_at
+INSERT INTO notes (organization_id, app_registration_id, client_secret_id, binding_id, body, version, updated_by)
+VALUES ($1, $2, $3::uuid, $4::uuid, $5, 1, $6)
+RETURNING id, organization_id, app_registration_id, client_secret_id, body, version, updated_by, updated_at, binding_id
 `
 
 type InsertNoteParams struct {
 	OrganizationID    uuid.UUID
 	AppRegistrationID uuid.UUID
 	ClientSecretID    *uuid.UUID
+	BindingID         *uuid.UUID
 	Body              string
 	UpdatedBy         *uuid.UUID
 }
@@ -101,6 +128,7 @@ func (q *Queries) InsertNote(ctx context.Context, arg InsertNoteParams) (Note, e
 		arg.OrganizationID,
 		arg.AppRegistrationID,
 		arg.ClientSecretID,
+		arg.BindingID,
 		arg.Body,
 		arg.UpdatedBy,
 	)
@@ -114,17 +142,18 @@ func (q *Queries) InsertNote(ctx context.Context, arg InsertNoteParams) (Note, e
 		&i.Version,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.BindingID,
 	)
 	return i, err
 }
 
 const listNotesOf = `-- name: ListNotesOf :many
 
-SELECT notes.id, notes.organization_id, notes.app_registration_id, notes.client_secret_id, notes.body, notes.version, notes.updated_by, notes.updated_at, accounts.display_name AS updated_by_name
+SELECT notes.id, notes.organization_id, notes.app_registration_id, notes.client_secret_id, notes.body, notes.version, notes.updated_by, notes.updated_at, notes.binding_id, accounts.display_name AS updated_by_name
 FROM notes
 LEFT JOIN accounts ON accounts.id = notes.updated_by
 WHERE notes.organization_id = $1 AND notes.app_registration_id = $2
-ORDER BY notes.client_secret_id NULLS FIRST
+ORDER BY notes.client_secret_id NULLS FIRST, notes.binding_id NULLS FIRST
 `
 
 type ListNotesOfParams struct {
@@ -141,14 +170,15 @@ type ListNotesOfRow struct {
 	Version           int32
 	UpdatedBy         *uuid.UUID
 	UpdatedAt         time.Time
+	BindingID         *uuid.UUID
 	UpdatedByName     *string
 }
 
-// Notes on app registrations and client secrets. Every query takes the
-// Organization's ID. A client_secret_id of NULL means the app
-// registration's own Note.
-// Every Note on one of the Organization's app registrations and its client
-// secrets, with the display name of whoever last edited each.
+// Notes on app registrations, client secrets and Rotation bindings. Every
+// query takes the Organization's ID. A client_secret_id and binding_id
+// both NULL means the app registration's own Note.
+// Every Note on one of the Organization's app registrations, its client
+// secrets and its Rotation bindings, with the display name of whoever last edited each.
 func (q *Queries) ListNotesOf(ctx context.Context, arg ListNotesOfParams) ([]ListNotesOfRow, error) {
 	rows, err := q.db.Query(ctx, listNotesOf, arg.OrganizationID, arg.AppRegistrationID)
 	if err != nil {
@@ -167,6 +197,7 @@ func (q *Queries) ListNotesOf(ctx context.Context, arg ListNotesOfParams) ([]Lis
 			&i.Version,
 			&i.UpdatedBy,
 			&i.UpdatedAt,
+			&i.BindingID,
 			&i.UpdatedByName,
 		); err != nil {
 			return nil, err
@@ -183,7 +214,7 @@ const updateNote = `-- name: UpdateNote :one
 UPDATE notes
 SET body = $1, version = version + 1, updated_by = $2, updated_at = now()
 WHERE id = $3 AND version = $4
-RETURNING id, organization_id, app_registration_id, client_secret_id, body, version, updated_by, updated_at
+RETURNING id, organization_id, app_registration_id, client_secret_id, body, version, updated_by, updated_at, binding_id
 `
 
 type UpdateNoteParams struct {
@@ -212,6 +243,7 @@ func (q *Queries) UpdateNote(ctx context.Context, arg UpdateNoteParams) (Note, e
 		&i.Version,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.BindingID,
 	)
 	return i, err
 }

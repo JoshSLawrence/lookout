@@ -2,6 +2,8 @@ package azure
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -100,6 +102,9 @@ type fakeTenant struct {
 	minDelta int64
 	policy   PasswordLifetime
 	throttle int
+	// added and removed count the addPassword and removePassword calls it
+	// answered; failAdd and failRemove are how many more of them fail.
+	added, removed, failAdd, failRemove int
 	// home is the tenant that owns the connection's app registration.
 	home uuid.UUID
 }
@@ -590,4 +595,113 @@ func (g *FakeGraph) ServicePrincipalID(tenantID uuid.UUID) uuid.UUID {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.mustTenant(tenantID).spID
+}
+
+// AddPassword implements TenantGraph. Like Graph, it needs a write mode
+// that covers the app registration: Tenant-wide, or Owned-only with the
+// connection one of its Entra owners. The value is random, and the fake
+// keeps none.
+func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (NewClientSecret, error) {
+	if err := ctx.Err(); err != nil {
+		return NewClientSecret{}, err
+	}
+	t, err := f.tenant(true)
+	if err != nil {
+		return NewClientSecret{}, err
+	}
+	defer f.g.mu.Unlock()
+	a, ok := t.apps[objectID]
+	if !ok || a.deleted {
+		return NewClientSecret{}, ErrNotFound
+	}
+	if err := t.mayWrite(a); err != nil {
+		return NewClientSecret{}, err
+	}
+	if t.failAdd > 0 {
+		t.failAdd--
+		return NewClientSecret{}, &ConnectionError{ProblemUnreachable, &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: addPassword failed"}}
+	}
+	raw := make([]byte, 30)
+	if _, err := rand.Read(raw); err != nil {
+		return NewClientSecret{}, err
+	}
+	value := strings.NewReplacer("+", "~", "/", "_", "=", "").Replace(base64.StdEncoding.EncodeToString(raw))
+	now := f.g.now().UTC().Truncate(time.Second)
+	name, hint, ends := displayName, value[:3], end.UTC().Truncate(time.Second)
+	s := ClientSecret{KeyID: uuid.New(), DisplayName: &name, Hint: &hint, Start: &now, End: &ends}
+	a.app.ClientSecrets = append(a.app.ClientSecrets, s)
+	t.changed(a)
+	t.added++
+	return NewClientSecret{ClientSecret: s, Value: logging.Secret(value)}, nil
+}
+
+// RemovePassword implements TenantGraph.
+func (f *fakeTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uuid.UUID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t, err := f.tenant(true)
+	if err != nil {
+		return err
+	}
+	defer f.g.mu.Unlock()
+	a, ok := t.apps[objectID]
+	if !ok || a.deleted {
+		return ErrNotFound
+	}
+	if err := t.mayWrite(a); err != nil {
+		return err
+	}
+	if t.failRemove > 0 {
+		t.failRemove--
+		return &ConnectionError{ProblemUnreachable, &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: removePassword failed"}}
+	}
+	a.app.ClientSecrets = slices.DeleteFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID })
+	t.changed(a)
+	t.removed++
+	return nil
+}
+
+// mayWrite fails as Graph does when the connection's write mode doesn't
+// cover a. g.mu must be held.
+func (t *fakeTenant) mayWrite(a *fakeApp) error {
+	switch {
+	case t.seed.WriteMode == WriteModeTenantWide:
+		return nil
+	case t.seed.WriteMode == WriteModeOwnedOnly && slices.Contains(a.owners, t.spID):
+		return nil
+	}
+	return &ConnectionError{ProblemConsentMissing, &GraphError{
+		Status: 403, Code: "Authorization_RequestDenied", Message: "fake: Insufficient privileges to complete the operation.",
+	}}
+}
+
+// FailNextAddPasswords makes the next n addPassword calls to a tenant fail
+// as if Graph were unavailable.
+func (g *FakeGraph) FailNextAddPasswords(tenantID uuid.UUID, n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).failAdd = n
+}
+
+// FailNextRemovePasswords makes the next n removePassword calls to a
+// tenant fail as if Graph were unavailable.
+func (g *FakeGraph) FailNextRemovePasswords(tenantID uuid.UUID, n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).failRemove = n
+}
+
+// PasswordsAdded counts the addPassword calls a tenant has answered.
+func (g *FakeGraph) PasswordsAdded(tenantID uuid.UUID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.mustTenant(tenantID).added
+}
+
+// PasswordsRemoved counts the removePassword calls a tenant has answered.
+func (g *FakeGraph) PasswordsRemoved(tenantID uuid.UUID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.mustTenant(tenantID).removed
 }

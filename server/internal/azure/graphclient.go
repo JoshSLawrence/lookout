@@ -20,6 +20,8 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
 // The Microsoft Graph application, whose service principal holds the app
@@ -264,6 +266,62 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 		}
 		if err := json.Unmarshal(body, out); err != nil {
 			return fmt.Errorf("GET %s: decode response: %w", u.Path, err)
+		}
+		return nil
+	}
+}
+
+// post sends body to a Graph path, relative to GraphURL, and decodes the
+// answer into out, if out isn't nil. A POST may change something, so it's
+// retried only when Graph says it was throttled (429), which means it
+// didn't act; any other failure is returned, and the caller decides.
+func (t *graphTenant) post(ctx context.Context, path string, body, out any) error {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("POST %s: encode request: %w", path, err)
+	}
+	for attempt := 0; ; attempt++ {
+		tok, err := t.token()
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.g.opts.GraphURL+path, strings.NewReader(string(raw)))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Content-Type", "application/json")
+		res, err := t.g.opts.HTTPClient.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return &ConnectionError{ProblemUnreachable, fmt.Errorf("POST %s: %w", path, unwrapURLError(err))}
+		}
+		resBody, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		_ = res.Body.Close()
+		if res.StatusCode == http.StatusTooManyRequests && attempt < t.g.opts.MaxRetries {
+			wait := retryAfter(res.Header.Get("Retry-After"), attempt, t.g.opts.MaxRetryWait)
+			t.g.opts.Metrics.throttled(t.creds.TenantID, wait)
+			if err := t.g.opts.sleep(ctx, wait); err != nil {
+				return err
+			}
+			continue
+		}
+		if res.StatusCode >= 300 {
+			return graphError(res.StatusCode, resBody)
+		}
+		if readErr != nil {
+			return &ConnectionError{ProblemUnreachable, fmt.Errorf("POST %s: read response: %w", path, readErr)}
+		}
+		if out == nil {
+			return nil
+		}
+		err = json.Unmarshal(resBody, out)
+		clear(resBody)
+		if err != nil {
+			return fmt.Errorf("POST %s: decode response: %w", path, err)
 		}
 		return nil
 	}
@@ -602,4 +660,51 @@ func (t *graphTenant) PasswordLifetime(ctx context.Context) (PasswordLifetime, e
 		return PasswordLifetime{Status: PasswordLifetimeSet, MaxLifetime: r.MaxLifetime, Days: days}, nil
 	}
 	return PasswordLifetime{Status: PasswordLifetimeNotSet}, nil
+}
+
+// graphPasswordCredential is a passwordCredential, as addPassword takes and
+// returns it.
+type graphPasswordCredential struct {
+	DisplayName   string     `json:"displayName"`
+	EndDateTime   time.Time  `json:"endDateTime"`
+	KeyID         *uuid.UUID `json:"keyId,omitempty"`
+	Hint          *string    `json:"hint,omitempty"`
+	StartDateTime *time.Time `json:"startDateTime,omitempty"`
+	// SecretText is the value, read straight into a logging.Secret.
+	SecretText logging.Secret `json:"secretText,omitempty"`
+}
+
+// AddPassword implements TenantGraph.
+func (t *graphTenant) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (NewClientSecret, error) {
+	var out graphPasswordCredential
+	err := t.post(ctx, "/applications/"+objectID.String()+"/addPassword", struct {
+		PasswordCredential graphPasswordCredential `json:"passwordCredential"`
+	}{graphPasswordCredential{DisplayName: displayName, EndDateTime: end.UTC()}}, &out)
+	if isStatus(err, http.StatusNotFound) {
+		return NewClientSecret{}, ErrNotFound
+	}
+	if err != nil {
+		return NewClientSecret{}, err
+	}
+	if out.KeyID == nil || *out.KeyID == uuid.Nil || out.SecretText.Reveal() == "" {
+		return NewClientSecret{}, errors.New("microsoft Graph's addPassword answer had no keyId or value")
+	}
+	name, ends := out.DisplayName, out.EndDateTime
+	return NewClientSecret{
+		ClientSecret: ClientSecret{KeyID: *out.KeyID, DisplayName: &name, Hint: out.Hint, Start: out.StartDateTime, End: &ends},
+		Value:        out.SecretText,
+	}, nil
+}
+
+// RemovePassword implements TenantGraph.
+func (t *graphTenant) RemovePassword(ctx context.Context, objectID, keyID uuid.UUID) error {
+	err := t.post(ctx, "/applications/"+objectID.String()+"/removePassword", struct {
+		KeyID uuid.UUID `json:"keyId"`
+	}{keyID}, nil)
+	var ge *GraphError
+	if errors.As(err, &ge) && (ge.Status == http.StatusNotFound ||
+		(ge.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(ge.Message), "no password credential"))) {
+		return nil
+	}
+	return err
 }

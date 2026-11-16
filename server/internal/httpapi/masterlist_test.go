@@ -107,9 +107,9 @@ func TestMasterListFilters(t *testing.T) {
 		{"name with LIKE wildcards matches them literally", "name=" + url.QueryEscape("%"), nil},
 		{"name and Entra tenant together", "name=lookout&entraTenantId=" + o.contoso.String(), []string{conn}},
 		// TestMasterListTeamFilters covers the Team, claimed and managed
-		// filters, with claimed app registrations.
-		{"has unmanaged client secrets", "hasUnmanagedClientSecrets=true", o.except(crm)},
-		{"has no unmanaged client secrets", "hasUnmanagedClientSecrets=false", []string{crm}},
+		// filters, with claimed app registrations, and
+		// TestMasterListManagedClientSecrets the unmanaged client secrets
+		// filter, with Rotation bindings.
 		{"at least 2 client secrets", "minClientSecrets=2", []string{build, payroll}},
 		{"no client secrets", "maxClientSecrets=0", []string{crm}},
 		{"exactly 1 client secret", "minClientSecrets=1&maxClientSecrets=1", o.except(crm, build, payroll)},

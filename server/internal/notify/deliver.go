@@ -92,12 +92,35 @@ func (r TeamOwners) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Re
 	return out, nil
 }
 
+// TeamMembers resolves every Team member, Team owners included, of the
+// Team the event names (Event.TeamMembersOf), in the event's own
+// Organization only. A Team deleted since the event was recorded has none.
+type TeamMembers struct {
+	Q *dbq.Queries
+}
+
+// Resolve implements Resolver.
+func (r TeamMembers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
+	if ev.ToTeamMembersOf == nil {
+		return nil, nil
+	}
+	rows, err := r.Q.ListTeamMemberRecipients(ctx, dbq.ListTeamMemberRecipientsParams{OrganizationID: ev.OrganizationID, TeamID: *ev.ToTeamMembersOf})
+	if err != nil {
+		return nil, fmt.Errorf("list Team members: %w", err)
+	}
+	out := make([]Recipient, len(rows))
+	for i, row := range rows {
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID}
+	}
+	return out, nil
+}
+
 // Resolvers returns every recipient path Lookout has: explicit addresses,
-// Organization admins and Team owners. The api and worker commands deliver
-// through them.
+// Organization admins, Team owners and Team members. The api and worker
+// commands deliver through them.
 func Resolvers(pool *pgxpool.Pool) []Resolver {
 	q := dbq.New(pool)
-	return []Resolver{ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}}
+	return []Resolver{ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}, TeamMembers{Q: q}}
 }
 
 // addressKey identifies a person by address: mailboxes ignore case.

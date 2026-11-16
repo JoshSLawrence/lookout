@@ -1,9 +1,9 @@
 // Package azure holds the interfaces Lookout uses to reach Microsoft Graph and
 // Key Vault, and selects a real or fake implementation from config.
 //
-// Graph is implemented: GraphClient talks to Microsoft Graph, and FakeGraph
-// is a seeded in-memory stand-in that tests control. KeyVault is still
-// empty; a later slice adds it.
+// GraphClient talks to Microsoft Graph, and FakeGraph is a seeded in-memory
+// stand-in that tests control. KeyVaultClient talks to Key Vault's data
+// plane, and FakeKeyVault is an in-memory stand-in.
 package azure
 
 import (
@@ -12,16 +12,9 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 )
 
-// KeyVault writes Key Vault secrets.
-type KeyVault interface{}
-
-// FakeKeyVault is an in-memory KeyVault for development and tests.
-type FakeKeyVault struct{}
-
 // Clients are the Azure implementations a process uses.
 type Clients struct {
-	Graph Graph
-	// KeyVault is nil in real mode until Key Vault is implemented.
+	Graph    Graph
 	KeyVault KeyVault
 }
 
@@ -32,9 +25,9 @@ func New(mode config.AzureMode, metrics *Metrics) (Clients, error) {
 	case config.AzureFake:
 		g := NewFakeGraph()
 		g.Metrics = metrics
-		return Clients{Graph: g, KeyVault: &FakeKeyVault{}}, nil
+		return Clients{Graph: g, KeyVault: NewFakeKeyVault()}, nil
 	case config.AzureReal:
-		return Clients{Graph: NewGraphClient(GraphOptions{Metrics: metrics})}, nil
+		return Clients{Graph: NewGraphClient(GraphOptions{Metrics: metrics}), KeyVault: NewKeyVaultClient(KeyVaultOptions{})}, nil
 	default:
 		return Clients{}, fmt.Errorf("unknown %s mode %q: set it to %q or %q", config.EnvAzure, mode, config.AzureReal, config.AzureFake)
 	}

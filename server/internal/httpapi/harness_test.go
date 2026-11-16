@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -26,6 +27,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
@@ -71,6 +73,10 @@ type harness struct {
 	deliverer *notify.Deliverer
 	// logs is everything the API logged, through the redacting logger.
 	logs *lockedBuffer
+	// keyVault is the fake Key Vault behind the API and rotator, and
+	// rotator the worker's rotations, which rotateAll runs.
+	keyVault *azure.FakeKeyVault
+	rotator  *bindings.Rotator
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -105,6 +111,9 @@ type harnessOptions struct {
 	// liveGraph, if set, is the Microsoft Graph the API and syncer reach
 	// instead of the fake one, for opt-in tests against a real tenant.
 	liveGraph azure.Graph
+	// liveKeyVault, if set, is the Key Vault the API and rotator reach
+	// instead of the fake one.
+	liveKeyVault azure.KeyVault
 }
 
 func newHarness(t *testing.T, opts harnessOptions) *harness {
@@ -167,6 +176,17 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		invitationMail = notify.InvitationMailer{Recorder: recorder, PublicBaseURL: base}
 	}
 	claimsSvc := claims.New(pool, entraTenants, recorder, base, log)
+	fakeVault := azure.NewFakeKeyVault()
+	var vault azure.KeyVault = fakeVault
+	if opts.liveKeyVault != nil {
+		vault = opts.liveKeyVault
+	}
+	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
+		Keys: keys, Graph: reach, KeyVault: vault, Recorder: recorder, PublicBaseURL: base, Log: log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:         "1.2.3",
@@ -180,6 +200,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Notifications:   notify.NewService(pool, deliverer, conns),
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
+		Bindings:        bindings.New(pool, keys, vault, jobs, nil, log),
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -202,7 +223,32 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: entra.NewSyncer(pool, keys, reach, nil, log),
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
+		keyVault: fakeVault, rotator: rotator,
 	}
+}
+
+// rotateAll does the worker's part of rotation: it runs every rotation job
+// queued so far, once each, as the worker would, and returns what each
+// did, by binding. Rotating is idempotent, so it may see a binding again.
+func (h *harness) rotateAll() map[uuid.UUID]error {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT DISTINCT (args->>'bindingId')::uuid FROM river_job WHERE kind = $1`,
+		bindings.RotateArgs{}.Kind())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	// The worker's jobs would complete; these never run on River, so
+	// clear them for the next call.
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.RotateArgs{}.Kind())
+	out := map[uuid.UUID]error{}
+	for _, id := range ids {
+		_, out[id] = h.rotator.Rotate(h.t.Context(), id)
+	}
+	return out
 }
 
 // testMasterKey is a fresh master key for one test.

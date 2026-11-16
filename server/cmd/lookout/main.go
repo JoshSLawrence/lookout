@@ -23,6 +23,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
@@ -175,6 +176,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...), conns),
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
+		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
 	})
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
@@ -203,7 +205,20 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	syncer := entra.NewSyncer(pool, cfg.MasterKey, set.Azure.Graph, syncMetrics, log)
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log, notify.Resolvers(pool)...)
-	client, err := worker.New(pool, log, reg, deliverer, syncer)
+	// Rotations record notification events through an insert-only client,
+	// in their own transactions.
+	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: log})
+	if err != nil {
+		return fmt.Errorf("create River client: %w", err)
+	}
+	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
+		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: notify.NewRecorder(jobs),
+		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, Metrics: reg, Log: log,
+	})
+	if err != nil {
+		return err
+	}
+	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator)
 	if err != nil {
 		return err
 	}

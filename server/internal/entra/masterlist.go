@@ -76,7 +76,8 @@ type Filter struct {
 	// Managed keeps managed (true) or unmanaged (false) app registrations.
 	Managed *bool
 	// HasUnmanagedClientSecrets keeps those with (true) or without (false)
-	// a client secret that no Rotation binding manages.
+	// an active client secret, one that hasn't expired, that no Rotation
+	// binding manages.
 	HasUnmanagedClientSecrets *bool
 	// MinClientSecrets and MaxClientSecrets bound the client secret count,
 	// inclusive.
@@ -249,8 +250,11 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		q.add(either(*f.Managed, "", "NOT ") + "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)")
 	}
 	if f.HasUnmanagedClientSecrets != nil {
+		// An active client secret, one that hasn't expired, that no Rotation
+		// binding manages.
 		q.add(either(*f.HasUnmanagedClientSecrets, "", "NOT ") +
-			"EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id AND NOT u.managed)")
+			"EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id AND NOT u.managed" +
+			" AND (u.end_at IS NULL OR u.end_at > @now))")
 	}
 	if f.MinClientSecrets != nil {
 		q.add("s.client_secret_count >= @min_client_secrets", "min_client_secrets", *f.MinClientSecrets)
