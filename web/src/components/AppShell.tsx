@@ -23,7 +23,8 @@ export function AppShell() {
           aria-label="Main"
           className="mx-auto flex max-w-4xl items-center gap-6 px-6 py-3 text-sm text-stone-700"
         >
-          <Link to="/" className="text-base font-semibold text-stone-900">
+          <Link to="/" className="flex items-center gap-2 text-base font-semibold text-stone-900">
+            <img src="/favicon.svg" alt="" width={24} height={24} />
             Lookout
           </Link>
           <Link to="/account" className="hover:text-stone-900 [&.active]:font-medium">

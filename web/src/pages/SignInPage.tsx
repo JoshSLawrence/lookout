@@ -10,6 +10,7 @@ export function SignInPage() {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6">
+      <img src="/icon-192.png" alt="" width={64} height={64} />
       <h1 className="text-3xl font-semibold tracking-tight text-stone-900">Sign in to Lookout</h1>
       <p className="text-stone-600">
         Sign in with your work or school Microsoft account. Your Entra tenant must be registered to
