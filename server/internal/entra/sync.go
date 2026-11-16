@@ -109,6 +109,11 @@ type Syncer struct {
 	metrics *SyncMetrics
 	// Now is the clock; tests replace it.
 	Now func() time.Time
+	// OnSynced, if set, runs after each sync that succeeds, with the Entra
+	// tenant's ID, to act on what the mirror now says, such as Rotation
+	// bindings whose client secrets or app registrations have gone. Its
+	// error is returned, but doesn't make the sync a failure.
+	OnSynced func(ctx context.Context, tenantID uuid.UUID) error
 }
 
 // NewSyncer returns a Syncer. metrics may be nil.
@@ -193,6 +198,11 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 		s.metrics.duration.WithLabelValues(string(res.Kind)).Observe(s.Now().Sub(start).Seconds())
 	}
 	if syncErr == nil {
+		if s.OnSynced != nil {
+			if err := s.OnSynced(ctx, tenantID); err != nil {
+				return res, fmt.Errorf("after syncing: %w", err)
+			}
+		}
 		return res, nil
 	}
 	// Record the failure even when the sync ran out of time or the worker

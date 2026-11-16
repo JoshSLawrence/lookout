@@ -170,6 +170,10 @@ func TestFakeGraphPasswords(t *testing.T) {
 	if app, _ := tg.Application(ctx, payroll.ObjectID); len(app.ClientSecrets) != len(payroll.ClientSecrets) {
 		t.Error("RemovePassword left it")
 	}
+	// Like Graph, a key ID it doesn't know fails, and counts as no call.
+	if err := tg.RemovePassword(ctx, payroll.ObjectID, s.KeyID); !isStatus(err, 400) {
+		t.Errorf("removing it again = %v, want a 400", err)
+	}
 	if g.PasswordsAdded(contoso.TenantID) != 1 || g.PasswordsRemoved(contoso.TenantID) != 1 {
 		t.Error("calls not counted")
 	}

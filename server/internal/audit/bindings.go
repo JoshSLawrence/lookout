@@ -18,6 +18,29 @@ const (
 	// RotationFailed is a rotation failing. details.failing says whether
 	// the binding is now failing.
 	RotationFailed Action = "rotation_binding.rotation_failed"
+	// CleanupForced is someone asking for a superseded client secret to be
+	// deleted from Entra now, before it expires.
+	CleanupForced Action = "rotation_binding.cleanup_forced"
+	// ClientSecretCleanedUp is the system deleting a superseded client
+	// secret from Entra, on schedule or forced, or finding it already
+	// gone. details.forced and details.alreadyGone say which.
+	ClientSecretCleanedUp Action = "rotation_binding.cleaned_up"
+	// CleanupFailed is the system failing to delete a superseded client
+	// secret from Entra. details.error says why.
+	CleanupFailed Action = "rotation_binding.cleanup_failed"
+	// BindingBroken is the system finding a binding's current client
+	// secret gone from Entra.
+	BindingBroken Action = "rotation_binding.broken"
+	// BindingRepaired is someone repairing a Broken binding by adopting
+	// another client secret as current. A rotation that repairs one is
+	// BindingRotated, with details.repaired.
+	BindingRepaired Action = "rotation_binding.repaired"
+	// BindingPaused is the system pausing a binding because its app
+	// registration was deleted in Entra.
+	BindingPaused Action = "rotation_binding.paused"
+	// BindingResumed is the system resuming a paused binding because its
+	// app registration was restored in Entra.
+	BindingResumed Action = "rotation_binding.resumed"
 	// AppRegistrationDefaultChanged is someone changing an app
 	// registration default.
 	AppRegistrationDefaultChanged Action = "app_registration.rotation_default_changed"

@@ -73,7 +73,9 @@ func (e AuditEntryActingRole) Valid() bool {
 // Defines values for BindingState.
 const (
 	Active  BindingState = "active"
+	Broken  BindingState = "broken"
 	Failing BindingState = "failing"
+	Paused  BindingState = "paused"
 )
 
 // Valid indicates whether the value is a known member of the BindingState enum.
@@ -81,7 +83,11 @@ func (e BindingState) Valid() bool {
 	switch e {
 	case Active:
 		return true
+	case Broken:
+		return true
 	case Failing:
+		return true
+	case Paused:
 		return true
 	default:
 		return false
@@ -222,8 +228,11 @@ func (e LifetimeDays) Valid() bool {
 
 // Defines values for NotificationDeliveryEventKind.
 const (
+	NotificationDeliveryEventKindBrokenBinding         NotificationDeliveryEventKind = "broken_binding"
 	NotificationDeliveryEventKindClaimRequestDecided   NotificationDeliveryEventKind = "claim_request_decided"
 	NotificationDeliveryEventKindClaimRequestSubmitted NotificationDeliveryEventKind = "claim_request_submitted"
+	NotificationDeliveryEventKindDeleted               NotificationDeliveryEventKind = "deleted"
+	NotificationDeliveryEventKindDeletedInEntra        NotificationDeliveryEventKind = "deleted_in_entra"
 	NotificationDeliveryEventKindInvitation            NotificationDeliveryEventKind = "invitation"
 	NotificationDeliveryEventKindMailConnectionTest    NotificationDeliveryEventKind = "mail_connection_test"
 	NotificationDeliveryEventKindRotated               NotificationDeliveryEventKind = "rotated"
@@ -233,9 +242,15 @@ const (
 // Valid indicates whether the value is a known member of the NotificationDeliveryEventKind enum.
 func (e NotificationDeliveryEventKind) Valid() bool {
 	switch e {
+	case NotificationDeliveryEventKindBrokenBinding:
+		return true
 	case NotificationDeliveryEventKindClaimRequestDecided:
 		return true
 	case NotificationDeliveryEventKindClaimRequestSubmitted:
+		return true
+	case NotificationDeliveryEventKindDeleted:
+		return true
+	case NotificationDeliveryEventKindDeletedInEntra:
 		return true
 	case NotificationDeliveryEventKindInvitation:
 		return true
@@ -811,6 +826,13 @@ type BindingOverrides struct {
 // BindingState `active`: Lookout rotates it on schedule. `failing`: rotation has
 // failed repeatedly, or failed with the current client secret close to
 // expiry; Lookout keeps trying, and `lastError` says what to fix.
+// `broken`: its current client secret has gone from Entra, removed by
+// something outside Lookout; scheduled rotation and cleanup stop until
+// a Team owner repairs it, by forcing a rotation or by adopting
+// another client secret. `paused`: its app registration is deleted in
+// Entra; nothing rotates or is cleaned up, and it resumes if the app
+// registration is restored within 30 days. When several apply, the
+// first of paused, broken and failing wins.
 type BindingState string
 
 // Certificate defines model for Certificate.
@@ -1146,6 +1168,12 @@ type Error struct {
 // ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
 type ExtraRecipients = []string
 
+// ForceCleanupRequest defines model for ForceCleanupRequest.
+type ForceCleanupRequest struct {
+	// ConfirmAppRegistrationName The app registration's display name, typed to confirm.
+	ConfirmAppRegistrationName string `json:"confirmAppRegistrationName"`
+}
+
 // GrantPlatformOperatorRequest defines model for GrantPlatformOperatorRequest.
 type GrantPlatformOperatorRequest struct {
 	// Upn The UPN of the Account to grant the role to, ignoring case.
@@ -1226,7 +1254,13 @@ type MailConnection struct {
 // `hint` are null while the mirror doesn't have it.
 type ManagedClientSecret struct {
 	// AddedAt When the binding began to manage it.
-	AddedAt        time.Time           `json:"addedAt"`
+	AddedAt time.Time `json:"addedAt"`
+
+	// CleanupError Why its last cleanup failed, and what to do, if it did.
+	CleanupError *string `json:"cleanupError"`
+
+	// CleanupQueued Whether someone forced its cleanup, which hasn't happened yet.
+	CleanupQueued  bool                `json:"cleanupQueued"`
 	ClientSecretId *openapi_types.UUID `json:"clientSecretId"`
 	DisplayName    *string             `json:"displayName"`
 	EndAt          *time.Time          `json:"endAt"`
@@ -1605,6 +1639,12 @@ type ReleasedBinding struct {
 	VaultUri           string             `json:"vaultUri"`
 }
 
+// RepairRotationBindingRequest defines model for RepairRotationBindingRequest.
+type RepairRotationBindingRequest struct {
+	// ClientSecretId Lookout's ID for the client secret to adopt as current.
+	ClientSecretId openapi_types.UUID `json:"clientSecretId"`
+}
+
 // Role An Organization member's role.
 type Role string
 
@@ -1613,9 +1653,12 @@ type Role string
 // one current client secret, and tracks the superseded ones it
 // replaced, which stay valid until they expire.
 type RotationBinding struct {
-	AppRegistrationId   openapi_types.UUID `json:"appRegistrationId"`
-	ConsecutiveFailures int                `json:"consecutiveFailures"`
-	CreatedAt           time.Time          `json:"createdAt"`
+	AppRegistrationId openapi_types.UUID `json:"appRegistrationId"`
+
+	// BrokenAt When a sync found its current client secret gone from Entra, while it's broken.
+	BrokenAt            *time.Time `json:"brokenAt"`
+	ConsecutiveFailures int        `json:"consecutiveFailures"`
+	CreatedAt           time.Time  `json:"createdAt"`
 
 	// CurrentClientSecret Its current client secret, the one most recently written to its Key Vault secret.
 	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
@@ -1645,12 +1688,22 @@ type RotationBinding struct {
 	// a Locked default can't be overridden.
 	Overrides BindingOverrides `json:"overrides"`
 
+	// PausedAt When it was paused because its app registration was deleted in Entra, while it's paused.
+	PausedAt *time.Time `json:"pausedAt"`
+
 	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
 	RotationQueued bool `json:"rotationQueued"`
 
 	// State `active`: Lookout rotates it on schedule. `failing`: rotation has
 	// failed repeatedly, or failed with the current client secret close to
 	// expiry; Lookout keeps trying, and `lastError` says what to fix.
+	// `broken`: its current client secret has gone from Entra, removed by
+	// something outside Lookout; scheduled rotation and cleanup stop until
+	// a Team owner repairs it, by forcing a rotation or by adopting
+	// another client secret. `paused`: its app registration is deleted in
+	// Entra; nothing rotates or is cleaned up, and it resumes if the app
+	// registration is restored within 30 days. When several apply, the
+	// first of paused, broken and failing wins.
 	State BindingState `json:"state"`
 
 	// SupersededClientSecrets Newest first.
@@ -1952,6 +2005,9 @@ type EntraTenantId = openapi_types.UUID
 // InvitationId defines model for InvitationId.
 type InvitationId = openapi_types.UUID
 
+// KeyId defines model for KeyId.
+type KeyId = openapi_types.UUID
+
 // OrgSlug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
 //
 // Example: contoso
@@ -2157,8 +2213,14 @@ type CreateRotationBindingJSONRequestBody = CreateRotationBindingRequest
 // UpdateRotationBindingJSONRequestBody defines body for UpdateRotationBinding for application/json ContentType.
 type UpdateRotationBindingJSONRequestBody = UpdateRotationBindingRequest
 
+// ForceCleanupJSONRequestBody defines body for ForceCleanup for application/json ContentType.
+type ForceCleanupJSONRequestBody = ForceCleanupRequest
+
 // SetRotationBindingNoteJSONRequestBody defines body for SetRotationBindingNote for application/json ContentType.
 type SetRotationBindingNoteJSONRequestBody = SetNoteRequest
+
+// RepairRotationBindingJSONRequestBody defines body for RepairRotationBinding for application/json ContentType.
+type RepairRotationBindingJSONRequestBody = RepairRotationBindingRequest
 
 // ClaimAppRegistrationJSONRequestBody defines body for ClaimAppRegistration for application/json ContentType.
 type ClaimAppRegistrationJSONRequestBody = ClaimAppRegistrationRequest
@@ -2270,9 +2332,15 @@ type ServerInterface interface {
 	// UpdateRotationBinding Edit a Rotation binding
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId})
 	UpdateRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
+	// ForceCleanup Force a cleanup
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup)
+	ForceCleanup(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId, keyId KeyId)
 	// SetRotationBindingNote Edit a Rotation binding's Note
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note)
 	SetRotationBindingNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
+	// RepairRotationBinding Repair a Broken binding
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair)
+	RepairRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
 	// ForceRotation Force a rotation
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate)
 	ForceRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
@@ -3090,6 +3158,59 @@ func (siw *ServerInterfaceWrapper) UpdateRotationBinding(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// ForceCleanup operation middleware
+func (siw *ServerInterfaceWrapper) ForceCleanup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bindingId" -------------
+	var bindingId BindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bindingId", r.PathValue("bindingId"), &bindingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "keyId" -------------
+	var keyId KeyId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "keyId", r.PathValue("keyId"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "keyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ForceCleanup(w, r, orgSlug, appRegistrationId, bindingId, keyId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SetRotationBindingNote operation middleware
 func (siw *ServerInterfaceWrapper) SetRotationBindingNote(w http.ResponseWriter, r *http.Request) {
 
@@ -3125,6 +3246,50 @@ func (siw *ServerInterfaceWrapper) SetRotationBindingNote(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetRotationBindingNote(w, r, orgSlug, appRegistrationId, bindingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RepairRotationBinding operation middleware
+func (siw *ServerInterfaceWrapper) RepairRotationBinding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bindingId" -------------
+	var bindingId BindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bindingId", r.PathValue("bindingId"), &bindingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RepairRotationBinding(w, r, orgSlug, appRegistrationId, bindingId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4985,6 +5150,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", wrapper.CreateRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", wrapper.UpdateRotationBinding)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", wrapper.ForceRotation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", wrapper.ForceCleanup)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", wrapper.RepairRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", wrapper.SetRotationBindingNote)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", wrapper.SetAppRegistrationDefault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests", wrapper.ListClaimRequests)
@@ -5960,6 +6127,102 @@ func (response UpdateRotationBinding502JSONResponse) VisitUpdateRotationBindingR
 	return err
 }
 
+type ForceCleanupRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	BindingId         BindingId         `json:"bindingId"`
+	KeyId             KeyId             `json:"keyId"`
+	Body              *ForceCleanupJSONRequestBody
+}
+
+type ForceCleanupResponseObject interface {
+	VisitForceCleanupResponse(w http.ResponseWriter) error
+}
+
+type ForceCleanup202JSONResponse RotationBinding
+
+func (response ForceCleanup202JSONResponse) VisitForceCleanupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceCleanup400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ForceCleanup400JSONResponse) VisitForceCleanupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceCleanup401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ForceCleanup401JSONResponse) VisitForceCleanupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceCleanup403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ForceCleanup403JSONResponse) VisitForceCleanupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceCleanup404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ForceCleanup404JSONResponse) VisitForceCleanupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForceCleanup409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ForceCleanup409JSONResponse) VisitForceCleanupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetRotationBindingNoteRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
@@ -6044,6 +6307,101 @@ func (response SetRotationBindingNote404JSONResponse) VisitSetRotationBindingNot
 type SetRotationBindingNote409JSONResponse struct{ ConflictJSONResponse }
 
 func (response SetRotationBindingNote409JSONResponse) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RepairRotationBindingRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	BindingId         BindingId         `json:"bindingId"`
+	Body              *RepairRotationBindingJSONRequestBody
+}
+
+type RepairRotationBindingResponseObject interface {
+	VisitRepairRotationBindingResponse(w http.ResponseWriter) error
+}
+
+type RepairRotationBinding200JSONResponse RotationBinding
+
+func (response RepairRotationBinding200JSONResponse) VisitRepairRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RepairRotationBinding400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RepairRotationBinding400JSONResponse) VisitRepairRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RepairRotationBinding401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RepairRotationBinding401JSONResponse) VisitRepairRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RepairRotationBinding403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RepairRotationBinding403JSONResponse) VisitRepairRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RepairRotationBinding404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RepairRotationBinding404JSONResponse) VisitRepairRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RepairRotationBinding409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RepairRotationBinding409JSONResponse) VisitRepairRotationBindingResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -10277,9 +10635,15 @@ type StrictServerInterface interface {
 	// UpdateRotationBinding Edit a Rotation binding
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId})
 	UpdateRotationBinding(ctx context.Context, request UpdateRotationBindingRequestObject) (UpdateRotationBindingResponseObject, error)
+	// ForceCleanup Force a cleanup
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup)
+	ForceCleanup(ctx context.Context, request ForceCleanupRequestObject) (ForceCleanupResponseObject, error)
 	// SetRotationBindingNote Edit a Rotation binding's Note
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note)
 	SetRotationBindingNote(ctx context.Context, request SetRotationBindingNoteRequestObject) (SetRotationBindingNoteResponseObject, error)
+	// RepairRotationBinding Repair a Broken binding
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair)
+	RepairRotationBinding(ctx context.Context, request RepairRotationBindingRequestObject) (RepairRotationBindingResponseObject, error)
 	// ForceRotation Force a rotation
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate)
 	ForceRotation(ctx context.Context, request ForceRotationRequestObject) (ForceRotationResponseObject, error)
@@ -10872,6 +11236,42 @@ func (sh *strictHandler) UpdateRotationBinding(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// ForceCleanup operation middleware
+func (sh *strictHandler) ForceCleanup(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId, keyId KeyId) {
+	var request ForceCleanupRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.BindingId = bindingId
+	request.KeyId = keyId
+
+	var body ForceCleanupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ForceCleanup(ctx, request.(ForceCleanupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ForceCleanup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ForceCleanupResponseObject); ok {
+		if err := validResponse.VisitForceCleanupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SetRotationBindingNote operation middleware
 func (sh *strictHandler) SetRotationBindingNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId) {
 	var request SetRotationBindingNoteRequestObject
@@ -10900,6 +11300,41 @@ func (sh *strictHandler) SetRotationBindingNote(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetRotationBindingNoteResponseObject); ok {
 		if err := validResponse.VisitSetRotationBindingNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RepairRotationBinding operation middleware
+func (sh *strictHandler) RepairRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId) {
+	var request RepairRotationBindingRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.BindingId = bindingId
+
+	var body RepairRotationBindingJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RepairRotationBinding(ctx, request.(RepairRotationBindingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RepairRotationBinding")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RepairRotationBindingResponseObject); ok {
+		if err := validResponse.VisitRepairRotationBindingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

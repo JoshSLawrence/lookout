@@ -24,6 +24,7 @@ FOR NO KEY UPDATE;
 -- The client secrets some bindings manage, each with Lookout's mirror of
 -- it if the mirror has it: current first, then superseded, newest first.
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
+    m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error,
     s.id AS client_secret_id, s.display_name, s.hint
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
@@ -187,10 +188,11 @@ WHERE id = @id;
 
 -- name: RecordRotationSucceeded :exec
 -- Ends a rotation that succeeded. The rotation threshold now counts from
--- the new client secret. A rotation asked for after this one started,
--- such as for a new vault, stays asked for.
+-- the new client secret, and the binding is neither failing nor broken. A
+-- rotation asked for after this one started, such as for a new vault,
+-- stays asked for.
 UPDATE rotation_bindings SET
-    state = 'active', failing_since = NULL, consecutive_failures = 0, last_error = NULL,
+    failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = now(),
     rotation_requested_at = CASE WHEN rotation_requested_at > rotation_started_at THEN rotation_requested_at END,
     vault_verified_at = CASE WHEN @verified::boolean THEN now() ELSE vault_verified_at END,
@@ -206,7 +208,6 @@ UPDATE rotation_bindings SET
     consecutive_failures = consecutive_failures + 1,
     last_error = @last_error,
     last_attempt_at = now(),
-    state = CASE WHEN @failing::boolean THEN 'failing' ELSE state END,
     failing_since = CASE WHEN @failing::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     updated_at = now()
@@ -220,7 +221,8 @@ RETURNING *;
 -- builtin_threshold_days is the built-in default, for Organizations that
 -- never saved theirs. A failing binding is tried again at most once per
 -- retry_failing_secs, unless someone asked for a rotation since its last
--- attempt.
+-- attempt. A paused binding never is due; a broken one only once someone
+-- has asked for a rotation since it broke, which repairs it.
 SELECT b.id
 FROM rotation_bindings b
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
@@ -232,7 +234,9 @@ WHERE (
             ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer)
         END))
     )
-  AND (b.state <> 'failing' OR b.last_attempt_at IS NULL
+  AND b.paused_at IS NULL
+  AND (b.broken_at IS NULL OR b.rotation_requested_at > b.broken_at)
+  AND (b.failing_since IS NULL OR b.last_attempt_at IS NULL
        OR b.last_attempt_at <= now() - make_interval(secs => sqlc.arg(retry_failing_secs)::integer)
        OR b.rotation_requested_at > b.last_attempt_at)
 ORDER BY b.id;
@@ -268,3 +272,154 @@ FROM rotation_bindings
 WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id
 ORDER BY id
 FOR UPDATE;
+
+-- name: IsClientSecretMirrored :one
+-- Whether Lookout's mirror has the client secret: it was in Entra at the
+-- last sync.
+SELECT EXISTS (
+    SELECT 1 FROM client_secrets WHERE app_registration_id = @app_registration_id AND key_id = @key_id
+)::boolean;
+
+-- name: DeleteCurrentClientSecret :execrows
+-- Forgets a broken binding's current client secret, which is gone from
+-- Entra, when a rotation or a repair replaces it.
+DELETE FROM binding_client_secrets WHERE binding_id = @binding_id AND role = 'current';
+
+-- The cleanup job's queries, and forced cleanup's.
+
+-- name: GetBindingClientSecret :one
+-- One of the client secrets a binding tracks, by key ID.
+SELECT * FROM binding_client_secrets WHERE binding_id = @binding_id AND key_id = @key_id;
+
+-- name: IsPendingClientSecret :one
+-- Whether a rotation of the binding created the client secret and hasn't
+-- recorded it as current yet.
+SELECT EXISTS (
+    SELECT 1 FROM rotation_pending_client_secrets WHERE binding_id = @binding_id AND key_id = @key_id
+)::boolean;
+
+-- name: RequestCleanup :execrows
+-- Asks for a superseded client secret to be cleaned up now, as forced
+-- cleanup does.
+UPDATE binding_client_secrets SET cleanup_requested_at = now()
+WHERE binding_id = @binding_id AND key_id = @key_id AND role = 'superseded';
+
+-- name: ListBindingsDueForCleanup :many
+-- Bindings with a superseded client secret to clean up: one expired by
+-- now, or one someone forced. A paused binding has none, and a broken one
+-- only those forced. One whose last cleanup failed is tried again at most
+-- once per retry_secs, unless someone forced it since.
+SELECT DISTINCT b.id
+FROM rotation_bindings b
+JOIN binding_client_secrets s ON s.binding_id = b.id AND s.role = 'superseded'
+WHERE b.paused_at IS NULL
+  AND (s.cleanup_requested_at IS NOT NULL OR (b.broken_at IS NULL AND s.end_at <= sqlc.arg(now)::timestamptz))
+  AND (s.cleanup_attempted_at IS NULL
+       OR s.cleanup_attempted_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(retry_secs)::integer)
+       OR s.cleanup_requested_at > s.cleanup_attempted_at)
+ORDER BY b.id;
+
+-- name: ListSupersededClientSecrets :many
+-- A binding's superseded client secrets, with Lookout's mirror of each if
+-- it has it, oldest first.
+SELECT m.binding_id, m.app_registration_id, m.key_id, m.end_at, m.superseded_at,
+    m.cleanup_requested_at, m.cleanup_attempted_at, s.display_name, s.hint
+FROM binding_client_secrets m
+LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
+WHERE m.binding_id = @binding_id AND m.role = 'superseded'
+ORDER BY m.superseded_at, m.key_id;
+
+-- name: RecordCleanupFailed :exec
+UPDATE binding_client_secrets SET cleanup_attempted_at = now(), cleanup_error = @cleanup_error
+WHERE binding_id = @binding_id AND key_id = @key_id;
+
+-- name: DeleteSupersededClientSecret :execrows
+-- Forgets a superseded client secret once it's gone from Entra.
+DELETE FROM binding_client_secrets WHERE binding_id = @binding_id AND key_id = @key_id AND role = 'superseded';
+
+-- name: DeleteMirroredClientSecret :exec
+-- Drops a client secret Lookout removed from Entra from the mirror at once.
+DELETE FROM client_secrets WHERE app_registration_id = @app_registration_id AND key_id = @key_id;
+
+-- name: TakeCleanupLease :exec
+-- Marks the binding busy, under its row lock, for a cleanup: the same
+-- lease a rotation takes, so the two never run at once.
+UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(),
+    rotation_attempt_name = NULL, rotation_attempt_end = NULL
+WHERE id = @id;
+
+-- name: EndCleanupLease :exec
+UPDATE rotation_bindings SET rotation_lease = NULL, rotation_started_at = NULL
+WHERE id = @id AND rotation_lease = @lease;
+
+-- Repair.
+
+-- name: AdoptAsCurrent :execrows
+-- Makes one of a binding's superseded client secrets its current one, for
+-- a repair.
+UPDATE binding_client_secrets SET role = 'current', superseded_at = NULL,
+    cleanup_requested_at = NULL, cleanup_attempted_at = NULL, cleanup_error = NULL
+WHERE binding_id = @binding_id AND key_id = @key_id AND role = 'superseded';
+
+-- name: ClearBroken :one
+UPDATE rotation_bindings SET broken_at = NULL, updated_at = now()
+WHERE id = @id
+RETURNING *;
+
+-- Binding states, which each sync of an Entra tenant reconciles with the
+-- mirror.
+
+-- name: GetEntraTenantOrganization :one
+SELECT organization_id FROM entra_tenants WHERE tenant_id = @tenant_id;
+
+-- name: LockBindingsOfTenant :many
+-- Locks the bindings on an Entra tenant's app registrations, in ID order
+-- as releasing does, so a reconcile changes them while no rotation is
+-- recording its outcome.
+SELECT b.id
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+WHERE a.entra_tenant_id = @entra_tenant_id
+ORDER BY b.id
+FOR NO KEY UPDATE OF b;
+
+-- name: PauseBindingsOfDeletedApps :many
+-- Pauses the bindings of the Entra tenant's app registrations that are
+-- deleted in Entra.
+UPDATE rotation_bindings b SET paused_at = now(), updated_at = now()
+FROM app_registrations a
+WHERE a.id = b.app_registration_id AND a.entra_tenant_id = @entra_tenant_id
+  AND a.deleted_in_entra_at IS NOT NULL AND b.paused_at IS NULL
+RETURNING b.id, b.app_registration_id;
+
+-- name: ResumeBindingsOfRestoredApps :many
+-- Resumes the paused bindings of the Entra tenant's app registrations
+-- that are back in Entra.
+UPDATE rotation_bindings b SET paused_at = NULL, updated_at = now()
+FROM app_registrations a
+WHERE a.id = b.app_registration_id AND a.entra_tenant_id = @entra_tenant_id
+  AND a.deleted_in_entra_at IS NULL AND b.paused_at IS NOT NULL
+RETURNING b.id, b.app_registration_id;
+
+-- name: MarkBrokenBindings :many
+-- Marks broken the bindings whose current client secret has gone from the
+-- Entra tenant's mirror. A sync can briefly miss a client secret a
+-- rotation has just created: one that read Entra before the rotation and
+-- wrote after it, or one that a lagging Graph read answered. So it counts
+-- only once the Entra tenant's latest sync, which succeeded, started more
+-- than grace_secs after the binding began to manage it; and never while a
+-- rotation or cleanup holds the binding's lease, younger than lease_secs.
+UPDATE rotation_bindings b SET broken_at = now(), updated_at = now()
+FROM binding_client_secrets c, app_registrations a, entra_tenants t
+WHERE c.binding_id = b.id AND c.role = 'current'
+  AND a.id = b.app_registration_id AND a.entra_tenant_id = sqlc.arg(entra_tenant_id)::uuid
+  AND t.tenant_id = a.entra_tenant_id
+  AND a.deleted_in_entra_at IS NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM client_secrets s WHERE s.app_registration_id = b.app_registration_id AND s.key_id = c.key_id
+  )
+  AND t.last_sync_started_at IS NOT NULL AND t.last_sync_succeeded_at >= t.last_sync_started_at
+  AND t.last_sync_started_at > c.added_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
+  AND NOT (b.rotation_started_at IS NOT NULL
+      AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))
+RETURNING b.id, c.key_id;

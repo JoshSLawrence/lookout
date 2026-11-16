@@ -63,9 +63,9 @@ tags:
       Rotation bindings: which Key Vault secret a claimed app registration's
       client secret is rotated into, when, and who hears about it, and the
       app registration default that pre-fills new ones. Team owners of the
-      claiming Team, and Organization admins, create and edit them and
-      force rotations. Lookout never returns, stores or logs a client
-      secret's value.
+      claiming Team, and Organization admins, create and edit them, force
+      rotations and cleanups, and repair Broken bindings. Lookout never
+      returns, stores or logs a client secret's value.
   - name: mail
     description: The Organization's Mail connection, and the notification email sent through it.
   - name: platform
@@ -1899,7 +1899,11 @@ paths:
         Queues a rotation of the Rotation binding now, through the same job
         as a scheduled one, and answers with the binding, `rotationQueued`
         true until it's done. Team owners of the claiming Team, and
-        Organization admins, can.
+        Organization admins, can. On a `broken` binding it's one of the two
+        repairs: once the rotation succeeds, the binding is no longer
+        broken. While the binding is `paused` it answers 409
+        `deleted_in_entra`, or `binding_paused` if the app registration is
+        back in Entra and the next sync hasn't resumed it yet.
       tags:
         - bindings
       security:
@@ -1912,6 +1916,113 @@ paths:
       responses:
         "202":
           description: The rotation is queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationBinding"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup:
+    post:
+      operationId: forceCleanup
+      summary: Force a cleanup
+      description: |
+        Queues the deletion from Entra of one of the Rotation binding's
+        superseded client secrets, named by key ID, now rather than once it
+        expires, through the same job as a scheduled cleanup, and answers
+        with the binding: the client secret's `cleanupQueued` is true until
+        it's done, and `cleanupError` says why if it fails. When it's done,
+        Deleted goes to the binding's recipients. Team owners of the
+        claiming Team, and Organization admins, can.
+
+        Only a superseded client secret can be cleaned up: the binding's
+        current one answers 409 `client_secret_current`, and one a rotation
+        has created and not yet recorded answers 409
+        `client_secret_pending`. `confirmAppRegistrationName` must be the
+        app registration's display name, exactly, or it answers 400
+        `app_registration_name_mismatch`. While the binding is `paused` it
+        answers 409 `deleted_in_entra`, or `binding_paused` if the app
+        registration is back in Entra and the next sync hasn't resumed it
+        yet.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/BindingId"
+        - $ref: "#/components/parameters/KeyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForceCleanupRequest"
+      responses:
+        "202":
+          description: The cleanup is queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationBinding"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair:
+    post:
+      operationId: repairRotationBinding
+      summary: Repair a Broken binding
+      description: |
+        Repairs a `broken` Rotation binding, whose current client secret has
+        gone from Entra, by adopting another of the app registration's
+        client secrets as current: an unmanaged one, or one of the binding's
+        own superseded ones, whose value the binding's Key Vault secret
+        already holds. Lookout can't check that it does. The missing client
+        secret is forgotten, and the binding is no longer broken. The other
+        repair is to force a rotation, which writes a new client secret to
+        the vault. Team owners of the claiming Team, and Organization
+        admins, can.
+
+        A binding that isn't broken answers 409 `binding_not_broken`; a
+        `paused` one 409 `deleted_in_entra` or `binding_paused`, as for
+        forcing a rotation; a client secret another binding
+        manages 409 `client_secret_managed`; and while a rotation or cleanup
+        of the binding is in progress, 409 `rotation_in_progress`.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/BindingId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepairRotationBindingRequest"
+      responses:
+        "200":
+          description: The repaired Rotation binding.
           content:
             application/json:
               schema:
@@ -2526,6 +2637,14 @@ components:
       in: path
       required: true
       description: Lookout's ID for the Rotation binding.
+      schema:
+        type: string
+        format: uuid
+    KeyId:
+      name: keyId
+      in: path
+      required: true
+      description: The key ID Entra gave the client secret.
       schema:
         type: string
         format: uuid
@@ -4362,9 +4481,18 @@ components:
         `active`: Lookout rotates it on schedule. `failing`: rotation has
         failed repeatedly, or failed with the current client secret close to
         expiry; Lookout keeps trying, and `lastError` says what to fix.
+        `broken`: its current client secret has gone from Entra, removed by
+        something outside Lookout; scheduled rotation and cleanup stop until
+        a Team owner repairs it, by forcing a rotation or by adopting
+        another client secret. `paused`: its app registration is deleted in
+        Entra; nothing rotates or is cleaned up, and it resumes if the app
+        registration is restored within 30 days. When several apply, the
+        first of paused, broken and failing wins.
       enum:
         - active
         - failing
+        - broken
+        - paused
     ManagedClientSecret:
       type: object
       additionalProperties: false
@@ -4380,6 +4508,8 @@ components:
         - endAt
         - addedAt
         - supersededAt
+        - cleanupQueued
+        - cleanupError
       properties:
         keyId:
           type: string
@@ -4407,6 +4537,13 @@ components:
           format: date-time
           nullable: true
           description: When it was superseded. Null for the current client secret.
+        cleanupQueued:
+          type: boolean
+          description: Whether someone forced its cleanup, which hasn't happened yet.
+        cleanupError:
+          type: string
+          nullable: true
+          description: Why its last cleanup failed, and what to do, if it did.
     RotationBinding:
       type: object
       additionalProperties: false
@@ -4426,6 +4563,8 @@ components:
         - extraRecipients
         - state
         - failingSince
+        - brokenAt
+        - pausedAt
         - consecutiveFailures
         - lastError
         - lastAttemptAt
@@ -4470,6 +4609,16 @@ components:
           type: string
           format: date-time
           nullable: true
+        brokenAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a sync found its current client secret gone from Entra, while it's broken.
+        pausedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was paused because its app registration was deleted in Entra, while it's paused.
         consecutiveFailures:
           type: integer
           minimum: 0
@@ -4545,6 +4694,27 @@ components:
             once.
         overwriteExisting:
           $ref: "#/components/schemas/OverwriteExisting"
+    ForceCleanupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - confirmAppRegistrationName
+      properties:
+        confirmAppRegistrationName:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: The app registration's display name, typed to confirm.
+    RepairRotationBindingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - clientSecretId
+      properties:
+        clientSecretId:
+          type: string
+          format: uuid
+          description: Lookout's ID for the client secret to adopt as current.
     UpdateRotationBindingRequest:
       type: object
       additionalProperties: false
@@ -4849,6 +5019,9 @@ components:
             - claim_request_decided
             - rotated
             - rotation_failed
+            - deleted
+            - broken_binding
+            - deleted_in_entra
         recipient:
           type: string
           minLength: 1

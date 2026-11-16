@@ -15,8 +15,10 @@ import {
 } from "../api/client";
 import {
   createRotationBinding,
+  forceCleanup,
   forceRotation,
   orgDefaultsQuery,
+  repairRotationBinding,
   setAppRegistrationDefault,
   updateRotationBinding,
 } from "../api/queries";
@@ -49,8 +51,8 @@ function useReload(orgSlug: string) {
 
 /**
  * An app registration's Rotation bindings, its app registration default,
- * and, for its Team owners and Organization admins, creating, editing and
- * forcing rotations.
+ * and, for its Team owners and Organization admins, creating, editing,
+ * forcing rotations and cleanups, and repairing Broken bindings.
  */
 export function RotationBindings({
   orgSlug,
@@ -163,6 +165,9 @@ function BindingCard({
 }) {
   const reload = useReload(orgSlug);
   const [editing, setEditing] = useState(false);
+  const [repairing, setRepairing] = useState(false);
+  // The superseded client secret whose forced cleanup is being confirmed.
+  const [cleaning, setCleaning] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const force = useMutation({
     mutationFn: () => forceRotation(orgSlug, app.id, b.id),
@@ -196,6 +201,35 @@ function BindingCard({
           ): {b.lastError}
         </Notice>
       )}
+      {b.state === "broken" && (
+        <Notice>
+          Broken
+          {b.brokenAt && (
+            <>
+              {" "}
+              since <Time at={b.brokenAt} />
+            </>
+          )}
+          : its current client secret no longer exists in Entra. Something outside Lookout removed
+          it, so the value in {b.keyVaultSecretName} no longer works. Lookout doesn’t rotate it or
+          clean up its superseded client secrets on schedule until a Team owner repairs it: rotate
+          now, or adopt another client secret whose value the vault already holds.
+        </Notice>
+      )}
+      {b.state === "paused" && (
+        <Notice>
+          Paused
+          {b.pausedAt && (
+            <>
+              {" "}
+              since <Time at={b.pausedAt} />
+            </>
+          )}
+          : the app registration was deleted in Entra, so nothing rotates or is cleaned up. Restore
+          it in Entra within 30 days of its deletion and the binding resumes; after that, Lookout
+          drops it.
+        </Notice>
+      )}
       {b.state !== "failing" && b.lastError && (
         <p className="mt-2 text-amber-900">Last rotation failed: {b.lastError}</p>
       )}
@@ -212,10 +246,52 @@ function BindingCard({
           {b.supersededClientSecrets.length === 0 ? (
             "None"
           ) : (
-            <ul aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}>
+            <ul
+              aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}
+              className="space-y-1"
+            >
               {b.supersededClientSecrets.map((s) => (
                 <li key={s.keyId}>
                   <ClientSecretLine secret={s} />
+                  {s.cleanupQueued && (
+                    <>
+                      {" "}
+                      <Badge>Cleanup queued</Badge>
+                    </>
+                  )}
+                  {s.cleanupError && (
+                    <span className="block text-amber-900">
+                      Last cleanup failed: {s.cleanupError}
+                    </span>
+                  )}
+                  {canManage && cleaning !== s.keyId && (
+                    <Button
+                      variant="danger"
+                      className="ml-2"
+                      aria-label={`Clean up ${secretName(s)}`}
+                      onClick={() => {
+                        setMessage(null);
+                        setCleaning(s.keyId);
+                      }}
+                    >
+                      Clean up
+                    </Button>
+                  )}
+                  {cleaning === s.keyId && (
+                    <ForcedCleanupForm
+                      orgSlug={orgSlug}
+                      app={app}
+                      binding={b}
+                      secret={s}
+                      onDone={(text) => {
+                        setCleaning(null);
+                        setMessage(text);
+                      }}
+                      onCancel={() => {
+                        setCleaning(null);
+                      }}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
@@ -262,7 +338,33 @@ function BindingCard({
           >
             Edit
           </Button>
+          {b.state === "broken" && !repairing && (
+            <Button
+              variant="primary"
+              aria-label={`Repair ${b.keyVaultSecretName}`}
+              onClick={() => {
+                setMessage(null);
+                setRepairing(true);
+              }}
+            >
+              Repair
+            </Button>
+          )}
         </div>
+      )}
+      {repairing && b.state === "broken" && (
+        <RepairForm
+          orgSlug={orgSlug}
+          app={app}
+          binding={b}
+          onDone={(text) => {
+            setRepairing(false);
+            setMessage(text);
+          }}
+          onCancel={() => {
+            setRepairing(false);
+          }}
+        />
       )}
       {message && (
         <p role="status" className="mt-2 text-green-800">
@@ -297,6 +399,205 @@ function BindingCard({
         />
       </div>
     </li>
+  );
+}
+
+/** How a managed client secret is named: its display name, or its key ID. */
+function secretName(s: ManagedClientSecret): string {
+  return s.displayName ?? s.keyId;
+}
+
+/**
+ * Confirms the forced cleanup of a superseded client secret: it shows what
+ * will be deleted from Entra, and the person types the app registration's
+ * name before Lookout queues it.
+ */
+function ForcedCleanupForm({
+  orgSlug,
+  app,
+  binding: b,
+  secret: s,
+  onDone,
+  onCancel,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  binding: RotationBinding;
+  secret: ManagedClientSecret;
+  onDone: (message: string) => void;
+  onCancel: () => void;
+}) {
+  const reload = useReload(orgSlug);
+  const [typed, setTyped] = useState("");
+  const id = useId();
+  const clean = useMutation({
+    mutationFn: () => forceCleanup(orgSlug, app.id, b.id, s.keyId, typed),
+    onSuccess: async () => {
+      await reload();
+      onDone(
+        `Cleanup queued. Lookout deletes ${secretName(s)} from Entra within a minute; reload to see it.`,
+      );
+    },
+  });
+  return (
+    <form
+      aria-label={`Delete the superseded client secret ${secretName(s)}`}
+      className="mt-2 space-y-3 rounded-md border border-red-200 bg-red-50 p-4"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        if (typed === app.displayName) clean.mutate();
+      }}
+    >
+      <p className="text-stone-800">
+        Delete this superseded client secret from {app.displayName} in Entra now, before it expires?
+        Anything still signing in with it stops working at once. This can’t be undone.
+      </p>
+      <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
+        <dt className="text-stone-500">Display name</dt>
+        <dd className="text-stone-900">{s.displayName ?? "None"}</dd>
+        <dt className="text-stone-500">Key ID</dt>
+        <dd className="text-stone-900">
+          <code>{s.keyId}</code>
+        </dd>
+        <dt className="text-stone-500">Hint</dt>
+        <dd className="text-stone-900">{s.hint ? <code>{s.hint}…</code> : "None"}</dd>
+        <dt className="text-stone-500">Expiry</dt>
+        <dd className="text-stone-900">
+          {s.endAt ? <Time at={s.endAt} /> : "No expiry"} ({describeExpiry(s.endAt)})
+        </dd>
+      </dl>
+      <div>
+        <label htmlFor={id} className="block font-medium text-stone-800">
+          App registration name
+        </label>
+        <p id={`${id}-help`} className="text-stone-600">
+          Type {app.displayName} to confirm.
+        </p>
+        <input
+          id={id}
+          aria-describedby={`${id}-help`}
+          value={typed}
+          autoComplete="off"
+          className={`${inputStyles} mt-1 w-full`}
+          onChange={(ev) => {
+            setTyped(ev.target.value);
+          }}
+        />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="submit"
+          variant="danger"
+          disabled={typed !== app.displayName || clean.isPending}
+        >
+          {clean.isPending ? "Queuing…" : "Delete from Entra"}
+        </Button>
+        <Button onClick={onCancel}>Cancel</Button>
+      </div>
+      <ErrorAlert error={clean.error} />
+    </form>
+  );
+}
+
+/**
+ * Repairs a Broken binding: rotate now, writing a new client secret to the
+ * vault, or adopt another client secret whose value the vault already
+ * holds.
+ */
+function RepairForm({
+  orgSlug,
+  app,
+  binding: b,
+  onDone,
+  onCancel,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  binding: RotationBinding;
+  onDone: (message: string) => void;
+  onCancel: () => void;
+}) {
+  const reload = useReload(orgSlug);
+  const own = new Set(b.supersededClientSecrets.map((s) => s.keyId));
+  const candidates = app.clientSecrets.filter((s) => !s.managed || own.has(s.keyId));
+  const [clientSecretId, setClientSecretId] = useState(candidates.at(0)?.id ?? "");
+  const id = useId();
+  const rotate = useMutation({
+    mutationFn: () => forceRotation(orgSlug, app.id, b.id),
+    onSuccess: async () => {
+      await reload();
+      onDone(
+        "Rotation queued. Once Lookout has written a new client secret to the vault, within a minute, the binding is no longer broken.",
+      );
+    },
+  });
+  const adopt = useMutation({
+    mutationFn: () => repairRotationBinding(orgSlug, app.id, b.id, clientSecretId),
+    onSuccess: async () => {
+      await reload();
+      onDone(`Repaired ${b.keyVaultSecretName}.`);
+    },
+  });
+  return (
+    <form
+      aria-label={`Repair ${b.keyVaultSecretName}`}
+      className="mt-3 space-y-4 rounded-md border border-stone-200 bg-stone-50 p-4"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        if (clientSecretId) adopt.mutate();
+      }}
+    >
+      <div>
+        <p className="font-medium text-stone-800">Rotate now</p>
+        <p className="text-stone-600">
+          Lookout creates a new client secret and writes it to {b.keyVaultSecretName}.
+        </p>
+        <Button
+          className="mt-1"
+          disabled={rotate.isPending}
+          onClick={() => {
+            rotate.mutate();
+          }}
+        >
+          {rotate.isPending ? "Queuing…" : "Rotate now"}
+        </Button>
+        <ErrorAlert error={rotate.error} />
+      </div>
+      <div>
+        <label htmlFor={id} className="block font-medium text-stone-800">
+          Or adopt an existing client secret
+        </label>
+        <p id={`${id}-help`} className="text-stone-600">
+          Only if {b.keyVaultSecretName} already holds its value: Lookout can’t check.
+        </p>
+        {candidates.length === 0 ? (
+          <p className="text-stone-600">No unmanaged client secret to adopt.</p>
+        ) : (
+          <div className="mt-1 flex flex-wrap gap-2">
+            <select
+              id={id}
+              aria-describedby={`${id}-help`}
+              value={clientSecretId}
+              className={`${inputStyles} min-w-0 flex-1`}
+              onChange={(ev) => {
+                setClientSecretId(ev.target.value);
+              }}
+            >
+              {candidates.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
+                </option>
+              ))}
+            </select>
+            <Button type="submit" variant="primary" disabled={!clientSecretId || adopt.isPending}>
+              {adopt.isPending ? "Adopting…" : "Adopt as current"}
+            </Button>
+          </div>
+        )}
+        <ErrorAlert error={adopt.error} />
+      </div>
+      <Button onClick={onCancel}>Cancel</Button>
+    </form>
   );
 }
 

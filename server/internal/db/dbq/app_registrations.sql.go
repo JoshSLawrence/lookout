@@ -74,15 +74,27 @@ func (q *Queries) DeleteClientSecretsExcept(ctx context.Context, arg DeleteClien
 }
 
 const dropAppRegistrationsDeletedBefore = `-- name: DropAppRegistrationsDeletedBefore :many
-DELETE FROM app_registrations
-WHERE id IN (
+WITH doomed AS (
     SELECT d.id FROM app_registrations d
     WHERE d.deleted_in_entra_at < $1
     ORDER BY d.deleted_in_entra_at
     LIMIT $2::integer
     FOR UPDATE SKIP LOCKED
+), doomed_bindings AS (
+    SELECT b.app_registration_id,
+        jsonb_agg(jsonb_build_object('id', b.id, 'vaultUri', b.vault_uri, 'keyVaultSecretName', b.key_vault_secret_name)
+            ORDER BY b.created_at, b.id) AS bindings
+    FROM rotation_bindings b
+    WHERE b.app_registration_id IN (SELECT id FROM doomed)
+    GROUP BY b.app_registration_id
 )
-RETURNING id, organization_id, entra_tenant_id, object_id, app_id, display_name, deleted_in_entra_at
+DELETE FROM app_registrations
+USING doomed
+LEFT JOIN doomed_bindings ON doomed_bindings.app_registration_id = doomed.id
+WHERE app_registrations.id = doomed.id
+RETURNING app_registrations.id, app_registrations.organization_id, app_registrations.entra_tenant_id,
+    app_registrations.object_id, app_registrations.app_id, app_registrations.display_name,
+    app_registrations.deleted_in_entra_at, coalesce(doomed_bindings.bindings, '[]'::jsonb)::jsonb AS bindings
 `
 
 type DropAppRegistrationsDeletedBeforeParams struct {
@@ -98,12 +110,16 @@ type DropAppRegistrationsDeletedBeforeRow struct {
 	AppID            uuid.UUID
 	DisplayName      string
 	DeletedInEntraAt *time.Time
+	Bindings         []byte
 }
 
 // Deletes up to max_rows app registrations deleted in Entra before
 // deleted_before, with their client secrets, certificates and Notes, and
-// returns what the audit log records of each. Entra keeps a deleted app
-// registration restorable for 30 days; after that Lookout drops it too.
+// their Rotation bindings with everything those track, and returns what
+// the audit log records of each: bindings lists the bindings deleted, as
+// a JSON array of {id, vaultUri, keyVaultSecretName}. Entra keeps a
+// deleted app registration restorable for 30 days; after that Lookout
+// drops it too.
 func (q *Queries) DropAppRegistrationsDeletedBefore(ctx context.Context, arg DropAppRegistrationsDeletedBeforeParams) ([]DropAppRegistrationsDeletedBeforeRow, error) {
 	rows, err := q.db.Query(ctx, dropAppRegistrationsDeletedBefore, arg.DeletedBefore, arg.MaxRows)
 	if err != nil {
@@ -121,6 +137,7 @@ func (q *Queries) DropAppRegistrationsDeletedBefore(ctx context.Context, arg Dro
 			&i.AppID,
 			&i.DisplayName,
 			&i.DeletedInEntraAt,
+			&i.Bindings,
 		); err != nil {
 			return nil, err
 		}
