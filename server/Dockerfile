@@ -20,7 +20,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:aafe993665bf6200db38a02c11a9351e782a84b6a45e7f33b6695638c88e3931
 COPY --from=build /out/lookout /usr/local/bin/lookout
-USER nonroot:nonroot
+# Numeric, the distroless nonroot user, so Kubernetes' runAsNonRoot can
+# check it without a passwd lookup.
+USER 65532:65532
 EXPOSE 8081 8082
 ENTRYPOINT ["/usr/local/bin/lookout"]
 CMD ["api"]
