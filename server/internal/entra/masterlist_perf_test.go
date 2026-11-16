@@ -1,0 +1,216 @@
+package entra_test
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// The size of the seeded Organization: ADR-0001's "thousands of app
+// registrations, tens of thousands of client secrets".
+const (
+	perfAppRegistrations = 5000
+	perfClientSecrets    = 20000
+	// perfBudget is how long one master list request may take: its count
+	// and page queries, and reading the page's client secrets and
+	// certificates.
+	perfBudget = 200 * time.Millisecond
+)
+
+// seedPerfOrganization adds an Organization with two Entra tenants, one
+// Tenant-wide and one Owned-only, apps app registrations
+// split between them, and about four times as many client secrets: 0 to 8
+// per app registration, expiring from 60 days ago to 700 days on.
+func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps int) tenancy.Membership {
+	t.Helper()
+	ctx := t.Context()
+	var accountID, orgID uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO accounts (entra_tenant_id, entra_object_id, display_name)
+		VALUES (gen_random_uuid(), gen_random_uuid(), 'Perf') RETURNING id`).Scan(&accountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO organizations (slug, name, created_by) VALUES ($1, $1, $2) RETURNING id`,
+		slug, accountID).Scan(&orgID); err != nil {
+		t.Fatal(err)
+	}
+	sp := uuid.New()
+	tenantWide, ownedOnly := uuid.New(), uuid.New()
+	for _, q := range []string{
+		`INSERT INTO organization_members (organization_id, account_id, role) VALUES (@org, @account, 'admin')`,
+		`INSERT INTO entra_tenants (tenant_id, organization_id, display_name, client_id, client_secret_key_version,
+			client_secret_ciphertext, write_mode, service_principal_id)
+		VALUES (@tenant_wide, @org, 'Tenant-wide', gen_random_uuid(), 1, '\x00', 'tenant_wide', gen_random_uuid()),
+			(@owned_only, @org, 'Owned-only', gen_random_uuid(), 1, '\x00', 'owned_only', @sp)`,
+		// Every tenth is a payroll app; every third in the Owned-only
+		// tenant is owned by Lookout.
+		`INSERT INTO app_registrations (organization_id, entra_tenant_id, object_id, app_id, display_name, owner_object_ids)
+		SELECT @org, CASE WHEN i % 2 = 0 THEN @tenant_wide ELSE @owned_only END::uuid, gen_random_uuid(), gen_random_uuid(),
+			md5(i::text) || CASE WHEN i % 10 = 0 THEN ' Payroll' ELSE '' END,
+			CASE WHEN i % 3 = 0 THEN ARRAY[@sp::uuid] ELSE '{}' END
+		FROM generate_series(1, @apps::integer) AS i`,
+		`INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)
+		SELECT a.id, gen_random_uuid(), 'secret ' || s, 'abc', now() - interval '1 year',
+			now() + (random() * 760 - 60) * interval '1 day'
+		FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org) AS a
+		CROSS JOIN LATERAL generate_series(1, (a.n % 9)::integer) AS s`,
+		`INSERT INTO certificates (app_registration_id, key_id, display_name, end_at)
+		SELECT id, gen_random_uuid(), 'CN=perf', now() + interval '1 year'
+		FROM app_registrations WHERE organization_id = @org AND display_name LIKE '%Payroll'`,
+	} {
+		if _, err := pool.Exec(ctx, q, pgx.NamedArgs{
+			"org": orgID, "account": accountID, "tenant_wide": tenantWide, "owned_only": ownedOnly, "sp": sp,
+			"apps": apps,
+		}); err != nil {
+			t.Fatalf("seed: %v\n%s", err, q)
+		}
+	}
+	return tenancy.Membership{AccountID: accountID, OrgID: orgID, Slug: slug, Role: tenancy.RoleAdmin}
+}
+
+// TestMasterListPerformance seeds an Organization of ADR-0001's size, and
+// another three times as large beside it, and checks that every filter and
+// sort of the master list answers within perfBudget, and that the page
+// queries use their indexes rather than scanning tables.
+func TestMasterListPerformance(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := t.Context()
+	m := seedPerfOrganization(t, pool, "perf", perfAppRegistrations)
+	// Other Organizations hold three times as much, so reading only this
+	// one's rows takes an index.
+	seedPerfOrganization(t, pool, "neighbour", 3*perfAppRegistrations)
+	// Fresh statistics and a visibility map, as autovacuum keeps them.
+	if _, err := pool.Exec(ctx, `VACUUM ANALYZE`); err != nil {
+		t.Fatal(err)
+	}
+	var apps, secrets int
+	if err := pool.QueryRow(ctx, `SELECT count(DISTINCT a.id), count(s.id) FROM app_registrations a
+		LEFT JOIN client_secrets s ON s.app_registration_id = a.id WHERE a.organization_id = $1`, m.OrgID).Scan(&apps, &secrets); err != nil {
+		t.Fatal(err)
+	}
+	if apps != perfAppRegistrations || secrets < perfClientSecrets*99/100 {
+		t.Fatalf("seeded %d app registrations and %d client secrets, want %d and about %d", apps, secrets, perfAppRegistrations, perfClientSecrets)
+	}
+	t.Logf("seeded %d app registrations with %d client secrets, and three times as many in another Organization", apps, secrets)
+
+	svc := entra.New(pool, nil, nil, slog.New(slog.DiscardHandler))
+	yes, no := true, false
+	days, five, zero := 30, 5, 0
+	team := uuid.New()
+	for _, tc := range []struct {
+		name string
+		o    entra.ListOptions
+		// byName means the page query must walk app_registrations_list_idx
+		// in order and stop after a page, rather than read and sort all of
+		// the Organization's app registrations. Sorts by client secrets
+		// must read them all anyway, and Postgres rightly reads a table this
+		// small whole for those.
+		byName bool
+	}{
+		{"by name", entra.ListOptions{}, true},
+		{"by name, descending", entra.ListOptions{Descending: true}, true},
+		{"by next expiry", entra.ListOptions{Sort: entra.SortNextExpiry}, false},
+		{"by next expiry, descending", entra.ListOptions{Sort: entra.SortNextExpiry, Descending: true}, false},
+		{"by client secret count", entra.ListOptions{Sort: entra.SortClientSecretCount, Descending: true}, false},
+		{"name", entra.ListOptions{Filter: entra.Filter{Name: "payroll"}}, true},
+		{"Entra tenant", entra.ListOptions{Filter: entra.Filter{EntraTenantID: new(firstTenant(t, pool, m))}}, false},
+		{"Team", entra.ListOptions{Filter: entra.Filter{TeamID: &team}}, false},
+		{"unclaimed", entra.ListOptions{Filter: entra.Filter{Claimed: &no}}, true},
+		{"unmanaged", entra.ListOptions{Filter: entra.Filter{Managed: &no}}, true},
+		{"has unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &yes}}, false},
+		{"no unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &no}}, false},
+		{"at least 5 client secrets", entra.ListOptions{Filter: entra.Filter{MinClientSecrets: &five}}, false},
+		{"no client secrets", entra.ListOptions{Filter: entra.Filter{MaxClientSecrets: &zero}}, false},
+		{"expiring within 30 days", entra.ListOptions{Filter: entra.Filter{ExpiringWithinDays: &days}}, false},
+		{"has expired client secrets", entra.ListOptions{Filter: entra.Filter{HasExpiredClientSecrets: &yes}}, false},
+		{"has no expired client secrets", entra.ListOptions{Filter: entra.Filter{HasExpiredClientSecrets: &no}}, false},
+		{"no write access", entra.ListOptions{Filter: entra.Filter{WriteAccess: &no}}, true},
+		{"combined, by next expiry", entra.ListOptions{Sort: entra.SortNextExpiry, Filter: entra.Filter{
+			ExpiringWithinDays: &days, WriteAccess: &yes, HasUnmanagedClientSecrets: &yes, Name: "a",
+		}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.o.Size = entra.DefaultPageSize
+			var page entra.AppRegistrationPage
+			elapsed := bestOf(3, func() {
+				var err error
+				if page, err = svc.AppRegistrations(ctx, m, tc.o); err != nil {
+					t.Fatal(err)
+				}
+			})
+			t.Logf("%d of %d in %s", len(page.Items), page.Total, elapsed)
+			if elapsed > perfBudget {
+				t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
+			}
+			// The next page is as quick.
+			if page.Next != "" {
+				next := tc.o
+				next.After = page.Next
+				if elapsed := bestOf(3, func() {
+					if _, err := svc.AppRegistrations(ctx, m, next); err != nil {
+						t.Fatal(err)
+					}
+				}); elapsed > perfBudget {
+					t.Errorf("the second page took %s, over the %s budget", elapsed, perfBudget)
+				}
+			}
+
+			pageSQL, _, args := entra.ListSQL(m.OrgID, time.Now(), tc.o)
+			plan := explain(ctx, t, pool, pageSQL, args)
+			// Client secrets are only ever read per app registration,
+			// through their index, never all of them.
+			if strings.Contains(plan, "Seq Scan on client_secrets") ||
+				strings.Contains(plan, " on client_secrets") && !strings.Contains(plan, "client_secrets_app_registration_end_at_idx") {
+				t.Errorf("the page query doesn't read client secrets through client_secrets_app_registration_end_at_idx:\n%s", plan)
+			}
+			if tc.byName && (strings.Contains(plan, "Seq Scan on app_registrations") || !strings.Contains(plan, "app_registrations_list_idx")) {
+				t.Errorf("the page query doesn't walk app_registrations_list_idx:\n%s", plan)
+			}
+		})
+	}
+}
+
+func firstTenant(t *testing.T, pool *pgxpool.Pool, m tenancy.Membership) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT tenant_id FROM entra_tenants WHERE organization_id = $1 ORDER BY display_name LIMIT 1`,
+		m.OrgID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// bestOf runs fn n times and returns its quickest run, so a busy machine
+// doesn't fail the budget.
+func bestOf(n int, fn func()) time.Duration {
+	best := time.Duration(1<<63 - 1)
+	for range n {
+		start := time.Now()
+		fn()
+		best = min(best, time.Since(start))
+	}
+	return best
+}
+
+// explain returns Postgres's plan for query, as text.
+func explain(ctx context.Context, t *testing.T, pool *pgxpool.Pool, query string, args pgx.NamedArgs) string {
+	t.Helper()
+	rows, err := pool.Query(ctx, "EXPLAIN "+query, args)
+	if err != nil {
+		t.Fatalf("explain: %v\n%s", err, query)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	return strings.Join(lines, "\n")
+}

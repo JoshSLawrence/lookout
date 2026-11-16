@@ -278,4 +278,49 @@ export const handlers = {
 
   setOrgDefaultsInvalid: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "put", 422>) =>
     json("put", "/api/v1/orgs/{orgSlug}/defaults", 422, body),
+
+  appRegistrations: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations", "get", 200>,
+    onRequest?: (r: Request) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/app-registrations", 200, body, onRequest),
+
+  appRegistration: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", "get", 200>,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", 200, body),
+
+  refreshAppRegistrationLimited: (message: string) =>
+    http.post(apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh"), () =>
+      HttpResponse.json(
+        { code: "rate_limited", message },
+        { status: 429, headers: { "Retry-After": "7" } },
+      ),
+    ),
+
+  /** Answers each PUT of the app registration's Note with it saved, or 409 if conflict. */
+  setAppRegistrationNote: (
+    onRequest: (body: unknown, request: Request) => void = () => undefined,
+    conflict = false,
+  ) =>
+    http.put(
+      apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note"),
+      async ({ request }) => {
+        const body = (await request.clone().json()) as { body: string; version: number };
+        onRequest(body, request);
+        if (conflict) {
+          return HttpResponse.json(
+            { code: "note_changed", message: "Someone saved this Note since you opened it." },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json(
+          {
+            body: body.body,
+            version: body.version + 1,
+            updatedAt: "2026-11-16T10:00:00Z",
+            updatedBy: { id: testMe.account.id, displayName: testMe.account.displayName },
+          },
+          { status: 200 },
+        );
+      },
+    ),
 };

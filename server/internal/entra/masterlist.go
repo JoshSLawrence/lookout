@@ -1,0 +1,440 @@
+package entra
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// The master list: every app registration in an Organization's Entra
+// tenants, filtered, sorted and paged in Postgres.
+//
+// Unlike the rest of Lookout's SQL, its page and count queries are built
+// here rather than by sqlc, because which filters apply and which column it
+// sorts by vary with each request. Only fixed SQL fragments are ever joined
+// together; every value a person chose is a query parameter. It reads
+// app_registration_view and client_secret_view, which define what's
+// derived for each row, such as its Team and whether it's managed, in one
+// place.
+
+// Page sizes for the master list.
+const (
+	DefaultPageSize = 100
+	MaxPageSize     = 500
+)
+
+// Bounds on the master list's filters.
+const (
+	MaxNameFilterLength = 200
+	MaxExpiryDays       = 3650
+	MaxClientSecretsArg = 10000
+)
+
+// Errors in master list requests.
+var (
+	ErrInvalidCursor = errors.New("invalid cursor")
+	ErrInvalidFilter = errors.New("invalid master list filter")
+)
+
+// Sort is what the master list is sorted by. Ties are broken by Lookout's
+// ID, so every order is total and pages never skip or repeat a row.
+type Sort string
+
+// Sorts.
+const (
+	// SortName is by display name, ignoring case.
+	SortName Sort = "name"
+	// SortNextExpiry is by when the app registration's next client secret
+	// expires, ignoring those that already have. App registrations with
+	// none to come are last either way.
+	SortNextExpiry Sort = "nextExpiry"
+	// SortClientSecretCount is by how many client secrets it has.
+	SortClientSecretCount Sort = "clientSecretCount"
+)
+
+// Filter narrows the master list. Nil and empty fields don't filter.
+type Filter struct {
+	EntraTenantID *uuid.UUID
+	// Name matches display names that contain it, ignoring case.
+	Name string
+	// TeamID keeps the app registrations that Team claims.
+	TeamID *uuid.UUID
+	// Claimed keeps those a Team claims (true) or that are unclaimed
+	// (false).
+	Claimed *bool
+	// Managed keeps managed (true) or unmanaged (false) app registrations.
+	Managed *bool
+	// HasUnmanagedClientSecrets keeps those with (true) or without (false)
+	// a client secret that no Rotation binding manages.
+	HasUnmanagedClientSecrets *bool
+	// MinClientSecrets and MaxClientSecrets bound the client secret count,
+	// inclusive.
+	MinClientSecrets, MaxClientSecrets *int
+	// ExpiringWithinDays keeps those with a client secret that hasn't
+	// expired yet but will within this many days.
+	ExpiringWithinDays *int
+	// HasExpiredClientSecrets keeps those with (true) or without (false) a
+	// client secret that has expired.
+	HasExpiredClientSecrets *bool
+	// WriteAccess keeps those Lookout can (true) or can't (false) rotate
+	// client secrets on. In an Owned-only Entra tenant that's whether
+	// Lookout is one of its Entra owners.
+	WriteAccess *bool
+}
+
+// ListOptions choose a page of the master list.
+type ListOptions struct {
+	Filter     Filter
+	Sort       Sort
+	Descending bool
+	// After is the previous page's Next, or "" for the first page.
+	After string
+	Size  int
+}
+
+// AppRegistration is an app registration as the master list shows it,
+// with its client secrets and certificates.
+type AppRegistration struct {
+	dbq.AppRegistrationView
+	ClientSecretCount int
+	// NextExpiry is when its next client secret expires, or nil if none is
+	// still to expire.
+	NextExpiry    *time.Time
+	ClientSecrets []dbq.ClientSecretView
+	Certificates  []dbq.Certificate
+}
+
+// AppRegistrationPage is one page of the master list.
+type AppRegistrationPage struct {
+	Items []AppRegistration
+	// Next is the cursor for the next page, or "" on the last one.
+	Next string
+	// Total is how many app registrations match the filter, on every page.
+	Total int
+}
+
+// listRow is one row of the page query.
+type listRow struct {
+	dbq.AppRegistrationView
+	ClientSecretCount int        `db:"client_secret_count"`
+	NextExpiry        *time.Time `db:"next_expiry"`
+}
+
+// appRegistrationColumns are app_registration_view's columns, in
+// dbq.AppRegistrationView's order.
+const appRegistrationColumns = `a.id, a.organization_id, a.entra_tenant_id, a.object_id, a.app_id, a.display_name,
+	a.sort_name, a.created_in_entra_at, a.owner_object_ids, a.deleted_in_entra_at, a.first_synced_at,
+	a.last_synced_at, a.refreshed_at, a.team_id, a.managed, a.is_entra_connection, a.lookout_is_owner,
+	a.write_access`
+
+// listFrom is the FROM clause of the page and count queries: each app
+// registration with its client secret count and next expiry, which an
+// index on client_secrets (app_registration_id, end_at) answers per app
+// registration.
+const listFrom = `FROM app_registration_view a
+CROSS JOIN LATERAL (
+	SELECT count(*)::integer AS client_secret_count,
+		min(c.end_at) FILTER (WHERE c.end_at > @now) AS next_expiry
+	FROM client_secrets c
+	WHERE c.app_registration_id = a.id
+) s`
+
+// sortKeys are the SQL each Sort orders by, ascending and descending, and
+// the cursor's matching value. App registrations with no next expiry sort
+// last both ways.
+var sortKeys = map[Sort]struct{ asc, desc, after string }{
+	SortName:              {"a.sort_name", "a.sort_name", "@after_name::text"},
+	SortNextExpiry:        {"coalesce(s.next_expiry, 'infinity')", "coalesce(s.next_expiry, '-infinity')", "coalesce(@after_expiry::timestamptz, '%s')"},
+	SortClientSecretCount: {"s.client_secret_count", "s.client_secret_count", "@after_count::integer"},
+}
+
+// Valid reports whether s is a Sort.
+func (s Sort) Valid() bool {
+	_, ok := sortKeys[s]
+	return ok
+}
+
+// listCursor is where a page ends: its sort, and the last row's sort key
+// and ID.
+type listCursor struct {
+	Sort   Sort       `json:"s"`
+	Desc   bool       `json:"d,omitempty"`
+	Name   string     `json:"n,omitempty"`
+	Expiry *time.Time `json:"e,omitempty"`
+	Count  int        `json:"c,omitempty"`
+	ID     uuid.UUID  `json:"i"`
+	// Now is the time the first page was read as of. Later pages use it
+	// too, so which client secrets count as expired, and so the next
+	// expiry each row sorts by, stay as they were on the first page.
+	Now time.Time `json:"t"`
+}
+
+func (c listCursor) encode() string {
+	raw, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeListCursor(s string) (listCursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return listCursor{}, ErrInvalidCursor
+	}
+	var c listCursor
+	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || c.Now.IsZero() || !c.Sort.Valid() {
+		return listCursor{}, ErrInvalidCursor
+	}
+	return c, nil
+}
+
+// listQuery is the page or count query for o, with its arguments.
+type listQuery struct {
+	where []string
+	args  pgx.NamedArgs
+}
+
+func (q *listQuery) add(cond string, args ...any) {
+	q.where = append(q.where, cond)
+	for i := 0; i+1 < len(args); i += 2 {
+		q.args[args[i].(string)] = args[i+1]
+	}
+}
+
+func (f Filter) validate() error {
+	switch {
+	case utf8.RuneCountInString(f.Name) > MaxNameFilterLength:
+		return fmt.Errorf("%w: name is longer than %d characters", ErrInvalidFilter, MaxNameFilterLength)
+	case f.MinClientSecrets != nil && (*f.MinClientSecrets < 0 || *f.MinClientSecrets > MaxClientSecretsArg),
+		f.MaxClientSecrets != nil && (*f.MaxClientSecrets < 0 || *f.MaxClientSecrets > MaxClientSecretsArg):
+		return fmt.Errorf("%w: client secret counts run from 0 to %d", ErrInvalidFilter, MaxClientSecretsArg)
+	case f.ExpiringWithinDays != nil && (*f.ExpiringWithinDays < 1 || *f.ExpiringWithinDays > MaxExpiryDays):
+		return fmt.Errorf("%w: expiring within runs from 1 to %d days", ErrInvalidFilter, MaxExpiryDays)
+	}
+	return nil
+}
+
+// build turns the filter into WHERE conditions on the Organization's app
+// registrations, as of now.
+func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
+	q := &listQuery{args: pgx.NamedArgs{"organization_id": orgID, "now": now}}
+	q.add("a.organization_id = @organization_id")
+	if f.EntraTenantID != nil {
+		q.add("a.entra_tenant_id = @entra_tenant_id", "entra_tenant_id", *f.EntraTenantID)
+	}
+	if name := strings.TrimSpace(f.Name); name != "" {
+		// strpos, not LIKE, so % and _ in the name match themselves.
+		q.add("strpos(a.sort_name, lower(@name::text)) > 0", "name", name)
+	}
+	// Yes-or-no filters choose between two fixed conditions, rather than
+	// comparing with a parameter, so the planner sees a plain (NOT) EXISTS
+	// it can run per app registration through an index.
+	if f.TeamID != nil {
+		q.add("a.team_id = @team_id", "team_id", *f.TeamID)
+	}
+	if f.Claimed != nil {
+		q.add(either(*f.Claimed, "a.team_id IS NOT NULL", "a.team_id IS NULL"))
+	}
+	if f.Managed != nil {
+		q.add(either(*f.Managed, "a.managed", "NOT a.managed"))
+	}
+	if f.HasUnmanagedClientSecrets != nil {
+		q.add(either(*f.HasUnmanagedClientSecrets, "", "NOT ") +
+			"EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id AND NOT u.managed)")
+	}
+	if f.MinClientSecrets != nil {
+		q.add("s.client_secret_count >= @min_client_secrets", "min_client_secrets", *f.MinClientSecrets)
+	}
+	if f.MaxClientSecrets != nil {
+		q.add("s.client_secret_count <= @max_client_secrets", "max_client_secrets", *f.MaxClientSecrets)
+	}
+	if f.ExpiringWithinDays != nil {
+		q.add(`EXISTS (SELECT 1 FROM client_secrets x WHERE x.app_registration_id = a.id
+			AND x.end_at > @now AND x.end_at <= @expiring_before)`,
+			"expiring_before", now.AddDate(0, 0, *f.ExpiringWithinDays))
+	}
+	if f.HasExpiredClientSecrets != nil {
+		q.add(either(*f.HasExpiredClientSecrets, "", "NOT ") +
+			"EXISTS (SELECT 1 FROM client_secrets x WHERE x.app_registration_id = a.id AND x.end_at <= @now)")
+	}
+	if f.WriteAccess != nil {
+		q.add(either(*f.WriteAccess, "a.write_access", "NOT a.write_access"))
+	}
+	return q
+}
+
+func either(b bool, ifTrue, ifFalse string) string {
+	if b {
+		return ifTrue
+	}
+	return ifFalse
+}
+
+// pageSQL is the page query: rows after the cursor, in order.
+func (q *listQuery) pageSQL(sort Sort, desc bool, after *listCursor, limit int) string {
+	key := sortKeys[sort]
+	expr, dir, cmp, infinity := key.asc, "ASC", ">", "infinity"
+	if desc {
+		expr, dir, cmp, infinity = key.desc, "DESC", "<", "-infinity"
+	}
+	where := q.where
+	if after != nil {
+		afterExpr := key.after
+		if sort == SortNextExpiry {
+			afterExpr = fmt.Sprintf(afterExpr, infinity)
+		}
+		where = append(where[:len(where):len(where)], fmt.Sprintf("(%s, a.id) %s (%s, @after_id::uuid)", expr, cmp, afterExpr))
+		q.args["after_id"] = after.ID
+		switch sort {
+		case SortName:
+			q.args["after_name"] = after.Name
+		case SortNextExpiry:
+			q.args["after_expiry"] = after.Expiry
+		case SortClientSecretCount:
+			q.args["after_count"] = after.Count
+		}
+	}
+	q.args["limit"] = limit
+	return fmt.Sprintf("SELECT %s, s.client_secret_count, s.next_expiry\n%s\nWHERE %s\nORDER BY %s %s, a.id %s\nLIMIT @limit",
+		appRegistrationColumns, listFrom, strings.Join(where, "\n  AND "), expr, dir, dir)
+}
+
+// countSQL counts every row the filter keeps.
+func (q *listQuery) countSQL() string {
+	return fmt.Sprintf("SELECT count(*)\n%s\nWHERE %s", listFrom, strings.Join(q.where, "\n  AND "))
+}
+
+// AppRegistrations returns a page of the master list: the Organization's
+// mirrored app registrations, including those deleted in Entra, filtered
+// and sorted. Any Organization member can read them.
+func (s *Service) AppRegistrations(ctx context.Context, m tenancy.Membership, o ListOptions) (AppRegistrationPage, error) {
+	if o.Size < 1 || o.Size > MaxPageSize {
+		return AppRegistrationPage{}, fmt.Errorf("page size %d is outside 1 to %d", o.Size, MaxPageSize)
+	}
+	if o.Sort == "" {
+		o.Sort = SortName
+	}
+	if !o.Sort.Valid() {
+		return AppRegistrationPage{}, fmt.Errorf("%w: unknown sort %q", ErrInvalidFilter, o.Sort)
+	}
+	if err := o.Filter.validate(); err != nil {
+		return AppRegistrationPage{}, err
+	}
+	var after *listCursor
+	if o.After != "" {
+		c, err := decodeListCursor(o.After)
+		if err != nil {
+			return AppRegistrationPage{}, err
+		}
+		// A cursor only makes sense in the order that made it.
+		if c.Sort != o.Sort || c.Desc != o.Descending {
+			return AppRegistrationPage{}, ErrInvalidCursor
+		}
+		after = &c
+	}
+
+	now := s.Now()
+	if after != nil {
+		now = after.Now
+	}
+	q := o.Filter.build(m.OrgID, now)
+	var page AppRegistrationPage
+	if err := s.pool.QueryRow(ctx, q.countSQL(), q.args).Scan(&page.Total); err != nil {
+		return AppRegistrationPage{}, fmt.Errorf("count app registrations: %w", err)
+	}
+	rows, err := s.pool.Query(ctx, q.pageSQL(o.Sort, o.Descending, after, o.Size+1), q.args)
+	if err != nil {
+		return AppRegistrationPage{}, fmt.Errorf("list app registrations: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByName[listRow])
+	if err != nil {
+		return AppRegistrationPage{}, fmt.Errorf("list app registrations: %w", err)
+	}
+	if len(items) > o.Size {
+		items = items[:o.Size]
+		last := items[len(items)-1]
+		page.Next = listCursor{
+			Sort: o.Sort, Desc: o.Descending, Name: last.SortName, Expiry: last.NextExpiry, Count: last.ClientSecretCount, ID: last.ID,
+			Now: now,
+		}.encode()
+	}
+	if len(items) == 0 {
+		return page, nil
+	}
+	views := make([]dbq.AppRegistrationView, len(items))
+	for i, r := range items {
+		views[i] = r.AppRegistrationView
+	}
+	page.Items, err = s.withCredentials(ctx, views)
+	if err != nil {
+		return AppRegistrationPage{}, err
+	}
+	for i, r := range items {
+		page.Items[i].ClientSecretCount, page.Items[i].NextExpiry = r.ClientSecretCount, r.NextExpiry
+	}
+	return page, nil
+}
+
+// AppRegistration returns one of the Organization's app registrations, or
+// tenancy.ErrNotFound.
+func (s *Service) AppRegistration(ctx context.Context, m tenancy.Membership, id uuid.UUID) (AppRegistration, error) {
+	row, err := s.q.GetAppRegistration(ctx, dbq.GetAppRegistrationParams{OrganizationID: m.OrgID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AppRegistration{}, tenancy.ErrNotFound
+	}
+	if err != nil {
+		return AppRegistration{}, fmt.Errorf("read app registration: %w", err)
+	}
+	items, err := s.withCredentials(ctx, []dbq.AppRegistrationView{row})
+	if err != nil {
+		return AppRegistration{}, err
+	}
+	a := items[0]
+	now := s.Now()
+	a.ClientSecretCount = len(a.ClientSecrets)
+	for _, cs := range a.ClientSecrets {
+		if cs.EndAt != nil && cs.EndAt.After(now) && (a.NextExpiry == nil || cs.EndAt.Before(*a.NextExpiry)) {
+			a.NextExpiry = cs.EndAt
+		}
+	}
+	return a, nil
+}
+
+// withCredentials adds each app registration's client secrets and
+// certificates.
+func (s *Service) withCredentials(ctx context.Context, rows []dbq.AppRegistrationView) ([]AppRegistration, error) {
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	secrets, err := s.q.ListClientSecretsOf(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list client secrets: %w", err)
+	}
+	certs, err := s.q.ListCertificatesOf(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list certificates: %w", err)
+	}
+	bySecret := map[uuid.UUID][]dbq.ClientSecretView{}
+	for _, cs := range secrets {
+		bySecret[cs.AppRegistrationID] = append(bySecret[cs.AppRegistrationID], cs)
+	}
+	byCert := map[uuid.UUID][]dbq.Certificate{}
+	for _, c := range certs {
+		byCert[c.AppRegistrationID] = append(byCert[c.AppRegistrationID], c)
+	}
+	out := make([]AppRegistration, len(rows))
+	for i, r := range rows {
+		out[i] = AppRegistration{AppRegistrationView: r, ClientSecrets: bySecret[r.ID], Certificates: byCert[r.ID]}
+	}
+	return out, nil
+}

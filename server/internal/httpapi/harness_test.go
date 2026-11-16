@@ -34,6 +34,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
@@ -98,6 +99,9 @@ type harnessOptions struct {
 	// mailer, if set, receives Invitation emails instead of the
 	// notification pipeline.
 	mailer tenancy.InvitationMailer
+	// liveGraph, if set, is the Microsoft Graph the API and syncer reach
+	// instead of the fake one, for opt-in tests against a real tenant.
+	liveGraph azure.Graph
 }
 
 func newHarness(t *testing.T, opts harnessOptions) *harness {
@@ -135,7 +139,11 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		t.Fatal(err)
 	}
 	graph := azure.NewFakeGraph()
-	entraTenants := entra.New(pool, keys, graph, log)
+	var reach azure.Graph = graph
+	if opts.liveGraph != nil {
+		reach = opts.liveGraph
+	}
+	entraTenants := entra.New(pool, keys, reach, log)
 	if opts.tenants == nil {
 		opts.tenants = entraTenants
 	}
@@ -165,6 +173,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Entra:           entraTenants,
 		MailConnections: conns,
 		Notifications:   notify.NewService(pool, deliverer, conns),
+		Notes:           notes.New(pool, log),
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -185,7 +194,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	return &harness{
 		t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv),
 		mail: fakeMail, deliverer: deliverer, logs: logs,
-		graph: graph, syncer: entra.NewSyncer(pool, keys, graph, nil, log),
+		graph: graph, syncer: entra.NewSyncer(pool, keys, reach, nil, log),
 		entra: entraTenants, masterKey: masterKey, keys: keys,
 	}
 }

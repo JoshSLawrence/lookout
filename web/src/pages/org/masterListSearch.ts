@@ -1,0 +1,78 @@
+import type { AppRegistrationFilters } from "../../api/client";
+
+/**
+ * The master list's filters and sort, as they live in the URL so a filtered
+ * list can be shared. They're named as the API names them.
+ */
+export type MasterListSearch = AppRegistrationFilters;
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const yesNoKeys = [
+  "claimed",
+  "managed",
+  "hasUnmanagedClientSecrets",
+  "hasExpiredClientSecrets",
+  "writeAccess",
+] as const;
+
+const numberKeys = {
+  minClientSecrets: [0, 10000],
+  maxClientSecrets: [0, 10000],
+  expiringWithinDays: [1, 3650],
+} as const;
+
+const sorts = new Set(["name", "nextExpiry", "clientSecretCount"]);
+
+function asUUID(v: unknown): string | undefined {
+  return typeof v === "string" && uuidPattern.test(v) ? v.toLowerCase() : undefined;
+}
+
+function asBoolean(v: unknown): boolean | undefined {
+  if (v === true || v === "true") return true;
+  if (v === false || v === "false") return false;
+  return undefined;
+}
+
+function asInteger(v: unknown, min: number, max: number): number | undefined {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isInteger(n) && n >= min && n <= max ? n : undefined;
+}
+
+/**
+ * Keeps only the master list filters in a URL's search that the API would
+ * accept, and drops the rest, so a mistyped link shows an unfiltered list
+ * rather than an error.
+ */
+export function validateMasterListSearch(search: Record<string, unknown>): MasterListSearch {
+  const out: MasterListSearch = {};
+  const tenant = asUUID(search.entraTenantId);
+  if (tenant) out.entraTenantId = tenant;
+  const team = asUUID(search.teamId);
+  if (team) out.teamId = team;
+  if (typeof search.name === "string" || typeof search.name === "number") {
+    const name = String(search.name).trim().slice(0, 200);
+    if (name) out.name = name;
+  }
+  for (const key of yesNoKeys) {
+    const v = asBoolean(search[key]);
+    if (v !== undefined) out[key] = v;
+  }
+  for (const [key, [min, max]] of Object.entries(numberKeys) as [
+    keyof typeof numberKeys,
+    readonly [number, number],
+  ][]) {
+    const v = asInteger(search[key], min, max);
+    if (v !== undefined) out[key] = v;
+  }
+  if (typeof search.sort === "string" && sorts.has(search.sort) && search.sort !== "name") {
+    out.sort = search.sort as MasterListSearch["sort"];
+  }
+  if (search.order === "desc") out.order = "desc";
+  return out;
+}
+
+/** Whether any filter is set, not counting the sort. */
+export function isFiltered(s: MasterListSearch): boolean {
+  return Object.keys(s).some((k) => k !== "sort" && k !== "order");
+}

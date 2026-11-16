@@ -12,6 +12,31 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimAppRegistrationRefresh = `-- name: ClaimAppRegistrationRefresh :execrows
+UPDATE app_registrations
+SET refreshed_at = now()
+WHERE organization_id = $1 AND id = $2
+  AND (refreshed_at IS NULL OR refreshed_at <= now() - make_interval(secs => $3::integer))
+`
+
+type ClaimAppRegistrationRefreshParams struct {
+	OrganizationID  uuid.UUID
+	ID              uuid.UUID
+	IntervalSeconds int32
+}
+
+// Claims a refresh of one of the Organization's app registrations: it
+// updates no row if the app registration was refreshed less than
+// interval_seconds ago. A concurrent claim waits for this row's lock and
+// then sees the new refreshed_at, so the limit holds across API replicas.
+func (q *Queries) ClaimAppRegistrationRefresh(ctx context.Context, arg ClaimAppRegistrationRefreshParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimAppRegistrationRefresh, arg.OrganizationID, arg.ID, arg.IntervalSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteCertificatesExcept = `-- name: DeleteCertificatesExcept :execrows
 DELETE FROM certificates
 WHERE app_registration_id = $1 AND NOT (key_id = ANY ($2::uuid[]))
@@ -48,67 +73,46 @@ func (q *Queries) DeleteClientSecretsExcept(ctx context.Context, arg DeleteClien
 	return result.RowsAffected(), nil
 }
 
-const listAppRegistrations = `-- name: ListAppRegistrations :many
-SELECT app_registrations.id, app_registrations.organization_id, app_registrations.entra_tenant_id, app_registrations.object_id, app_registrations.app_id, app_registrations.display_name, app_registrations.created_in_entra_at, app_registrations.owner_object_ids, app_registrations.deleted_in_entra_at, app_registrations.first_synced_at, app_registrations.last_synced_at, lower(app_registrations.display_name)::text AS sort_name,
-    (app_registrations.app_id = entra_tenants.client_id)::boolean AS is_entra_connection,
-    (entra_tenants.service_principal_id IS NOT NULL
-        AND entra_tenants.service_principal_id = ANY (app_registrations.owner_object_ids))::boolean AS lookout_is_owner
-FROM app_registrations
-JOIN entra_tenants ON entra_tenants.tenant_id = app_registrations.entra_tenant_id
-    AND entra_tenants.organization_id = app_registrations.organization_id
-WHERE app_registrations.organization_id = $1
-  AND ($2::uuid IS NULL OR app_registrations.entra_tenant_id = $2::uuid)
-  AND ($3::text IS NULL
-       OR (lower(app_registrations.display_name), app_registrations.id) > ($3::text, $4::uuid))
-ORDER BY lower(app_registrations.display_name), app_registrations.id
-LIMIT $5::integer
+const dropAppRegistrationsDeletedBefore = `-- name: DropAppRegistrationsDeletedBefore :many
+DELETE FROM app_registrations
+WHERE id IN (
+    SELECT d.id FROM app_registrations d
+    WHERE d.deleted_in_entra_at < $1
+    ORDER BY d.deleted_in_entra_at
+    LIMIT $2::integer
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, organization_id, entra_tenant_id, object_id, app_id, display_name, deleted_in_entra_at
 `
 
-type ListAppRegistrationsParams struct {
-	OrganizationID uuid.UUID
-	EntraTenantID  *uuid.UUID
-	AfterName      *string
-	AfterID        *uuid.UUID
-	PageSize       int32
+type DropAppRegistrationsDeletedBeforeParams struct {
+	DeletedBefore *time.Time
+	MaxRows       int32
 }
 
-type ListAppRegistrationsRow struct {
-	ID                uuid.UUID
-	OrganizationID    uuid.UUID
-	EntraTenantID     uuid.UUID
-	ObjectID          uuid.UUID
-	AppID             uuid.UUID
-	DisplayName       string
-	CreatedInEntraAt  *time.Time
-	OwnerObjectIds    []uuid.UUID
-	DeletedInEntraAt  *time.Time
-	FirstSyncedAt     time.Time
-	LastSyncedAt      time.Time
-	SortName          string
-	IsEntraConnection bool
-	LookoutIsOwner    bool
+type DropAppRegistrationsDeletedBeforeRow struct {
+	ID               uuid.UUID
+	OrganizationID   uuid.UUID
+	EntraTenantID    uuid.UUID
+	ObjectID         uuid.UUID
+	AppID            uuid.UUID
+	DisplayName      string
+	DeletedInEntraAt *time.Time
 }
 
-// One page of the Organization's app registrations, by display name, after
-// the cursor (the last row of the previous page), optionally in one Entra
-// tenant. is_entra_connection flags an Entra connection's own app
-// registration, by client ID; lookout_is_owner says whether the
-// connection's service principal is among its Entra owners.
-func (q *Queries) ListAppRegistrations(ctx context.Context, arg ListAppRegistrationsParams) ([]ListAppRegistrationsRow, error) {
-	rows, err := q.db.Query(ctx, listAppRegistrations,
-		arg.OrganizationID,
-		arg.EntraTenantID,
-		arg.AfterName,
-		arg.AfterID,
-		arg.PageSize,
-	)
+// Deletes up to max_rows app registrations deleted in Entra before
+// deleted_before, with their client secrets, certificates and Notes, and
+// returns what the audit log records of each. Entra keeps a deleted app
+// registration restorable for 30 days; after that Lookout drops it too.
+func (q *Queries) DropAppRegistrationsDeletedBefore(ctx context.Context, arg DropAppRegistrationsDeletedBeforeParams) ([]DropAppRegistrationsDeletedBeforeRow, error) {
+	rows, err := q.db.Query(ctx, dropAppRegistrationsDeletedBefore, arg.DeletedBefore, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListAppRegistrationsRow
+	var items []DropAppRegistrationsDeletedBeforeRow
 	for rows.Next() {
-		var i ListAppRegistrationsRow
+		var i DropAppRegistrationsDeletedBeforeRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrganizationID,
@@ -116,14 +120,7 @@ func (q *Queries) ListAppRegistrations(ctx context.Context, arg ListAppRegistrat
 			&i.ObjectID,
 			&i.AppID,
 			&i.DisplayName,
-			&i.CreatedInEntraAt,
-			&i.OwnerObjectIds,
 			&i.DeletedInEntraAt,
-			&i.FirstSyncedAt,
-			&i.LastSyncedAt,
-			&i.SortName,
-			&i.IsEntraConnection,
-			&i.LookoutIsOwner,
 		); err != nil {
 			return nil, err
 		}
@@ -133,6 +130,83 @@ func (q *Queries) ListAppRegistrations(ctx context.Context, arg ListAppRegistrat
 		return nil, err
 	}
 	return items, nil
+}
+
+const getAppRegistration = `-- name: GetAppRegistration :one
+SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access FROM app_registration_view
+WHERE organization_id = $1 AND id = $2
+`
+
+type GetAppRegistrationParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// One of the Organization's app registrations, as the master list shows it.
+func (q *Queries) GetAppRegistration(ctx context.Context, arg GetAppRegistrationParams) (AppRegistrationView, error) {
+	row := q.db.QueryRow(ctx, getAppRegistration, arg.OrganizationID, arg.ID)
+	var i AppRegistrationView
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.EntraTenantID,
+		&i.ObjectID,
+		&i.AppID,
+		&i.DisplayName,
+		&i.SortName,
+		&i.CreatedInEntraAt,
+		&i.OwnerObjectIds,
+		&i.DeletedInEntraAt,
+		&i.FirstSyncedAt,
+		&i.LastSyncedAt,
+		&i.RefreshedAt,
+		&i.TeamID,
+		&i.Managed,
+		&i.IsEntraConnection,
+		&i.LookoutIsOwner,
+		&i.WriteAccess,
+	)
+	return i, err
+}
+
+const getAppRegistrationRefreshWait = `-- name: GetAppRegistrationRefreshWait :one
+SELECT greatest(ceil(extract(epoch FROM
+    coalesce(refreshed_at, now()) + make_interval(secs => $1::integer) - now())), 1)::integer AS retry_after_seconds
+FROM app_registrations
+WHERE organization_id = $2 AND id = $3
+`
+
+type GetAppRegistrationRefreshWaitParams struct {
+	IntervalSeconds int32
+	OrganizationID  uuid.UUID
+	ID              uuid.UUID
+}
+
+// How many whole seconds until the app registration may be refreshed again.
+func (q *Queries) GetAppRegistrationRefreshWait(ctx context.Context, arg GetAppRegistrationRefreshWaitParams) (int32, error) {
+	row := q.db.QueryRow(ctx, getAppRegistrationRefreshWait, arg.IntervalSeconds, arg.OrganizationID, arg.ID)
+	var retry_after_seconds int32
+	err := row.Scan(&retry_after_seconds)
+	return retry_after_seconds, err
+}
+
+const getRefreshBudgetWait = `-- name: GetRefreshBudgetWait :one
+SELECT greatest(ceil(extract(epoch FROM window_started_at + interval '1 minute' - now())), 1)::integer AS retry_after_seconds
+FROM refresh_budgets
+WHERE scope = $1 AND subject_id = $2
+`
+
+type GetRefreshBudgetWaitParams struct {
+	Scope     string
+	SubjectID uuid.UUID
+}
+
+// How many whole seconds until a spent refresh budget's window starts again.
+func (q *Queries) GetRefreshBudgetWait(ctx context.Context, arg GetRefreshBudgetWaitParams) (int32, error) {
+	row := q.db.QueryRow(ctx, getRefreshBudgetWait, arg.Scope, arg.SubjectID)
+	var retry_after_seconds int32
+	err := row.Scan(&retry_after_seconds)
+	return retry_after_seconds, err
 }
 
 const listCertificatesOf = `-- name: ListCertificatesOf :many
@@ -169,22 +243,21 @@ func (q *Queries) ListCertificatesOf(ctx context.Context, appRegistrationIds []u
 }
 
 const listClientSecretsOf = `-- name: ListClientSecretsOf :many
-SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at FROM client_secrets
+SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, managed FROM client_secret_view
 WHERE app_registration_id = ANY ($1::uuid[])
 ORDER BY app_registration_id, end_at NULLS LAST, key_id
 `
 
-// The client secrets of app registrations that ListAppRegistrations
-// returned, soonest to expire first.
-func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []uuid.UUID) ([]ClientSecret, error) {
+// The client secrets of some app registrations, soonest to expire first.
+func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []uuid.UUID) ([]ClientSecretView, error) {
 	rows, err := q.db.Query(ctx, listClientSecretsOf, appRegistrationIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ClientSecret
+	var items []ClientSecretView
 	for rows.Next() {
-		var i ClientSecret
+		var i ClientSecretView
 		if err := rows.Scan(
 			&i.ID,
 			&i.AppRegistrationID,
@@ -194,6 +267,7 @@ func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []
 			&i.StartAt,
 			&i.EndAt,
 			&i.FirstSyncedAt,
+			&i.Managed,
 		); err != nil {
 			return nil, err
 		}
@@ -276,6 +350,35 @@ func (q *Queries) SetAppRegistrationOwners(ctx context.Context, arg SetAppRegist
 	return result.RowsAffected(), nil
 }
 
+const takeRefreshBudget = `-- name: TakeRefreshBudget :execrows
+INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used)
+VALUES ($1, $2, now(), 1)
+ON CONFLICT (scope, subject_id) DO UPDATE
+SET window_started_at = CASE WHEN refresh_budgets.window_started_at <= now() - interval '1 minute'
+        THEN now() ELSE refresh_budgets.window_started_at END,
+    used = CASE WHEN refresh_budgets.window_started_at <= now() - interval '1 minute'
+        THEN 1 ELSE refresh_budgets.used + 1 END
+WHERE refresh_budgets.window_started_at <= now() - interval '1 minute'
+   OR refresh_budgets.used < $3::integer
+`
+
+type TakeRefreshBudgetParams struct {
+	Scope     string
+	SubjectID uuid.UUID
+	MaxUsed   int32
+}
+
+// Takes one refresh from an Entra tenant's or an Account's budget of
+// max_used a minute. It changes no row when the budget is spent; a window
+// that started a minute or more ago starts again.
+func (q *Queries) TakeRefreshBudget(ctx context.Context, arg TakeRefreshBudgetParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeRefreshBudget, arg.Scope, arg.SubjectID, arg.MaxUsed)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateAppRegistrationOwners = `-- name: UpdateAppRegistrationOwners :execrows
 UPDATE app_registrations
 SET owner_object_ids = given.owners, last_synced_at = now()
@@ -335,8 +438,9 @@ type UpsertAppRegistrationParams struct {
 }
 
 // The mirror of each Entra tenant's app registrations, client secrets and
-// certificates. The worker's sync writes it; the API only reads it, always
-// scoped to the Organization.
+// certificates. The worker's sync writes it; the API reads it, always
+// scoped to the Organization, and writes only one app registration a person
+// refreshes or claims (ADR-0001).
 // Mirrors one app registration. It returns no row if the Entra tenant has
 // been removed meanwhile. An app registration seen again after being
 // deleted in Entra has been restored, so its deletion is cleared.

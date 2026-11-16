@@ -54,6 +54,9 @@ export function OrgLayout() {
             >
               Overview
             </Link>
+            <Link to="/o/$orgSlug/app-registrations" params={{ orgSlug }} className={tab}>
+              App registrations
+            </Link>
             <Link to="/o/$orgSlug/teams" params={{ orgSlug }} className={tab}>
               Teams
             </Link>

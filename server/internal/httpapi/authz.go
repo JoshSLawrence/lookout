@@ -23,7 +23,8 @@ import (
 //     that need an Organization admin. Handlers read the membership with
 //     membershipFrom, and pass its Organization ID to every query. Routes
 //     that change Teams are open to every member here, and package tenancy
-//     checks the Team role (TeamRoutes).
+//     checks the Team role (TeamRoutes); likewise routes that edit Notes,
+//     which package notes authorizes (NoteRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -43,9 +44,12 @@ var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/members": true,
 	// Members browse the master list, which names each app registration's
 	// Entra tenant. Changing Entra tenants is for admins.
-	"GET " + OrgPrefix + "{orgSlug}/entra-tenants":            true,
-	"GET " + OrgPrefix + "{orgSlug}/entra-tenants/{tenantId}": true,
-	"GET " + OrgPrefix + "{orgSlug}/app-registrations":        true,
+	"GET " + OrgPrefix + "{orgSlug}/entra-tenants":                         true,
+	"GET " + OrgPrefix + "{orgSlug}/entra-tenants/{tenantId}":              true,
+	"GET " + OrgPrefix + "{orgSlug}/app-registrations":                     true,
+	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}": true,
+	// Any member may refresh an app registration from Entra, rate-limited.
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/refresh": true,
 	// Team owners need the Organization defaults to create Rotation
 	// bindings. Only Organization admins change them.
 	"GET " + OrgPrefix + "{orgSlug}/defaults": true,
@@ -63,6 +67,16 @@ var TeamRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/members":                 true,
 	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/members/{accountId}/role": true,
 	"DELETE " + OrgPrefix + "{orgSlug}/teams/{teamId}/members/{accountId}":   true,
+}
+
+// NoteRoutes are the Organization-scoped routes, as ServeMux patterns, that
+// edit Notes. Any Organization member may reach them, because Team members
+// will edit the Notes on their Team's app registrations without being
+// Organization admins: package notes decides who may edit each Note
+// (authorizeEdit there), inside the transaction that saves it.
+var NoteRoutes = map[string]bool{
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/note":                                 true,
+	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note": true,
 }
 
 func (s *Server) authorize(next http.Handler) http.Handler {
@@ -104,7 +118,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			s.internalError(w, r, err)
 			return
 		}
-		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !m.IsAdmin() {
+		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return
