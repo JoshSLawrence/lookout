@@ -35,6 +35,7 @@ func (s *Server) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetMe
 			DisplayName:   a.DisplayName,
 			Email:         a.Email,
 			Username:      a.Username,
+			Upn:           a.Upn,
 			LastSignInAt:  a.LastSignInAt,
 		},
 		IsPlatformOperator:      sess.IsPlatformOperator,
@@ -56,7 +57,7 @@ func (s *Server) SetDefaultOrganization(ctx context.Context, req api.SetDefaultO
 	return api.SetDefaultOrganization204Response{}, nil
 }
 
-const myInvitationNotFound = "No pending Invitation with this ID is addressed to your email or username. Sign in with the account it was sent to, or ask an Organization admin to invite you again."
+const myInvitationNotFound = "No pending Invitation with this ID is addressed to your UPN. Sign in with the Entra account whose UPN it was sent to, or ask an Organization admin to invite your UPN."
 
 // ListMyInvitations implements GET /api/v1/me/invitations.
 func (s *Server) ListMyInvitations(ctx context.Context, _ api.ListMyInvitationsRequestObject) (api.ListMyInvitationsResponseObject, error) {

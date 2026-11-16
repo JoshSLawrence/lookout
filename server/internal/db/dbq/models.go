@@ -21,6 +21,7 @@ type Account struct {
 	CreatedAt                time.Time
 	LastSignInAt             time.Time
 	DefaultOrganizationID    *uuid.UUID
+	Upn                      *string
 }
 
 type AuditEntry struct {

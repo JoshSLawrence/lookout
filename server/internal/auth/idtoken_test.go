@@ -84,6 +84,7 @@ func TestValidateIDTokenAcceptsAValidToken(t *testing.T) {
 		DisplayName: "Avery Example",
 		Email:       "avery.email@contoso.example",
 		Username:    "avery@contoso.example",
+		UPN:         "avery@contoso.example",
 	}
 	if id != want {
 		t.Errorf("identity = %+v, want %+v", id, want)
@@ -288,5 +289,42 @@ func TestValidateIDTokenRejects(t *testing.T) {
 			}
 			t.Logf("rejected: %v", err)
 		})
+	}
+}
+
+func TestVerifiedUPN(t *testing.T) {
+	for in, want := range map[string]string{
+		"avery@contoso.example":                               "avery@contoso.example",
+		"  Avery.Example@Contoso.Example ":                    "Avery.Example@Contoso.Example",
+		"avery@contoso.onmicrosoft.com":                       "avery@contoso.onmicrosoft.com",
+		"avery_fabrikam.example#EXT#@contoso.onmicrosoft.com": "",
+		"avery_fabrikam.example#ext#@contoso.onmicrosoft.com": "",
+		"":                                       "",
+		"avery":                                  "",
+		"@contoso.example":                       "",
+		"avery@":                                 "",
+		"avery@localhost":                        "",
+		"avery@contoso..example":                 "",
+		"avery@-contoso.example":                 "",
+		"avery@contoso.example@fabrikam.example": "",
+		"Avery <avery@contoso.example>":          "",
+		"+15555550100":                           "",
+	} {
+		if got := VerifiedUPN(in); got != want {
+			t.Errorf("VerifiedUPN(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestValidateIDTokenDoesNotTrustAGuestUPN(t *testing.T) {
+	key := newTestKey(t)
+	claims := validClaims()
+	claims["preferred_username"] = "dana_fabrikam.example#EXT#@contoso.onmicrosoft.com"
+	id, err := validateIDToken(t.Context(), testVerifier(&key.PublicKey), sign(t, key, jose.RS256, testKeyID, claims), testNonce)
+	if err != nil {
+		t.Fatalf("validateIDToken: %v", err)
+	}
+	if id.UPN != "" || id.Username == "" {
+		t.Errorf("UPN = %q, Username = %q; want no UPN, and the username kept for display", id.UPN, id.Username)
 	}
 }

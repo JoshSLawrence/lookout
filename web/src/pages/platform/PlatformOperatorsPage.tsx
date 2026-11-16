@@ -25,13 +25,13 @@ export function PlatformOperatorsPage() {
   const me = useQuery(meQuery);
   const operators = useQuery(operatorsQuery);
   const queryClient = useQueryClient();
-  const [address, setAddress] = useState("");
+  const [upn, setUpn] = useState("");
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["platform"] });
   const grant = useMutation({
     mutationFn: grantPlatformOperator,
     onSuccess: async () => {
-      setAddress("");
+      setUpn("");
       await refresh();
     },
   });
@@ -47,16 +47,16 @@ export function PlatformOperatorsPage() {
           className="flex flex-wrap items-end gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            grant.mutate(address);
+            grant.mutate(upn);
           }}
         >
           <label className="flex flex-col gap-1 text-sm text-stone-700">
-            Email or username
+            UPN
             <input
               required
-              value={address}
+              value={upn}
               onChange={(e) => {
-                setAddress(e.target.value);
+                setUpn(e.target.value);
               }}
               placeholder="someone@contoso.example"
               className={`${inputStyles} w-80`}

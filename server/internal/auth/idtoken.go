@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -80,11 +81,40 @@ func validateIDToken(ctx context.Context, v *oidc.IDTokenVerifier, raw, nonce st
 		DisplayName: strings.TrimSpace(c.Name),
 		Email:       strings.TrimSpace(c.Email),
 		Username:    strings.TrimSpace(c.PreferredUsername),
+		UPN:         VerifiedUPN(c.PreferredUsername),
 	}
 	if id.DisplayName == "" {
 		id.DisplayName = firstNonEmpty(id.Username, id.Email, oid.String())
 	}
 	return id, nil
+}
+
+var upnDomain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// VerifiedUPN returns preferredUsername, trimmed, if it's a user principal
+// name whose domain the token's issuing tenant has verified, or "" if it
+// isn't one.
+//
+// validateIDToken accepts only a token that Entra signed and issued for the
+// tenant in its tid claim. In that tenant, Entra lets a member user's UPN
+// suffix be only one of the tenant's verified domains or its own
+// <name>.onmicrosoft.com domain, and a domain can be verified in only one
+// tenant. So a member's UPN can't claim a domain that another tenant owns,
+// unlike the email claim, which a tenant admin can set to anything. What's
+// left to check is that the claim has a UPN's shape, and isn't a guest's
+// UPN (local#EXT#@host.onmicrosoft.com), which names someone else's address
+// in the host tenant's domain.
+func VerifiedUPN(preferredUsername string) string {
+	upn := strings.TrimSpace(preferredUsername)
+	local, domain, ok := strings.Cut(upn, "@")
+	switch {
+	case !ok, local == "", len(upn) > 254,
+		strings.ContainsAny(upn, " \t\r\n\"<>,;"),
+		strings.Contains(strings.ToUpper(upn), "#EXT#"),
+		!upnDomain.MatchString(strings.ToLower(domain)):
+		return ""
+	}
+	return upn
 }
 
 func firstNonEmpty(values ...string) string {

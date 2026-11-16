@@ -106,15 +106,20 @@ Those grants are separate: config changes never touch them, and the console
 can't revoke a config-listed Platform operator.
 
 Lookout admits someone at sign-in if they're a Platform operator, a member of
-an Organization, or have a pending Invitation addressed to their email or
-username (compared ignoring case). Personal Microsoft accounts never get in.
+an Organization, or have a pending Invitation addressed to their UPN (user
+principal name, compared ignoring case). Personal Microsoft accounts never
+get in. Invitations match only the UPN, never the `email` claim: any tenant
+admin can set a user's email to someone else's address, but Entra lets a
+tenant give its members UPNs only in domains it has verified, and a domain
+can be verified in only one tenant. Guest UPNs (`…#EXT#@…`) never match.
 Sessions live in Postgres behind an HttpOnly, Secure, SameSite=Lax cookie;
 they end after 12 hours, or 2 hours unused.
 
 In fake mode, **Sign in with Microsoft** opens a fake sign-in page that lists
 seeded identities instead: a Platform operator, someone whose Entra tenant
 isn't registered, someone from another Entra tenant to invite
-(`dana@fabrikam.example`), and a personal Microsoft account.
+(`dana@fabrikam.example`), someone whose email claim copies Dana's address
+but whose UPN doesn't, and a personal Microsoft account.
 
 ### Organizations
 

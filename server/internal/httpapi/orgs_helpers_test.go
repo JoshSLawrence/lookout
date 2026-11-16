@@ -110,7 +110,7 @@ func (h *harness) myInvitations(b *browser) []api.MyInvitation {
 // and accepts, and returns its browser.
 func (h *harness) join(admin *browser, slug, key string) *browser {
 	h.t.Helper()
-	inv := h.invite(admin, slug, fakeIdentity(key).Email)
+	inv := h.invite(admin, slug, fakeIdentity(key).UPN)
 	b := h.signedIn(key)
 	wantStatus(h.t, h.accept(b, inv.Id), http.StatusOK)
 	return b

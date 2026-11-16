@@ -11,6 +11,7 @@ install_traps
 
 cd "$(project_root)"
 load_env
+use_worktree_image_tag
 
 # Test the API directly, with every HTTP method Schemathesis probes. The
 # override publishes it on the host; the e2e test covers the nginx proxy.

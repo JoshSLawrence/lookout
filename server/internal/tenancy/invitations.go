@@ -108,7 +108,7 @@ func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email s
 	}
 	var inv dbq.Invitation
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
-		member, err := q.IsMemberByAddress(ctx, dbq.IsMemberByAddressParams{OrganizationID: m.OrgID, Email: email})
+		member, err := q.IsMemberByUPN(ctx, dbq.IsMemberByUPNParams{OrganizationID: m.OrgID, Email: email})
 		if err != nil {
 			return fmt.Errorf("check membership: %w", err)
 		}
@@ -256,13 +256,13 @@ func withInviter(inv dbq.Invitation, inviterName string) dbq.GetInvitationRow {
 }
 
 // MyInvitations lists the pending, unexpired Invitations addressed to the
-// Account's email or username, ignoring case.
-func (s *Service) MyInvitations(ctx context.Context, acct dbq.Account) ([]dbq.ListInvitationsForAddressesRow, error) {
-	addrs := addresses(acct)
-	if len(addrs) == 0 {
+// Account's verified UPN, ignoring case.
+func (s *Service) MyInvitations(ctx context.Context, acct dbq.Account) ([]dbq.ListInvitationsForUPNRow, error) {
+	u := upn(acct)
+	if u == "" {
 		return nil, nil
 	}
-	rows, err := s.q.ListInvitationsForAddresses(ctx, addrs)
+	rows, err := s.q.ListInvitationsForUPN(ctx, u)
 	if err != nil {
 		return nil, fmt.Errorf("list the Account's Invitations: %w", err)
 	}
@@ -271,7 +271,7 @@ func (s *Service) MyInvitations(ctx context.Context, acct dbq.Account) ([]dbq.Li
 
 // AcceptInvitation makes the Account a member of the Invitation's
 // Organization. The Invitation must be pending and addressed to the
-// Account's email or username (ErrNotFound otherwise), and unexpired
+// Account's verified UPN (ErrNotFound otherwise), and unexpired
 // (ErrInvitationExpired). If the Account has no Default Organization, this
 // one becomes it.
 func (s *Service) AcceptInvitation(ctx context.Context, acct dbq.Account, id uuid.UUID) (Membership, error) {
@@ -318,7 +318,7 @@ func (s *Service) AcceptInvitation(ctx context.Context, acct dbq.Account, id uui
 }
 
 // DeclineInvitation declines a pending Invitation addressed to the
-// Account's email or username, expired or not.
+// Account's verified UPN, expired or not.
 func (s *Service) DeclineInvitation(ctx context.Context, acct dbq.Account, id uuid.UUID) error {
 	return s.inTx(ctx, func(q *dbq.Queries) error {
 		inv, err := s.myPendingInvitation(ctx, q, acct, id)
@@ -342,17 +342,17 @@ func (s *Service) DeclineInvitation(ctx context.Context, acct dbq.Account, id uu
 // myPendingInvitation locks and returns a pending Invitation addressed to
 // the Account. Anything else, including someone else's Invitation, is
 // ErrNotFound.
-func (s *Service) myPendingInvitation(ctx context.Context, q *dbq.Queries, acct dbq.Account, id uuid.UUID) (dbq.GetInvitationForAddressesRow, error) {
-	addrs := addresses(acct)
-	if len(addrs) == 0 {
-		return dbq.GetInvitationForAddressesRow{}, ErrNotFound
+func (s *Service) myPendingInvitation(ctx context.Context, q *dbq.Queries, acct dbq.Account, id uuid.UUID) (dbq.GetInvitationForUPNRow, error) {
+	u := upn(acct)
+	if u == "" {
+		return dbq.GetInvitationForUPNRow{}, ErrNotFound
 	}
-	inv, err := q.GetInvitationForAddresses(ctx, dbq.GetInvitationForAddressesParams{ID: id, Addresses: addrs})
+	inv, err := q.GetInvitationForUPN(ctx, dbq.GetInvitationForUPNParams{ID: id, Upn: u})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return dbq.GetInvitationForAddressesRow{}, ErrNotFound
+		return dbq.GetInvitationForUPNRow{}, ErrNotFound
 	}
 	if err != nil {
-		return dbq.GetInvitationForAddressesRow{}, fmt.Errorf("read Invitation: %w", err)
+		return dbq.GetInvitationForUPNRow{}, fmt.Errorf("read Invitation: %w", err)
 	}
 	return inv, nil
 }

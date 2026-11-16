@@ -65,9 +65,9 @@ func (s *Server) GrantPlatformOperator(ctx context.Context, req api.GrantPlatfor
 	if !ok {
 		return unauthorized(), nil
 	}
-	op, err := s.Tenancy.GrantOperator(ctx, sess.Account.ID, req.Body.Address)
+	op, err := s.Tenancy.GrantOperator(ctx, sess.Account.ID, req.Body.Upn)
 	if err != nil {
-		return failure(err, "No Account has this email or username. They must sign in to Lookout once first, for example by accepting an Invitation to an Organization.")
+		return failure(err, "No Account has this UPN. They must sign in to Lookout once first, for example by accepting an Invitation to an Organization, and their ID token must carry a UPN in a domain their Entra tenant has verified.")
 	}
 	s.Log.InfoContext(ctx, "granted the Platform operator role", "account_id", op.AccountID, "granted_by", sess.Account.ID)
 	return api.GrantPlatformOperator201JSONResponse(operatorJSON(op)), nil

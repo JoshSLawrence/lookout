@@ -14,12 +14,13 @@ SELECT platform_operator_grants.account_id, platform_operator_grants.granted_at,
 FROM platform_operator_grants
 JOIN accounts granter ON granter.id = platform_operator_grants.granted_by;
 
--- name: FindAccountsByAddress :many
--- Accounts whose email or username is the address, case-insensitively.
+-- name: FindAccountsByUPN :many
+-- Accounts whose verified UPN is upn, ignoring case. Never the email claim,
+-- which a tenant admin can set to anyone's address.
 SELECT accounts.*,
     EXISTS (SELECT 1 FROM platform_operator_grants g WHERE g.account_id = accounts.id)::boolean AS has_platform_operator_grant
 FROM accounts
-WHERE lower(email) = lower(sqlc.arg(address)::text) OR lower(username) = lower(sqlc.arg(address)::text)
+WHERE lower(upn) = lower(sqlc.arg(upn)::text)
 ORDER BY id
 LIMIT 2;
 

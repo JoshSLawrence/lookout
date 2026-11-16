@@ -95,7 +95,7 @@ func TestOnlyPlatformOperatorsUseTheConsole(t *testing.T) {
 	}
 	wantError(t, h.call(dana, http.MethodPost, "/api/v1/platform/organizations", api.CreateOrganizationRequest{Name: "Mine", Slug: "mine"}),
 		http.StatusForbidden, "platform_operator_required")
-	wantError(t, h.call(dana, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Address: invitee.Email}),
+	wantError(t, h.call(dana, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Upn: invitee.UPN}),
 		http.StatusForbidden, "platform_operator_required")
 
 	anon := newBrowser(t, h.srv)
@@ -196,7 +196,7 @@ func TestPlatformOperatorGrants(t *testing.T) {
 	h.createOrg(avery, "Contoso", "contoso")
 
 	// Dana must have an Account first.
-	wantError(t, h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Address: invitee.Email}),
+	wantError(t, h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Upn: invitee.UPN}),
 		http.StatusNotFound, "not_found")
 	dana := h.join(avery, "contoso", "invitee")
 	if h.meOf(dana).IsPlatformOperator {
@@ -204,7 +204,7 @@ func TestPlatformOperatorGrants(t *testing.T) {
 	}
 
 	// Grant by username, ignoring case.
-	res := h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Address: "  DANA@fabrikam.EXAMPLE "})
+	res := h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Upn: "  DANA@fabrikam.EXAMPLE "})
 	wantStatus(t, res, http.StatusCreated)
 	op := decode[api.PlatformOperator](t, res)
 	if op.Account.Id != dana.accountID || op.FromConfig || op.Grant == nil || op.Grant.GrantedBy.Id != avery.accountID {
@@ -215,9 +215,9 @@ func TestPlatformOperatorGrants(t *testing.T) {
 		t.Error("Dana isn't a Platform operator after the grant")
 	}
 	wantStatus(t, h.get(dana.Client, "/api/v1/platform/operators"), http.StatusOK)
-	wantError(t, h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Address: invitee.Email}),
+	wantError(t, h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Upn: invitee.UPN}),
 		http.StatusConflict, "already_platform_operator")
-	wantError(t, h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Address: operator.Email}),
+	wantError(t, h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Upn: operator.UPN}),
 		http.StatusConflict, "already_platform_operator")
 
 	ops := decode[api.PlatformOperatorList](t, h.get(avery.Client, "/api/v1/platform/operators")).Operators

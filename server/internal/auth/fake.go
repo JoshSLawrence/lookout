@@ -47,6 +47,7 @@ type FakeIdentity struct {
 var (
 	contosoTenantID  = uuid.MustParse(config.FakeOperatorTenantID)
 	fabrikamTenantID = uuid.MustParse("2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f")
+	tailspinTenantID = uuid.MustParse("7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c")
 )
 
 // FakeIdentities are the identities the fake sign-in page lists.
@@ -59,6 +60,7 @@ var FakeIdentities = []FakeIdentity{
 			DisplayName: "Avery Operator",
 			Email:       "avery@contoso.example",
 			Username:    "avery@contoso.example",
+			UPN:         "avery@contoso.example",
 		},
 		Note: "Platform operator. Signs in.",
 	},
@@ -70,6 +72,7 @@ var FakeIdentities = []FakeIdentity{
 			DisplayName: "Blake Member",
 			Email:       "blake@contoso.example",
 			Username:    "blake@contoso.example",
+			UPN:         "blake@contoso.example",
 		},
 		Note: "Not a Platform operator, and the Entra tenant isn't registered to an Organization. Rejected unless invited, or already an Organization member.",
 	},
@@ -81,8 +84,23 @@ var FakeIdentities = []FakeIdentity{
 			DisplayName: "Dana Invitee",
 			Email:       "Dana@Fabrikam.example",
 			Username:    "dana@fabrikam.example",
+			UPN:         "dana@fabrikam.example",
 		},
 		Note: "From another Entra tenant. Invite dana@fabrikam.example to let her sign in.",
+	},
+	{
+		Key: "spoofer",
+		Identity: Identity{
+			TenantID:    tailspinTenantID,
+			ObjectID:    uuid.MustParse("9a4c2e7b-1f3d-4b6a-8e5c-0d2f4a6b8c1e"),
+			DisplayName: "Mallory Spoofer",
+			// Her tenant admin set her email to Dana's address. Her UPN can
+			// only be in a domain her own tenant has verified.
+			Email:    "dana@fabrikam.example",
+			Username: "mallory@tailspin.example",
+			UPN:      "mallory@tailspin.example",
+		},
+		Note: "Her email claim copies Dana's address, but Invitations match only the UPN, so Dana's never let her in.",
 	},
 	{
 		Key: "personal",
@@ -92,6 +110,7 @@ var FakeIdentities = []FakeIdentity{
 			DisplayName: "Casey Personal",
 			Email:       "casey@outlook.example",
 			Username:    "casey@outlook.example",
+			UPN:         "casey@outlook.example",
 		},
 		Note: "Personal Microsoft account. Always rejected.",
 	},

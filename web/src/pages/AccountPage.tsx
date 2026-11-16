@@ -36,6 +36,7 @@ export function AccountPage() {
         <Field label="Name">{account.displayName}</Field>
         <Field label="Email">{account.email ?? none}</Field>
         <Field label="Username">{account.username ?? none}</Field>
+        <Field label="UPN">{account.upn ?? none}</Field>
         <Field label="Entra tenant ID">
           <span className="font-mono">{account.entraTenantId}</span>
         </Field>
@@ -71,7 +72,7 @@ function PendingInvitations() {
   return (
     <Section
       title="Pending Invitations"
-      description="Invitations addressed to your email or username."
+      description="Invitations addressed to your UPN, ignoring case. Your email address doesn’t count."
     >
       {invitations.isPending && <Loading />}
       <ErrorAlert error={invitations.error ?? accept.error ?? decline.error} />

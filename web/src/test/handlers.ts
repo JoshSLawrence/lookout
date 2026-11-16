@@ -79,6 +79,7 @@ export const testMe: Me = {
     displayName: "Avery Operator",
     email: "avery@contoso.example",
     username: "avery@contoso.example",
+    upn: "avery@contoso.example",
     lastSignInAt: "2026-11-15T12:00:00Z",
   },
   isPlatformOperator: true,

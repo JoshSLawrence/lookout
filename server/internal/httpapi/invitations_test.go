@@ -47,7 +47,7 @@ func TestInvitationAccepted(t *testing.T) {
 	// Dana's Entra tenant isn't registered, so she can't sign in yet.
 	wantSignInError(t, h, h.signIn(newBrowser(t, h.srv), "invitee"), signin.ReasonTenantNotRegistered)
 
-	// Addresses match ignoring case: her email claim is Dana@Fabrikam.example.
+	// Invitations match her UPN, dana@fabrikam.example, ignoring case.
 	inv := h.invite(avery, "contoso", "DANA@fabrikam.example")
 	if inv.Status != api.Pending || inv.InvitedBy.Id != avery.accountID {
 		t.Errorf("invitation = %+v", inv)
@@ -226,6 +226,73 @@ func TestInvitationEmailMismatch(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM organization_members m JOIN organizations o ON o.id = m.organization_id WHERE o.slug = 'contoso' AND m.account_id = $1`, dana.accountID); n != 0 {
 		t.Error("Dana joined through someone else's Invitation")
 	}
+}
+
+// Invitations match only the verified UPN. Mallory's tenant admin set her
+// email claim to Dana's address, but that never lets her past the sign-in
+// gate, see Dana's Invitations or accept them, or be taken for Dana.
+func TestInvitationsMatchOnlyTheUPN(t *testing.T) {
+	spoofer := fakeIdentity("spoofer")
+	if spoofer.Email != invitee.UPN || spoofer.UPN == invitee.UPN {
+		t.Fatalf("the spoofer's email should be Dana's UPN, and her UPN her own: %+v", spoofer.Identity)
+	}
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	danas := h.invite(avery, "contoso", invitee.UPN)
+
+	// An Invitation to her email claim doesn't get her past the gate.
+	wantSignInError(t, h, h.signIn(newBrowser(t, h.srv), "spoofer"), signin.ReasonTenantNotRegistered)
+	// Nor does it make her someone a Platform operator can find by that address.
+	wantError(t, h.call(avery, http.MethodPost, "/api/v1/platform/operators", api.GrantPlatformOperatorRequest{Upn: invitee.UPN}),
+		http.StatusNotFound, "not_found")
+
+	// Let her in with an Invitation to her own UPN, elsewhere.
+	h.createOrg(avery, "Tailspin", "tailspin")
+	hers := h.invite(avery, "tailspin", spoofer.UPN)
+	mallory := h.signedIn("spoofer")
+	if me := h.meOf(mallory); me.Account.Upn == nil || *me.Account.Upn != spoofer.UPN {
+		t.Errorf("Mallory's UPN = %v, want %s", me.Account.Upn, spoofer.UPN)
+	}
+
+	mine := h.myInvitations(mallory)
+	if len(mine) != 1 || mine[0].Id != hers.Id {
+		t.Errorf("Mallory's Invitations = %+v, want only her own", mine)
+	}
+	wantError(t, h.accept(mallory, danas.Id), http.StatusNotFound, "not_found")
+	wantError(t, h.call(mallory, http.MethodPost, "/api/v1/me/invitations/"+danas.Id.String()+"/decline", nil), http.StatusNotFound, "not_found")
+	wantStatus(t, h.accept(mallory, hers.Id), http.StatusOK)
+
+	// As a member of Tailspin, her email claim doesn't make Dana one.
+	h.invite(avery, "tailspin", invitee.UPN)
+
+	var status string
+	if err := h.pool.QueryRow(t.Context(), `SELECT status FROM invitations WHERE id = $1`, danas.Id).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" {
+		t.Errorf("Dana's Invitation is %s, want pending", status)
+	}
+
+	// Dana herself, by UPN, gets in and accepts.
+	dana := h.signedIn("invitee")
+	wantStatus(t, h.accept(dana, danas.Id), http.StatusOK)
+}
+
+// An Account without a verified UPN, such as a guest's, matches no
+// Invitation, whatever its email or username.
+func TestAccountsWithoutAUPNMatchNoInvitation(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	inv := h.invite(avery, "contoso", "blake@contoso.example")
+	blake := h.signedIn("member")
+	h.exec(`UPDATE accounts SET upn = NULL WHERE id = $1`, blake.accountID)
+
+	if got := h.myInvitations(blake); len(got) != 0 {
+		t.Errorf("an Account with no UPN sees Invitations: %+v", got)
+	}
+	wantError(t, h.accept(blake, inv.Id), http.StatusNotFound, "not_found")
 }
 
 func TestInvitationValidation(t *testing.T) {

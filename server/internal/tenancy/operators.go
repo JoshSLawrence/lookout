@@ -84,17 +84,17 @@ func (s *Service) Operators(ctx context.Context, operatorID uuid.UUID) ([]Operat
 }
 
 // GrantOperator grants the Platform operator role to the Account whose
-// email or username is address, ignoring case. The Account must have signed
-// in at least once.
-func (s *Service) GrantOperator(ctx context.Context, operatorID uuid.UUID, address string) (Operator, error) {
+// verified UPN is upn, ignoring case. The Account must have signed in at
+// least once.
+func (s *Service) GrantOperator(ctx context.Context, operatorID uuid.UUID, upn string) (Operator, error) {
 	if err := s.requireOperator(ctx, operatorID); err != nil {
 		return Operator{}, err
 	}
-	address = strings.TrimSpace(address)
-	if address == "" {
+	upn = strings.TrimSpace(upn)
+	if upn == "" {
 		return Operator{}, ErrNotFound
 	}
-	found, err := s.q.FindAccountsByAddress(ctx, address)
+	found, err := s.q.FindAccountsByUPN(ctx, upn)
 	if err != nil {
 		return Operator{}, fmt.Errorf("find Account: %w", err)
 	}
@@ -121,7 +121,7 @@ func (s *Service) GrantOperator(ctx context.Context, operatorID uuid.UUID, addre
 			Action:     audit.PlatformOperatorGranted,
 			TargetType: audit.TargetAccount,
 			TargetID:   target.ID.String(),
-			Details:    map[string]any{"displayName": target.DisplayName, "address": address},
+			Details:    map[string]any{"displayName": target.DisplayName, "upn": upn},
 		})
 	})
 	if err != nil {

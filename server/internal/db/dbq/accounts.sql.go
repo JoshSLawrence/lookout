@@ -12,7 +12,7 @@ import (
 )
 
 const getAccountByEntraIdentity = `-- name: GetAccountByEntraIdentity :one
-SELECT id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id FROM accounts
+SELECT id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id, upn FROM accounts
 WHERE entra_tenant_id = $1 AND entra_object_id = $2
 `
 
@@ -35,6 +35,7 @@ func (q *Queries) GetAccountByEntraIdentity(ctx context.Context, arg GetAccountB
 		&i.CreatedAt,
 		&i.LastSignInAt,
 		&i.DefaultOrganizationID,
+		&i.Upn,
 	)
 	return i, err
 }
@@ -87,17 +88,18 @@ func (q *Queries) RevokePlatformOperator(ctx context.Context, id uuid.UUID) (int
 
 const upsertAccountOnSignIn = `-- name: UpsertAccountOnSignIn :one
 INSERT INTO accounts (
-    entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, last_sign_in_at
+    entra_tenant_id, entra_object_id, display_name, email, username, upn, is_config_platform_operator, last_sign_in_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, now()
+    $1, $2, $3, $4, $5, $6, $7, now()
 )
 ON CONFLICT (entra_tenant_id, entra_object_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     email = EXCLUDED.email,
     username = EXCLUDED.username,
+    upn = EXCLUDED.upn,
     is_config_platform_operator = EXCLUDED.is_config_platform_operator,
     last_sign_in_at = now()
-RETURNING id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id
+RETURNING id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id, upn
 `
 
 type UpsertAccountOnSignInParams struct {
@@ -106,6 +108,7 @@ type UpsertAccountOnSignInParams struct {
 	DisplayName              string
 	Email                    *string
 	Username                 *string
+	Upn                      *string
 	IsConfigPlatformOperator bool
 }
 
@@ -113,7 +116,8 @@ type UpsertAccountOnSignInParams struct {
 // sign-in time and config-derived Platform operator role. That part of the
 // role comes from LOOKOUT_PLATFORM_OPERATORS alone, so removing an Account
 // from it revokes it at the next sign-in. Grants made in the app live in
-// platform_operator_grants, which this leaves alone.
+// platform_operator_grants, which this leaves alone. upn is set only from a
+// verified UPN (auth.VerifiedUPN).
 func (q *Queries) UpsertAccountOnSignIn(ctx context.Context, arg UpsertAccountOnSignInParams) (Account, error) {
 	row := q.db.QueryRow(ctx, upsertAccountOnSignIn,
 		arg.EntraTenantID,
@@ -121,6 +125,7 @@ func (q *Queries) UpsertAccountOnSignIn(ctx context.Context, arg UpsertAccountOn
 		arg.DisplayName,
 		arg.Email,
 		arg.Username,
+		arg.Upn,
 		arg.IsConfigPlatformOperator,
 	)
 	var i Account
@@ -135,6 +140,7 @@ func (q *Queries) UpsertAccountOnSignIn(ctx context.Context, arg UpsertAccountOn
 		&i.CreatedAt,
 		&i.LastSignInAt,
 		&i.DefaultOrganizationID,
+		&i.Upn,
 	)
 	return i, err
 }

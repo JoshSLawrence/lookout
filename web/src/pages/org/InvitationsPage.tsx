@@ -75,8 +75,8 @@ export function InvitationsPage() {
       </form>
       <Notice>
         Lookout doesn’t email Invitations yet. Tell the person to sign in with the Entra account
-        whose email or username is this address, then accept the Invitation from their Account page.
-        Invitations expire after 14 days.
+        whose UPN (user principal name) is this address, then accept the Invitation from their
+        Account page. Invitations expire after 14 days.
       </Notice>
       <ErrorAlert error={invite.error ?? resend.error ?? revoke.error} />
 

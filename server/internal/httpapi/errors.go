@@ -49,13 +49,13 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrLastAdmin, http.StatusConflict, "last_organization_admin", "An Organization must keep at least one Organization admin. Promote another member to Organization admin first."},
 		{tenancy.ErrInvalidEmail, http.StatusBadRequest, "invalid_email", "Enter one email address, such as someone@contoso.example."},
 		{tenancy.ErrInvitationExists, http.StatusConflict, "invitation_exists", "An Invitation to this address is already pending or has expired. Resend it from the list of Invitations instead."},
-		{tenancy.ErrAlreadyMember, http.StatusConflict, "already_member", "Someone with this email or username is already a member of this Organization."},
+		{tenancy.ErrAlreadyMember, http.StatusConflict, "already_member", "Someone with this UPN is already a member of this Organization."},
 		{tenancy.ErrInvitationExpired, http.StatusConflict, "invitation_expired", "This Invitation has expired. Ask an Organization admin to resend it."},
 		{tenancy.ErrInvitationAnswered, http.StatusConflict, "invitation_answered", "This Invitation was already accepted, declined or revoked. Send a new one if it's still needed."},
 		{tenancy.ErrAlreadyOperator, http.StatusConflict, "already_platform_operator", "This Account is already a Platform operator."},
 		{tenancy.ErrOperatorFromConfig, http.StatusConflict, "platform_operator_from_config", "This Platform operator is listed in " + config.EnvPlatformOperators + ", so only deployment config can take the role away. Remove them there and restart Lookout."},
 		{tenancy.ErrRevokeSelf, http.StatusConflict, "cannot_revoke_self", "You can't revoke your own Platform operator role. Ask another Platform operator to."},
-		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this email or username, so Lookout can't tell which you mean. Use the other of their email and username, if it's unique."},
+		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
 	} {
 		if errors.Is(err, k.err) {
 			return apiError{k.status, k.code, k.message}, nil

@@ -255,6 +255,7 @@ func (s *Service) Complete(ctx context.Context, attemptToken, state, code string
 		DisplayName:              id.DisplayName,
 		Email:                    optional(id.Email),
 		Username:                 optional(id.Username),
+		Upn:                      optional(id.UPN),
 		IsConfigPlatformOperator: isOperator,
 	})
 	if err != nil {
@@ -338,24 +339,19 @@ func auditConfigRevoked(ctx context.Context, q *dbq.Queries, accountID uuid.UUID
 //  1. a Platform operator listed in deployment config;
 //  2. an Account holding a Platform operator grant made in the app, or a
 //     member of any Organization;
-//  3. someone with a pending, unexpired Invitation addressed to their email
-//     or username, ignoring case;
+//  3. someone with a pending, unexpired Invitation addressed to their
+//     verified UPN (auth.VerifiedUPN), ignoring case. Never their email
+//     claim, which their tenant admin can set to anyone's address;
 //  4. someone whose home Entra tenant TenantPolicy allows. Registering
 //     Entra tenants to Organizations comes in #9; until then it allows none.
 func (s *Service) admit(ctx context.Context, id auth.Identity, isOperator bool) error {
 	if isOperator {
 		return nil
 	}
-	var addrs []string
-	for _, a := range []string{id.Email, id.Username} {
-		if a != "" {
-			addrs = append(addrs, a)
-		}
-	}
 	admitted, err := s.q.SignInGateAdmits(ctx, dbq.SignInGateAdmitsParams{
 		EntraTenantID: id.TenantID,
 		EntraObjectID: id.ObjectID,
-		Addresses:     addrs,
+		Upn:           optional(id.UPN),
 	})
 	if err != nil {
 		return &Error{Reason: ReasonFailed, Err: fmt.Errorf("check memberships and Invitations: %w", err)}

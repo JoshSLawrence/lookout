@@ -24,16 +24,16 @@ func (q *Queries) DeletePlatformOperatorGrant(ctx context.Context, accountID uui
 	return result.RowsAffected(), nil
 }
 
-const findAccountsByAddress = `-- name: FindAccountsByAddress :many
-SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id,
+const findAccountsByUPN = `-- name: FindAccountsByUPN :many
+SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, accounts.upn,
     EXISTS (SELECT 1 FROM platform_operator_grants g WHERE g.account_id = accounts.id)::boolean AS has_platform_operator_grant
 FROM accounts
-WHERE lower(email) = lower($1::text) OR lower(username) = lower($1::text)
+WHERE lower(upn) = lower($1::text)
 ORDER BY id
 LIMIT 2
 `
 
-type FindAccountsByAddressRow struct {
+type FindAccountsByUPNRow struct {
 	ID                       uuid.UUID
 	EntraTenantID            uuid.UUID
 	EntraObjectID            uuid.UUID
@@ -44,19 +44,21 @@ type FindAccountsByAddressRow struct {
 	CreatedAt                time.Time
 	LastSignInAt             time.Time
 	DefaultOrganizationID    *uuid.UUID
+	Upn                      *string
 	HasPlatformOperatorGrant bool
 }
 
-// Accounts whose email or username is the address, case-insensitively.
-func (q *Queries) FindAccountsByAddress(ctx context.Context, address string) ([]FindAccountsByAddressRow, error) {
-	rows, err := q.db.Query(ctx, findAccountsByAddress, address)
+// Accounts whose verified UPN is upn, ignoring case. Never the email claim,
+// which a tenant admin can set to anyone's address.
+func (q *Queries) FindAccountsByUPN(ctx context.Context, upn string) ([]FindAccountsByUPNRow, error) {
+	rows, err := q.db.Query(ctx, findAccountsByUPN, upn)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []FindAccountsByAddressRow
+	var items []FindAccountsByUPNRow
 	for rows.Next() {
-		var i FindAccountsByAddressRow
+		var i FindAccountsByUPNRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.EntraTenantID,
@@ -68,6 +70,7 @@ func (q *Queries) FindAccountsByAddress(ctx context.Context, address string) ([]
 			&i.CreatedAt,
 			&i.LastSignInAt,
 			&i.DefaultOrganizationID,
+			&i.Upn,
 			&i.HasPlatformOperatorGrant,
 		); err != nil {
 			return nil, err
@@ -81,7 +84,7 @@ func (q *Queries) FindAccountsByAddress(ctx context.Context, address string) ([]
 }
 
 const getAccountOperatorStatus = `-- name: GetAccountOperatorStatus :one
-SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id,
+SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, accounts.upn,
     EXISTS (SELECT 1 FROM platform_operator_grants g WHERE g.account_id = accounts.id)::boolean AS has_platform_operator_grant
 FROM accounts
 WHERE id = $1
@@ -98,6 +101,7 @@ type GetAccountOperatorStatusRow struct {
 	CreatedAt                time.Time
 	LastSignInAt             time.Time
 	DefaultOrganizationID    *uuid.UUID
+	Upn                      *string
 	HasPlatformOperatorGrant bool
 }
 
@@ -115,6 +119,7 @@ func (q *Queries) GetAccountOperatorStatus(ctx context.Context, id uuid.UUID) (G
 		&i.CreatedAt,
 		&i.LastSignInAt,
 		&i.DefaultOrganizationID,
+		&i.Upn,
 		&i.HasPlatformOperatorGrant,
 	)
 	return i, err

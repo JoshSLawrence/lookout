@@ -208,16 +208,14 @@ func cleanEmail(email string) (string, error) {
 	return email, nil
 }
 
-// addresses are the Account's email and username, which Invitations are
-// matched against.
-func addresses(acct dbq.Account) []string {
-	var out []string
-	for _, a := range []*string{acct.Email, acct.Username} {
-		if a != nil && strings.TrimSpace(*a) != "" {
-			out = append(out, strings.TrimSpace(*a))
-		}
+// upn is the Account's verified UPN, the only address Invitations are
+// matched against, or "" if it has none. The email claim never counts: a
+// tenant admin can set it to anyone's address.
+func upn(acct dbq.Account) string {
+	if acct.Upn == nil {
+		return ""
 	}
-	return out
+	return strings.TrimSpace(*acct.Upn)
 }
 
 // isUniqueViolation reports whether err is Postgres refusing a duplicate in

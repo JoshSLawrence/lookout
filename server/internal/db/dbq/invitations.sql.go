@@ -93,20 +93,20 @@ func (q *Queries) GetInvitation(ctx context.Context, arg GetInvitationParams) (G
 	return i, err
 }
 
-const getInvitationForAddresses = `-- name: GetInvitationForAddresses :one
+const getInvitationForUPN = `-- name: GetInvitationForUPN :one
 SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, (expires_at <= now())::boolean AS expired FROM invitations
 WHERE id = $1
   AND status = 'pending'
-  AND lower(email) IN (SELECT lower(a) FROM unnest($2::text[]) AS a)
+  AND lower(email) = lower($2::text)
 FOR UPDATE
 `
 
-type GetInvitationForAddressesParams struct {
-	ID        uuid.UUID
-	Addresses []string
+type GetInvitationForUPNParams struct {
+	ID  uuid.UUID
+	Upn string
 }
 
-type GetInvitationForAddressesRow struct {
+type GetInvitationForUPNRow struct {
 	ID             uuid.UUID
 	OrganizationID uuid.UUID
 	Email          string
@@ -120,11 +120,11 @@ type GetInvitationForAddressesRow struct {
 	Expired        bool
 }
 
-// A pending Invitation addressed to any of the addresses, expired or not,
+// A pending Invitation addressed to an Account's verified UPN, expired or not,
 // locked so that it's answered once.
-func (q *Queries) GetInvitationForAddresses(ctx context.Context, arg GetInvitationForAddressesParams) (GetInvitationForAddressesRow, error) {
-	row := q.db.QueryRow(ctx, getInvitationForAddresses, arg.ID, arg.Addresses)
-	var i GetInvitationForAddressesRow
+func (q *Queries) GetInvitationForUPN(ctx context.Context, arg GetInvitationForUPNParams) (GetInvitationForUPNRow, error) {
+	row := q.db.QueryRow(ctx, getInvitationForUPN, arg.ID, arg.Upn)
+	var i GetInvitationForUPNRow
 	err := row.Scan(
 		&i.ID,
 		&i.OrganizationID,
@@ -170,24 +170,24 @@ func (q *Queries) GetPendingInvitationForEmail(ctx context.Context, arg GetPendi
 	return i, err
 }
 
-const isMemberByAddress = `-- name: IsMemberByAddress :one
+const isMemberByUPN = `-- name: IsMemberByUPN :one
 SELECT EXISTS (
     SELECT 1 FROM organization_members
     JOIN accounts ON accounts.id = organization_members.account_id
     WHERE organization_members.organization_id = $1
-      AND (lower(accounts.email) = lower($2::text) OR lower(accounts.username) = lower($2::text))
+      AND lower(accounts.upn) = lower($2::text)
 )::boolean
 `
 
-type IsMemberByAddressParams struct {
+type IsMemberByUPNParams struct {
 	OrganizationID uuid.UUID
 	Email          string
 }
 
-// Whether an Account whose email or username is the address is already a
-// member of the Organization.
-func (q *Queries) IsMemberByAddress(ctx context.Context, arg IsMemberByAddressParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isMemberByAddress, arg.OrganizationID, arg.Email)
+// Whether an Account whose verified UPN is the address is already a member
+// of the Organization.
+func (q *Queries) IsMemberByUPN(ctx context.Context, arg IsMemberByUPNParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isMemberByUPN, arg.OrganizationID, arg.Email)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -247,7 +247,7 @@ func (q *Queries) ListInvitations(ctx context.Context, organizationID uuid.UUID)
 	return items, nil
 }
 
-const listInvitationsForAddresses = `-- name: ListInvitationsForAddresses :many
+const listInvitationsForUPN = `-- name: ListInvitationsForUPN :many
 SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, organizations.slug AS organization_slug, organizations.name AS organization_name,
     inviter.display_name AS invited_by_name
 FROM invitations
@@ -255,11 +255,11 @@ JOIN organizations ON organizations.id = invitations.organization_id
 JOIN accounts inviter ON inviter.id = invitations.invited_by
 WHERE invitations.status = 'pending'
   AND invitations.expires_at > now()
-  AND lower(invitations.email) IN (SELECT lower(a) FROM unnest($1::text[]) AS a)
+  AND lower(invitations.email) = lower($1::text)
 ORDER BY invitations.created_at, invitations.id
 `
 
-type ListInvitationsForAddressesRow struct {
+type ListInvitationsForUPNRow struct {
 	ID               uuid.UUID
 	OrganizationID   uuid.UUID
 	Email            string
@@ -275,17 +275,17 @@ type ListInvitationsForAddressesRow struct {
 	InvitedByName    string
 }
 
-// Pending, unexpired Invitations addressed to any of the addresses, which
-// are an Account's email and username. Matching is case-insensitive.
-func (q *Queries) ListInvitationsForAddresses(ctx context.Context, addresses []string) ([]ListInvitationsForAddressesRow, error) {
-	rows, err := q.db.Query(ctx, listInvitationsForAddresses, addresses)
+// Pending, unexpired Invitations addressed to an Account's verified UPN,
+// ignoring case.
+func (q *Queries) ListInvitationsForUPN(ctx context.Context, upn string) ([]ListInvitationsForUPNRow, error) {
+	rows, err := q.db.Query(ctx, listInvitationsForUPN, upn)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListInvitationsForAddressesRow
+	var items []ListInvitationsForUPNRow
 	for rows.Next() {
-		var i ListInvitationsForAddressesRow
+		var i ListInvitationsForUPNRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrganizationID,
@@ -406,7 +406,7 @@ SELECT (
         SELECT 1 FROM invitations
         WHERE status = 'pending'
           AND expires_at > now()
-          AND lower(email) IN (SELECT lower(a) FROM unnest($3::text[]) AS a)
+          AND lower(email) = lower($3::text)
     )
 )::boolean
 `
@@ -414,14 +414,15 @@ SELECT (
 type SignInGateAdmitsParams struct {
 	EntraTenantID uuid.UUID
 	EntraObjectID uuid.UUID
-	Addresses     []string
+	Upn           *string
 }
 
 // Whether someone who isn't a config-listed Platform operator may sign in:
 // they hold a Platform operator grant, they're an Organization member, or a
-// pending, unexpired Invitation is addressed to their email or username.
+// pending, unexpired Invitation is addressed to their verified UPN, ignoring
+// case. A NULL upn matches no Invitation.
 func (q *Queries) SignInGateAdmits(ctx context.Context, arg SignInGateAdmitsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, signInGateAdmits, arg.EntraTenantID, arg.EntraObjectID, arg.Addresses)
+	row := q.db.QueryRow(ctx, signInGateAdmits, arg.EntraTenantID, arg.EntraObjectID, arg.Upn)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err

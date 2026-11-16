@@ -8,14 +8,14 @@ RETURNING *;
 SELECT * FROM invitations
 WHERE organization_id = $1 AND lower(email) = lower(sqlc.arg(email)::text) AND status = 'pending';
 
--- name: IsMemberByAddress :one
--- Whether an Account whose email or username is the address is already a
--- member of the Organization.
+-- name: IsMemberByUPN :one
+-- Whether an Account whose verified UPN is the address is already a member
+-- of the Organization.
 SELECT EXISTS (
     SELECT 1 FROM organization_members
     JOIN accounts ON accounts.id = organization_members.account_id
     WHERE organization_members.organization_id = $1
-      AND (lower(accounts.email) = lower(sqlc.arg(email)::text) OR lower(accounts.username) = lower(sqlc.arg(email)::text))
+      AND lower(accounts.upn) = lower(sqlc.arg(email)::text)
 )::boolean;
 
 -- name: ListInvitations :many
@@ -45,9 +45,9 @@ UPDATE invitations SET status = 'revoked', responded_at = now()
 WHERE organization_id = $1 AND id = $2 AND status = 'pending'
 RETURNING *;
 
--- name: ListInvitationsForAddresses :many
--- Pending, unexpired Invitations addressed to any of the addresses, which
--- are an Account's email and username. Matching is case-insensitive.
+-- name: ListInvitationsForUPN :many
+-- Pending, unexpired Invitations addressed to an Account's verified UPN,
+-- ignoring case.
 SELECT invitations.*, organizations.slug AS organization_slug, organizations.name AS organization_name,
     inviter.display_name AS invited_by_name
 FROM invitations
@@ -55,16 +55,16 @@ JOIN organizations ON organizations.id = invitations.organization_id
 JOIN accounts inviter ON inviter.id = invitations.invited_by
 WHERE invitations.status = 'pending'
   AND invitations.expires_at > now()
-  AND lower(invitations.email) IN (SELECT lower(a) FROM unnest(sqlc.arg(addresses)::text[]) AS a)
+  AND lower(invitations.email) = lower(sqlc.arg(upn)::text)
 ORDER BY invitations.created_at, invitations.id;
 
--- name: GetInvitationForAddresses :one
--- A pending Invitation addressed to any of the addresses, expired or not,
+-- name: GetInvitationForUPN :one
+-- A pending Invitation addressed to an Account's verified UPN, expired or not,
 -- locked so that it's answered once.
 SELECT invitations.*, (expires_at <= now())::boolean AS expired FROM invitations
 WHERE id = $1
   AND status = 'pending'
-  AND lower(email) IN (SELECT lower(a) FROM unnest(sqlc.arg(addresses)::text[]) AS a)
+  AND lower(email) = lower(sqlc.arg(upn)::text)
 FOR UPDATE;
 
 -- name: RespondToInvitation :exec
@@ -74,7 +74,8 @@ WHERE id = $1 AND status = 'pending';
 -- name: SignInGateAdmits :one
 -- Whether someone who isn't a config-listed Platform operator may sign in:
 -- they hold a Platform operator grant, they're an Organization member, or a
--- pending, unexpired Invitation is addressed to their email or username.
+-- pending, unexpired Invitation is addressed to their verified UPN, ignoring
+-- case. A NULL upn matches no Invitation.
 SELECT (
     EXISTS (
         SELECT 1 FROM accounts
@@ -90,6 +91,6 @@ SELECT (
         SELECT 1 FROM invitations
         WHERE status = 'pending'
           AND expires_at > now()
-          AND lower(email) IN (SELECT lower(a) FROM unnest(sqlc.arg(addresses)::text[]) AS a)
+          AND lower(email) = lower(sqlc.narg(upn)::text)
     )
 )::boolean;

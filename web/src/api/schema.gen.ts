@@ -69,8 +69,8 @@ export interface paths {
          *
          *     - `tenant_not_registered`: the person isn't a Platform operator or an
          *       Organization member, no pending Invitation is addressed to their
-         *       email or username, and their home Entra tenant isn't registered to
-         *       an Organization that lets its users sign in.
+         *       UPN, and their home Entra tenant isn't registered to an
+         *       Organization that lets its users sign in.
          *     - `personal_account`: a personal Microsoft account, which Lookout
          *       never accepts.
          *     - `expired`: the sign-in took too long, or was started in another tab.
@@ -179,7 +179,7 @@ export interface paths {
         /**
          * List the Account's pending Invitations
          * @description Pending, unexpired Invitations addressed to the signed-in Account's
-         *     email or username, compared ignoring case.
+         *     UPN, compared ignoring case. The email claim never counts.
          */
         get: operations["listMyInvitations"];
         put?: never;
@@ -202,8 +202,8 @@ export interface paths {
         /**
          * Accept an Invitation
          * @description Joins the Organization as a member. The Invitation must be pending and
-         *     addressed to the signed-in Account's email or username; otherwise it
-         *     answers 404. An expired Invitation answers 409. If the Account has no
+         *     addressed to the signed-in Account's UPN, ignoring case; otherwise it
+         *     answers 404. The email claim never counts. An expired Invitation answers 409. If the Account has no
          *     Default Organization yet, this Organization becomes it.
          */
         post: operations["acceptInvitation"];
@@ -224,7 +224,7 @@ export interface paths {
         put?: never;
         /**
          * Decline an Invitation
-         * @description The Invitation must be pending and addressed to the signed-in Account's email or username; otherwise it answers 404.
+         * @description The Invitation must be pending and addressed to the signed-in Account's UPN, ignoring case; otherwise it answers 404.
          */
         post: operations["declineInvitation"];
         delete?: never;
@@ -328,7 +328,7 @@ export interface paths {
          * @description Organization admins only. The Invitation expires after 14 days.
          *     Until the Organization has a Mail connection it isn't emailed: the
          *     invitee finds it on their Account page after signing in with an
-         *     Entra account whose email or username is the address.
+         *     Entra account whose UPN is the address.
          */
         post: operations["createInvitation"];
         delete?: never;
@@ -438,9 +438,8 @@ export interface paths {
         put?: never;
         /**
          * Grant the Platform operator role
-         * @description Platform operators only. Grants the role to the Account whose email or
-         *     username is the address, ignoring case. The Account must have signed
-         *     in at least once.
+         * @description Platform operators only. Grants the role to the Account whose UPN is
+         *     `upn`, ignoring case. The Account must have signed in at least once.
          */
         post: operations["grantPlatformOperator"];
         delete?: never;
@@ -553,6 +552,13 @@ export interface components {
             email: string | null;
             /** @description The `preferred_username` from the ID token, usually the user principal name (UPN). */
             username: string | null;
+            /**
+             * @description The Account's user principal name: `username`, when it's a UPN in a
+             *     domain its home Entra tenant has verified. Invitations are matched
+             *     against it, never against `email`, which a tenant admin can set to
+             *     any address. Null when the ID token had no such UPN.
+             */
+            upn: string | null;
             /** Format: date-time */
             lastSignInAt: string;
         };
@@ -654,7 +660,7 @@ export interface components {
         };
         CreateInvitationRequest: {
             /**
-             * @description The address to invite. The invitee must sign in with an Entra account whose email or username is this address, ignoring case.
+             * @description The address to invite. The invitee must sign in with an Entra account whose UPN is this address, ignoring case.
              * @example someone@contoso.example
              */
             email: string;
@@ -693,10 +699,10 @@ export interface components {
         };
         GrantPlatformOperatorRequest: {
             /**
-             * @description The email or username of the Account to grant the role to, ignoring case.
+             * @description The UPN of the Account to grant the role to, ignoring case.
              * @example someone@contoso.example
              */
-            address: string;
+            upn: string;
         };
         AuditActor: {
             /** @enum {string} */

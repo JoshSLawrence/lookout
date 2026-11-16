@@ -30,10 +30,16 @@ type Identity struct {
 	ObjectID uuid.UUID
 	// DisplayName is never empty.
 	DisplayName string
-	// Email is empty when Entra doesn't supply one.
+	// Email is empty when Entra doesn't supply one. It's for display only:
+	// the person's tenant admin can set it to any address, so Lookout never
+	// authorizes anything on it.
 	Email string
 	// Username is the preferred_username, usually the UPN. It may be empty.
 	Username string
+	// UPN is Username when it's a user principal name whose domain the
+	// issuing tenant has verified (see VerifiedUPN), and empty otherwise.
+	// It's the only address Invitations are matched against.
+	UPN string
 }
 
 // AuthRequest is what the authorization request sends to the identity

@@ -102,7 +102,7 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 }
 
 const getActiveSession = `-- name: GetActiveSession :one
-SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, sessions.csrf_token, sessions.last_seen_at,
+SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, accounts.upn, sessions.csrf_token, sessions.last_seen_at,
     (accounts.is_config_platform_operator
         OR EXISTS (SELECT 1 FROM platform_operator_grants g WHERE g.account_id = accounts.id))::boolean AS is_platform_operator
 FROM sessions
@@ -141,6 +141,7 @@ func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionPara
 		&i.Account.CreatedAt,
 		&i.Account.LastSignInAt,
 		&i.Account.DefaultOrganizationID,
+		&i.Account.Upn,
 		&i.CsrfToken,
 		&i.LastSeenAt,
 		&i.IsPlatformOperator,

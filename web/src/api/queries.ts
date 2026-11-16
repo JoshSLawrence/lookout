@@ -243,10 +243,10 @@ export const operatorsQuery = queryOptions({
   retry: retryTransient,
 });
 
-export async function grantPlatformOperator(address: string) {
+export async function grantPlatformOperator(upn: string) {
   return unwrap(
     "Granting the Platform operator role",
-    await api.POST("/api/v1/platform/operators", { body: { address } }),
+    await api.POST("/api/v1/platform/operators", { body: { upn } }),
   );
 }
 
