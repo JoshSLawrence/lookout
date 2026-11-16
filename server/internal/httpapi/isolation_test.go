@@ -280,6 +280,20 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.DecideClaimRequestRequest{Reason: new("Hijacked")}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/time-zone", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/time-zone", func(*orgFixture) any {
+		return api.OrganizationTimeZone{TimeZone: "Asia/Tokyo"}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", func(*orgFixture) any {
+		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
+	}),
+	// A member's own Organization digest: the request names no
+	// Organization's objects, so only the slug can reach another one.
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-digest", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-digest", func(*orgFixture) any {
+		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, TimeZone: "Asia/Tokyo"}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
 		// Valid, within every fixture Entra tenant's passwordLifetime
@@ -772,6 +786,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 	for name, routes := range map[string]map[string]bool{
 		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
 		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
+		"DigestRoutes": httpapi.DigestRoutes,
 	} {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
@@ -825,6 +840,9 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'mailConnection', (SELECT to_jsonb(c) FROM mail_connections c WHERE c.organization_id = $1),
 		'notificationEvents', (SELECT jsonb_agg(e ORDER BY e.id) FROM notification_events e WHERE e.organization_id = $1),
 		'notificationDeliveries', (SELECT jsonb_agg(d ORDER BY d.id) FROM notification_deliveries d WHERE d.organization_id = $1),
+		'teamDigests', (SELECT jsonb_agg(d ORDER BY d.team_id) FROM team_digest_settings d WHERE d.organization_id = $1),
+		'organizationDigests', (SELECT jsonb_agg(d ORDER BY d.account_id) FROM organization_digest_settings d WHERE d.organization_id = $1),
+		'digestRuns', (SELECT jsonb_agg(r ORDER BY r.id) FROM digest_runs r WHERE r.organization_id = $1),
 		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {

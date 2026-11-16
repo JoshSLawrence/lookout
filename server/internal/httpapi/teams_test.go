@@ -602,6 +602,7 @@ func teamManagementAttacks(teamID, victim, self uuid.UUID, name string) []struct
 		{http.MethodPut, "/teams/{teamId}/members/{accountId}/role", p + "/members/" + self.String() + "/role", api.SetTeamMemberRoleRequest{Role: api.TeamRoleOwner}},
 		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String(), nil},
 		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String() + "?replacementOwnerId=" + self.String(), nil},
+		{http.MethodPut, "/teams/{teamId}/digest", p + "/digest", api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday}},
 		// A Team's Subscriptions reach every Team member, so only its Team
 		// owners and Organization admins may even read them.
 		{http.MethodGet, "/teams/{teamId}/subscriptions", p + "/subscriptions", nil},
@@ -631,6 +632,7 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 		if err := h.pool.QueryRow(t.Context(), `SELECT jsonb_build_object(
 			'team', (SELECT to_jsonb(t) FROM teams t WHERE t.id = $1),
 			'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM team_members m WHERE m.team_id = $1),
+			'digest', (SELECT to_jsonb(d) FROM team_digest_settings d WHERE d.team_id = $1),
 			'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.team_id = $1),
 			'audit', (SELECT count(*) FROM audit_entries WHERE target_id = $1::text)
 		)::text`, teamB).Scan(&s); err != nil {

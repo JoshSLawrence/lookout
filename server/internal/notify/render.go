@@ -262,6 +262,11 @@ type kind struct {
 var funcs = map[string]any{
 	"date": func(t time.Time) string { return t.UTC().Format("2 January 2006 at 15:04 UTC") },
 	"day":  func(t time.Time) string { return t.UTC().Format("2 January 2006") },
+	// local formats a time in an IANA time zone, such as a digest's.
+	"local": localTime,
+	// section pairs a digest section with the digest's time zone, for the
+	// section template.
+	"section": digestSection,
 }
 
 func parse(name string, data func() any) kind {
@@ -294,6 +299,8 @@ var kinds = map[Kind]kind{
 	KindDeletionWarning:         parse("deletion_warning", func() any { return &ManagedClientSecretData{} }),
 	KindExpiryWarning:           parse("expiry_warning", func() any { return &UnmanagedClientSecretData{} }),
 	KindExpired:                 parse("expired", func() any { return &UnmanagedClientSecretData{} }),
+	KindTeamDigest:              parse("digest", func() any { return &DigestData{} }),
+	KindOrganizationDigest:      parse("digest", func() any { return &DigestData{} }),
 }
 
 // render renders an event of kind k, whose data is raw, for one recipient.

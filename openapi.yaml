@@ -68,6 +68,13 @@ tags:
       returns, stores or logs a client secret's value.
   - name: mail
     description: The Organization's Mail connection, and the notification email sent through it.
+  - name: digests
+    description: |
+      Team digests and Organization digests: scheduled summary emails of what
+      happened since the last one and what's due before the next. They're
+      complete, so they list events even if people were already emailed
+      about them, and an empty one isn't sent. Also the Organization's time
+      zone, which Team digests are scheduled in.
   - name: subscriptions
     description: |
       Subscriptions: saved rules that choose notification events by Entra
@@ -870,6 +877,70 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/digest:
+    get:
+      operationId: getTeamDigest
+      summary: Get a Team's Team digest settings
+      description: |
+        Any member. When the Team digest goes out to the Team's members:
+        off, daily or weekly, at a time of day (and, weekly, on a weekday)
+        in the Organization's time zone. A Team that has never changed it
+        has the default, weekly on Monday at 08:00.
+      tags:
+        - digests
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: The Team digest settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamDigest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setTeamDigest
+      summary: Change a Team's Team digest settings
+      description: |
+        Team owners, and Organization admins for any Team. Turning the
+        digest on from off starts its next period now, so the first digest
+        covers what happens from then on. A change is audited; saving the
+        same settings again records nothing.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTeamDigestRequest"
+      responses:
+        "200":
+          description: The Team digest settings, as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamDigest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/invitations:
     get:
       operationId: listInvitations
@@ -1114,6 +1185,128 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+  /api/v1/orgs/{orgSlug}/time-zone:
+    get:
+      operationId: getOrganizationTimeZone
+      summary: Get the Organization's time zone
+      description: Any member. The IANA time zone Team digests are scheduled in. It starts as `UTC`.
+      tags:
+        - digests
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Organization's time zone.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationTimeZone"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setOrganizationTimeZone
+      summary: Change the Organization's time zone
+      description: |
+        Organization admins only. An IANA time zone name, such as
+        `Europe/London`; anything else answers 400 `invalid_time_zone`. Team
+        digests go out at their time of day in it from their next send time
+        on. A change is audited; saving the same time zone again records
+        nothing.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrganizationTimeZone"
+      responses:
+        "200":
+          description: The Organization's time zone, as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationTimeZone"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/organization-digest:
+    get:
+      operationId: getOrganizationDigest
+      summary: Get your Organization digest settings
+      description: |
+        Any member, for themselves. The Organization digest covers the whole
+        Organization. It's off until the member opts in, with their own
+        cadence, time of day, weekday and time zone. Until then the time
+        zone shown is the Organization's.
+      tags:
+        - digests
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: Your Organization digest settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationDigest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setOrganizationDigest
+      summary: Opt in to or out of the Organization digest, or change it
+      description: |
+        Any member, for themselves only. A time zone that isn't an IANA name
+        answers 400 `invalid_time_zone`. Turning the digest on from off
+        starts its first period now, so it covers what happens from then on,
+        not all history. A change is audited; saving the same settings again
+        records nothing.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetOrganizationDigestRequest"
+      responses:
+        "200":
+          description: Your Organization digest settings, as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationDigest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/entra-tenants:
     get:
       operationId: listEntraTenants
@@ -4030,6 +4223,126 @@ components:
       minimum: 1
       maximum: 730
       description: A number of days.
+    DigestCadence:
+      type: string
+      enum:
+        - "off"
+        - daily
+        - weekly
+      description: How often a digest goes out, if at all.
+    DigestWeekday:
+      type: string
+      enum:
+        - sunday
+        - monday
+        - tuesday
+        - wednesday
+        - thursday
+        - friday
+        - saturday
+      description: The day of the week a weekly digest goes out. A daily one ignores it.
+    TimeOfDay:
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      description: A time of day, as 24-hour HH:MM.
+      example: "08:00"
+    TimeZoneName:
+      type: string
+      minLength: 1
+      maxLength: 64
+      description: An IANA time zone name.
+      example: Europe/London
+    OrganizationTimeZone:
+      type: object
+      additionalProperties: false
+      required:
+        - timeZone
+      properties:
+        timeZone:
+          $ref: "#/components/schemas/TimeZoneName"
+    TeamDigest:
+      type: object
+      additionalProperties: false
+      description: When a Team's Team digest goes out to its members.
+      required:
+        - cadence
+        - time
+        - weekday
+        - timeZone
+        - nextDigestAt
+        - canManage
+      properties:
+        cadence:
+          $ref: "#/components/schemas/DigestCadence"
+        time:
+          $ref: "#/components/schemas/TimeOfDay"
+        weekday:
+          $ref: "#/components/schemas/DigestWeekday"
+        timeZone:
+          $ref: "#/components/schemas/TimeZoneName"
+        nextDigestAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
+        canManage:
+          type: boolean
+          description: Whether the signed-in Account can change it, as a Team owner or an Organization admin.
+    SetTeamDigestRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - cadence
+        - time
+        - weekday
+      properties:
+        cadence:
+          $ref: "#/components/schemas/DigestCadence"
+        time:
+          $ref: "#/components/schemas/TimeOfDay"
+        weekday:
+          $ref: "#/components/schemas/DigestWeekday"
+    OrganizationDigest:
+      type: object
+      additionalProperties: false
+      description: When the signed-in member's own Organization digest goes out to them.
+      required:
+        - cadence
+        - time
+        - weekday
+        - timeZone
+        - nextDigestAt
+      properties:
+        cadence:
+          $ref: "#/components/schemas/DigestCadence"
+        time:
+          $ref: "#/components/schemas/TimeOfDay"
+        weekday:
+          $ref: "#/components/schemas/DigestWeekday"
+        timeZone:
+          $ref: "#/components/schemas/TimeZoneName"
+        nextDigestAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
+    SetOrganizationDigestRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - cadence
+        - time
+        - weekday
+        - timeZone
+      properties:
+        cadence:
+          $ref: "#/components/schemas/DigestCadence"
+        time:
+          $ref: "#/components/schemas/TimeOfDay"
+        weekday:
+          $ref: "#/components/schemas/DigestWeekday"
+        timeZone:
+          $ref: "#/components/schemas/TimeZoneName"
     OrganizationDefaults:
       type: object
       additionalProperties: false

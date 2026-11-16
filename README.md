@@ -176,6 +176,26 @@ about a binding go to the Team's members and the binding's extra recipients;
 unmanaged ones go to the claiming Team's members, if any. Each email
 links to the app registration's page under `LOOKOUT_PUBLIC_BASE_URL`.
 
+**Digests** are scheduled summary emails, separate from the immediate ones and
+complete: they list events even if people were already emailed about them,
+once each. A **Team digest** covers a Team's claimed app registrations and
+goes to its members; Team owners set it off, daily or weekly (the default is
+weekly, Monday 08:00) on the Team's Digest tab, in the Organization's time
+zone, which Organization admins set on the Defaults tab. An **Organization
+digest** covers the whole Organization; each member opts in on the Account
+page, with their own cadence, time and time zone. Each digest has a "since the
+last digest" section (rotations, cleanups, rotation failures, expired client
+secrets, Broken bindings and app registrations deleted in Entra) and a "coming
+up before the next digest" one (scheduled rotations, cleanups and expiries of
+unmanaged client secrets), each with counts, up to 25 items and a link to the
+filtered master list. A Team digest counts an event for the Team that
+claimed its app registration when it happened. Every 5 minutes the worker
+sends the digests that are due, once their period has been over for 2
+minutes, so events that commit late still land in it. Each period is sent
+once, even across restarts, several workers and changes of clocks; a worker
+that was down sends one digest covering what it missed; the first one after a
+digest is turned on covers from then; and an empty digest isn't sent.
+
 Every Organization's API lives under `/api/v1/orgs/{orgSlug}/`. One
 authorization layer resolves the signed-in Account's membership for each of
 those requests, and answers 404 to anyone who isn't a member, so an

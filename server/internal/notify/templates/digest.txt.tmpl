@@ -1,0 +1,34 @@
+{{- define "section" -}}
+{{if .Total}}{{range .Counts}}{{.Label}}: {{.Count}}
+{{end}}
+{{range .Items}}- {{local .At $.TimeZone}} · {{.What}} · {{.AppRegistrationName}}{{if .TeamName}} ({{.TeamName}}){{end}}
+  {{.Detail}}
+{{end}}{{if .More}}
+…and {{.More}} more{{if .ListURL}}: {{.ListURL}}{{end}}
+{{else if .ListURL}}
+In Lookout: {{.ListURL}}
+{{end}}{{else}}Nothing.
+{{end}}{{if .Skipped}}
+Lookout couldn't read {{.Skipped}} more event(s), so they're left out. Check the audit log.
+{{end}}
+{{- end -}}
+{{if .TeamName}}Team digest for {{.TeamName}}{{else}}Organization digest for {{.OrganizationName}}{{end}}
+
+{{if .TeamName}}What happened to the {{.TeamName}} Team’s claimed app registrations in
+{{.OrganizationName}}{{else}}What happened across {{.OrganizationName}}{{end}}, and what’s due before the next digest.
+Times are in {{.TimeZone}}.
+
+Since the last digest
+---------------------
+{{local .PeriodStart .TimeZone}} to {{local .PeriodEnd .TimeZone}}
+
+{{template "section" section .Since .TimeZone}}
+Coming up before the next digest
+--------------------------------
+Until {{local .NextDigestAt .TimeZone}}
+
+{{template "section" section .Upcoming .TimeZone}}{{if .SettingsURL}}
+Change this digest’s settings:
+
+{{.SettingsURL}}
+{{end}}

@@ -1,0 +1,205 @@
+-- Team digests and Organization digests (package digest documents the
+-- rules). Every query is scoped to one Organization, and those that take a
+-- team_id to that Team's claimed app registrations when it isn't NULL.
+
+-- name: GetOrganizationTimeZone :one
+SELECT time_zone FROM organizations WHERE id = @organization_id;
+
+-- name: SetOrganizationTimeZone :exec
+UPDATE organizations SET time_zone = @time_zone WHERE id = @organization_id;
+
+-- name: GetTeamDigestSettings :one
+-- A Team's Team digest settings, or the defaults for a Team that has never
+-- saved any: weekly, Monday (1) at 08:00 (480), enabled since the Team was
+-- created. saved says which.
+SELECT t.id AS team_id, t.organization_id,
+    coalesce(s.cadence, 'weekly')::text AS cadence,
+    coalesce(s.send_minute, 480)::integer AS send_minute,
+    coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.enabled_at, t.created_at)::timestamptz AS enabled_at,
+    (s.team_id IS NOT NULL)::boolean AS saved
+FROM teams t
+LEFT JOIN team_digest_settings s ON s.team_id = t.id
+WHERE t.organization_id = @organization_id AND t.id = @team_id;
+
+-- name: UpsertTeamDigestSettings :exec
+INSERT INTO team_digest_settings (team_id, organization_id, cadence, send_minute, weekday, enabled_at, updated_by)
+VALUES (@team_id, @organization_id, @cadence, @send_minute, @weekday, @enabled_at, @updated_by)
+ON CONFLICT (team_id) DO UPDATE SET
+    cadence = EXCLUDED.cadence,
+    send_minute = EXCLUDED.send_minute,
+    weekday = EXCLUDED.weekday,
+    enabled_at = EXCLUDED.enabled_at,
+    updated_by = EXCLUDED.updated_by,
+    updated_at = now();
+
+-- name: GetOrganizationDigestSettings :one
+-- An Organization member's Organization digest settings. No row means the
+-- member hasn't opted in.
+SELECT * FROM organization_digest_settings WHERE organization_id = @organization_id AND account_id = @account_id;
+
+-- name: UpsertOrganizationDigestSettings :exec
+INSERT INTO organization_digest_settings (organization_id, account_id, cadence, send_minute, weekday, time_zone, enabled_at)
+VALUES (@organization_id, @account_id, @cadence, @send_minute, @weekday, @time_zone, @enabled_at)
+ON CONFLICT (organization_id, account_id) DO UPDATE SET
+    cadence = EXCLUDED.cadence,
+    send_minute = EXCLUDED.send_minute,
+    weekday = EXCLUDED.weekday,
+    time_zone = EXCLUDED.time_zone,
+    enabled_at = EXCLUDED.enabled_at,
+    updated_at = now();
+
+-- name: ListTeamDigestTargets :many
+-- Every Team whose Team digest is on, with its settings, its Organization's
+-- time zone, and when its next period starts: at the end of its last one,
+-- or when the digest was enabled, whichever is later. (greatest ignores
+-- the NULL of a Team that has had no period yet.)
+SELECT t.id AS team_id, t.name AS team_name, t.organization_id, o.name AS organization_name, o.slug AS organization_slug,
+    o.time_zone,
+    coalesce(s.cadence, 'weekly')::text AS cadence,
+    coalesce(s.send_minute, 480)::integer AS send_minute,
+    coalesce(s.weekday, 1)::integer AS weekday,
+    greatest(coalesce(s.enabled_at, t.created_at),
+        (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start
+FROM teams t
+JOIN organizations o ON o.id = t.organization_id
+LEFT JOIN team_digest_settings s ON s.team_id = t.id
+WHERE coalesce(s.cadence, 'weekly') <> 'off'
+ORDER BY t.id;
+
+-- name: ListOrganizationDigestTargets :many
+-- Every Organization member who has opted in to the Organization digest and
+-- has an address to send it to: the Account's email, or its UPN. Its next
+-- period starts as for ListTeamDigestTargets. role is the member's
+-- Organization role, which decides where the digest's links can point.
+SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS organization_slug,
+    coalesce(a.email, a.upn)::text AS address, m.role,
+    s.cadence, s.send_minute, s.weekday, s.time_zone,
+    greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
+        WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
+FROM organization_digest_settings s
+JOIN organizations o ON o.id = s.organization_id
+JOIN accounts a ON a.id = s.account_id
+JOIN organization_members m ON m.organization_id = s.organization_id AND m.account_id = s.account_id
+WHERE s.cadence <> 'off' AND coalesce(a.email, a.upn) IS NOT NULL
+ORDER BY s.organization_id, s.account_id;
+
+-- name: ClaimTeamDigestRun :one
+-- Records a Team's digest period, unless it already has been: the unique
+-- index refuses a second, and a concurrent insert waits for the first to
+-- commit or roll back. No row means it has already run.
+INSERT INTO digest_runs (organization_id, team_id, period_start, period_end, next_at, status)
+VALUES (@organization_id, @team_id, @period_start, @period_end, @next_at, 'empty')
+ON CONFLICT (team_id, period_end) WHERE team_id IS NOT NULL DO NOTHING
+RETURNING id;
+
+-- name: ClaimOrganizationDigestRun :one
+-- ClaimTeamDigestRun for an Organization member's Organization digest.
+INSERT INTO digest_runs (organization_id, account_id, period_start, period_end, next_at, status)
+VALUES (@organization_id, @account_id, @period_start, @period_end, @next_at, 'empty')
+ON CONFLICT (organization_id, account_id, period_end) WHERE account_id IS NOT NULL DO NOTHING
+RETURNING id;
+
+-- name: MarkDigestRunSent :exec
+UPDATE digest_runs SET status = 'sent', event_id = @event_id WHERE id = @id;
+
+-- name: DeleteOldDigestRuns :execrows
+-- Deletes the digest periods that ended before a time, except each
+-- target's last one, which the next period starts from.
+DELETE FROM digest_runs r
+WHERE r.period_end < sqlc.arg(before)::timestamptz
+  AND EXISTS (
+      SELECT 1 FROM digest_runs n
+      WHERE n.organization_id = r.organization_id
+        AND n.team_id IS NOT DISTINCT FROM r.team_id
+        AND n.account_id IS NOT DISTINCT FROM r.account_id
+        AND n.period_end > r.period_end
+  );
+
+-- name: ListDigestEvents :many
+-- The Organization's notification events of the given kinds recorded in a
+-- period, oldest first, with the app registration each is about and the
+-- Team that claimed it when it happened. With a scope_team_id, only those
+-- about app registrations that Team claimed then.
+SELECT id, kind, data, created_at, app_registration_id, app_registration_name, team_id FROM notification_events
+WHERE organization_id = @organization_id
+  AND kind = ANY(sqlc.arg(kinds)::text[])
+  AND created_at >= sqlc.arg(since)::timestamptz AND created_at < sqlc.arg(until)::timestamptz
+  AND (sqlc.narg(scope_team_id)::uuid IS NULL OR team_id = sqlc.narg(scope_team_id)::uuid)
+ORDER BY created_at, id;
+
+-- name: ListUpcomingRotations :many
+-- The Rotation bindings whose current client secret crosses its rotation
+-- threshold before a time, soonest first, up to max_rows, with how many
+-- there are in all and the latest expiry among them. Not paused or Broken
+-- bindings, which don't rotate on schedule. The threshold resolves as
+-- rotation does.
+SELECT b.app_registration_id, a.display_name AS app_registration_name, a.team_name,
+    b.vault_uri, b.key_vault_secret_name,
+    c.key_id, s.display_name, c.end_at::timestamptz AS end_at,
+    (c.end_at - make_interval(hours => e.threshold_days * 24))::timestamptz AS due_at,
+    count(*) OVER ()::integer AS total,
+    max(c.end_at) OVER ()::timestamptz AS latest_end_at
+FROM rotation_bindings b
+JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+JOIN app_registration_view a ON a.id = b.app_registration_id
+LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
+LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
+CROSS JOIN LATERAL (SELECT
+    CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
+        ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer)
+    END AS threshold_days
+) e
+WHERE b.organization_id = @organization_id AND a.organization_id = @organization_id
+  AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
+  AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
+  AND c.end_at - make_interval(hours => e.threshold_days * 24) < sqlc.arg(until)::timestamptz
+ORDER BY due_at, c.key_id
+LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListUpcomingCleanups :many
+-- The superseded client secrets that expire before a time, so cleanup
+-- deletes them, soonest first, as for ListUpcomingRotations. Not those of
+-- paused or Broken bindings, whose cleanups wait.
+SELECT b.app_registration_id, a.display_name AS app_registration_name, a.team_name,
+    b.vault_uri, b.key_vault_secret_name,
+    c.key_id, s.display_name, c.end_at::timestamptz AS end_at,
+    count(*) OVER ()::integer AS total,
+    max(c.end_at) OVER ()::timestamptz AS latest_end_at
+FROM binding_client_secrets c
+JOIN rotation_bindings b ON b.id = c.binding_id
+JOIN app_registration_view a ON a.id = b.app_registration_id
+LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
+WHERE b.organization_id = @organization_id AND a.organization_id = @organization_id
+  AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
+  AND c.role = 'superseded' AND c.end_at IS NOT NULL
+  AND b.paused_at IS NULL AND b.broken_at IS NULL
+  AND c.end_at < sqlc.arg(until)::timestamptz
+ORDER BY c.end_at, c.key_id
+LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListUpcomingExpiries :many
+-- The unmanaged client secrets that haven't expired by now but will before
+-- a time, soonest first, as for ListUpcomingRotations. Unmanaged means no
+-- binding tracks them as current, superseded or pending. As for Expiry
+-- warnings, connections' app registrations and those deleted in Entra are
+-- left out.
+SELECT a.id AS app_registration_id, a.display_name AS app_registration_name, a.team_name,
+    s.key_id, s.display_name, s.end_at::timestamptz AS end_at,
+    count(*) OVER ()::integer AS total,
+    max(s.end_at) OVER ()::timestamptz AS latest_end_at
+FROM client_secrets s
+JOIN app_registration_view a ON a.id = s.app_registration_id
+WHERE a.organization_id = @organization_id
+  AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
+  AND s.end_at IS NOT NULL
+  AND s.end_at >= sqlc.arg(now)::timestamptz AND s.end_at < sqlc.arg(until)::timestamptz
+  AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
+  AND NOT EXISTS (
+      SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM rotation_pending_client_secrets p WHERE p.app_registration_id = s.app_registration_id AND p.key_id = s.key_id
+  )
+ORDER BY s.end_at, s.key_id
+LIMIT sqlc.arg(max_rows)::integer;

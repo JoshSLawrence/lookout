@@ -7,6 +7,7 @@ import {
   type OrganizationDefaults,
 } from "../../api/client";
 import { entraTenantsQuery, orgDefaultsQuery, setOrgDefaults } from "../../api/queries";
+import { OrganizationTimeZoneSection } from "../../components/Digests";
 import { Button, ErrorAlert, Loading, inputStyles } from "../../components/ui";
 import {
   ALLOWED_LIFETIMES_FIELD,
@@ -46,6 +47,7 @@ export function DefaultsPage() {
           policies={policiesOf(tenants.data ?? [])}
         />
       )}
+      <OrganizationTimeZoneSection orgSlug={orgSlug} />
     </main>
   );
 }

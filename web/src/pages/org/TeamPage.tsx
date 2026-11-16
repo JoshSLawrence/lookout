@@ -24,6 +24,7 @@ import {
   Time,
   inputStyles,
 } from "../../components/ui";
+import { TeamDigestPanel } from "../../components/Digests";
 import { SubscriptionsPanel } from "../../components/Subscriptions";
 import { teamRoleLabel } from "../../labels";
 import { AppRegistrationList } from "./AppRegistrationsPage";
@@ -53,7 +54,9 @@ export function TeamPage() {
   const navigate = useNavigate();
   // A change to the last Team owner, waiting for a replacement.
   const [replacing, setReplacing] = useState<Change | null>(null);
-  const [tab, setTab] = useState<"members" | "app-registrations" | "subscriptions">("members");
+  const [tab, setTab] = useState<"members" | "app-registrations" | "digest" | "subscriptions">(
+    "members",
+  );
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
   const change = useMutation({
@@ -145,6 +148,7 @@ export function TeamPage() {
           [
             ["members", "Members"],
             ["app-registrations", "App registrations"],
+            ["digest", "Digest"],
             // A Team's Subscriptions are for its Team owners and
             // Organization admins to manage.
             ...(canManage ? ([["subscriptions", "Subscriptions"]] as const) : []),
@@ -164,6 +168,12 @@ export function TeamPage() {
           </button>
         ))}
       </div>
+
+      {tab === "digest" && (
+        <div role="tabpanel" aria-label="Digest">
+          <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />
+        </div>
+      )}
 
       {tab === "app-registrations" && (
         <div role="tabpanel" aria-label="App registrations">
