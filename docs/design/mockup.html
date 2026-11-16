@@ -1,0 +1,1193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lookout UI Direction</title>
+<meta name="description" content="Proposed visual direction for the Lookout web app: app shell, master list, app registration and Team pages, in light and dark.">
+<script>
+  // Apply the saved theme before first paint so there is no flash.
+  (function () {
+    try {
+      var t = localStorage.getItem("lookout-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* ---------- Tokens ---------- */
+  :root {
+    --bg: #f7f5f2;
+    --surface: #ffffff;
+    --surface-2: #f4f2ee;
+    --surface-3: #ebe8e3;
+    --border: #e4e1dc;
+    --border-strong: #cfcac3;
+    --fg: #1c1917;
+    --fg-2: #5c554e;
+    --fg-3: #6f685f;
+    --accent: #c2410c;
+    --accent-hover: #9a3412;
+    --accent-fg: #ffffff;
+    --accent-soft: #fdeee3;
+    --accent-soft-fg: #9a3412;
+    --link: #b43b0a;
+    --ring: #ea580c;
+    --danger: #b91c1c;
+    --danger-hover: #991b1b;
+    --danger-fg: #ffffff;
+    --danger-soft: #fdecec;
+    --danger-soft-fg: #991b1b;
+    --warning-soft: #fdf3dc;
+    --warning-soft-fg: #8a4b06;
+    --success-soft: #e6f6ea;
+    --success-soft-fg: #166534;
+    --info-soft: #e8f0fe;
+    --info-soft-fg: #1e40af;
+    --neutral-soft: #efede9;
+    --neutral-soft-fg: #4a443e;
+    --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.06);
+    --shadow-md: 0 4px 12px -2px rgba(28, 25, 23, 0.10), 0 1px 3px rgba(28, 25, 23, 0.06);
+    --shadow-lg: 0 20px 40px -12px rgba(28, 25, 23, 0.25);
+    --scrim: rgba(28, 25, 23, 0.45);
+    --mark-sky-1: #ea580c;
+    --mark-sky-2: #f59e0b;
+    --mark-sun: #fcd34d;
+    --mark-ink: #3b1a35;
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-pill: 999px;
+    --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --dur-fast: 120ms;
+    --dur-base: 180ms;
+    --dur-slow: 260ms;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f0e0d;
+      --surface: #1a1816;
+      --surface-2: #23201d;
+      --surface-3: #2c2824;
+      --border: #2e2a26;
+      --border-strong: #3f3a34;
+      --fg: #f2efe9;
+      --fg-2: #b3aca3;
+      --fg-3: #908780;
+      --accent: #fb923c;
+      --accent-hover: #fdba74;
+      --accent-fg: #1c0a00;
+      --accent-soft: #3a1f0f;
+      --accent-soft-fg: #fdba74;
+      --link: #fdba74;
+      --ring: #fb923c;
+      --danger: #f87171;
+      --danger-hover: #fca5a5;
+      --danger-fg: #1f0505;
+      --danger-soft: #3b1414;
+      --danger-soft-fg: #fca5a5;
+      --warning-soft: #3a2a08;
+      --warning-soft-fg: #fcd34d;
+      --success-soft: #0f2e1a;
+      --success-soft-fg: #86efac;
+      --info-soft: #12233f;
+      --info-soft-fg: #93c5fd;
+      --neutral-soft: #2c2824;
+      --neutral-soft-fg: #d6d0c8;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+      --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+      --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
+      --scrim: rgba(0, 0, 0, 0.6);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f0e0d;
+    --surface: #1a1816;
+    --surface-2: #23201d;
+    --surface-3: #2c2824;
+    --border: #2e2a26;
+    --border-strong: #3f3a34;
+    --fg: #f2efe9;
+    --fg-2: #b3aca3;
+    --fg-3: #908780;
+    --accent: #fb923c;
+    --accent-hover: #fdba74;
+    --accent-fg: #1c0a00;
+    --accent-soft: #3a1f0f;
+    --accent-soft-fg: #fdba74;
+    --link: #fdba74;
+    --ring: #fb923c;
+    --danger: #f87171;
+    --danger-hover: #fca5a5;
+    --danger-fg: #1f0505;
+    --danger-soft: #3b1414;
+    --danger-soft-fg: #fca5a5;
+    --warning-soft: #3a2a08;
+    --warning-soft-fg: #fcd34d;
+    --success-soft: #0f2e1a;
+    --success-soft-fg: #86efac;
+    --info-soft: #12233f;
+    --info-soft-fg: #93c5fd;
+    --neutral-soft: #2c2824;
+    --neutral-soft-fg: #d6d0c8;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
+    --scrim: rgba(0, 0, 0, 0.6);
+    color-scheme: dark;
+  }
+
+  /* ---------- Base ---------- */
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 14px/1.5 var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    overflow-x: hidden;
+  }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 2px; }
+  code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+  h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
+  h1 { font-size: 22px; font-weight: 600; line-height: 1.25; }
+  h2 { font-size: 15px; font-weight: 600; }
+  h3 { font-size: 14px; font-weight: 600; }
+  p { margin: 0; }
+  .muted { color: var(--fg-2); }
+  .faint { color: var(--fg-3); }
+  .sm { font-size: 12.5px; }
+  .xs { font-size: 12px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ---------- Demo strip (not part of the product) ---------- */
+  .demo-strip {
+    position: sticky; top: 0; z-index: 60;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+    padding: 8px 16px;
+    background: var(--fg); color: var(--bg);
+    font-size: 12.5px;
+  }
+  .demo-strip strong { font-weight: 600; }
+  .demo-strip .seg { margin-left: auto; }
+  .seg { display: inline-flex; padding: 2px; border-radius: var(--radius-pill); background: rgba(127,127,127,0.25); }
+  .seg button {
+    border: 0; background: transparent; color: inherit; cursor: pointer;
+    padding: 4px 10px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 500;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .seg button[aria-pressed="true"] { background: var(--bg); color: var(--fg); }
+  .demo-strip .seg button[aria-pressed="true"] { background: var(--bg); color: var(--fg); }
+
+  /* ---------- App shell ---------- */
+  .shell { display: grid; grid-template-columns: 248px 1fr; min-height: calc(100vh - 36px); }
+  .sidebar {
+    position: sticky; top: 36px; align-self: start; height: calc(100vh - 36px);
+    display: flex; flex-direction: column;
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+    padding: 12px;
+    overflow-y: auto;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 14px; font-weight: 600; font-size: 15px; color: var(--fg); }
+  .brand:hover { text-decoration: none; }
+  .brand svg { width: 26px; height: 26px; border-radius: 7px; box-shadow: var(--shadow-sm); }
+  .org-switch {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 8px 10px; margin-bottom: 12px;
+    border: 1px solid var(--border); border-radius: var(--radius-md);
+    background: var(--surface-2); cursor: pointer; text-align: left;
+    transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  }
+  .org-switch:hover { border-color: var(--border-strong); background: var(--surface-3); }
+  .org-switch .avatar { width: 24px; height: 24px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-soft-fg); display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: none; }
+  .org-switch .lbl { flex: 1; min-width: 0; }
+  .org-switch .lbl b { display: block; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .org-switch .lbl span { display: block; font-size: 11.5px; color: var(--fg-3); }
+  .org-switch svg { color: var(--fg-3); flex: none; }
+  .nav-group { margin-top: 10px; }
+  .nav-group > .nav-label { padding: 6px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-3); }
+  .nav a, .nav button {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 7px 10px; border-radius: var(--radius-sm); border: 0; background: transparent;
+    color: var(--fg-2); font-weight: 500; font-size: 13.5px; cursor: pointer; text-align: left;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .nav a:hover, .nav button:hover { background: var(--surface-2); color: var(--fg); text-decoration: none; }
+  .nav [aria-current="page"] { background: var(--accent-soft); color: var(--accent-soft-fg); }
+  .nav svg { width: 16px; height: 16px; flex: none; opacity: 0.85; }
+  .nav .count { margin-left: auto; min-width: 18px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 600; text-align: center; line-height: 18px; }
+  .sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+  .sidebar-foot .who { flex: 1; min-width: 0; }
+  .sidebar-foot .who b { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sidebar-foot .who span { display: block; font-size: 11.5px; color: var(--fg-3); }
+  .avatar-person { width: 30px; height: 30px; border-radius: 50%; background: var(--info-soft); color: var(--info-soft-fg); display: grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; }
+
+  .topbar {
+    position: sticky; top: 36px; z-index: 30;
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 16px;
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: var(--fg-3); }
+  .topbar .crumbs a { color: var(--fg-2); }
+  .topbar .crumbs span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .crumbs b { color: var(--fg); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .spacer { flex: 1; }
+  .menu-btn { display: none; }
+
+  .content { padding: 24px 32px 64px; max-width: 1280px; width: 100%; min-width: 0; }
+  .page-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 24px; margin-bottom: 20px; }
+  .page-head .titles { min-width: 0; flex: 1 1 320px; }
+  .page-head .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .page-head .desc { margin-top: 6px; color: var(--fg-2); max-width: 70ch; }
+  .page-head .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  /* ---------- Buttons ---------- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 34px; padding: 0 12px;
+    border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--fg);
+    font-weight: 500; font-size: 13.5px; white-space: nowrap; cursor: pointer;
+    transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  }
+  .btn:hover { background: var(--surface-2); text-decoration: none; }
+  .btn:active { transform: translateY(0.5px); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn svg { width: 15px; height: 15px; }
+  .btn-sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+  .btn-xs { height: 24px; padding: 0 8px; font-size: 12px; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); box-shadow: var(--shadow-sm); }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-ghost { border-color: transparent; background: transparent; color: var(--fg-2); }
+  .btn-ghost:hover { background: var(--surface-2); color: var(--fg); }
+  .btn-danger { color: var(--danger); border-color: transparent; background: transparent; }
+  .btn-danger:hover { background: var(--danger-soft); color: var(--danger-soft-fg); }
+  .btn-danger-solid { background: var(--danger); border-color: var(--danger); color: var(--danger-fg); }
+  .btn-danger-solid:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+  .btn-icon { width: 34px; padding: 0; }
+  .btn-icon.btn-sm { width: 28px; }
+  .btn-icon.btn-xs { width: 24px; }
+  .btn-group { display: inline-flex; gap: 6px; white-space: nowrap; }
+  .btn-group--joined { gap: 0; }
+  .btn-group--joined .btn { border-radius: 0; margin-left: -1px; }
+  .btn-group--joined .btn:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); margin-left: 0; }
+  .btn-group--joined .btn:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+  .divider-v { width: 1px; height: 22px; background: var(--border); margin: 0 4px; }
+
+  /* ---------- Pills ---------- */
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 22px; padding: 0 8px; border-radius: var(--radius-pill);
+    font-size: 11.5px; font-weight: 500; white-space: nowrap; line-height: 1;
+    background: var(--neutral-soft); color: var(--neutral-soft-fg);
+  }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.8; }
+  .pill--plain::before { display: none; }
+  .pill--accent { background: var(--accent-soft); color: var(--accent-soft-fg); }
+  .pill--danger { background: var(--danger-soft); color: var(--danger-soft-fg); }
+  .pill--warning { background: var(--warning-soft); color: var(--warning-soft-fg); }
+  .pill--success { background: var(--success-soft); color: var(--success-soft-fg); }
+  .pill--info { background: var(--info-soft); color: var(--info-soft-fg); }
+  .pill--outline { background: transparent; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--fg-2); }
+
+  /* ---------- Cards & surfaces ---------- */
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+  }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  .card-head h2 { flex: 1; min-width: 0; }
+  .card-body { padding: 16px 18px; }
+  .card-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); background: var(--surface-2); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+  .section { margin-top: 28px; }
+  .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 10px; }
+  .section-head h2 { font-size: 15px; }
+  .section-head .desc { flex-basis: 100%; color: var(--fg-2); font-size: 13px; max-width: 72ch; }
+  .section-head .actions { margin-left: auto; display: flex; gap: 8px; }
+  .stack > * + * { margin-top: 12px; }
+
+  /* Definition grid */
+  .dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; margin: 0; font-size: 13.5px; }
+  .dl dt { color: var(--fg-3); white-space: nowrap; }
+  .dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .dl--stack { grid-template-columns: 1fr; gap: 10px; }
+  .dl--stack dt { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: -6px; }
+
+  /* ---------- Tables ---------- */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  thead th {
+    position: sticky; top: 0; z-index: 1;
+    text-align: left; font-weight: 500; font-size: 12px; color: var(--fg-3);
+    padding: 10px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  tbody td { padding: 9px 10px; border-top: 1px solid var(--border); vertical-align: middle; }
+  td time { white-space: nowrap; }
+  tbody tr:first-child td { border-top: 0; }
+  tbody tr:hover > td { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.actions, th.actions { text-align: right; white-space: nowrap; padding-left: 2px; }
+  td.actions .btn-group { justify-content: flex-end; }
+  .cell-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cell-name a { font-weight: 500; color: var(--fg); }
+  .cell-name a:hover { color: var(--link); }
+  .sub { display: block; font-size: 12px; color: var(--fg-3); margin-top: 2px; }
+  .expander { width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-3); cursor: pointer; display: grid; place-items: center; transition: background var(--dur-fast) var(--ease), transform var(--dur-base) var(--ease); }
+  .expander:hover { background: var(--surface-3); color: var(--fg); }
+  .expander[aria-expanded="true"] { transform: rotate(90deg); }
+  tr.detail td { background: var(--surface-2); padding: 12px 16px 14px 48px; }
+  tr.detail[hidden] { display: none; }
+  .mini { font-size: 12.5px; }
+  .mini thead th { background: transparent; position: static; padding: 4px 8px; }
+  .mini tbody td { padding: 6px 8px; border-top-color: var(--border); }
+  .mini tbody tr:hover > td { background: transparent; }
+
+  /* ---------- Toolbar & filters ---------- */
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .search { position: relative; flex: 1 1 220px; max-width: 360px; }
+  .search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--fg-3); pointer-events: none; }
+  .input, .select {
+    height: 34px; width: 100%; padding: 0 10px;
+    border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    background: var(--surface); color: var(--fg); font: inherit; font-size: 13.5px;
+    transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  }
+  .input:focus-visible, .select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); }
+  .search .input { padding-left: 32px; }
+  .select { appearance: none; padding-right: 28px; background-image: linear-gradient(45deg, transparent 50%, var(--fg-3) 50%), linear-gradient(135deg, var(--fg-3) 50%, transparent 50%); background-position: calc(100% - 15px) 14px, calc(100% - 10px) 14px; background-size: 5px 5px; background-repeat: no-repeat; }
+  .chip-select { width: auto; height: 30px; font-size: 13px; border-radius: var(--radius-pill); padding-left: 12px; background-color: var(--surface); }
+  .chip-select.active { background-color: var(--accent-soft); border-color: transparent; color: var(--accent-soft-fg); font-weight: 500; }
+  .toolbar .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .more-filters { display: none; margin: -4px 0 12px; padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--surface); }
+  .more-filters.open { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; animation: fade-down var(--dur-base) var(--ease); }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 500; color: var(--fg-2); }
+  .field .input, .field .select { font-weight: 400; }
+  .result-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; font-size: 13px; color: var(--fg-2); }
+  .result-line .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 10px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--accent-soft-fg); font-size: 12px; font-weight: 500; }
+  .chip button { width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; display: grid; place-items: center; }
+  .chip button:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+
+  /* ---------- Tabs ---------- */
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: 18px 0 20px; overflow-x: auto; scrollbar-width: none; }
+  .tabs button {
+    position: relative; flex: none; padding: 8px 12px 10px; border: 0; background: transparent;
+    color: var(--fg-2); font-weight: 500; font-size: 13.5px; cursor: pointer; white-space: nowrap;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  }
+  .tabs button:hover { color: var(--fg); background: var(--surface-2); }
+  .tabs button[aria-selected="true"] { color: var(--fg); }
+  .tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+  .tabs .count { margin-left: 6px; padding: 1px 6px; border-radius: var(--radius-pill); background: var(--neutral-soft); color: var(--neutral-soft-fg); font-size: 11px; }
+
+  /* ---------- Layout helpers ---------- */
+  .two-col { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
+  .two-col > * { min-width: 0; }
+  .two-col > aside { position: sticky; top: 92px; }
+  .empty { padding: 28px 20px; text-align: center; color: var(--fg-2); border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); }
+  .empty svg { width: 28px; height: 28px; color: var(--fg-3); margin-bottom: 8px; }
+  .empty h3 { color: var(--fg); margin-bottom: 4px; }
+  .empty .btn { margin-top: 12px; }
+  .note { display: flex; gap: 12px; }
+  .note .avatar-person { width: 26px; height: 26px; font-size: 11px; }
+  .note p { font-size: 13.5px; }
+  .note .meta { font-size: 12px; color: var(--fg-3); margin-top: 4px; }
+  .callout { display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); font-size: 13px; }
+  .callout svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+  .callout--warning { background: var(--warning-soft); color: var(--warning-soft-fg); }
+  .callout--danger { background: var(--danger-soft); color: var(--danger-soft-fg); }
+  .danger-zone { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+  .danger-zone .card-head h2 { color: var(--danger); }
+  .inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+  .inline-form .field { flex: 1 1 180px; }
+  .kv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .progress { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+  .progress > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+
+  /* ---------- Dialog & toast ---------- */
+  dialog { border: 0; padding: 0; background: transparent; max-width: min(480px, calc(100vw - 32px)); width: 100%; }
+  dialog::backdrop { background: var(--scrim); backdrop-filter: blur(2px); animation: fade-in var(--dur-base) var(--ease); }
+  dialog .card { box-shadow: var(--shadow-lg); animation: pop-in var(--dur-slow) var(--ease); border-radius: var(--radius-lg); }
+  dialog .card-head { border-bottom: 0; padding-bottom: 4px; }
+  dialog .card-foot { justify-content: flex-end; background: transparent; border-top: 0; padding-top: 4px; }
+  textarea.input { height: auto; min-height: 84px; padding: 8px 10px; resize: vertical; }
+  .toasts { position: fixed; right: 16px; bottom: 16px; z-index: 80; display: flex; flex-direction: column; gap: 8px; max-width: calc(100vw - 32px); }
+  .toast { display: flex; align-items: flex-start; gap: 10px; width: 360px; max-width: 100%; padding: 12px 14px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-md); animation: toast-in var(--dur-slow) var(--ease); font-size: 13.5px; }
+  .toast svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--success-soft-fg); }
+  .toast b { font-weight: 600; display: block; }
+  .toast .close { margin-left: auto; }
+  .toast.leaving { animation: toast-out var(--dur-base) var(--ease) forwards; }
+
+  /* ---------- Motion ---------- */
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fade-down { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  @keyframes pop-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes toast-out { to { opacity: 0; transform: translateY(6px); } }
+  .screen { animation: fade-down var(--dur-base) var(--ease); }
+  .screen[hidden] { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 1024px) {
+    .two-col { grid-template-columns: 1fr; }
+    .two-col > aside { position: static; order: -1; }
+    .two-col > * { min-width: 0; }
+    .two-col > aside .dl { grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+    .two-col > aside .dl dt { font-size: 13px; text-transform: none; letter-spacing: 0; margin-bottom: 0; }
+    .content { padding: 20px 24px 56px; }
+  }
+  @media (max-width: 860px) {
+    .shell { grid-template-columns: 1fr; }
+    .sidebar {
+      position: fixed; top: 0; left: 0; bottom: 0; z-index: 70; width: 280px; height: 100vh;
+      transform: translateX(-100%); transition: transform var(--dur-slow) var(--ease);
+      box-shadow: none;
+    }
+    .sidebar.open { transform: none; box-shadow: var(--shadow-lg); }
+    .scrim { position: fixed; inset: 0; z-index: 65; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity var(--dur-slow) var(--ease); }
+    .scrim.open { opacity: 1; pointer-events: auto; }
+    .menu-btn { display: inline-flex; }
+    .content { padding: 16px 16px 48px; }
+    .topbar { padding: 8px 16px; }
+    .page-head .actions { width: 100%; }
+    .page-head .actions .btn-primary { flex: 1; }
+    .hide-sm { display: none !important; }
+  }
+  @media (min-width: 861px) { .scrim { display: none; } }
+</style>
+</head>
+<body>
+
+<!-- Demo strip: mockup navigation and the theme switch. The theme switch itself is proposed for the sidebar footer / Account menu in the product. -->
+<div class="demo-strip" role="region" aria-label="Mockup controls">
+  <strong>Lookout UI direction</strong>
+  <span class="hide-sm">Mockup with placeholder data. Click names, nav items and buttons; the Claim dialog and toast work.</span>
+  <div class="seg" role="group" aria-label="Theme">
+    <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+    <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+    <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+
+<div class="shell">
+  <!-- ========== Sidebar ========== -->
+  <aside class="sidebar" id="sidebar" aria-label="Main">
+    <a class="brand" href="#" data-go="list">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--mark-sky-1)"/><stop offset="1" stop-color="var(--mark-sky-2)"/></linearGradient><clipPath id="tile"><rect width="32" height="32" rx="7"/></clipPath></defs><g clip-path="url(#tile)"><rect width="32" height="32" fill="url(#sky)"/><circle cx="16" cy="19" r="10" fill="var(--mark-sun)"/><g fill="var(--mark-ink)"><path d="M0 27 C6 26 10 25.5 16 25.5 C22 25.5 26 26 32 26.5 V32 H0 Z"/><path d="M16 3 L25 10 H7 Z"/><rect x="10" y="10" width="12" height="6"/><rect x="8" y="16" width="16" height="2"/><path d="M9 18 H12 L10 26 H6 Z M20 18 H23 L26 26 H22 Z"/></g><rect x="12" y="12" width="8" height="2" fill="var(--mark-sun)"/></g></svg>
+      Lookout
+    </a>
+
+    <button type="button" class="org-switch" aria-haspopup="listbox" aria-label="Organization: Contoso. Change Organization">
+      <span class="avatar">C</span>
+      <span class="lbl"><b>Contoso</b><span>Organization admin</span></span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"/></svg>
+    </button>
+
+    <nav class="nav" aria-label="Organization">
+      <div class="nav-group">
+        <a href="#" data-go="list" id="nav-overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          Overview
+        </a>
+        <a href="#" data-go="list" aria-current="page" id="nav-list">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 8v4l3 3"/><path d="M21 2v6h-6"/></svg>
+          App registrations
+        </a>
+        <a href="#" data-go="team" id="nav-teams">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          Teams
+        </a>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          Members
+        </a>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          Subscriptions
+        </a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">Administration</div>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="m4 7 8 6 8-6"/></svg>
+          Invitations
+        </a>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg>
+          Entra tenants
+        </a>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
+          Defaults
+        </a>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+          Mail connection
+        </a>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7"/><path d="m3 7 9 6 9-6"/><path d="m16 19 2 2 4-4"/></svg>
+          Email deliveries
+        </a>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          Requests <span class="count" aria-label="2 pending">2</span>
+        </a>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+          Audit log
+        </a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">Platform</div>
+        <a href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/></svg>
+          Operator console
+        </a>
+      </div>
+    </nav>
+
+    <div class="sidebar-foot">
+      <span class="avatar-person" aria-hidden="true">AK</span>
+      <span class="who"><b>Alex Kim</b><span>alex.kim@contoso.example</span></span>
+      <button type="button" class="btn btn-ghost btn-icon btn-sm" aria-label="Account menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ========== Main ========== -->
+  <div style="min-width:0">
+    <header class="topbar">
+      <button type="button" class="btn btn-ghost btn-icon menu-btn" id="menu-btn" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <nav class="crumbs" aria-label="Breadcrumb" id="crumbs">
+        <span><a href="#" data-go="list">Contoso</a></span><span aria-hidden="true">/</span><b>App registrations</b>
+      </nav>
+      <div class="spacer"></div>
+      <button type="button" class="btn btn-ghost btn-sm hide-sm" id="sync-pill" aria-label="Last sync 40 seconds ago, every minute">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        Synced 40 s ago
+      </button>
+    </header>
+
+    <!-- ===================== SCREEN: master list ===================== -->
+    <main class="content screen" id="screen-list">
+      <div class="page-head">
+        <div class="titles">
+          <div class="title-row"><h1>App registrations</h1></div>
+          <p class="desc">Every app registration in Contoso's Entra tenants, as Lookout last synced them. Expand a row for its client secrets and certificates; open one for its Rotation bindings, Entra owners and Notes.</p>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            Subscribe to this filter
+          </button>
+        </div>
+      </div>
+
+      <div class="toolbar" role="search" aria-label="Filter app registrations">
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input class="input" type="search" placeholder="Name contains…" aria-label="Name contains">
+        </div>
+        <select class="select chip-select" aria-label="Entra tenant"><option>Any Entra tenant</option><option>Contoso</option><option>Fabrikam</option></select>
+        <select class="select chip-select active" aria-label="Team"><option>Unclaimed</option><option>Any Team</option><option>Claimed by any Team</option><option>Payments</option><option>Platform</option></select>
+        <select class="select chip-select" aria-label="App registration"><option>Managed or not</option><option>Managed</option><option>Unmanaged</option></select>
+        <select class="select chip-select active" aria-label="Expiring within"><option>Expiring within 30 days</option><option>Any expiry</option><option>7 days</option><option>90 days</option></select>
+        <button type="button" class="btn btn-ghost btn-sm" id="more-filters-btn" aria-expanded="false" aria-controls="more-filters">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
+          More filters
+        </button>
+        <div class="right">
+          <label class="field" style="flex-direction:row;align-items:center;gap:6px">
+            <span class="faint">Sort</span>
+            <select class="select" style="height:30px;width:auto;font-size:13px"><option>Next expiry, soonest first</option><option>Name, A to Z</option><option>Name, Z to A</option><option>Most client secrets first</option></select>
+          </label>
+        </div>
+      </div>
+      <div class="more-filters" id="more-filters">
+        <label class="field">Unmanaged client secrets<select class="select"><option>Any</option><option>Has some</option><option>Has none</option></select></label>
+        <label class="field">Client secrets, at least<input class="input" type="number" min="0" placeholder="0"></label>
+        <label class="field">Client secrets, at most<input class="input" type="number" min="0" placeholder="Any"></label>
+        <label class="field">Expired client secrets<select class="select"><option>Any</option><option>Has some</option><option>Has none</option></select></label>
+        <label class="field">Write access<select class="select"><option>Any</option><option>Lookout can rotate</option><option>Lookout can't rotate</option></select></label>
+      </div>
+
+      <div class="result-line" role="status">
+        <span><b style="color:var(--fg)">6</b> app registrations match these filters.</span>
+        <span class="chips">
+          <span class="chip">Unclaimed <button type="button" aria-label="Remove filter: Unclaimed">×</button></span>
+          <span class="chip">Expiring within 30 days <button type="button" aria-label="Remove filter: Expiring within 30 days">×</button></span>
+        </span>
+        <a href="#" class="sm">Clear filters</a>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:36px"><span class="sr-only">Expand</span></th>
+              <th>Name</th>
+              <th>Entra tenant</th>
+              <th>Team</th>
+              <th class="num">Client secrets</th>
+              <th>Next expiry</th>
+              <th>Write access</th>
+              <th class="actions"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><button type="button" class="expander" aria-expanded="true" aria-controls="d1" aria-label="Hide the client secrets of billing-api"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></td>
+              <td><div class="cell-name"><a href="#" data-go="app">billing-api</a><span class="pill pill--plain">Unmanaged</span></div></td>
+              <td>Contoso</td>
+              <td class="faint">Unclaimed</td>
+              <td class="num">2</td>
+              <td><span class="pill pill--danger">Expires in 1 day</span></td>
+              <td><span class="pill pill--plain pill--outline">Yes</span></td>
+              <td class="actions"><div class="btn-group"><button type="button" class="btn btn-sm btn-primary" data-open-claim="billing-api">Claim</button><button type="button" class="btn btn-sm">Request</button></div></td>
+            </tr>
+            <tr class="detail" id="d1">
+              <td colspan="8">
+                <table class="mini">
+                  <thead><tr><th>Client secret</th><th>Hint</th><th>Expires</th><th>Managed</th></tr></thead>
+                  <tbody>
+                    <tr><td>ci-token</td><td><code>Qx8…</code></td><td><span class="pill pill--danger">Expires in 1 day</span></td><td><span class="pill pill--plain">Unmanaged</span></td></tr>
+                    <tr><td>legacy</td><td><code>m2P…</code></td><td><span class="pill pill--warning">Expires in 22 days</span></td><td><span class="pill pill--plain">Unmanaged</span></td></tr>
+                  </tbody>
+                </table>
+                <p class="xs faint" style="margin-top:8px">No certificates.</p>
+              </td>
+            </tr>
+            <tr>
+              <td><button type="button" class="expander" aria-expanded="false" aria-controls="d2" aria-label="Show the client secrets of payroll-sync"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></td>
+              <td><div class="cell-name"><a href="#" data-go="app">payroll-sync</a><span class="pill pill--plain">Unmanaged</span></div></td>
+              <td>Contoso</td>
+              <td class="faint">Unclaimed</td>
+              <td class="num">3</td>
+              <td><span class="pill pill--danger">Expires in 6 days</span></td>
+              <td><span class="pill pill--plain pill--outline">Yes</span></td>
+              <td class="actions"><div class="btn-group"><button type="button" class="btn btn-sm btn-primary" data-open-claim="payroll-sync">Claim</button><button type="button" class="btn btn-sm">Request</button></div></td>
+            </tr>
+            <tr class="detail" id="d2" hidden><td colspan="8"><p class="sm faint">3 client secrets.</p></td></tr>
+            <tr>
+              <td><button type="button" class="expander" aria-expanded="false" aria-controls="d3" aria-label="Show the client secrets of hr-portal"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></td>
+              <td><div class="cell-name"><a href="#" data-go="app">hr-portal</a><span class="pill pill--plain">Unmanaged</span><span class="pill pill--warning">Request pending</span></div></td>
+              <td>Fabrikam</td>
+              <td class="faint">Unclaimed</td>
+              <td class="num">1</td>
+              <td><span class="pill pill--warning">Expires in 14 days</span></td>
+              <td><span class="pill pill--plain pill--outline">Owned-only</span></td>
+              <td class="actions"><div class="btn-group"><button type="button" class="btn btn-sm btn-primary" data-open-claim="hr-portal">Claim</button><button type="button" class="btn btn-sm" disabled title="Payments already requested it">Request</button></div></td>
+            </tr>
+            <tr class="detail" id="d3" hidden><td colspan="8"><p class="sm faint">1 client secret.</p></td></tr>
+            <tr>
+              <td><button type="button" class="expander" aria-expanded="false" aria-controls="d4" aria-label="Show the client secrets of data-export"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></td>
+              <td><div class="cell-name"><a href="#" data-go="app">data-export</a><span class="pill pill--plain">Unmanaged</span></div></td>
+              <td>Contoso</td>
+              <td class="faint">Unclaimed</td>
+              <td class="num">1</td>
+              <td><span class="pill pill--warning">Expires in 19 days</span></td>
+              <td><span class="pill pill--plain pill--outline">Yes</span></td>
+              <td class="actions"><div class="btn-group"><button type="button" class="btn btn-sm btn-primary" data-open-claim="data-export">Claim</button><button type="button" class="btn btn-sm">Request</button></div></td>
+            </tr>
+            <tr class="detail" id="d4" hidden><td colspan="8"><p class="sm faint">1 client secret.</p></td></tr>
+            <tr>
+              <td><button type="button" class="expander" aria-expanded="false" aria-controls="d5" aria-label="Show the client secrets of GitHub - contoso/shared-modules"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></td>
+              <td><div class="cell-name"><a href="#" data-go="app">GitHub - contoso/shared-modules</a><span class="pill pill--plain">Unmanaged</span></div></td>
+              <td>Contoso</td>
+              <td class="faint">Unclaimed</td>
+              <td class="num">0</td>
+              <td><span class="pill pill--plain pill--outline">No expiry</span></td>
+              <td><span class="pill pill--plain pill--outline">Yes</span></td>
+              <td class="actions"><div class="btn-group"><button type="button" class="btn btn-sm btn-primary" data-open-claim="GitHub - contoso/shared-modules">Claim</button><button type="button" class="btn btn-sm">Request</button></div></td>
+            </tr>
+            <tr class="detail" id="d5" hidden><td colspan="8"><p class="sm faint">No client secrets. It signs in with federated credentials.</p></td></tr>
+            <tr>
+              <td><button type="button" class="expander" aria-expanded="false" aria-controls="d6" aria-label="Show the client secrets of Lookout Entra connection"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></td>
+              <td><div class="cell-name"><a href="#" data-go="app">Lookout Entra connection</a><span class="pill pill--info pill--plain">Entra connection</span><span class="pill pill--success">Self-rotation on</span></div></td>
+              <td>Contoso</td>
+              <td class="faint">—</td>
+              <td class="num">1</td>
+              <td><span class="pill pill--plain pill--outline">Expires in 179 days</span></td>
+              <td><span class="pill pill--plain pill--outline">Yes</span></td>
+              <td class="actions"><span class="xs faint">Can't be claimed</span></td>
+            </tr>
+            <tr class="detail" id="d6" hidden><td colspan="8"><p class="sm faint">1 client secret, rotated by Lookout itself.</p></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="display:flex;justify-content:center;margin-top:14px"><button type="button" class="btn btn-ghost btn-sm">Show more</button></div>
+    </main>
+
+    <!-- ===================== SCREEN: app registration ===================== -->
+    <main class="content screen" id="screen-app" hidden>
+      <div class="page-head">
+        <div class="titles">
+          <div class="title-row">
+            <h1>billing-api</h1>
+            <span class="pill pill--plain" id="app-managed-pill">Unmanaged</span>
+            <span class="pill pill--danger">Expires in 1 day</span>
+          </div>
+          <p class="desc sm">Contoso · Tenant-wide · <code>7c2f1a3e-5b64-4d2b-9f1e-0a8d7c6b5e41</code></p>
+        </div>
+        <div class="actions" id="app-actions-unclaimed">
+          <div class="btn-group">
+            <button type="button" class="btn btn-primary" data-open-claim="billing-api">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+              Claim
+            </button>
+            <button type="button" class="btn">Request</button>
+          </div>
+          <span class="divider-v hide-sm" aria-hidden="true"></span>
+          <button type="button" class="btn btn-ghost">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            Subscribe
+          </button>
+          <button type="button" class="btn btn-ghost">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            Refresh from Entra
+          </button>
+        </div>
+        <div class="actions" id="app-actions-claimed" hidden>
+          <button type="button" class="btn btn-danger">Release</button>
+          <span class="divider-v hide-sm" aria-hidden="true"></span>
+          <button type="button" class="btn btn-ghost">Subscribe</button>
+          <button type="button" class="btn btn-ghost">Refresh from Entra</button>
+        </div>
+      </div>
+
+      <!-- Mockup-only switch to show both states of the page -->
+      <div class="kv-row sm faint" style="margin:-8px 0 16px">
+        <span>Mockup variant:</span>
+        <div class="seg" role="group" aria-label="Page state">
+          <button type="button" data-variant="unclaimed" aria-pressed="true">Unclaimed</button>
+          <button type="button" data-variant="claimed" aria-pressed="false">Claimed by Payments</button>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div>
+          <!-- Rotation bindings -->
+          <section class="section" style="margin-top:0">
+            <div class="section-head">
+              <h2>Rotation bindings</h2>
+              <div class="actions" id="binding-create" hidden><button type="button" class="btn btn-sm btn-primary">Create a Rotation binding</button></div>
+              <p class="desc">Each rotates one of this app registration's client secrets into a Key Vault secret before it expires. Lookout writes the new value to the vault and never keeps it.</p>
+            </div>
+            <div class="empty" id="binding-empty">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <h3>No Rotation bindings yet</h3>
+              <p class="sm">Claim billing-api for a Team first. Then bind a client secret to a Key Vault secret and Lookout rotates it 30 days before it expires.</p>
+              <button type="button" class="btn btn-sm btn-primary" data-open-claim="billing-api">Claim billing-api</button>
+            </div>
+            <div class="card" id="binding-card" hidden>
+              <div class="card-head">
+                <h2><code style="font-size:13px">billing-api-client-secret</code></h2>
+                <span class="pill pill--success">Active</span>
+                <span class="xs faint" style="flex-basis:100%">https://kv-contoso-prod.vault.azure.net/</span>
+              </div>
+              <div class="card-body">
+                <dl class="dl">
+                  <dt>Current client secret</dt>
+                  <dd><span class="kv-row">Lookout: billing-api-client-secret 2026-11-16 <code>k9A…</code> <span class="pill pill--plain pill--outline">Expires in 180 days</span></span></dd>
+                  <dt>Superseded</dt>
+                  <dd><span class="kv-row">ci-token <code>Qx8…</code> <span class="pill pill--warning">Cleanup in 1 day</span> <button type="button" class="btn btn-xs btn-danger">Clean up now</button></span></dd>
+                  <dt>Rotation</dt>
+                  <dd>30 days before expiry, to a client secret valid for 180 days. Heads-up 40 days and Deletion warning 15 days before expiry.</dd>
+                  <dt>Extra recipients</dt>
+                  <dd class="faint">None</dd>
+                  <dt>Last rotated</dt>
+                  <dd><time datetime="2026-11-16T09:47:39Z">16 Nov 2026, 09:47</time></dd>
+                </dl>
+                <div style="margin-top:14px" class="note">
+                  <span class="avatar-person" aria-hidden="true">AK</span>
+                  <div>
+                    <p>Vault is read by the billing-api AKS workload identity; the app reloads the secret on a 5 minute cache.</p>
+                    <p class="meta">Note by Alex Kim · 12 Nov 2026 · <a href="#">Edit</a></p>
+                  </div>
+                </div>
+              </div>
+              <div class="card-foot">
+                <button type="button" class="btn btn-sm">Force rotation</button>
+                <button type="button" class="btn btn-sm btn-ghost">Edit</button>
+                <button type="button" class="btn btn-sm btn-danger" style="margin-left:auto">Delete binding</button>
+              </div>
+            </div>
+            <div class="kv-row sm" style="margin-top:12px;padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface)">
+              <span class="muted"><b style="color:var(--fg);font-weight:500">App registration default:</b> none. New Rotation bindings start from the Organization defaults.</span>
+              <button type="button" class="btn btn-xs btn-ghost" style="margin-left:auto">Edit</button>
+            </div>
+          </section>
+
+          <!-- Client secrets -->
+          <section class="section">
+            <div class="section-head">
+              <h2>Client secrets <span class="pill pill--plain" style="vertical-align:middle">2</span></h2>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Client secret</th><th>Expires</th><th>Managed</th><th style="min-width:150px">Note</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td><div class="cell-name"><span style="font-weight:500">ci-token</span><code class="faint">Qx8…</code></div><span class="sub" style="white-space:nowrap">Key ID <code>7f2a…c1d9</code></span></td>
+                    <td><span class="pill pill--danger">Expires in 1 day</span><span class="sub">17 Nov 2026, 21:19</span></td>
+                    <td><span class="pill pill--plain">Unmanaged</span></td>
+                    <td class="sm"><span class="muted">Used by the GitHub deploy workflow.</span> <a href="#" class="xs">Edit</a></td>
+                    <td class="actions"><button type="button" class="btn btn-xs btn-ghost btn-icon" aria-label="Subscribe to this client secret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button></td>
+                  </tr>
+                  <tr>
+                    <td><div class="cell-name"><span style="font-weight:500">legacy</span><code class="faint">m2P…</code></div><span class="sub" style="white-space:nowrap">Key ID <code>3b61…e8f0</code></span></td>
+                    <td><span class="pill pill--warning">Expires in 22 days</span><span class="sub">8 Dec 2026, 14:02</span></td>
+                    <td><span class="pill pill--plain">Unmanaged</span></td>
+                    <td class="faint sm"><a href="#">Add a Note</a></td>
+                    <td class="actions"><button type="button" class="btn btn-xs btn-ghost btn-icon" aria-label="Subscribe to this client secret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="section">
+            <div class="section-head"><h2>Certificates</h2><p class="desc">Lookout shows when they expire but never changes them.</p></div>
+            <p class="sm faint">No certificates.</p>
+          </section>
+
+          <section class="section">
+            <div class="section-head"><h2>Entra owners</h2><p class="desc">Lookout shows their object IDs; look them up in the Entra admin center.</p></div>
+            <div class="callout callout--warning">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
+              <span>Lookout's Entra connection isn't one of them. A Team owner must be an Entra owner to claim directly; otherwise send a Claim request.</span>
+            </div>
+            <ul style="margin:10px 0 0;padding:0;list-style:none" class="stack">
+              <li><code>4d1e8a7b-9c3f-4b2e-a6d5-0f7e3c2b1a98</code></li>
+              <li><code>8b6f2c41-d0a3-4e7f-9b15-6c2d8e4f0a37</code></li>
+            </ul>
+          </section>
+        </div>
+
+        <aside class="stack">
+          <div class="card">
+            <div class="card-head"><h2>Details</h2></div>
+            <div class="card-body">
+              <dl class="dl dl--stack">
+                <dt>Entra tenant</dt><dd>Contoso <span class="faint">(Tenant-wide)</span></dd>
+                <dt>Application (client) ID</dt><dd><code>7c2f1a3e-5b64-4d2b-9f1e-0a8d7c6b5e41</code></dd>
+                <dt>Object ID</dt><dd><code>b8e4d1f0-2a7c-4e9b-8d3f-6c5a4b3e2d10</code></dd>
+                <dt>Team</dt><dd id="detail-team"><span class="faint">Unclaimed</span></dd>
+                <dt>Write access</dt><dd>Yes</dd>
+                <dt>Created in Entra</dt><dd><time datetime="2026-11-15T21:19:33Z">15 Nov 2026, 21:19</time></dd>
+                <dt>Last synced</dt><dd><time datetime="2026-11-16T09:46:16Z">16 Nov 2026, 09:46</time> <span class="faint">(40 s ago)</span></dd>
+              </dl>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Note</h2><button type="button" class="btn btn-xs btn-ghost">Edit</button></div>
+            <div class="card-body note">
+              <span class="avatar-person" aria-hidden="true">SR</span>
+              <div>
+                <p>Backs the invoicing service. Owners are on the Payments Team; rotation must land before the 1 Dec close.</p>
+                <p class="meta">Sam Rivera · 10 Nov 2026</p>
+              </div>
+            </div>
+          </div>
+          <div class="card" id="pending-request-card">
+            <div class="card-head"><h2>Claim requests</h2><span class="pill pill--warning">1 pending</span></div>
+            <div class="card-body sm">
+              <p><b style="font-weight:500">Payments</b> requested it on 15 Nov 2026.</p>
+              <p class="muted" style="margin-top:4px">"We own the billing service and need rotation before the close."</p>
+              <div class="btn-group" style="margin-top:10px"><button type="button" class="btn btn-sm btn-primary">Approve</button><button type="button" class="btn btn-sm">Deny</button></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ===================== SCREEN: Team ===================== -->
+    <main class="content screen" id="screen-team" hidden>
+      <div class="page-head">
+        <div class="titles">
+          <div class="title-row"><h1>Payments</h1><span class="pill pill--accent pill--plain">Team owner</span></div>
+          <p class="desc">You can manage this Team. Every Team keeps at least one Team owner.</p>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-primary">Add a member</button>
+          <button type="button" class="btn btn-ghost">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            Subscribe
+          </button>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Team">
+        <button type="button" role="tab" aria-selected="true">Members <span class="count">3</span></button>
+        <button type="button" role="tab" aria-selected="false">App registrations <span class="count">4</span></button>
+        <button type="button" role="tab" aria-selected="false">Digest</button>
+        <button type="button" role="tab" aria-selected="false">Subscriptions <span class="count">1</span></button>
+      </div>
+
+      <div class="two-col">
+        <div class="stack">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Name</th><th>Team role</th><th>Last sign-in</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><div class="cell-name"><span class="avatar-person" style="width:26px;height:26px;font-size:11px" aria-hidden="true">AK</span><div><span style="font-weight:500">Alex Kim</span><span class="sub">alex.kim@contoso.example</span></div></div></td>
+                  <td><span class="pill pill--accent pill--plain">Team owner</span></td>
+                  <td class="muted"><time datetime="2026-11-16T09:45:40Z">16 Nov 2026, 09:45</time></td>
+                  <td class="actions"><div class="btn-group"><button type="button" class="btn btn-xs btn-ghost">Make Team member</button><button type="button" class="btn btn-xs btn-ghost btn-icon" aria-label="More actions" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></td>
+                </tr>
+                <tr>
+                  <td><div class="cell-name"><span class="avatar-person" style="width:26px;height:26px;font-size:11px;background:var(--success-soft);color:var(--success-soft-fg)" aria-hidden="true">SR</span><div><span style="font-weight:500">Sam Rivera</span><span class="sub">sam.rivera@contoso.example</span></div></div></td>
+                  <td><span class="pill pill--plain">Team member</span></td>
+                  <td class="muted"><time datetime="2026-11-14T16:02:00Z">14 Nov 2026, 16:02</time></td>
+                  <td class="actions"><div class="btn-group"><button type="button" class="btn btn-xs btn-ghost">Make Team owner</button><button type="button" class="btn btn-xs btn-ghost btn-icon" aria-label="More actions" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></td>
+                </tr>
+                <tr>
+                  <td><div class="cell-name"><span class="avatar-person" style="width:26px;height:26px;font-size:11px;background:var(--warning-soft);color:var(--warning-soft-fg)" aria-hidden="true">JO</span><div><span style="font-weight:500">Jordan Okafor</span><span class="sub">jordan.okafor@contoso.example</span></div></div></td>
+                  <td><span class="pill pill--plain">Team member</span></td>
+                  <td class="faint">Never</td>
+                  <td class="actions"><div class="btn-group"><button type="button" class="btn btn-xs btn-ghost">Make Team owner</button><button type="button" class="btn btn-xs btn-ghost btn-icon" aria-label="More actions" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Add a member</h2><span class="sm faint">Anyone in Contoso can join its Teams. Invite people to the Organization first.</span></div>
+            <div class="card-body">
+              <form class="inline-form" onsubmit="return false">
+                <label class="field">Organization member<select class="select"><option>Choose a member…</option><option>Priya Natarajan</option><option>Chris Dubois</option></select></label>
+                <label class="field" style="flex:0 1 160px">Team role<select class="select"><option>Team member</option><option>Team owner</option></select></label>
+                <button type="submit" class="btn btn-primary" disabled>Add to Team</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="card danger-zone">
+            <div class="card-head"><h2>Delete this Team</h2></div>
+            <div class="card-body stack">
+              <p class="sm muted">This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can't be undone.</p>
+              <button type="button" class="btn btn-danger" style="border-color:var(--border-strong)">Delete Team…</button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="stack">
+          <div class="card">
+            <div class="card-head"><h2>At a glance</h2></div>
+            <div class="card-body stack">
+              <div>
+                <div class="kv-row sm"><span class="muted">Claimed app registrations</span><b style="margin-left:auto">4</b></div>
+                <div class="kv-row sm" style="margin-top:6px"><span class="muted">Rotation bindings</span><b style="margin-left:auto">3 active</b></div>
+                <div class="kv-row sm" style="margin-top:6px"><span class="muted">Next expiry</span><span class="pill pill--warning" style="margin-left:auto">19 days</span></div>
+              </div>
+              <div>
+                <div class="kv-row xs faint" style="margin-bottom:4px"><span>Managed client secrets</span><span style="margin-left:auto">3 of 5</span></div>
+                <div class="progress"><span style="width:60%"></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Team digest</h2><span class="pill pill--success">Weekly</span></div>
+            <div class="card-body sm">
+              <p class="muted">Mondays at 09:00, Europe/London. Goes to every Team member and 1 extra recipient.</p>
+              <p class="faint xs" style="margin-top:6px">Next: Mon 23 Nov 2026</p>
+            </div>
+            <div class="card-foot"><button type="button" class="btn btn-xs btn-ghost">Edit</button><button type="button" class="btn btn-xs btn-ghost">Send a preview</button></div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- ========== Claim dialog ========== -->
+<dialog id="claim-dialog" aria-labelledby="claim-title">
+  <form method="dialog" class="card">
+    <div class="card-head"><h2 id="claim-title">Claim <span id="claim-app">billing-api</span></h2></div>
+    <div class="card-body stack">
+      <p class="sm muted">Team owners claim directly if they're one of its Entra owners, which Lookout checks with Entra now. Organization admins can claim for any Team.</p>
+      <label class="field">Team<select class="select" id="claim-team"><option>Payments</option><option>Platform</option></select></label>
+      <div class="callout callout--warning sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"/><path d="M12 8v4M12 16h.01"/></svg>
+        <span>Not an Entra owner? <a href="#">Request it instead</a> and an Organization admin will decide.</span>
+      </div>
+    </div>
+    <div class="card-foot">
+      <button type="button" class="btn" value="cancel" data-close-claim>Cancel</button>
+      <button type="submit" class="btn btn-primary" value="claim">Claim for this Team</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+
+    // ---- Theme: system / light / dark, persisted per browser ----
+    var themeButtons = document.querySelectorAll("[data-theme-choice]");
+    function currentChoice() {
+      try { return localStorage.getItem("lookout-theme") || "system"; } catch (e) { return "system"; }
+    }
+    function applyTheme(choice) {
+      if (choice === "light" || choice === "dark") root.setAttribute("data-theme", choice);
+      else root.removeAttribute("data-theme");
+      try {
+        if (choice === "system") localStorage.removeItem("lookout-theme");
+        else localStorage.setItem("lookout-theme", choice);
+      } catch (e) {}
+      themeButtons.forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-choice") === choice));
+      });
+    }
+    applyTheme(currentChoice());
+    themeButtons.forEach(function (b) {
+      b.addEventListener("click", function () { applyTheme(b.getAttribute("data-theme-choice")); });
+    });
+
+    // ---- Screens ----
+    var screens = { list: "screen-list", app: "screen-app", team: "screen-team" };
+    var navFor = { list: "nav-list", app: "nav-list", team: "nav-teams" };
+    var crumbs = document.getElementById("crumbs");
+    var crumbHtml = {
+      list: '<span><a href="#" data-go="list">Contoso</a></span><span aria-hidden="true">/</span><b>App registrations</b>',
+      app: '<span><a href="#" data-go="list">Contoso</a></span><span aria-hidden="true">/</span><span><a href="#" data-go="list">App registrations</a></span><span aria-hidden="true">/</span><b>billing-api</b>',
+      team: '<span><a href="#" data-go="list">Contoso</a></span><span aria-hidden="true">/</span><span><a href="#" data-go="team">Teams</a></span><span aria-hidden="true">/</span><b>Payments</b>'
+    };
+    function go(name) {
+      Object.keys(screens).forEach(function (k) {
+        var el = document.getElementById(screens[k]);
+        el.hidden = k !== name;
+      });
+      document.querySelectorAll(".nav [aria-current]").forEach(function (a) { a.removeAttribute("aria-current"); });
+      document.getElementById(navFor[name]).setAttribute("aria-current", "page");
+      crumbs.innerHTML = crumbHtml[name];
+      closeDrawer();
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+    document.addEventListener("click", function (e) {
+      var go_ = e.target.closest("[data-go]");
+      if (go_) { e.preventDefault(); go(go_.getAttribute("data-go")); }
+    });
+
+    // ---- Drawer (phone) ----
+    var sidebar = document.getElementById("sidebar");
+    var scrim = document.getElementById("scrim");
+    var menuBtn = document.getElementById("menu-btn");
+    function openDrawer() { sidebar.classList.add("open"); scrim.classList.add("open"); menuBtn.setAttribute("aria-expanded", "true"); }
+    function closeDrawer() { sidebar.classList.remove("open"); scrim.classList.remove("open"); menuBtn.setAttribute("aria-expanded", "false"); }
+    menuBtn.addEventListener("click", function () { sidebar.classList.contains("open") ? closeDrawer() : openDrawer(); });
+    scrim.addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeDrawer(); });
+
+    // ---- More filters ----
+    var moreBtn = document.getElementById("more-filters-btn");
+    var more = document.getElementById("more-filters");
+    moreBtn.addEventListener("click", function () {
+      var open = more.classList.toggle("open");
+      moreBtn.setAttribute("aria-expanded", String(open));
+    });
+
+    // ---- Row expanders ----
+    document.querySelectorAll(".expander").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var open = b.getAttribute("aria-expanded") === "true";
+        var row = document.getElementById(b.getAttribute("aria-controls"));
+        b.setAttribute("aria-expanded", String(!open));
+        row.hidden = open;
+        var label = b.getAttribute("aria-label");
+        b.setAttribute("aria-label", open ? label.replace("Hide", "Show") : label.replace("Show", "Hide"));
+      });
+    });
+
+    // ---- App page variant (mockup only) ----
+    function setVariant(v) {
+      var claimed = v === "claimed";
+      document.getElementById("app-actions-unclaimed").hidden = claimed;
+      document.getElementById("app-actions-claimed").hidden = !claimed;
+      document.getElementById("binding-empty").hidden = claimed;
+      document.getElementById("binding-card").hidden = !claimed;
+      document.getElementById("binding-create").hidden = !claimed;
+      document.getElementById("pending-request-card").hidden = claimed;
+      var pill = document.getElementById("app-managed-pill");
+      pill.textContent = claimed ? "Managed" : "Unmanaged";
+      pill.className = claimed ? "pill pill--success pill--plain" : "pill pill--plain";
+      document.getElementById("detail-team").innerHTML = claimed
+        ? '<a href="#" data-go="team">Payments</a> <span class="faint">· claimed 16 Nov 2026</span>'
+        : '<span class="faint">Unclaimed</span>';
+      document.querySelectorAll("[data-variant]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-variant") === v));
+      });
+    }
+    document.querySelectorAll("[data-variant]").forEach(function (b) {
+      b.addEventListener("click", function () { setVariant(b.getAttribute("data-variant")); });
+    });
+
+    // ---- Claim dialog + toast ----
+    var dialog = document.getElementById("claim-dialog");
+    var claimApp = document.getElementById("claim-app");
+    var lastTrigger = null;
+    document.addEventListener("click", function (e) {
+      var t = e.target.closest("[data-open-claim]");
+      if (!t) return;
+      lastTrigger = t;
+      claimApp.textContent = t.getAttribute("data-open-claim");
+      if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", "");
+    });
+    document.querySelector("[data-close-claim]").addEventListener("click", function () { dialog.close("cancel"); });
+    dialog.addEventListener("close", function () {
+      if (dialog.returnValue === "claim") {
+        var team = document.getElementById("claim-team").value;
+        toast("Claimed " + claimApp.textContent + " for " + team, "Directly, as one of its Entra owners.");
+        if (claimApp.textContent === "billing-api") { go("app"); setVariant("claimed"); }
+      }
+      if (lastTrigger && lastTrigger.isConnected) lastTrigger.focus();
+    });
+
+    var toasts = document.getElementById("toasts");
+    function toast(title, body) {
+      var el = document.createElement("div");
+      el.className = "toast";
+      el.setAttribute("role", "status");
+      el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>'
+        + '<div><b></b><span class="muted"></span></div>'
+        + '<button type="button" class="btn btn-ghost btn-icon btn-xs close" aria-label="Dismiss">×</button>';
+      el.querySelector("b").textContent = title;
+      el.querySelector("span").textContent = body;
+      toasts.appendChild(el);
+      var remove = function () { el.classList.add("leaving"); setTimeout(function () { el.remove(); }, 200); };
+      el.querySelector(".close").addEventListener("click", remove);
+      setTimeout(remove, 6000);
+    }
+  })();
+</script>
+</body>
+</html>
