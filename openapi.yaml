@@ -36,6 +36,11 @@ tags:
     description: The signed-in Account, its Organizations and its Invitations.
   - name: organizations
     description: An Organization and its members. Only its members can see it.
+  - name: teams
+    description: |
+      Teams in an Organization, their Team members and Team owners. Any
+      member can see them and create one. Team owners manage their Team, and
+      Organization admins can act as a Team owner of any Team.
   - name: invitations
     description: Invitations to join an Organization, which Organization admins send.
   - name: audit
@@ -383,10 +388,44 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/members/{accountId}:
+    get:
+      operationId: getMember
+      summary: Get an Organization member and their Teams
+      description: |
+        Any member. The member, and each Team they're on with their role
+        there. `lastTeamOwner` marks the Teams where removing them from the
+        Organization needs a replacement Team owner.
+      tags:
+        - organizations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: The member and their Teams.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
     delete:
       operationId: removeMember
       summary: Remove an Organization member
-      description: Organization admins only. An Organization always keeps at least one Organization admin, so removing the last one answers 409.
+      description: |
+        Organization admins only. An Organization always keeps at least one
+        Organization admin, so removing the last one answers 409.
+
+        Removing someone also removes them from every Team they're on. Every
+        Team keeps at least one Team owner, so for each Team where they're
+        the last Team owner, name a replacement with `replacementOwner`;
+        otherwise it answers 409 and names those Teams. GET
+        /api/v1/orgs/{orgSlug}/members/{accountId} lists them. The
+        replacements and the removal happen together, or not at all.
       tags:
         - organizations
       security:
@@ -395,6 +434,21 @@ paths:
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
         - $ref: "#/components/parameters/AccountId"
+        - name: replacementOwner
+          in: query
+          description: |
+            A replacement Team owner, as `<teamId>:<accountId>`: the
+            Organization member who becomes a Team owner of that Team, added
+            to it if they aren't on it. Repeat it once per Team. Each Team
+            must be one the removed member is a Team owner of.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 100
+            items:
+              type: string
+              pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
       responses:
         "204":
           description: Removed.
@@ -434,6 +488,338 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Member"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer:
+    get:
+      operationId: previewOwnershipTransfer
+      summary: Preview a Team ownership transfer
+      description: |
+        Organization admins only. Shows what POST would do now, changing
+        nothing: for each Team the member is a Team owner of, whether the
+        target is added, promoted or already a Team owner, and whether the
+        member is demoted or removed.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+        - name: targetAccountId
+          in: query
+          required: true
+          description: The Organization member who takes over.
+          schema:
+            type: string
+            format: uuid
+        - name: removeSource
+          in: query
+          description: Remove the member from those Teams, instead of making them a Team member.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: What the transfer would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: transferOwnership
+      summary: Transfer Team ownership
+      description: |
+        Organization admins only. Makes the target a Team owner of every
+        Team the member is a Team owner of, adding them to a Team if they
+        aren't on it, then demotes the member to Team member there, or
+        removes them if `removeSource` is set. Teams where the member is
+        only a Team member are left alone.
+
+        It's idempotent: once the member owns no Teams, it changes nothing.
+        Each Team it changes gets its own audit entry, all written in the
+        same transaction as the change.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferOwnershipRequest"
+      responses:
+        "200":
+          description: What the transfer did. It matches the preview made just before.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams:
+    get:
+      operationId: listTeams
+      summary: List the Organization's Teams
+      description: Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Teams, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createTeam
+      summary: Create a Team
+      description: Any member. The member who creates it becomes its first Team owner. Team names are unique in an Organization, ignoring case.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTeamRequest"
+      responses:
+        "201":
+          description: The new Team.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}:
+    get:
+      operationId: getTeam
+      summary: Get a Team
+      description: Any member.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: The Team.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/delete:
+    post:
+      operationId: deleteTeam
+      summary: Delete a Team
+      description: |
+        Team owners, and Organization admins for any Team. `confirmName` must
+        be the Team's name, exactly, or it answers 400. Deleting a Team ends
+        every membership of it, in the same transaction.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteTeamRequest"
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members:
+    get:
+      operationId: listTeamMembers
+      summary: List a Team's members
+      description: Any member. Every Team member and Team owner, with their last sign-in.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: The Team's members, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMemberList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: addTeamMember
+      summary: Add an Organization member to a Team
+      description: Team owners, and Organization admins for any Team. Only members of the Organization can join its Teams.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddTeamMemberRequest"
+      responses:
+        "201":
+          description: The new Team member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMember"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}:
+    delete:
+      operationId: removeTeamMember
+      summary: Remove someone from a Team, or leave it
+      description: |
+        Team owners, and Organization admins for any Team, can remove anyone.
+        Any Team member can remove themselves, which is leaving the Team.
+
+        Every Team keeps at least one Team owner. Removing the last one
+        answers 409 unless `replacementOwnerId` names who becomes a Team
+        owner in their place, in the same action.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/AccountId"
+        - $ref: "#/components/parameters/ReplacementOwnerId"
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role:
+    put:
+      operationId: setTeamMemberRole
+      summary: Make someone a Team owner or Team member
+      description: |
+        Team owners, and Organization admins for any Team. Demoting the last
+        Team owner answers 409 unless `replacementOwnerId` names who becomes
+        a Team owner in their place, in the same action.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTeamMemberRoleRequest"
+      responses:
+        "200":
+          description: The Team member, with their new role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMember"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -782,6 +1168,24 @@ components:
       schema:
         type: string
         format: uuid
+    TeamId:
+      name: teamId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ReplacementOwnerId:
+      name: replacementOwnerId
+      in: query
+      description: |
+        Who becomes a Team owner in this same action, when you demote or
+        remove a Team owner: an Organization member other than that Team
+        owner, added to the Team if they aren't on it. Required when the
+        Team would otherwise lose its last Team owner.
+      schema:
+        type: string
+        format: uuid
     AuditCursor:
       name: cursor
       in: query
@@ -1116,6 +1520,246 @@ components:
       properties:
         role:
           $ref: "#/components/schemas/Role"
+    MemberDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - member
+        - teams
+      properties:
+        member:
+          $ref: "#/components/schemas/Member"
+        teams:
+          type: array
+          description: The Teams the member is on, by name.
+          items:
+            $ref: "#/components/schemas/MemberTeam"
+    MemberTeam:
+      type: object
+      additionalProperties: false
+      description: A Team an Organization member is on, and their role there.
+      required:
+        - team
+        - role
+        - lastTeamOwner
+      properties:
+        team:
+          $ref: "#/components/schemas/TeamName"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        lastTeamOwner:
+          type: boolean
+          description: Whether they're the Team's only Team owner, so removing them from the Organization needs a replacement.
+    TeamRole:
+      type: string
+      description: A Team member's role in the Team. Team owners manage the Team.
+      enum:
+        - member
+        - owner
+    TeamName:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+    Team:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - createdAt
+        - memberCount
+        - owners
+        - myRole
+        - canManage
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        createdAt:
+          type: string
+          format: date-time
+        memberCount:
+          type: integer
+          minimum: 1
+          description: How many Team members and Team owners it has.
+        owners:
+          type: array
+          description: The Team owners, by name. There's always at least one.
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/AccountName"
+        myRole:
+          type: string
+          nullable: true
+          enum:
+            - member
+            - owner
+          description: The signed-in Account's role in the Team, or null if it isn't on it.
+        canManage:
+          type: boolean
+          description: Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin.
+    TeamList:
+      type: object
+      additionalProperties: false
+      required:
+        - teams
+      properties:
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/Team"
+    CreateTeamRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Payments
+    DeleteTeamRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - confirmName
+      properties:
+        confirmName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The Team's name, typed to confirm.
+    TeamMember:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+        - role
+        - addedAt
+        - lastSignInAt
+      properties:
+        account:
+          $ref: "#/components/schemas/AccountSummary"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        addedAt:
+          type: string
+          format: date-time
+        lastSignInAt:
+          type: string
+          format: date-time
+    TeamMemberList:
+      type: object
+      additionalProperties: false
+      required:
+        - members
+      properties:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/TeamMember"
+    AddTeamMemberRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - accountId
+        - role
+      properties:
+        accountId:
+          type: string
+          format: uuid
+          description: An Organization member.
+        role:
+          $ref: "#/components/schemas/TeamRole"
+    SetTeamMemberRoleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+      properties:
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        replacementOwnerId:
+          type: string
+          format: uuid
+          description: |
+            When demoting a Team owner: who becomes a Team owner in their
+            place, added to the Team if they aren't on it. Required when the
+            Team would otherwise lose its last Team owner.
+    TransferOwnershipRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - targetAccountId
+      properties:
+        targetAccountId:
+          type: string
+          format: uuid
+          description: The Organization member who takes over.
+        removeSource:
+          type: boolean
+          default: false
+          description: Remove the member from the Teams they owned, instead of making them a Team member.
+    OwnershipTransfer:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - target
+        - removeSource
+        - teams
+      properties:
+        source:
+          $ref: "#/components/schemas/AccountName"
+        target:
+          $ref: "#/components/schemas/AccountName"
+        removeSource:
+          type: boolean
+        teams:
+          type: array
+          description: One per Team the source is a Team owner of, by name. Empty when there's nothing to transfer.
+          items:
+            $ref: "#/components/schemas/OwnershipTransferTeam"
+    OwnershipTransferTeam:
+      type: object
+      additionalProperties: false
+      required:
+        - team
+        - target
+        - source
+      properties:
+        team:
+          $ref: "#/components/schemas/TeamName"
+        target:
+          type: string
+          description: |
+            What happens to the target: `added` to the Team as a Team owner,
+            `promoted` from Team member, or `unchanged` because they're
+            already a Team owner.
+          enum:
+            - added
+            - promoted
+            - unchanged
+        source:
+          type: string
+          description: What happens to the source.
+          enum:
+            - demoted
+            - removed
     InvitationStatus:
       type: string
       description: A pending Invitation whose 14 days have passed is `expired`.
@@ -1348,6 +1992,9 @@ components:
           enum:
             - platform_operator
             - organization_admin
+            - organization_member
+            - team_owner
+            - team_member
             - invitee
             - system
         action:

@@ -1,0 +1,89 @@
+-- Teams and their members. Every query takes the Organization's ID, so a
+-- handler can only reach Teams in the Organization that the authorization
+-- layer resolved for the request. Changes run under LockOrganization.
+
+-- name: CreateTeam :one
+INSERT INTO teams (organization_id, name, created_by)
+VALUES ($1, $2, $3)
+RETURNING *;
+
+-- name: ListTeams :many
+-- The Organization's Teams, each with its member count and the given
+-- Account's role in it, if any.
+SELECT teams.id, teams.name, teams.created_at,
+    (SELECT count(*) FROM team_members tm WHERE tm.team_id = teams.id)::bigint AS member_count,
+    mine.role AS my_role
+FROM teams
+LEFT JOIN team_members mine ON mine.team_id = teams.id AND mine.account_id = sqlc.arg(account_id)::uuid
+WHERE teams.organization_id = $1
+ORDER BY lower(teams.name), teams.id;
+
+-- name: GetTeam :one
+SELECT teams.id, teams.name, teams.created_at,
+    (SELECT count(*) FROM team_members tm WHERE tm.team_id = teams.id)::bigint AS member_count,
+    mine.role AS my_role
+FROM teams
+LEFT JOIN team_members mine ON mine.team_id = teams.id AND mine.account_id = sqlc.arg(account_id)::uuid
+WHERE teams.organization_id = $1 AND teams.id = sqlc.arg(team_id)::uuid;
+
+-- name: ListTeamOwners :many
+-- The Team owners of the given Teams, by name.
+SELECT team_members.team_id, accounts.id, accounts.display_name
+FROM team_members
+JOIN accounts ON accounts.id = team_members.account_id
+WHERE team_members.organization_id = $1
+  AND team_members.team_id = ANY (sqlc.arg(team_ids)::uuid[])
+  AND team_members.role = 'owner'
+ORDER BY accounts.display_name, accounts.id;
+
+-- name: ListTeamMembers :many
+SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
+    team_members.role, team_members.added_at
+FROM team_members
+JOIN accounts ON accounts.id = team_members.account_id
+WHERE team_members.organization_id = $1 AND team_members.team_id = $2
+ORDER BY accounts.display_name, accounts.id;
+
+-- name: GetTeamMember :one
+SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
+    team_members.role, team_members.added_at
+FROM team_members
+JOIN accounts ON accounts.id = team_members.account_id
+WHERE team_members.organization_id = $1 AND team_members.team_id = $2 AND team_members.account_id = $3;
+
+-- name: AddTeamMember :execrows
+-- Adds an Organization member to a Team, unless they're already on it.
+INSERT INTO team_members (team_id, organization_id, account_id, role)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (team_id, account_id) DO NOTHING;
+
+-- name: SetTeamMemberRole :execrows
+UPDATE team_members SET role = $4
+WHERE organization_id = $1 AND team_id = $2 AND account_id = $3;
+
+-- name: RemoveTeamMember :execrows
+DELETE FROM team_members
+WHERE organization_id = $1 AND team_id = $2 AND account_id = $3;
+
+-- name: CountOtherTeamOwners :one
+-- The Team owners of a Team other than the given Account.
+SELECT count(*) FROM team_members
+WHERE organization_id = $1 AND team_id = $2 AND role = 'owner' AND account_id <> $3;
+
+-- name: DeleteTeam :execrows
+-- Deletes a Team; its memberships go with it.
+DELETE FROM teams WHERE organization_id = $1 AND id = $2;
+
+-- name: ListAccountTeams :many
+-- The Teams an Account is on, with its role and each Team's owner count.
+SELECT teams.id, teams.name, team_members.role,
+    (SELECT count(*) FROM team_members o WHERE o.team_id = teams.id AND o.role = 'owner')::bigint AS owner_count
+FROM team_members
+JOIN teams ON teams.id = team_members.team_id
+WHERE team_members.organization_id = $1 AND team_members.account_id = $2
+ORDER BY lower(teams.name), teams.id;
+
+-- name: RemoveAccountFromTeams :execrows
+-- Ends every Team membership an Account has in an Organization.
+DELETE FROM team_members
+WHERE organization_id = $1 AND account_id = $2;

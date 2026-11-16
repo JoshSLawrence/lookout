@@ -73,7 +73,15 @@ func (s *Server) RemoveMember(ctx context.Context, req api.RemoveMemberRequestOb
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Tenancy.RemoveMember(ctx, m, req.AccountId); err != nil {
+	var params []string
+	if req.Params.ReplacementOwner != nil {
+		params = *req.Params.ReplacementOwner
+	}
+	replacements, bad := parseReplacements(params)
+	if bad != nil {
+		return *bad, nil
+	}
+	if err := s.Tenancy.RemoveMember(ctx, m, req.AccountId, replacements); err != nil {
 		return failure(err, memberNotFound)
 	}
 	return api.RemoveMember204Response{}, nil

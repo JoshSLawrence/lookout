@@ -1,0 +1,585 @@
+package httpapi_test
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+)
+
+func (h *harness) createTeam(b *browser, slug, name string) api.Team {
+	h.t.Helper()
+	res := h.call(b, http.MethodPost, "/api/v1/orgs/"+slug+"/teams", api.CreateTeamRequest{Name: name})
+	wantStatus(h.t, res, http.StatusCreated)
+	return decode[api.Team](h.t, res)
+}
+
+func teamPath(slug string, teamID uuid.UUID) string {
+	return "/api/v1/orgs/" + slug + "/teams/" + teamID.String()
+}
+
+func (h *harness) addTeamMember(b *browser, slug string, teamID, accountID uuid.UUID, role api.TeamRole) *response {
+	h.t.Helper()
+	return h.call(b, http.MethodPost, teamPath(slug, teamID)+"/members", api.AddTeamMemberRequest{AccountId: accountID, Role: role})
+}
+
+func (h *harness) setTeamRole(b *browser, slug string, teamID, accountID uuid.UUID, role api.TeamRole, replacement *uuid.UUID) *response {
+	h.t.Helper()
+	return h.call(b, http.MethodPut, teamPath(slug, teamID)+"/members/"+accountID.String()+"/role",
+		api.SetTeamMemberRoleRequest{Role: role, ReplacementOwnerId: replacement})
+}
+
+func (h *harness) removeTeamMember(b *browser, slug string, teamID, accountID uuid.UUID, replacement *uuid.UUID) *response {
+	h.t.Helper()
+	path := teamPath(slug, teamID) + "/members/" + accountID.String()
+	if replacement != nil {
+		path += "?replacementOwnerId=" + replacement.String()
+	}
+	return h.call(b, http.MethodDelete, path, nil)
+}
+
+// teamRoles returns each Team member's role, by Account ID, straight from
+// the database.
+func (h *harness) teamRoles(teamID uuid.UUID) map[uuid.UUID]string {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT account_id, role FROM team_members WHERE team_id = $1`, teamID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]string{}
+	for rows.Next() {
+		var id uuid.UUID
+		var role string
+		if err := rows.Scan(&id, &role); err != nil {
+			h.t.Fatal(err)
+		}
+		out[id] = role
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	return out
+}
+
+// teamAudit returns the actions and acting roles of the audit entries about
+// a Team, oldest first.
+func (h *harness) teamAudit(teamID uuid.UUID) []string {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT action || ' as ' || acting_role FROM audit_entries
+		WHERE target_type = 'team' AND target_id = $1 ORDER BY id`, teamID.String())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			h.t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	return out
+}
+
+func wantRoles(t *testing.T, h *harness, teamID uuid.UUID, want map[uuid.UUID]string) {
+	t.Helper()
+	got := h.teamRoles(teamID)
+	if len(got) != len(want) {
+		t.Fatalf("Team members = %v, want %v", got, want)
+	}
+	for id, role := range want {
+		if got[id] != role {
+			t.Fatalf("Team members = %v, want %v", got, want)
+		}
+	}
+}
+
+// teamOrg is an Organization where Avery is the Organization admin, and
+// Blake and Dana are plain members.
+type teamOrg struct {
+	h                  *harness
+	avery, blake, dana *browser
+}
+
+func newTeamOrg(t *testing.T) *teamOrg {
+	t.Helper()
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	return &teamOrg{h: h, avery: avery, blake: h.join(avery, "contoso", "member"), dana: h.join(avery, "contoso", "invitee")}
+}
+
+func TestAnyMemberCreatesATeamAndOwnsIt(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+
+	team := h.createTeam(o.blake, "contoso", "  Payments  ")
+	if team.Name != "Payments" || team.MemberCount != 1 || !team.CanManage || team.MyRole == nil || *team.MyRole != api.TeamMyRoleOwner {
+		t.Errorf("created %+v, want Blake its only Team owner", team)
+	}
+	if len(team.Owners) != 1 || team.Owners[0].Id != o.blake.accountID {
+		t.Errorf("owners = %+v, want Blake", team.Owners)
+	}
+	wantError(t, h.call(o.dana, http.MethodPost, "/api/v1/orgs/contoso/teams", api.CreateTeamRequest{Name: "PAYMENTS"}),
+		http.StatusConflict, "team_name_taken")
+
+	// Every member sees every Team, and whether they can manage it.
+	for _, tc := range []struct {
+		who       *browser
+		role      *api.TeamMyRole
+		canManage bool
+	}{
+		{o.blake, ptr(api.TeamMyRoleOwner), true},
+		{o.dana, nil, false},
+		{o.avery, nil, true},
+	} {
+		teams := decode[api.TeamList](t, h.get(tc.who.Client, "/api/v1/orgs/contoso/teams")).Teams
+		if len(teams) != 1 || teams[0].Id != team.Id {
+			t.Fatalf("teams = %+v", teams)
+		}
+		got := decode[api.Team](t, h.get(tc.who.Client, teamPath("contoso", team.Id)))
+		if got.CanManage != tc.canManage || (got.MyRole == nil) != (tc.role == nil) || (got.MyRole != nil && *got.MyRole != *tc.role) {
+			t.Errorf("as %s: %+v, want role %v and canManage %v", h.meOf(tc.who).Account.DisplayName, got, tc.role, tc.canManage)
+		}
+	}
+	wantError(t, h.get(o.dana.Client, teamPath("contoso", uuid.New())), http.StatusNotFound, "team_not_found")
+	if got := h.teamAudit(team.Id); !slices.Equal(got, []string{"team.created as organization_member"}) {
+		t.Errorf("audit = %v", got)
+	}
+}
+
+func TestTeamNames(t *testing.T) {
+	o := newTeamOrg(t)
+	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
+	b := h.signedIn("operator")
+	for _, name := range []string{"   ", strings.Repeat("x", 101)} {
+		res := h.call(b, http.MethodPost, "/api/v1/orgs/contoso/teams", api.CreateTeamRequest{Name: name})
+		wantStatus(t, res, http.StatusBadRequest)
+	}
+	if n := h.count(`SELECT count(*) FROM teams`); n != 0 {
+		t.Errorf("%d Teams created from invalid names", n)
+	}
+}
+
+func TestTeamOwnersManageMembership(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	team := h.createTeam(o.blake, "contoso", "Payments").Id
+
+	// A plain Organization member who isn't a Team owner can't.
+	wantError(t, h.addTeamMember(o.dana, "contoso", team, o.dana.accountID, api.TeamRoleOwner), http.StatusForbidden, "forbidden")
+
+	res := h.addTeamMember(o.blake, "contoso", team, o.dana.accountID, api.TeamRoleMember)
+	wantStatus(t, res, http.StatusCreated)
+	if m := decode[api.TeamMember](t, res); m.Account.Id != o.dana.accountID || m.Role != api.TeamRoleMember {
+		t.Errorf("added %+v", m)
+	}
+	wantError(t, h.addTeamMember(o.blake, "contoso", team, o.dana.accountID, api.TeamRoleOwner), http.StatusConflict, "already_team_member")
+	wantError(t, h.addTeamMember(o.blake, "contoso", team, uuid.New(), api.TeamRoleMember), http.StatusNotFound, "not_found")
+
+	// A Team member who isn't a Team owner can't manage it either.
+	wantError(t, h.setTeamRole(o.dana, "contoso", team, o.dana.accountID, api.TeamRoleOwner, nil), http.StatusForbidden, "forbidden")
+	wantError(t, h.removeTeamMember(o.dana, "contoso", team, o.blake.accountID, nil), http.StatusForbidden, "forbidden")
+
+	// Member lists show last sign-in.
+	members := decode[api.TeamMemberList](t, h.get(o.dana.Client, teamPath("contoso", team)+"/members")).Members
+	if len(members) != 2 {
+		t.Fatalf("members = %+v", members)
+	}
+	for _, m := range members {
+		if time.Since(m.LastSignInAt) > time.Minute {
+			t.Errorf("%s last signed in %v, want about now", m.Account.DisplayName, m.LastSignInAt)
+		}
+	}
+
+	// The Organization admin acts as a Team owner of any Team.
+	res = h.setTeamRole(o.avery, "contoso", team, o.dana.accountID, api.TeamRoleOwner, nil)
+	wantStatus(t, res, http.StatusOK)
+	if m := decode[api.TeamMember](t, res); m.Role != api.TeamRoleOwner {
+		t.Errorf("promoted %+v", m)
+	}
+	// Setting the role someone has changes nothing and isn't audited.
+	wantStatus(t, h.setTeamRole(o.avery, "contoso", team, o.dana.accountID, api.TeamRoleOwner, nil), http.StatusOK)
+	wantStatus(t, h.setTeamRole(o.dana, "contoso", team, o.blake.accountID, api.TeamRoleMember, nil), http.StatusOK)
+	wantStatus(t, h.removeTeamMember(o.dana, "contoso", team, o.blake.accountID, nil), http.StatusNoContent)
+	wantError(t, h.removeTeamMember(o.dana, "contoso", team, o.blake.accountID, nil), http.StatusNotFound, "not_found")
+	wantRoles(t, h, team, map[uuid.UUID]string{o.dana.accountID: "owner"})
+
+	want := []string{
+		"team.created as organization_member",
+		"team.member_added as team_owner",
+		"team.member_role_changed as organization_admin",
+		"team.member_role_changed as team_owner",
+		"team.member_removed as team_owner",
+	}
+	if got := h.teamAudit(team); !slices.Equal(got, want) {
+		t.Errorf("audit = %v, want %v", got, want)
+	}
+}
+
+func TestLeavingATeam(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	team := h.createTeam(o.blake, "contoso", "Payments").Id
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", team, o.dana.accountID, api.TeamRoleMember), http.StatusCreated)
+
+	// A Team member leaves without being a Team owner.
+	wantStatus(t, h.removeTeamMember(o.dana, "contoso", team, o.dana.accountID, nil), http.StatusNoContent)
+	// Leaving doesn't let you name a Team owner.
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", team, o.dana.accountID, api.TeamRoleMember), http.StatusCreated)
+	wantError(t, h.removeTeamMember(o.dana, "contoso", team, o.dana.accountID, &o.dana.accountID), http.StatusConflict, "replacement_not_needed")
+	wantRoles(t, h, team, map[uuid.UUID]string{o.blake.accountID: "owner", o.dana.accountID: "member"})
+
+	got := h.teamAudit(team)
+	if got[2] != "team.member_removed as team_member" {
+		t.Errorf("audit = %v, want leaving as team_member", got)
+	}
+}
+
+// The last-owner rule: demoting, removing or leaving as the last Team owner
+// is refused, unless a replacement is named in the same action.
+func TestLastTeamOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(o *teamOrg, team uuid.UUID, replacement *uuid.UUID) *response
+	}{
+		{"demote", func(o *teamOrg, team uuid.UUID, r *uuid.UUID) *response {
+			return o.h.setTeamRole(o.avery, "contoso", team, o.blake.accountID, api.TeamRoleMember, r)
+		}},
+		{"remove", func(o *teamOrg, team uuid.UUID, r *uuid.UUID) *response {
+			return o.h.removeTeamMember(o.avery, "contoso", team, o.blake.accountID, r)
+		}},
+		{"leave", func(o *teamOrg, team uuid.UUID, r *uuid.UUID) *response {
+			return o.h.removeTeamMember(o.blake, "contoso", team, o.blake.accountID, r)
+		}},
+		{"remove from the Organization", func(o *teamOrg, team uuid.UUID, r *uuid.UUID) *response {
+			path := "/api/v1/orgs/contoso/members/" + o.blake.accountID.String()
+			if r != nil {
+				path += "?replacementOwner=" + url.QueryEscape(team.String()+":"+r.String())
+			}
+			return o.h.call(o.avery, http.MethodDelete, path, nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newTeamOrg(t)
+			h := o.h
+			team := h.createTeam(o.blake, "contoso", "Payments").Id
+			wantStatus(t, h.addTeamMember(o.blake, "contoso", team, o.dana.accountID, api.TeamRoleMember), http.StatusCreated)
+			before := h.teamRoles(team)
+
+			wantError(t, tc.do(o, team, nil), http.StatusConflict, "last_team_owner")
+			wantError(t, tc.do(o, team, &o.blake.accountID), http.StatusConflict, "replacement_is_same")
+			stranger := uuid.New()
+			wantError(t, tc.do(o, team, &stranger), http.StatusConflict, "replacement_not_member")
+			wantRoles(t, h, team, before)
+
+			// Naming Dana, a Team member, promotes her in the same action.
+			res := tc.do(o, team, &o.dana.accountID)
+			if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
+				t.Fatalf("with a replacement: %d\n%s", res.StatusCode, res.Body)
+			}
+			if got := h.teamRoles(team); got[o.dana.accountID] != "owner" || got[o.blake.accountID] == "owner" {
+				t.Errorf("roles = %v, want Dana the Team owner instead of Blake", got)
+			}
+		})
+	}
+}
+
+// A replacement who isn't on the Team joins it as a Team owner.
+func TestReplacementJoinsTheTeam(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	team := h.createTeam(o.blake, "contoso", "Payments").Id
+	wantStatus(t, h.removeTeamMember(o.blake, "contoso", team, o.blake.accountID, &o.dana.accountID), http.StatusNoContent)
+	wantRoles(t, h, team, map[uuid.UUID]string{o.dana.accountID: "owner"})
+	want := []string{"team.created as organization_member", "team.member_added as team_owner", "team.member_removed as team_owner"}
+	if got := h.teamAudit(team); !slices.Equal(got, want) {
+		t.Errorf("audit = %v, want %v", got, want)
+	}
+}
+
+func TestRemovingAMemberFromTheOrganizationReplacesTheirTeamOwnership(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	solo := h.createTeam(o.blake, "contoso", "Payments").Id
+	shared := h.createTeam(o.blake, "contoso", "Billing").Id
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", shared, o.dana.accountID, api.TeamRoleOwner), http.StatusCreated)
+	other := h.createTeam(o.dana, "contoso", "Identity").Id
+	wantStatus(t, h.addTeamMember(o.dana, "contoso", other, o.blake.accountID, api.TeamRoleMember), http.StatusCreated)
+
+	// Blake's member page marks the Team that needs a replacement.
+	detail := decode[api.MemberDetail](t, h.get(o.dana.Client, "/api/v1/orgs/contoso/members/"+o.blake.accountID.String()))
+	last := map[string]bool{}
+	for _, mt := range detail.Teams {
+		last[mt.Team.Name] = mt.LastTeamOwner
+	}
+	if len(detail.Teams) != 3 || !last["Payments"] || last["Billing"] || last["Identity"] {
+		t.Errorf("member detail teams = %+v", detail.Teams)
+	}
+
+	remove := "/api/v1/orgs/contoso/members/" + o.blake.accountID.String()
+	res := h.call(o.avery, http.MethodDelete, remove, nil)
+	wantError(t, res, http.StatusConflict, "last_team_owner")
+	if e := decode[api.Error](t, res); !strings.Contains(e.Message, "Payments") || strings.Contains(e.Message, "Billing") {
+		t.Errorf("message = %q, want it to name only Payments", e.Message)
+	}
+	// A replacement for a Team Blake doesn't own is refused.
+	wantError(t, h.call(o.avery, http.MethodDelete, remove+"?replacementOwner="+solo.String()+":"+o.dana.accountID.String()+
+		"&replacementOwner="+other.String()+":"+o.dana.accountID.String(), nil), http.StatusConflict, "replacement_not_needed")
+	if h.teamRoles(solo)[o.blake.accountID] != "owner" || len(h.members(o.avery, "contoso")) != 3 {
+		t.Fatal("a refused removal changed something")
+	}
+
+	// Avery takes over Payments; she isn't on it, so she joins it.
+	wantStatus(t, h.call(o.avery, http.MethodDelete, remove+"?replacementOwner="+solo.String()+":"+o.avery.accountID.String(), nil), http.StatusNoContent)
+	wantRoles(t, h, solo, map[uuid.UUID]string{o.avery.accountID: "owner"})
+	wantRoles(t, h, shared, map[uuid.UUID]string{o.dana.accountID: "owner"})
+	wantRoles(t, h, other, map[uuid.UUID]string{o.dana.accountID: "owner"})
+
+	if got, want := h.teamAudit(solo), []string{
+		"team.created as organization_member",
+		"team.member_added as organization_admin",
+		"team.member_removed as organization_admin",
+	}; !slices.Equal(got, want) {
+		t.Errorf("Payments audit = %v, want %v", got, want)
+	}
+	if got := h.teamAudit(other); got[len(got)-1] != "team.member_removed as organization_admin" {
+		t.Errorf("Identity audit = %v", got)
+	}
+	var teamsLeft int
+	if err := h.pool.QueryRow(t.Context(), `SELECT jsonb_array_length(details->'teams') FROM audit_entries
+		WHERE action = 'member.removed' AND target_id = $1`, o.blake.accountID.String()).Scan(&teamsLeft); err != nil {
+		t.Fatal(err)
+	}
+	if teamsLeft != 3 {
+		t.Errorf("member.removed lists %d Teams, want 3", teamsLeft)
+	}
+}
+
+func TestDeleteTeam(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	team := h.createTeam(o.blake, "contoso", "Payments")
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", team.Id, o.dana.accountID, api.TeamRoleMember), http.StatusCreated)
+	del := teamPath("contoso", team.Id) + "/delete"
+
+	wantError(t, h.call(o.dana, http.MethodPost, del, api.DeleteTeamRequest{ConfirmName: "Payments"}), http.StatusForbidden, "forbidden")
+	wantError(t, h.call(o.blake, http.MethodPost, del, api.DeleteTeamRequest{ConfirmName: "payments"}), http.StatusBadRequest, "team_name_mismatch")
+	wantStatus(t, h.call(o.blake, http.MethodPost, del, api.DeleteTeamRequest{ConfirmName: "Payments"}), http.StatusNoContent)
+	wantError(t, h.get(o.blake.Client, teamPath("contoso", team.Id)), http.StatusNotFound, "team_not_found")
+	if n := h.count(`SELECT count(*) FROM team_members WHERE team_id = $1`, team.Id); n != 0 {
+		t.Errorf("%d memberships outlived the Team", n)
+	}
+	got := h.teamAudit(team.Id)
+	if got[len(got)-1] != "team.deleted as team_owner" {
+		t.Errorf("audit = %v", got)
+	}
+
+	// An Organization admin can delete any Team.
+	other := h.createTeam(o.dana, "contoso", "Billing")
+	wantStatus(t, h.call(o.avery, http.MethodPost, teamPath("contoso", other.Id)+"/delete", api.DeleteTeamRequest{ConfirmName: "Billing"}), http.StatusNoContent)
+}
+
+func TestTransferTeamOwnership(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	// Blake owns Payments, where Dana is a Team member; Billing, where Dana
+	// isn't; and Identity, which Dana owns too. He's only a Team member of
+	// Platform.
+	payments := h.createTeam(o.blake, "contoso", "Payments").Id
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", payments, o.dana.accountID, api.TeamRoleMember), http.StatusCreated)
+	billing := h.createTeam(o.blake, "contoso", "Billing").Id
+	identity := h.createTeam(o.dana, "contoso", "Identity").Id
+	wantStatus(t, h.addTeamMember(o.dana, "contoso", identity, o.blake.accountID, api.TeamRoleOwner), http.StatusCreated)
+	platform := h.createTeam(o.avery, "contoso", "Platform").Id
+	wantStatus(t, h.addTeamMember(o.avery, "contoso", platform, o.blake.accountID, api.TeamRoleMember), http.StatusCreated)
+
+	path := "/api/v1/orgs/contoso/members/" + o.blake.accountID.String() + "/ownership-transfer"
+	preview := func(b *browser, query string) *response {
+		return h.get(b.Client, path+"?targetAccountId="+o.dana.accountID.String()+query)
+	}
+
+	// Only Organization admins can.
+	wantError(t, preview(o.dana, ""), http.StatusForbidden, "organization_admin_required")
+	wantError(t, h.call(o.dana, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID}),
+		http.StatusForbidden, "organization_admin_required")
+	wantError(t, h.get(o.avery.Client, path+"?targetAccountId="+o.blake.accountID.String()), http.StatusConflict, "replacement_is_same")
+	wantError(t, h.get(o.avery.Client, path+"?targetAccountId="+uuid.NewString()), http.StatusConflict, "replacement_not_member")
+
+	before := h.count(`SELECT count(*) FROM audit_entries`)
+	res := preview(o.avery, "")
+	wantStatus(t, res, http.StatusOK)
+	planned := decode[api.OwnershipTransfer](t, res)
+	if h.count(`SELECT count(*) FROM audit_entries`) != before || h.teamRoles(payments)[o.blake.accountID] != "owner" {
+		t.Fatal("the preview changed something")
+	}
+	want := []api.OwnershipTransferTeam{
+		{Team: api.TeamName{Id: billing, Name: "Billing"}, Target: api.Added, Source: api.Demoted},
+		{Team: api.TeamName{Id: identity, Name: "Identity"}, Target: api.Unchanged, Source: api.Demoted},
+		{Team: api.TeamName{Id: payments, Name: "Payments"}, Target: api.Promoted, Source: api.Demoted},
+	}
+	if !slices.Equal(planned.Teams, want) || planned.Source.Id != o.blake.accountID || planned.Target.Id != o.dana.accountID || planned.RemoveSource {
+		t.Errorf("preview = %+v, want teams %+v", planned, want)
+	}
+
+	res = h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID})
+	wantStatus(t, res, http.StatusOK)
+	if done := decode[api.OwnershipTransfer](t, res); !slices.Equal(done.Teams, planned.Teams) {
+		t.Errorf("transfer = %+v, want what the preview showed: %+v", done.Teams, planned.Teams)
+	}
+	for _, team := range []uuid.UUID{payments, billing, identity} {
+		wantRoles(t, h, team, map[uuid.UUID]string{o.blake.accountID: "member", o.dana.accountID: "owner"})
+		if got := h.teamAudit(team); got[len(got)-1] != "team.ownership_transferred as organization_admin" {
+			t.Errorf("audit of %s = %v", team, got)
+		}
+	}
+	wantRoles(t, h, platform, map[uuid.UUID]string{o.avery.accountID: "owner", o.blake.accountID: "member"})
+	if n := h.count(`SELECT count(*) FROM audit_entries`) - before; n != 3 {
+		t.Errorf("%d audit entries, want one per Team", n)
+	}
+
+	// Again, it changes nothing.
+	again := decode[api.OwnershipTransfer](t, preview(o.avery, ""))
+	if len(again.Teams) != 0 {
+		t.Errorf("preview after the transfer = %+v, want nothing", again.Teams)
+	}
+	res = h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID})
+	wantStatus(t, res, http.StatusOK)
+	if done := decode[api.OwnershipTransfer](t, res); len(done.Teams) != 0 {
+		t.Errorf("second transfer = %+v, want nothing", done.Teams)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries`) - before; n != 3 {
+		t.Errorf("the second transfer wrote %d audit entries", n-3)
+	}
+}
+
+func TestTransferTeamOwnershipRemovingTheSource(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	payments := h.createTeam(o.blake, "contoso", "Payments").Id
+	path := "/api/v1/orgs/contoso/members/" + o.blake.accountID.String() + "/ownership-transfer"
+
+	planned := decode[api.OwnershipTransfer](t, h.get(o.avery.Client, path+"?removeSource=true&targetAccountId="+o.dana.accountID.String()))
+	remove := true
+	res := h.call(o.avery, http.MethodPost, path, api.TransferOwnershipRequest{TargetAccountId: o.dana.accountID, RemoveSource: &remove})
+	wantStatus(t, res, http.StatusOK)
+	done := decode[api.OwnershipTransfer](t, res)
+	want := []api.OwnershipTransferTeam{{Team: api.TeamName{Id: payments, Name: "Payments"}, Target: api.Added, Source: api.Removed}}
+	if !slices.Equal(planned.Teams, want) || !slices.Equal(done.Teams, want) || !done.RemoveSource {
+		t.Errorf("preview %+v, transfer %+v, want %+v", planned, done, want)
+	}
+	wantRoles(t, h, payments, map[uuid.UUID]string{o.dana.accountID: "owner"})
+}
+
+// teamManagementAttacks are the requests a member of the Organization who
+// can't manage the Team sends against it, with the Team member it targets.
+// Every operation that changes a Team must be here: see
+// TestTeamIsolationCoversEveryTeamChange.
+func teamManagementAttacks(teamID, victim, self uuid.UUID, name string) []struct {
+	method, pattern, path string
+	body                  any
+} {
+	p := teamPath("contoso", teamID)
+	return []struct {
+		method, pattern, path string
+		body                  any
+	}{
+		{http.MethodPost, "/teams/{teamId}/delete", p + "/delete", api.DeleteTeamRequest{ConfirmName: name}},
+		{http.MethodPost, "/teams/{teamId}/members", p + "/members", api.AddTeamMemberRequest{AccountId: self, Role: api.TeamRoleOwner}},
+		{http.MethodPut, "/teams/{teamId}/members/{accountId}/role", p + "/members/" + victim.String() + "/role", api.SetTeamMemberRoleRequest{Role: api.TeamRoleMember, ReplacementOwnerId: &self}},
+		{http.MethodPut, "/teams/{teamId}/members/{accountId}/role", p + "/members/" + self.String() + "/role", api.SetTeamMemberRoleRequest{Role: api.TeamRoleOwner}},
+		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String(), nil},
+		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String() + "?replacementOwnerId=" + self.String(), nil},
+	}
+}
+
+// Within one Organization, being a Team owner of one Team, or a Team member
+// of another, gives no way to manage a Team you don't own.
+func TestTeamIsolationWithinAnOrganization(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	mallory := h.join(o.avery, "contoso", "spoofer")
+
+	// Blake owns Team A. Dana owns Team B, where Mallory is a Team member.
+	teamA := h.createTeam(o.blake, "contoso", "Team A").Id
+	teamB := h.createTeam(o.dana, "contoso", "Team B").Id
+	wantStatus(t, h.addTeamMember(o.dana, "contoso", teamB, mallory.accountID, api.TeamRoleMember), http.StatusCreated)
+	teamState := func() string {
+		var s string
+		if err := h.pool.QueryRow(t.Context(), `SELECT jsonb_build_object(
+			'team', (SELECT to_jsonb(t) FROM teams t WHERE t.id = $1),
+			'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM team_members m WHERE m.team_id = $1),
+			'audit', (SELECT count(*) FROM audit_entries WHERE target_id = $1::text)
+		)::text`, teamB).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := teamState()
+
+	for _, tc := range []struct {
+		name     string
+		attacker *browser
+		victim   uuid.UUID
+	}{
+		{"owner of another Team", o.blake, o.dana.accountID},
+		{"Team member", mallory, o.dana.accountID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, a := range teamManagementAttacks(teamB, tc.victim, tc.attacker.accountID, "Team B") {
+				wantError(t, h.call(tc.attacker, a.method, a.path, a.body), http.StatusForbidden, "forbidden")
+			}
+		})
+	}
+	// Team A's path doesn't reach Team B's members.
+	wantError(t, h.setTeamRole(o.blake, "contoso", teamA, o.dana.accountID, api.TeamRoleMember, nil), http.StatusNotFound, "not_found")
+	wantError(t, h.removeTeamMember(o.blake, "contoso", teamA, mallory.accountID, nil), http.StatusNotFound, "not_found")
+	// Transfers and removal from the Organization are for Organization admins.
+	wantError(t, h.call(o.blake, http.MethodPost, "/api/v1/orgs/contoso/members/"+o.dana.accountID.String()+"/ownership-transfer",
+		api.TransferOwnershipRequest{TargetAccountId: o.blake.accountID}), http.StatusForbidden, "organization_admin_required")
+	wantError(t, h.call(o.blake, http.MethodDelete, "/api/v1/orgs/contoso/members/"+o.dana.accountID.String()+
+		"?replacementOwner="+teamB.String()+":"+o.blake.accountID.String(), nil), http.StatusForbidden, "organization_admin_required")
+
+	if after := teamState(); after != before {
+		t.Errorf("Team B changed:\nbefore %s\nafter  %s", before, after)
+	}
+
+	// Mallory may still leave Team B herself.
+	wantStatus(t, h.removeTeamMember(mallory, "contoso", teamB, mallory.accountID, nil), http.StatusNoContent)
+}
+
+// TestTeamIsolationCoversEveryTeamChange fails when an operation that
+// changes a Team isn't attacked by TestTeamIsolationWithinAnOrganization.
+func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
+	spec, err := api.GetSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	attacked := map[string]bool{}
+	for _, a := range teamManagementAttacks(uuid.New(), uuid.New(), uuid.New(), "") {
+		attacked[a.method+" /api/v1/orgs/{orgSlug}"+a.pattern] = true
+	}
+	for path, item := range spec.Paths.Map() {
+		if !strings.Contains(path, "{teamId}") {
+			continue
+		}
+		for method := range item.Operations() {
+			if op := method + " " + path; method != http.MethodGet && !attacked[op] {
+				t.Errorf("%s changes a Team, but TestTeamIsolationWithinAnOrganization doesn't attack it: add it to teamManagementAttacks", op)
+			}
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

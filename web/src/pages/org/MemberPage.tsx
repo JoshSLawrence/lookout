@@ -1,0 +1,351 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { useState } from "react";
+
+import type { MemberDetail, OwnershipTransfer } from "../../api/client";
+import {
+  memberQuery,
+  membersQuery,
+  orgQuery,
+  previewOwnershipTransfer,
+  removeMember,
+  transferOwnership,
+} from "../../api/queries";
+import {
+  Badge,
+  Button,
+  Cell,
+  ConfirmButton,
+  ErrorAlert,
+  Loading,
+  Notice,
+  Section,
+  Table,
+  Time,
+  inputStyles,
+} from "../../components/ui";
+import { describeTransferTeam, roleLabel, teamRoleLabel } from "../../labels";
+import { useOrgSlug } from "./useOrgSlug";
+
+/**
+ * An Organization member and their Teams. Organization admins transfer their
+ * Team ownership here, and remove them from the Organization, naming a
+ * replacement on each Team where they're the last Team owner.
+ */
+export function MemberPage() {
+  const orgSlug = useOrgSlug();
+  const { accountId } = useParams({ strict: false });
+  if (accountId === undefined) {
+    throw new Error("MemberPage is only for /o/$orgSlug/members/$accountId");
+  }
+  const org = useQuery(orgQuery(orgSlug));
+  const detail = useQuery(memberQuery(orgSlug, accountId));
+  const isAdmin = org.data?.role === "admin";
+  const others = useQuery({ ...membersQuery(orgSlug), enabled: isAdmin });
+
+  if (detail.isPending) {
+    return (
+      <main className="mx-auto max-w-4xl px-6 py-8">
+        <Loading />
+      </main>
+    );
+  }
+  if (detail.isError) {
+    return (
+      <main className="mx-auto max-w-4xl px-6 py-8">
+        <ErrorAlert error={detail.error} />
+      </main>
+    );
+  }
+
+  const { member, teams } = detail.data;
+  const candidates = (others.data ?? [])
+    .filter((m) => m.account.id !== accountId)
+    .map((m) => ({ id: m.account.id, name: m.account.displayName }));
+
+  return (
+    <main className="mx-auto max-w-4xl px-6 py-8">
+      <div className="flex items-center gap-3">
+        <h2 className="text-lg font-semibold text-stone-900">{member.account.displayName}</h2>
+        <Badge>{roleLabel[member.role]}</Badge>
+      </div>
+      <p className="mt-1 text-sm text-stone-600">
+        {member.account.email ?? member.account.username} · Last signed in{" "}
+        <Time at={member.lastSignInAt} />
+      </p>
+
+      <Section title="Teams">
+        {teams.length === 0 ? (
+          <p className="text-sm text-stone-500">Not on any Team.</p>
+        ) : (
+          <Table head={["Team", "Team role"]}>
+            {teams.map((t) => (
+              <tr key={t.team.id}>
+                <Cell>
+                  <Link
+                    to="/o/$orgSlug/teams/$teamId"
+                    params={{ orgSlug, teamId: t.team.id }}
+                    className="font-medium text-orange-700 hover:underline"
+                  >
+                    {t.team.name}
+                  </Link>
+                </Cell>
+                <Cell>
+                  {teamRoleLabel[t.role]}
+                  {t.lastTeamOwner && (
+                    <span className="block text-xs text-stone-500">Last Team owner</span>
+                  )}
+                </Cell>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Section>
+
+      {isAdmin && (
+        <>
+          <TransferSection
+            orgSlug={orgSlug}
+            detail={detail.data}
+            candidates={candidates}
+            key={`transfer-${accountId}`}
+          />
+          <RemoveSection
+            orgSlug={orgSlug}
+            detail={detail.data}
+            candidates={candidates}
+            key={`remove-${accountId}`}
+          />
+        </>
+      )}
+    </main>
+  );
+}
+
+interface Candidate {
+  id: string;
+  name: string;
+}
+
+function CandidateSelect({
+  label,
+  value,
+  candidates,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  candidates: Candidate[];
+  onChange: (id: string) => void;
+}) {
+  return (
+    <label className="flex flex-col gap-1 text-sm text-stone-700">
+      {label}
+      <select
+        required
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+        className={`${inputStyles} w-64`}
+      >
+        <option value="">Choose a member…</option>
+        {candidates.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Transfer Team ownership: preview, then apply. */
+function TransferSection({
+  orgSlug,
+  detail,
+  candidates,
+}: {
+  orgSlug: string;
+  detail: MemberDetail;
+  candidates: Candidate[];
+}) {
+  const queryClient = useQueryClient();
+  const accountId = detail.member.account.id;
+  const [target, setTarget] = useState("");
+  const [removeSource, setRemoveSource] = useState(false);
+  const [preview, setPreview] = useState<OwnershipTransfer | null>(null);
+  const [done, setDone] = useState<OwnershipTransfer | null>(null);
+
+  const plan = useMutation({
+    mutationFn: () => previewOwnershipTransfer(orgSlug, accountId, target, removeSource),
+    onSuccess: (p) => {
+      setDone(null);
+      setPreview(p);
+    },
+  });
+  const apply = useMutation({
+    mutationFn: () => transferOwnership(orgSlug, accountId, target, removeSource),
+    onSuccess: async (result) => {
+      setPreview(null);
+      setDone(result);
+      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug] });
+    },
+  });
+  // A preview is for the choices it was made with.
+  const reset = () => {
+    setPreview(null);
+    setDone(null);
+  };
+  const name = detail.member.account.displayName;
+
+  return (
+    <Section
+      title="Transfer Team ownership"
+      description={`Make another member Team owner of every Team ${name} is a Team owner of. ${name} then becomes a Team member there, or leaves those Teams.`}
+    >
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          plan.mutate();
+        }}
+      >
+        <CandidateSelect
+          label="New Team owner"
+          value={target}
+          candidates={candidates}
+          onChange={(id) => {
+            setTarget(id);
+            reset();
+          }}
+        />
+        <label className="flex items-center gap-2 text-sm text-stone-700">
+          <input
+            type="checkbox"
+            checked={removeSource}
+            onChange={(e) => {
+              setRemoveSource(e.target.checked);
+              reset();
+            }}
+          />
+          Remove {name} from those Teams
+        </label>
+        <Button type="submit" disabled={plan.isPending || target === ""}>
+          Preview
+        </Button>
+      </form>
+      <ErrorAlert error={plan.error ?? apply.error} />
+      {preview && (
+        <div className="mt-4">
+          {preview.teams.length === 0 ? (
+            <Notice>{name} isn’t a Team owner of any Team, so there’s nothing to transfer.</Notice>
+          ) : (
+            <>
+              <TransferTable transfer={preview} />
+              <div className="mt-3">
+                <Button
+                  variant="primary"
+                  disabled={apply.isPending}
+                  onClick={() => {
+                    apply.mutate();
+                  }}
+                >
+                  Transfer ownership
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {done && (
+        <div className="mt-4">
+          <p role="status" className="text-sm text-stone-700">
+            Transferred Team ownership of {done.teams.length}{" "}
+            {done.teams.length === 1 ? "Team" : "Teams"} to {done.target.displayName}.
+          </p>
+          {done.teams.length > 0 && <TransferTable transfer={done} />}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function TransferTable({ transfer }: { transfer: OwnershipTransfer }) {
+  return (
+    <Table head={["Team", "What changes"]}>
+      {transfer.teams.map((t) => (
+        <tr key={t.team.id}>
+          <Cell className="font-medium">{t.team.name}</Cell>
+          <Cell>{describeTransferTeam(t, transfer)}</Cell>
+        </tr>
+      ))}
+    </Table>
+  );
+}
+
+/** Remove from the Organization, naming replacement Team owners where needed. */
+function RemoveSection({
+  orgSlug,
+  detail,
+  candidates,
+}: {
+  orgSlug: string;
+  detail: MemberDetail;
+  candidates: Candidate[];
+}) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const accountId = detail.member.account.id;
+  const name = detail.member.account.displayName;
+  const needOwner = detail.teams.filter((t) => t.lastTeamOwner);
+  const [replacements, setReplacements] = useState<Record<string, string>>({});
+  const ready = needOwner.every((t) => replacements[t.team.id]);
+
+  const remove = useMutation({
+    mutationFn: () => removeMember(orgSlug, accountId, replacements),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug] }),
+        queryClient.invalidateQueries({ queryKey: ["me"] }),
+      ]);
+      await navigate({ to: "/o/$orgSlug/members", params: { orgSlug } });
+    },
+  });
+
+  return (
+    <Section
+      title="Remove from the Organization"
+      description={`${name} also leaves every Team they’re on.`}
+    >
+      {needOwner.length > 0 && (
+        <div className="mb-4 flex flex-col gap-3">
+          <p className="text-sm text-stone-600">
+            {name} is the last Team owner of {needOwner.length === 1 ? "this Team" : "these Teams"}.
+            Choose who takes over each one; they join the Team if they aren’t on it.
+          </p>
+          {needOwner.map((t) => (
+            <CandidateSelect
+              key={t.team.id}
+              label={`Team owner of ${t.team.name}`}
+              value={replacements[t.team.id] ?? ""}
+              candidates={candidates}
+              onChange={(id) => {
+                setReplacements((r) => ({ ...r, [t.team.id]: id }));
+              }}
+            />
+          ))}
+        </div>
+      )}
+      <ConfirmButton
+        label="Remove from the Organization"
+        confirmLabel={`Remove ${name}`}
+        disabled={remove.isPending || !ready}
+        onConfirm={() => {
+          remove.mutate();
+        }}
+      />
+      <ErrorAlert error={remove.error} />
+    </Section>
+  );
+}
