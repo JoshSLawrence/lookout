@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -18,6 +21,59 @@ import (
 // signInPagePath is the web app's sign-in page, which explains each
 // signin.Reason.
 const signInPagePath = "/sign-in"
+
+// signInPath is GET /api/v1/auth/login, which starts signing in.
+const signInPath = "/api/v1/auth/login"
+
+// signInOnPublicHost makes sign-in start on the public base URL's host.
+// Entra always returns to the redirect URI there, and the sign-in attempt
+// cookie is set only on the host the flow starts on, so a sign-in started
+// at any other address, such as http://127.0.0.1:8080, would arrive back
+// without its cookie. GET /api/v1/auth/login on another host redirects to
+// the same request on the public base URL instead.
+//
+// Only the host name is compared: cookies ignore the port, and a proxy in
+// front may drop it from the Host header. The redirect goes to the
+// configured public base URL and never to anything taken from the request
+// except its query, so a spoofed Host header can't make it an open
+// redirect. Every other route is unaffected.
+//
+// The redirect adds movedParam, so it happens at most once. A request that
+// already carries it and still names another host has come through a
+// proxy that rewrites Host: redirecting again would loop forever, so
+// sign-in starts anyway, as it did before this redirect existed, and the
+// API warns about the proxy. Anyone can add the marker, but all it does is
+// skip the redirect: sign-in then redirects only to the identity provider,
+// whose redirect URI is the public base URL's, and never to the request's
+// host.
+func (s *Server) signInOnPublicHost(f api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
+	if operationID != "StartSignIn" {
+		return f
+	}
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
+		public, err := url.Parse(s.PublicBaseURL)
+		if err != nil || public.Host == "" {
+			return nil, fmt.Errorf("the public base URL %q isn't a URL: check %s", s.PublicBaseURL, config.EnvPublicBaseURL)
+		}
+		host := (&url.URL{Host: r.Host}).Hostname()
+		if strings.EqualFold(host, public.Hostname()) {
+			return f(ctx, w, r, req)
+		}
+		query := r.URL.Query()
+		if query.Get(movedParam) == "1" {
+			s.Log.WarnContext(ctx, "sign-in reached a host other than the public base URL's even after a redirect there: a proxy in front of Lookout is probably rewriting the Host header, so sign-in may fail. Make it pass the browser's Host header through unchanged",
+				"host", r.Host, "public_base_url", s.PublicBaseURL)
+			return f(ctx, w, r, req)
+		}
+		query.Set(movedParam, "1")
+		target := url.URL{Scheme: public.Scheme, Host: public.Host, Path: signInPath, RawQuery: query.Encode()}
+		s.Log.InfoContext(ctx, "moved sign-in to the public base URL", "host", r.Host, "public_base_url", s.PublicBaseURL)
+		return redirect{location: target.String()}, nil
+	}
+}
+
+// movedParam marks a sign-in that signInOnPublicHost has already moved.
+const movedParam = "moved"
 
 // StartSignIn implements GET /api/v1/auth/login.
 func (s *Server) StartSignIn(ctx context.Context, _ api.StartSignInRequestObject) (api.StartSignInResponseObject, error) {

@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Get deployment metadata
-         * @description Returns information about the running Lookout deployment, such as its version.
+         * @description Returns information about the running Lookout deployment, such as its version and public base URL.
          */
         get: operations["getMeta"];
         put?: never;
@@ -38,6 +38,19 @@ export interface paths {
          *     state, nonce and PKCE verifier server-side, sets a short-lived
          *     HttpOnly cookie that refers to them, and redirects the browser to
          *     Entra. In fake mode it redirects to the fake sign-in page instead.
+         *
+         *     Sign-in must start on the host of `LOOKOUT_PUBLIC_BASE_URL`, because
+         *     Entra always returns to the redirect URI there, and the cookie is
+         *     set only on the host that started the flow. So a request whose
+         *     `Host` names any other host name is redirected to
+         *     `GET /api/v1/auth/login` on the public base URL instead, with the
+         *     same query, plus `moved=1`. The redirect always goes to the
+         *     configured public base URL, whatever the `Host` header says.
+         *
+         *     A request that carries `moved=1` has already been redirected, so if
+         *     its `Host` still isn't the public one, a proxy in front of Lookout is
+         *     rewriting it. Sign-in then starts anyway, rather than redirecting in
+         *     a loop, and the API logs a warning.
          *
          *     If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
          *
@@ -86,6 +99,9 @@ export interface paths {
          *       tenant, so the person must sign in with their home organization
          *       account.
          *     - `expired`: the sign-in took too long, or was started in another tab.
+         *     - `attempt_cookie_missing`: the browser didn't send the sign-in
+         *       cookie, usually because sign-in started at an address other than
+         *       the public base URL, or the browser blocked the cookie.
          *     - `cancelled`: the person cancelled at the identity provider.
          *     - `unavailable`: Lookout couldn't reach Entra.
          *     - `failed`: anything else.
@@ -1788,6 +1804,11 @@ export interface components {
              * @example 0.1.0
              */
             version: string;
+            /**
+             * @description The origin people open Lookout on (`LOOKOUT_PUBLIC_BASE_URL`), with no path. The web app moves to it when it's loaded at any other origin, because sign-in only works there.
+             * @example https://lookout.contoso.example
+             */
+            publicBaseUrl: string;
         };
         Error: {
             /**
@@ -3356,18 +3377,21 @@ export interface operations {
     };
     startSignIn: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Set to `1` by the redirect to the public base URL, so that redirect happens at most once. */
+                moved?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to the identity provider, or to the sign-in page with an error. */
+            /** @description Redirect to the identity provider, to sign-in on the public base URL, or to the sign-in page with an error. */
             302: {
                 headers: {
                     Location: components["headers"]["Location"];
-                    /** @description The short-lived `__Host-lookout_signin` cookie. */
+                    /** @description The short-lived `__Host-lookout_signin` cookie, unless the redirect is to the public base URL. */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };

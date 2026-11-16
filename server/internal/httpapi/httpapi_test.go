@@ -15,15 +15,16 @@ import (
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	h := httpapi.NewHandler(&httpapi.Server{
-		Version: "1.2.3",
-		Log:     slog.New(slog.DiscardHandler),
+		Version:       "1.2.3",
+		Log:           slog.New(slog.DiscardHandler),
+		PublicBaseURL: "https://lookout.contoso.example",
 	})
 	srv := httptest.NewServer(apitest.Validate(t, h))
 	t.Cleanup(srv.Close)
 	return srv
 }
 
-func TestGetMetaReturnsVersion(t *testing.T) {
+func TestGetMetaReturnsVersionAndPublicBaseURL(t *testing.T) {
 	srv := newServer(t)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/meta", nil)
 	if err != nil {
@@ -44,6 +45,9 @@ func TestGetMetaReturnsVersion(t *testing.T) {
 	}
 	if meta.Version != "1.2.3" {
 		t.Errorf("version = %q, want 1.2.3", meta.Version)
+	}
+	if meta.PublicBaseUrl != "https://lookout.contoso.example" {
+		t.Errorf("publicBaseUrl = %q, want https://lookout.contoso.example", meta.PublicBaseUrl)
 	}
 }
 

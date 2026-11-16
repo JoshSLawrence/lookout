@@ -7,7 +7,10 @@ import { server } from "../test/server";
 
 describe("HomePage", () => {
   it("shows the server version from the API", async () => {
-    server.use(handlers.getMe(), handlers.getMeta({ version: "9.8.7" }));
+    server.use(
+      handlers.getMe(),
+      handlers.getMeta({ version: "9.8.7", publicBaseUrl: "http://localhost:3000" }),
+    );
     renderApp();
     expect(await screen.findByText("9.8.7")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Lookout" })).toBeInTheDocument();
