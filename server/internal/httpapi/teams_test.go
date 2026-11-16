@@ -13,6 +13,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 func (h *harness) createTeam(b *browser, slug, name string) api.Team {
@@ -602,6 +603,16 @@ func teamManagementAttacks(teamID, victim, self uuid.UUID, name string) []struct
 		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String(), nil},
 		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String() + "?replacementOwnerId=" + self.String(), nil},
 		{http.MethodPut, "/teams/{teamId}/digest", p + "/digest", api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday}},
+		// A Team's Subscriptions reach every Team member, so only its Team
+		// owners and Organization admins may even read them.
+		{http.MethodGet, "/teams/{teamId}/subscriptions", p + "/subscriptions", nil},
+		{http.MethodPost, "/teams/{teamId}/subscriptions", p + "/subscriptions", api.SubscriptionRequest{
+			EventKinds: []api.SubscriptionEventKind{api.SubscriptionEventKind(notify.KindRotated)},
+		}},
+		{http.MethodPut, "/teams/{teamId}/subscriptions/{subscriptionId}", p + "/subscriptions/" + uuid.NewString(), api.SubscriptionRequest{
+			EventKinds: []api.SubscriptionEventKind{api.SubscriptionEventKind(notify.KindRotated)},
+		}},
+		{http.MethodDelete, "/teams/{teamId}/subscriptions/{subscriptionId}", p + "/subscriptions/" + uuid.NewString(), nil},
 	}
 }
 
@@ -622,6 +633,7 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 			'team', (SELECT to_jsonb(t) FROM teams t WHERE t.id = $1),
 			'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM team_members m WHERE m.team_id = $1),
 			'digest', (SELECT to_jsonb(d) FROM team_digest_settings d WHERE d.team_id = $1),
+			'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.team_id = $1),
 			'audit', (SELECT count(*) FROM audit_entries WHERE target_id = $1::text)
 		)::text`, teamB).Scan(&s); err != nil {
 			t.Fatal(err)
@@ -697,8 +709,8 @@ func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
 		}
 	}
 	for route := range attacked {
-		if !httpapi.TeamRoutes[route] {
-			t.Errorf("teamManagementAttacks attacks %s, which isn't in TeamRoutes", route)
+		if !httpapi.TeamRoutes[route] && !httpapi.SubscriptionRoutes[route] {
+			t.Errorf("teamManagementAttacks attacks %s, which isn't in TeamRoutes or SubscriptionRoutes", route)
 		}
 	}
 	for path, item := range spec.Paths.Map() {

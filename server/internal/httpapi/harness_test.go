@@ -45,6 +45,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/subscriptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -236,6 +237,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Bindings:        bindings.New(pool, keys, vault, jobs, nil, log),
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digestSettings,
+		Subscriptions:   subscriptions.New(pool, entraTenants),
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,

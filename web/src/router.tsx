@@ -25,6 +25,7 @@ import { MembersPage } from "./pages/org/MembersPage";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
 import { RequestsPage } from "./pages/org/RequestsPage";
+import { SubscriptionsPage } from "./pages/org/SubscriptionsPage";
 import { OrgLayout } from "./pages/org/OrgLayout";
 import { TeamPage } from "./pages/org/TeamPage";
 import { TeamsPage } from "./pages/org/TeamsPage";
@@ -33,6 +34,7 @@ import { PlatformLayout } from "./pages/platform/PlatformLayout";
 import { PlatformOperatorsPage } from "./pages/platform/PlatformOperatorsPage";
 import { PlatformOrganizationsPage } from "./pages/platform/PlatformOrganizationsPage";
 import { SignInPage } from "./pages/SignInPage";
+import { validateSubscriptionDraft, type SubscriptionDraft } from "./subscriptions";
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -183,6 +185,16 @@ const deliveriesRoute = createRoute({
   component: DeliveriesPage,
 });
 
+// The signed-in Account's own Subscriptions. A Subscribe shortcut puts a
+// new one in the URL to pre-fill.
+const subscriptionsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/subscriptions",
+  validateSearch: (search: Record<string, unknown>): SubscriptionDraft =>
+    validateSubscriptionDraft(search),
+  component: SubscriptionsPage,
+});
+
 // The Requests view, for Organization admins.
 const requestsRoute = createRoute({
   getParentRoute: () => orgRoute,
@@ -239,6 +251,7 @@ export const routeTree = rootRoute.addChildren([
       defaultsRoute,
       mailConnectionRoute,
       deliveriesRoute,
+      subscriptionsRoute,
       requestsRoute,
       orgAuditRoute,
     ]),

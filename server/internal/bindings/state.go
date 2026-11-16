@@ -248,6 +248,9 @@ func (r *Rotator) reload(ctx context.Context, q *dbq.Queries, id uuid.UUID) (dbq
 func (r *Rotator) recordPaused(ctx context.Context, tx pgx.Tx, q *dbq.Queries, ids []uuid.UUID) error {
 	var first dbq.LockBindingForRotationRow
 	var names, addresses []string
+	// The bindings' current client secrets, for Subscriptions to one
+	// client secret.
+	var keys []uuid.UUID
 	for i, id := range ids {
 		row, err := r.reload(ctx, q, id)
 		if err != nil {
@@ -257,6 +260,7 @@ func (r *Rotator) recordPaused(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 			first = row
 		}
 		names = append(names, row.KeyVaultSecretName+" in "+row.VaultUri)
+		keys = append(keys, keyIDs(row.CurrentKeyID)...)
 		for _, a := range row.ExtraRecipients {
 			if !slices.Contains(addresses, a) {
 				addresses = append(addresses, a)
@@ -277,6 +281,7 @@ func (r *Rotator) recordPaused(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 	}
 	_, err := r.recorder.Record(ctx, tx, first.OrganizationID, notify.Event{
 		Kind: notify.KindDeletedInEntra, Addresses: addresses, TeamMembersOf: first.TeamID,
+		AppRegistrationID: &first.AppRegistrationID, KeyIDs: keys,
 		Data: notify.DeletedInEntraData{
 			OrganizationName: first.OrganizationName, TeamName: deref(first.TeamName), AppRegistrationName: first.AppRegistrationName,
 			Bindings: names, RestoreBy: deletedAt.Add(entra.DeletedRetention), AppRegistrationURL: r.appRegistrationURL(first),
@@ -302,6 +307,7 @@ func (r *Rotator) recordBroken(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 	}
 	_, err = r.recorder.Record(ctx, tx, row.OrganizationID, notify.Event{
 		Kind: notify.KindBrokenBinding, Addresses: row.ExtraRecipients, TeamMembersOf: row.TeamID,
+		AppRegistrationID: &row.AppRegistrationID, KeyIDs: []uuid.UUID{missing},
 		Data: notify.BrokenBindingData{
 			OrganizationName: row.OrganizationName, TeamName: deref(row.TeamName), AppRegistrationName: row.AppRegistrationName,
 			VaultURI: row.VaultUri, KeyVaultSecretName: row.KeyVaultSecretName, MissingKeyID: missing.String(),
@@ -321,4 +327,15 @@ func rowDetails(row dbq.LockBindingForRotationRow) map[string]any {
 		d["team"] = *row.TeamName
 	}
 	return d
+}
+
+// keyIDs are the key IDs that are set, for an event's KeyIDs.
+func keyIDs(ids ...*uuid.UUID) []uuid.UUID {
+	var out []uuid.UUID
+	for _, id := range ids {
+		if id != nil {
+			out = append(out, *id)
+		}
+	}
+	return out
 }

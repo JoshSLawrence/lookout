@@ -115,12 +115,38 @@ func (r TeamMembers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]R
 	return out, nil
 }
 
+// Subscribers resolves the Subscribers whose Subscriptions match the
+// event, matched as it's delivered, in the event's own Organization only:
+// the Account of each matching Account Subscription, while it's an
+// Organization member, and every current Team member of each matching
+// Team Subscription's Team. Only events about an app registration
+// (Event.AppRegistrationID) of a kind in SubscribableKinds can match.
+type Subscribers struct {
+	Q *dbq.Queries
+}
+
+// Resolve implements Resolver.
+func (r Subscribers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
+	if ev.AppRegistrationID == nil {
+		return nil, nil
+	}
+	rows, err := r.Q.ListSubscriberRecipients(ctx, ev.ID)
+	if err != nil {
+		return nil, fmt.Errorf("match Subscriptions: %w", err)
+	}
+	out := make([]Recipient, len(rows))
+	for i, row := range rows {
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID}
+	}
+	return out, nil
+}
+
 // Resolvers returns every recipient path Lookout has: explicit addresses,
-// Organization admins, Team owners and Team members. The api and worker
-// commands deliver through them.
+// Organization admins, Team owners, Team members and Subscribers. The api
+// and worker commands deliver through them.
 func Resolvers(pool *pgxpool.Pool) []Resolver {
 	q := dbq.New(pool)
-	return []Resolver{ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}, TeamMembers{Q: q}}
+	return []Resolver{ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}, TeamMembers{Q: q}, Subscribers{Q: q}}
 }
 
 // addressKey identifies a person by address: mailboxes ignore case.

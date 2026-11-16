@@ -75,6 +75,14 @@ tags:
       complete, so they list events even if people were already emailed
       about them, and an empty one isn't sent. Also the Organization's time
       zone, which Team digests are scheduled in.
+  - name: subscriptions
+    description: |
+      Subscriptions: saved rules that choose notification events by Entra
+      tenant, Team, app registration, client secret and whether the app
+      registration is managed. Each Account manages its own in each
+      Organization; Team owners and Organization admins manage a Team's,
+      which reach every Team member. Each person gets at most one email per
+      event, however many Subscriptions, Teams and recipient paths match.
   - name: platform
     description: The Platform operator console. Only Platform operators can use it.
 security:
@@ -2691,6 +2699,297 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/subscriptions:
+    get:
+      operationId: listMySubscriptions
+      summary: List your Subscriptions in the Organization
+      description: |
+        The signed-in Account's own Subscriptions in this Organization,
+        oldest first, each with how many app registrations (or, for a rule
+        on one client secret, client secrets) its rule matches now. Every
+        member has this list, admins included, and sees only their own.
+      tags:
+        - subscriptions
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: Your Subscriptions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createMySubscription
+      summary: Subscribe
+      description: |
+        Saves a Subscription for the signed-in Account in this Organization.
+        Any member can, up to 50 (409 `too_many_subscriptions`). A rule
+        that breaks the rules in `SubscriptionRule` answers 400
+        `invalid_subscription`. Every ID the rule names must be this
+        Organization's, and a client secret one Lookout mirrors; otherwise
+        it answers 404 `subscription_target_not_found`, as if it didn't
+        exist. Lookout matches the rule against each event as it happens,
+        so app registrations that start matching later are covered too.
+        The change is audited.
+      tags:
+        - subscriptions
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubscriptionRequest"
+      responses:
+        "201":
+          description: The new Subscription.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}:
+    put:
+      operationId: updateMySubscription
+      summary: Change one of your Subscriptions
+      description: |
+        Replaces the event kinds and rule of one of the signed-in Account's
+        own Subscriptions. Another Account's Subscription answers 404. The
+        change is audited.
+      tags:
+        - subscriptions
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/SubscriptionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubscriptionRequest"
+      responses:
+        "200":
+          description: The Subscription.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteMySubscription
+      summary: Unsubscribe
+      description: Deletes one of the signed-in Account's own Subscriptions. Another Account's answers 404. The change is audited.
+      tags:
+        - subscriptions
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/SubscriptionId"
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/subscription-preview:
+    post:
+      operationId: previewSubscription
+      summary: Count what a rule would match
+      description: |
+        Any member. How many of the Organization's app registrations (or,
+        for a rule on one client secret, client secrets) an unsaved rule
+        matches now. It saves nothing. Every ID the rule names must be this
+        Organization's, or it answers 404 `subscription_target_not_found`.
+      tags:
+        - subscriptions
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubscriptionRule"
+      responses:
+        "200":
+          description: What the rule matches.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionPreview"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions:
+    get:
+      operationId: listTeamSubscriptions
+      summary: List a Team's Subscriptions
+      description: |
+        Team owners of the Team and Organization admins only. The Team's
+        Subscriptions, oldest first, each with what its rule matches now.
+        A Team Subscription's events go to every current Team member.
+      tags:
+        - subscriptions
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: The Team's Subscriptions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createTeamSubscription
+      summary: Subscribe a Team
+      description: |
+        Team owners of the Team and Organization admins only. Saves a
+        Subscription for the Team, up to 50, whose events go to every
+        current Team member. The change is audited.
+      tags:
+        - subscriptions
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubscriptionRequest"
+      responses:
+        "201":
+          description: The new Subscription.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}:
+    put:
+      operationId: updateTeamSubscription
+      summary: Change one of a Team's Subscriptions
+      description: Team owners of the Team and Organization admins only. The change is audited.
+      tags:
+        - subscriptions
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/SubscriptionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubscriptionRequest"
+      responses:
+        "200":
+          description: The Subscription.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteTeamSubscription
+      summary: Unsubscribe a Team
+      description: Team owners of the Team and Organization admins only. The change is audited.
+      tags:
+        - subscriptions
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/SubscriptionId"
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/platform/organizations:
     get:
       operationId: listAllOrganizations
@@ -2930,6 +3229,13 @@ components:
         format: uuid
     TeamId:
       name: teamId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SubscriptionId:
+      name: subscriptionId
       in: path
       required: true
       schema:
@@ -5613,3 +5919,185 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/NotificationDelivery"
+    SubscriptionEventKind:
+      type: string
+      description: |
+        A notification event a Subscription can choose: about a managed
+        client secret (`heads_up`, `rotated`, `rotation_failed`,
+        `deletion_warning`, `deleted`, `broken_binding`,
+        `deleted_in_entra`), or an unmanaged one (`expiry_warning`,
+        `expired`).
+      enum:
+        - heads_up
+        - rotated
+        - rotation_failed
+        - deletion_warning
+        - deleted
+        - broken_binding
+        - deleted_in_entra
+        - expiry_warning
+        - expired
+    SubscriptionRule:
+      type: object
+      additionalProperties: false
+      description: |
+        Which events a Subscription matches, by what they're about. Every
+        criterion given must match; one left out or empty matches
+        anything. A pattern ignores case, and `*` is its only wildcard,
+        matching any run of characters: every other character, `%` and `_`
+        included, matches only itself. A pattern has at most 10 `*`.
+      properties:
+        entraTenantIds:
+          type: array
+          maxItems: 50
+          description: The app registration is in one of these Entra tenants.
+          items:
+            type: string
+            format: uuid
+        teamIds:
+          type: array
+          maxItems: 50
+          description: One of these Teams claims the app registration. Not with `teamNamePattern`.
+          items:
+            type: string
+            format: uuid
+        teamNamePattern:
+          type: string
+          maxLength: 100
+          description: The name of the Team that claims the app registration matches this, such as `payments-*`. Not with `teamIds`.
+          example: payments-*
+        appRegistrationIds:
+          type: array
+          maxItems: 100
+          description: The event is about one of these app registrations. Not with `appRegistrationNamePattern`.
+          items:
+            type: string
+            format: uuid
+        appRegistrationNamePattern:
+          type: string
+          maxLength: 200
+          description: The app registration's display name matches this. Not with `appRegistrationIds`.
+          example: "*-prod"
+        managed:
+          type: boolean
+          description: The app registration is managed, which is whether a Team claims it (true), or unmanaged (false).
+        clientSecret:
+          $ref: "#/components/schemas/SubscriptionClientSecret"
+    SubscriptionClientSecret:
+      type: object
+      additionalProperties: false
+      description: One client secret, which the event must be about.
+      required:
+        - appRegistrationId
+        - keyId
+      properties:
+        appRegistrationId:
+          type: string
+          format: uuid
+          description: Lookout's ID for its app registration.
+        keyId:
+          type: string
+          format: uuid
+          description: The key ID Entra gave it.
+    SubscriptionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - eventKinds
+        - rule
+      properties:
+        eventKinds:
+          type: array
+          minItems: 1
+          maxItems: 9
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/SubscriptionEventKind"
+        rule:
+          $ref: "#/components/schemas/SubscriptionRule"
+    SubscriptionMatchUnit:
+      type: string
+      description: What a match count counts. A rule on one client secret counts client secrets; any other counts app registrations.
+      enum:
+        - appRegistrations
+        - clientSecrets
+    SubscriptionPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - matchCount
+        - matches
+      properties:
+        matchCount:
+          type: integer
+          minimum: 0
+          description: How many the rule matches now.
+        matches:
+          $ref: "#/components/schemas/SubscriptionMatchUnit"
+    Subscription:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - subscriber
+        - teamId
+        - eventKinds
+        - rule
+        - matchCount
+        - matches
+        - names
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        subscriber:
+          type: string
+          description: Whether it's an Account's own Subscription or a Team's.
+          enum:
+            - account
+            - team
+        teamId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The Team, for a Team's Subscription.
+        eventKinds:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/SubscriptionEventKind"
+        rule:
+          $ref: "#/components/schemas/SubscriptionRule"
+        matchCount:
+          type: integer
+          minimum: 0
+          description: How many the rule matches now.
+        matches:
+          $ref: "#/components/schemas/SubscriptionMatchUnit"
+        names:
+          type: object
+          description: |
+            The display names of the Entra tenants, Teams and app
+            registrations the rule names, and of its client secret, by key
+            ID, keyed by ID. One the Organization no longer has is left
+            out.
+          additionalProperties:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    SubscriptionList:
+      type: object
+      additionalProperties: false
+      required:
+        - subscriptions
+      properties:
+        subscriptions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Subscription"

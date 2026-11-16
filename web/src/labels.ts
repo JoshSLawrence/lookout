@@ -241,6 +241,12 @@ export function describeAuditEntry(e: AuditEntry): string {
         : `Self-rotation of ${connectionName(d)} failed`;
     case "connection.cleaned_up":
       return `Removed a superseded client secret of ${connectionName(d)}`;
+    case "subscription.created":
+      return `Created a Subscription${subscriber(d)}`;
+    case "subscription.updated":
+      return `Changed a Subscription${subscriber(d)}`;
+    case "subscription.deleted":
+      return `Deleted a Subscription${subscriber(d)}`;
     case "app_registration.rotation_default_changed":
       return d.cleared === true
         ? `Cleared the app registration default of ${text(d, "appRegistration")}`
@@ -248,6 +254,11 @@ export function describeAuditEntry(e: AuditEntry): string {
     default:
       return e.action;
   }
+}
+
+/** Whose Subscription an audit entry is about: a Team's, or the actor's own. */
+function subscriber(d: Record<string, unknown>): string {
+  return text(d, "subscriber") === "team" ? ` for the Team ${text(d, "team")}` : "";
 }
 
 /** A client secret in an audit entry: its display name, or its key ID. */

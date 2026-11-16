@@ -25,6 +25,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/subscriptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -65,6 +66,8 @@ type Server struct {
 	// Digests reads and changes Team digest and Organization digest
 	// settings, and the Organization's time zone.
 	Digests *digest.Service
+	// Subscriptions manages Accounts' and Teams' Subscriptions.
+	Subscriptions *subscriptions.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)

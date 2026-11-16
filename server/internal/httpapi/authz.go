@@ -27,9 +27,11 @@ import (
 //     which package notes authorizes (NoteRoutes), and those that claim,
 //     release and request app registrations, which package claims
 //     authorizes (ClaimRoutes), and those that configure rotation, which
-//     package bindings authorizes (BindingRoutes), and those of a member's
-//     own Organization digest, which package digest scopes to them
-//     (DigestRoutes).
+//     package bindings authorizes (BindingRoutes), those for
+//     Subscriptions, which package subscriptions scopes to the Account's
+//     own or authorizes for the Team (SubscriptionRoutes), and those of a
+//     member's own Organization digest, which package digest scopes to
+//     them (DigestRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -133,6 +135,24 @@ var DigestRoutes = map[string]bool{
 	"PUT " + OrgPrefix + "{orgSlug}/organization-digest": true,
 }
 
+// SubscriptionRoutes are the Organization-scoped routes, as ServeMux
+// patterns, for Subscriptions. Any Organization member may reach them:
+// every member manages their own Account's Subscriptions, which package
+// subscriptions scopes each request to, and Team owners needn't be
+// Organization admins, so package subscriptions checks the Team role for
+// a Team's Subscriptions, inside the transaction that makes the change.
+var SubscriptionRoutes = map[string]bool{
+	"GET " + OrgPrefix + "{orgSlug}/subscriptions":                                    true,
+	"POST " + OrgPrefix + "{orgSlug}/subscriptions":                                   true,
+	"PUT " + OrgPrefix + "{orgSlug}/subscriptions/{subscriptionId}":                   true,
+	"DELETE " + OrgPrefix + "{orgSlug}/subscriptions/{subscriptionId}":                true,
+	"POST " + OrgPrefix + "{orgSlug}/subscription-preview":                            true,
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions":                     true,
+	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions":                    true,
+	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}":    true,
+	"DELETE " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": true,
+}
+
 func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.Pattern
@@ -173,7 +193,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
-			!BindingRoutes[r.Pattern] && !DigestRoutes[r.Pattern] && !m.IsAdmin() {
+			!BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] && !DigestRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

@@ -13,6 +13,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 // isolationEndpoints lists every endpoint that reaches into an
@@ -324,6 +325,61 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.SendTestEmailRequest{To: "attacker@contoso.example"}
 	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/notification-deliveries", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/subscriptions", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/subscriptions", subscriptionOn).with(func(from, to *orgFixture) []attack {
+		// A rule in your own Organization can't name another's Entra
+		// tenant, Team, app registration or client secret.
+		var out []attack
+		for _, b := range crossOrgRules(to) {
+			out = append(out, attack{path: "/api/v1/orgs/" + from.slug + "/subscriptions", body: b, want: []int{http.StatusNotFound}})
+		}
+		return out
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}", subscriptionOn).with(func(from, to *orgFixture) []attack {
+		// Nor reach another's Subscription, even its Team's.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/subscriptions/" + to.teamSubscriptionID.String(),
+			body: subscriptionOn(from), want: []int{http.StatusNotFound},
+		}}
+	}),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{path: "/api/v1/orgs/" + from.slug + "/subscriptions/" + to.teamSubscriptionID.String(), want: []int{http.StatusNotFound}}}
+	}),
+	{
+		// Previewing a rule that names another Organization's objects finds
+		// nothing, and says nothing of them.
+		method: http.MethodPost, path: "/api/v1/orgs/{orgSlug}/subscription-preview",
+		attacks: func(from, to *orgFixture) []attack {
+			out := []attack{{path: "/api/v1/orgs/" + to.slug + "/subscription-preview", body: api.SubscriptionRule{}, want: []int{http.StatusNotFound}}}
+			for _, b := range crossOrgRules(to) {
+				out = append(out, attack{path: "/api/v1/orgs/" + from.slug + "/subscription-preview", body: b.Rule, want: []int{http.StatusNotFound}})
+			}
+			return out
+		},
+	},
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", subscriptionOn).with(func(from, to *orgFixture) []attack {
+		var out []attack
+		for _, b := range crossOrgRules(to) {
+			out = append(out, attack{path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/subscriptions", body: b,
+				want: []int{http.StatusNotFound}})
+		}
+		return out
+	}),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", subscriptionOn).with(func(from, to *orgFixture) []attack {
+		// Your own Team doesn't reach another Organization's Team's
+		// Subscription.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/subscriptions/" + to.teamSubscriptionID.String(),
+			body: subscriptionOn(from), want: []int{http.StatusNotFound},
+		}}
+	}),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/subscriptions/" + to.teamSubscriptionID.String(),
+			want: []int{http.StatusNotFound},
+		}}
+	}),
 	{
 		method: http.MethodPut, path: "/api/v1/me/default-organization",
 		attacks: func(_, to *orgFixture) []attack {
@@ -429,12 +485,14 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{claimRequestId}", to.claimRequestID.String(),
 			"{bindingId}", to.bindingID.String(),
 			"{keyId}", to.clientSecretKeyID.String(),
+			"{subscriptionId}", to.subscriptionID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
 		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}") ||
 		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
-		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}")
+		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
+		strings.Contains(path, "{subscriptionId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -482,6 +540,32 @@ type orgFixture struct {
 	// the app registration's default.
 	bindingID                  uuid.UUID
 	vaultURI, keyVaultSecretID string
+	// The Organization admin's own Subscription, and the Team's, each on
+	// the claimed app registration.
+	subscriptionID, teamSubscriptionID uuid.UUID
+}
+
+// subscriptionOn is a Subscription to Expired on the fixture's claimed app
+// registration.
+func subscriptionOn(f *orgFixture) any {
+	return api.SubscriptionRequest{
+		EventKinds: []api.SubscriptionEventKind{api.SubscriptionEventKind(notify.KindExpired)},
+		Rule:       api.SubscriptionRule{AppRegistrationIds: &[]uuid.UUID{f.appRegistrationID}},
+	}
+}
+
+// crossOrgRules are Subscriptions whose rules name each kind of object of
+// the fixture's Organization.
+func crossOrgRules(f *orgFixture) []api.SubscriptionRequest {
+	kinds := []api.SubscriptionEventKind{api.SubscriptionEventKind(notify.KindExpired)}
+	return []api.SubscriptionRequest{
+		{EventKinds: kinds, Rule: api.SubscriptionRule{EntraTenantIds: &[]uuid.UUID{f.tenantID}}},
+		{EventKinds: kinds, Rule: api.SubscriptionRule{TeamIds: &[]uuid.UUID{f.teamID}}},
+		{EventKinds: kinds, Rule: api.SubscriptionRule{AppRegistrationIds: &[]uuid.UUID{f.appRegistrationID}}},
+		{EventKinds: kinds, Rule: api.SubscriptionRule{ClientSecret: &api.SubscriptionClientSecret{
+			AppRegistrationId: f.appRegistrationID, KeyId: f.clientSecretKeyID,
+		}}},
+	}
 }
 
 // secrets are the things that no response to anyone outside the
@@ -494,6 +578,7 @@ func (f *orgFixture) secrets() []string {
 		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
+		f.subscriptionID.String(), f.teamSubscriptionID.String(),
 	}
 }
 
@@ -609,6 +694,13 @@ func TestOrganizationIsolation(t *testing.T) {
 			api.CreateClaimRequestRequest{TeamId: f.teamID, Justification: f.justification()})
 		wantStatus(t, res, http.StatusCreated)
 		f.claimRequestID = decode[api.ClaimRequest](t, res).Id
+		// Its admin subscribes, and so does its Team.
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/subscriptions", subscriptionOn(f))
+		wantStatus(t, res, http.StatusCreated)
+		f.subscriptionID = decode[api.Subscription](t, res).Id
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/teams/"+f.teamID.String()+"/subscriptions", subscriptionOn(f))
+		wantStatus(t, res, http.StatusCreated)
+		f.teamSubscriptionID = decode[api.Subscription](t, res).Id
 	}
 	// Each binding's first rotation, which emails its Team.
 	for id, err := range h.rotateAll() {
@@ -693,7 +785,8 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 	// And every route open to plain members is a real route.
 	for name, routes := range map[string]map[string]bool{
 		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
-		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "DigestRoutes": httpapi.DigestRoutes,
+		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
+		"DigestRoutes": httpapi.DigestRoutes,
 	} {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
@@ -749,7 +842,8 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'notificationDeliveries', (SELECT jsonb_agg(d ORDER BY d.id) FROM notification_deliveries d WHERE d.organization_id = $1),
 		'teamDigests', (SELECT jsonb_agg(d ORDER BY d.team_id) FROM team_digest_settings d WHERE d.organization_id = $1),
 		'organizationDigests', (SELECT jsonb_agg(d ORDER BY d.account_id) FROM organization_digest_settings d WHERE d.organization_id = $1),
-		'digestRuns', (SELECT jsonb_agg(r ORDER BY r.id) FROM digest_runs r WHERE r.organization_id = $1)
+		'digestRuns', (SELECT jsonb_agg(r ORDER BY r.id) FROM digest_runs r WHERE r.organization_id = $1),
+		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1)
 	)::text`, orgID).Scan(&s)
 	if err != nil {
 		t.Fatal(err)

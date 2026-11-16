@@ -58,6 +58,11 @@ export type TeamDigest = Schemas["TeamDigest"];
 export type SetTeamDigestRequest = Schemas["SetTeamDigestRequest"];
 export type OrganizationDigest = Schemas["OrganizationDigest"];
 export type SetOrganizationDigestRequest = Schemas["SetOrganizationDigestRequest"];
+export type Subscription = Schemas["Subscription"];
+export type SubscriptionRule = Schemas["SubscriptionRule"];
+export type SubscriptionRequest = Schemas["SubscriptionRequest"];
+export type SubscriptionEventKind = Schemas["SubscriptionEventKind"];
+export type SubscriptionPreview = Schemas["SubscriptionPreview"];
 
 /**
  * Thrown when the API answers with an error. Its message is the API's,

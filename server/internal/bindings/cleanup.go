@@ -300,7 +300,8 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 				Forced: t.forced, AlreadyGone: t.alreadyGone, AppRegistrationURL: r.appRegistrationURL(cur),
 			}
 			if _, err := r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
-				Kind: notify.KindDeleted, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID, Data: data,
+				Kind: notify.KindDeleted, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID,
+				AppRegistrationID: &cur.AppRegistrationID, KeyIDs: []uuid.UUID{t.KeyID}, Data: data,
 			}); err != nil {
 				return err
 			}

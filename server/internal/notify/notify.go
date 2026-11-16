@@ -101,9 +101,9 @@ const (
 	// the same recipients as KindHeadsUp.
 	KindDeletionWarning Kind = "deletion_warning"
 	// KindExpiryWarning is an unmanaged client secret coming up to its
-	// expiry, at each of the Organization's Expiry warning offsets. Until
-	// Subscriptions exist, it goes to the claiming Team's members, and to
-	// nobody while the app registration is unclaimed.
+	// expiry, at each of the Organization's Expiry warning offsets. It goes
+	// to the claiming Team's members, if a Team claims the app
+	// registration, and to its Subscribers.
 	KindExpiryWarning Kind = "expiry_warning"
 	// KindExpired is an unmanaged client secret having expired. It goes to
 	// the same recipients as KindExpiryWarning.
@@ -117,6 +117,16 @@ const (
 	// in, by address.
 	KindOrganizationDigest Kind = "organization_digest"
 )
+
+// SubscribableKinds are the kinds a Subscription can choose: the events
+// about an app registration's client secrets and Rotation bindings. Each
+// also goes to the Subscribers whose Subscriptions match it (Subscribers).
+// Events about connections, claim requests and Invitations go only to
+// their own recipients.
+var SubscribableKinds = []Kind{
+	KindHeadsUp, KindRotated, KindRotationFailed, KindDeletionWarning, KindDeleted,
+	KindBrokenBinding, KindDeletedInEntra, KindExpiryWarning, KindExpired,
+}
 
 // MaxAttempts is how many times the worker tries to deliver an event
 // before it gives up on the recipients it couldn't reach. With River's
@@ -161,6 +171,13 @@ type Event struct {
 	// TeamMembersOf, if set, sends it to every Team member of that Team,
 	// Team owners included, as they are when it's delivered (TeamMembers).
 	TeamMembersOf *uuid.UUID
+	// AppRegistrationID, if set, is the app registration the event is
+	// about, and KeyIDs the client secrets, by key ID. Subscriptions match
+	// an event by them, and by the app registration's Entra tenant,
+	// claiming Team and display name, which Record reads in its
+	// transaction.
+	AppRegistrationID *uuid.UUID
+	KeyIDs            []uuid.UUID
 	// Data is what the email says: the Kind's data type, such as
 	// InvitationData. It's stored as JSON, so it must never hold secrets.
 	Data any
@@ -215,6 +232,10 @@ func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) 
 	if addresses == nil {
 		addresses = []string{}
 	}
+	keyIDs := e.KeyIDs
+	if keyIDs == nil {
+		keyIDs = []uuid.UUID{}
+	}
 	ev, err := q.InsertNotificationEvent(ctx, dbq.InsertNotificationEventParams{
 		OrganizationID:       orgID,
 		Kind:                 string(e.Kind),
@@ -223,6 +244,8 @@ func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) 
 		ToOrganizationAdmins: e.OrganizationAdmins,
 		ToTeamOwnersOf:       e.TeamOwnersOf,
 		ToTeamMembersOf:      e.TeamMembersOf,
+		AppRegistrationID:    e.AppRegistrationID,
+		KeyIds:               keyIDs,
 	})
 	if err != nil {
 		return dbq.NotificationEvent{}, fmt.Errorf("record the %s notification: %w", e.Kind, err)

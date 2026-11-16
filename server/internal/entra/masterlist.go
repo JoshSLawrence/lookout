@@ -92,6 +92,33 @@ type Filter struct {
 	// client secrets on. In an Owned-only Entra tenant that's whether
 	// Lookout is one of its Entra owners.
 	WriteAccess *bool
+
+	// The rest are a Subscription's criteria (package subscriptions), which
+	// count what a rule matches. Each keeps the app registrations that
+	// match it; an empty one doesn't filter.
+
+	// EntraTenantIDs keeps those in any of these Entra tenants.
+	EntraTenantIDs []uuid.UUID
+	// TeamIDs keeps those that any of these Teams claims.
+	TeamIDs []uuid.UUID
+	// TeamNamePattern keeps those whose claiming Team's name matches it,
+	// ignoring case, where * matches any run of characters and nothing
+	// else is a wildcard.
+	TeamNamePattern string
+	// AppRegistrationIDs keeps these app registrations.
+	AppRegistrationIDs []uuid.UUID
+	// NamePattern keeps those whose display name matches it, as for
+	// TeamNamePattern.
+	NamePattern string
+	// ClientSecret keeps the app registration with this client secret, by
+	// app registration and key ID.
+	ClientSecret *ClientSecretRef
+}
+
+// ClientSecretRef names one client secret: its app registration's ID in
+// Lookout, and its key ID.
+type ClientSecretRef struct {
+	AppRegistrationID, KeyID uuid.UUID
 }
 
 // ListOptions choose a page of the master list.
@@ -202,6 +229,9 @@ func decodeListCursor(s string) (listCursor, error) {
 type listQuery struct {
 	where []string
 	args  pgx.NamedArgs
+	// counts is whether a condition reads each app registration's client
+	// secret count, so the count query needs listFrom's lateral join.
+	counts bool
 }
 
 func (q *listQuery) add(cond string, args ...any) {
@@ -213,8 +243,10 @@ func (q *listQuery) add(cond string, args ...any) {
 
 func (f Filter) validate() error {
 	switch {
-	case utf8.RuneCountInString(f.Name) > MaxNameFilterLength:
-		return fmt.Errorf("%w: name is longer than %d characters", ErrInvalidFilter, MaxNameFilterLength)
+	case utf8.RuneCountInString(f.Name) > MaxNameFilterLength,
+		utf8.RuneCountInString(f.NamePattern) > MaxNameFilterLength,
+		utf8.RuneCountInString(f.TeamNamePattern) > MaxNameFilterLength:
+		return fmt.Errorf("%w: a name or pattern is longer than %d characters", ErrInvalidFilter, MaxNameFilterLength)
 	case f.MinClientSecrets != nil && (*f.MinClientSecrets < 0 || *f.MinClientSecrets > MaxClientSecretsArg),
 		f.MaxClientSecrets != nil && (*f.MaxClientSecrets < 0 || *f.MaxClientSecrets > MaxClientSecretsArg):
 		return fmt.Errorf("%w: client secret counts run from 0 to %d", ErrInvalidFilter, MaxClientSecretsArg)
@@ -258,9 +290,11 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 	}
 	if f.MinClientSecrets != nil {
 		q.add("s.client_secret_count >= @min_client_secrets", "min_client_secrets", *f.MinClientSecrets)
+		q.counts = true
 	}
 	if f.MaxClientSecrets != nil {
 		q.add("s.client_secret_count <= @max_client_secrets", "max_client_secrets", *f.MaxClientSecrets)
+		q.counts = true
 	}
 	if f.ExpiringWithinDays != nil {
 		q.add(`EXISTS (SELECT 1 FROM client_secrets x WHERE x.app_registration_id = a.id
@@ -274,7 +308,35 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 	if f.WriteAccess != nil {
 		q.add(either(*f.WriteAccess, "a.write_access", "NOT a.write_access"))
 	}
+	f.buildRule(q)
 	return q
+}
+
+// buildRule adds a Subscription's criteria. Patterns become LIKE patterns
+// in Postgres (subscription_like_pattern), which escapes everything but *,
+// so a person's pattern is only ever a parameter.
+func (f Filter) buildRule(q *listQuery) {
+	if len(f.EntraTenantIDs) > 0 {
+		q.add("a.entra_tenant_id = ANY (@entra_tenant_ids::uuid[])", "entra_tenant_ids", f.EntraTenantIDs)
+	}
+	if len(f.TeamIDs) > 0 {
+		q.add("a.team_id = ANY (@team_ids::uuid[])", "team_ids", f.TeamIDs)
+	}
+	if f.TeamNamePattern != "" {
+		q.add(`lower(a.team_name) LIKE subscription_like_pattern(@team_name_pattern::text) ESCAPE '\'`,
+			"team_name_pattern", f.TeamNamePattern)
+	}
+	if len(f.AppRegistrationIDs) > 0 {
+		q.add("a.id = ANY (@app_registration_ids::uuid[])", "app_registration_ids", f.AppRegistrationIDs)
+	}
+	if f.NamePattern != "" {
+		q.add(`a.sort_name LIKE subscription_like_pattern(@name_pattern::text) ESCAPE '\'`, "name_pattern", f.NamePattern)
+	}
+	if f.ClientSecret != nil {
+		q.add(`a.id = @client_secret_app_registration_id AND EXISTS (SELECT 1 FROM client_secrets x
+			WHERE x.app_registration_id = a.id AND x.key_id = @client_secret_key_id)`,
+			"client_secret_app_registration_id", f.ClientSecret.AppRegistrationID, "client_secret_key_id", f.ClientSecret.KeyID)
+	}
 }
 
 func either(b bool, ifTrue, ifFalse string) string {
@@ -313,9 +375,29 @@ func (q *listQuery) pageSQL(sort Sort, desc bool, after *listCursor, limit int) 
 		appRegistrationColumns, listFrom, strings.Join(where, "\n  AND "), expr, dir, dir)
 }
 
-// countSQL counts every row the filter keeps.
+// countSQL counts every row the filter keeps. Unless a condition reads
+// the client secret counts, it reads app registrations alone.
 func (q *listQuery) countSQL() string {
-	return fmt.Sprintf("SELECT count(*)\n%s\nWHERE %s", listFrom, strings.Join(q.where, "\n  AND "))
+	from := "FROM app_registration_view a"
+	if q.counts {
+		from = listFrom
+	}
+	return fmt.Sprintf("SELECT count(*)\n%s\nWHERE %s", from, strings.Join(q.where, "\n  AND "))
+}
+
+// CountAppRegistrations counts the Organization's app registrations that
+// f keeps, as of now: the master list's total, without a page. Package
+// subscriptions counts what each Subscription's rule matches with it.
+func (s *Service) CountAppRegistrations(ctx context.Context, orgID uuid.UUID, f Filter) (int, error) {
+	if err := f.validate(); err != nil {
+		return 0, err
+	}
+	q := f.build(orgID, s.Now())
+	var n int
+	if err := s.pool.QueryRow(ctx, q.countSQL(), q.args).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count app registrations: %w", err)
+	}
+	return n, nil
 }
 
 // AppRegistrations returns a page of the master list: the Organization's

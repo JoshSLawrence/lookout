@@ -41,9 +41,11 @@
 //
 // Recipients. Heads-up and Deletion warning go to the owning Team's members
 // and to the binding's extra recipients. (The app registration default's
-// extra recipients only pre-fill new bindings.) Until Subscriptions exist, Expiry warning and Expired go to the
-// claiming Team's members, and to nobody while the app registration is
-// unclaimed; the event is recorded anyway. The notification pipeline
+// extra recipients only pre-fill new bindings.) Expiry warning and Expired
+// go to the claiming Team's members, if a Team claims the app
+// registration. Every event also goes to the Subscribers whose
+// Subscriptions match it, so an unclaimed app registration's Expiry
+// warning reaches whoever subscribed to it. The notification pipeline
 // delivers each at once and deduplicates them per person.
 package lifecycle
 
@@ -335,6 +337,7 @@ func (s *Scheduler) managed(kind notify.Kind, offset int32, dueAt time.Time, r m
 		binding: &r.bindingID, role: r.role,
 		event: notify.Event{
 			Kind: kind, Addresses: r.extra, TeamMembersOf: r.teamID,
+			AppRegistrationID: &r.appID, KeyIDs: []uuid.UUID{r.keyID},
 			Data: notify.ManagedClientSecretData{
 				OrganizationName: r.orgName, TeamName: deref(r.teamName), AppRegistrationName: r.appName,
 				VaultURI: r.vault, KeyVaultSecretName: r.secretName,
@@ -362,9 +365,10 @@ func (s *Scheduler) unmanaged(kind notify.Kind, offset int32, dueAt time.Time, r
 	return occurrence{
 		orgID: r.orgID, appID: r.appID, keyID: r.keyID, kind: kind, offsetDays: offset, dueAt: dueAt,
 		event: notify.Event{
-			// Subscriptions will add their Subscribers. Until then, the
-			// claiming Team's members, if a Team claims it.
+			// The claiming Team's members, if a Team claims it, and the
+			// Subscribers.
 			Kind: kind, TeamMembersOf: r.teamID,
+			AppRegistrationID: &r.appID, KeyIDs: []uuid.UUID{r.keyID},
 			Data: notify.UnmanagedClientSecretData{
 				OrganizationName: r.orgName, AppRegistrationName: r.appName, TeamName: deref(r.teamName),
 				KeyID: r.keyID.String(), DisplayName: deref(r.displayName), Hint: deref(r.hint),
