@@ -2015,7 +2015,7 @@ type ListAppRegistrationsParams struct {
 	// Managed Only managed app registrations (true), or only unmanaged ones (false).
 	Managed *bool `form:"managed,omitempty" json:"managed,omitempty"`
 
-	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), a client secret that no Rotation binding manages.
+	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages.
 	HasUnmanagedClientSecrets *bool `form:"hasUnmanagedClientSecrets,omitempty" json:"hasUnmanagedClientSecrets,omitempty"`
 
 	// MinClientSecrets Only app registrations with at least this many client secrets.

@@ -3730,7 +3730,7 @@ export interface operations {
                 claimed?: boolean;
                 /** @description Only managed app registrations (true), or only unmanaged ones (false). */
                 managed?: boolean;
-                /** @description Only app registrations with (true), or without (false), a client secret that no Rotation binding manages. */
+                /** @description Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages. */
                 hasUnmanagedClientSecrets?: boolean;
                 /** @description Only app registrations with at least this many client secrets. */
                 minClientSecrets?: number;

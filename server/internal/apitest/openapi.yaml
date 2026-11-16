@@ -1363,7 +1363,7 @@ paths:
             type: boolean
         - name: hasUnmanagedClientSecrets
           in: query
-          description: Only app registrations with (true), or without (false), a client secret that no Rotation binding manages.
+          description: Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages.
           schema:
             type: boolean
         - name: minClientSecrets

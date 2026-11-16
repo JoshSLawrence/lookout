@@ -117,6 +117,10 @@ Deleting a superseded client secret from its app registration. It happens on sch
 **Broken binding**:
 A Rotation binding whose current client secret no longer exists in Entra, because something outside Lookout changed it.
 
+**Failing binding**:
+A Rotation binding whose rotations keep failing: five in a row, or one once its current client secret is within three days of expiry. Its current client secret still works, and Lookout keeps trying; it's active again once a rotation succeeds.
+_Avoid_: Failed binding, broken (for this)
+
 **Rotation threshold**:
 How many days before a managed client secret expires its replacement is created.
 
