@@ -3,14 +3,7 @@ import { Link, Outlet } from "@tanstack/react-router";
 
 import { ApiError } from "../../api/client";
 import { claimRequestsQuery, orgQuery } from "../../api/queries";
-import {
-  Badge,
-  ErrorAlert,
-  Loading,
-  pageWidth,
-  tabNavStyles,
-  tabStyles,
-} from "../../components/ui";
+import { Badge, ErrorAlert, Loading, pageWidth, TabNav, tabStyles } from "../../components/ui";
 import { roleLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -51,7 +44,7 @@ export function OrgLayout() {
             </h1>
             <Badge>{roleLabel[org.data.role]}</Badge>
           </div>
-          <nav aria-label="Organization" className={tabNavStyles}>
+          <TabNav label="Organization">
             <Link
               to="/o/$orgSlug"
               params={{ orgSlug }}
@@ -95,7 +88,7 @@ export function OrgLayout() {
                 </Link>
               </>
             )}
-          </nav>
+          </TabNav>
         </div>
       </div>
       <Outlet />

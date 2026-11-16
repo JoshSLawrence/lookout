@@ -71,7 +71,7 @@ export function Credentials({ app }: { app: AppRegistration }) {
                 <ClientSecretExpiry secret={s} />
               </Cell>
               <Cell>
-                <Badge>{clientSecretBadge(s)}</Badge>
+                <Badge>{clientSecretBadge(s, app)}</Badge>
               </Cell>
             </tr>
           ))}

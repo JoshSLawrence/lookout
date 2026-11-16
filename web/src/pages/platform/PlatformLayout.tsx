@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
 
 import { meQuery } from "../../api/queries";
-import { Page, pageWidth, tabNavStyles, tabStyles } from "../../components/ui";
+import { Page, pageWidth, TabNav, tabStyles } from "../../components/ui";
 
 const tab = tabStyles;
 
@@ -29,7 +29,7 @@ export function PlatformLayout() {
             Platform operators create Organizations and manage who else is a Platform operator.
             Being one gives no access to Organizations you aren’t a member of.
           </p>
-          <nav aria-label="Operator console" className={tabNavStyles}>
+          <TabNav label="Operator console">
             <Link to="/platform" activeOptions={{ exact: true }} className={tab}>
               Organizations
             </Link>
@@ -39,7 +39,7 @@ export function PlatformLayout() {
             <Link to="/platform/audit" className={tab}>
               Audit log
             </Link>
-          </nav>
+          </TabNav>
         </div>
       </div>
       <Outlet />

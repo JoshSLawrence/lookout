@@ -12,6 +12,7 @@ export type MyOrganization = Schemas["MyOrganization"];
 export type Member = Schemas["Member"];
 export type Invitation = Schemas["Invitation"];
 export type MyInvitation = Schemas["MyInvitation"];
+export type MyTeam = Schemas["MyTeam"];
 export type PlatformOperator = Schemas["PlatformOperator"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type AuditPage = Schemas["AuditPage"];

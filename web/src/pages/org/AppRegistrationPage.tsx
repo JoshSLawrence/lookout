@@ -280,7 +280,7 @@ export function AppRegistrationPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-stone-900">{name}</span>
                     {s.hint && <code className="text-stone-600">{s.hint}…</code>}
-                    <Badge>{clientSecretBadge(s)}</Badge>
+                    <Badge>{clientSecretBadge(s, app)}</Badge>
                     <ClientSecretExpiry secret={s} className="ml-auto" />
                     <Link
                       to="/o/$orgSlug/subscriptions"

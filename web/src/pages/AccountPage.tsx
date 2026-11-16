@@ -1,13 +1,13 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
-import type { Me } from "../api/client";
+import type { Me, MyTeam } from "../api/client";
 import {
   acceptInvitation,
   declineInvitation,
   meQuery,
-  memberQuery,
+  myTeamsQuery,
   myInvitationsQuery,
   setDefaultOrganization,
 } from "../api/queries";
@@ -69,15 +69,34 @@ export function AccountPage() {
  * each Organization, and its role on each Team there.
  */
 function Roles({ me, isPlatformOperator }: { me: Me; isPlatformOperator: boolean }) {
-  const details = useQueries({
-    queries: me.organizations.map((o) => memberQuery(o.slug, me.account.id)),
-  });
+  const myTeams = useQuery({ ...myTeamsQuery, enabled: me.organizations.length > 0 });
   if (!isPlatformOperator && me.organizations.length === 0) return none;
+  return (
+    <>
+      <RoleList me={me} isPlatformOperator={isPlatformOperator} teams={myTeams.data ?? []} />
+      {myTeams.isError && (
+        <p role="alert" className="mt-1 text-red-700">
+          {myTeams.error.message}
+        </p>
+      )}
+    </>
+  );
+}
+
+function RoleList({
+  me,
+  isPlatformOperator,
+  teams: allTeams,
+}: {
+  me: Me;
+  isPlatformOperator: boolean;
+  teams: MyTeam[];
+}) {
   return (
     <ul aria-label="Your roles" className="space-y-1">
       {isPlatformOperator && <li>Platform operator</li>}
-      {me.organizations.map((o, i) => {
-        const teams = details[i]?.data?.teams ?? [];
+      {me.organizations.map((o) => {
+        const teams = allTeams.filter((t) => t.organizationSlug === o.slug);
         return (
           <li key={o.slug}>
             {o.role === "admin" ? "Organization admin" : "Organization member"} of{" "}

@@ -379,9 +379,14 @@ export function connectionKind(app: AppRegistration): string {
   return app.isMailConnection ? "Mail connection" : "Entra connection";
 }
 
-/** A client secret's badge: superseded, managed otherwise, or unmanaged. */
-export function clientSecretBadge(secret: ClientSecret): string {
+/**
+ * A client secret's badge: superseded; the one a connection's Self-rotation
+ * keeps, which no Rotation binding manages but Lookout rotates all the same;
+ * otherwise managed or unmanaged.
+ */
+export function clientSecretBadge(secret: ClientSecret, app: AppRegistration): string {
   if (secret.superseded) return "Superseded";
+  if (app.selfRotation?.clientSecretKeyId === secret.keyId) return "Self-rotated";
   return secret.managed ? "Managed" : "Unmanaged";
 }
 

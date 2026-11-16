@@ -78,17 +78,7 @@ describe("AccountPage", () => {
   });
 
   it("lists every role: Platform operator, each Organization's, and each Team's", async () => {
-    const member = (role: "admin" | "member") => ({
-      account: {
-        id: testMeWithOrgs.account.id,
-        displayName: "Avery Operator",
-        email: null,
-        username: null,
-      },
-      role,
-      joinedAt: "2026-11-01T09:00:00Z",
-      lastSignInAt: "2026-11-14T08:30:00Z",
-    });
+    let asked = 0;
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.myInvitations(),
@@ -99,30 +89,24 @@ describe("AccountPage", () => {
         timeZone: "UTC",
         nextDigestAt: null,
       }),
-      http.get("*/api/v1/orgs/:orgSlug/members/:accountId", ({ params }) =>
-        HttpResponse.json(
-          params.orgSlug === "contoso"
-            ? {
-                member: member("admin"),
-                teams: [
-                  {
-                    team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
-                    role: "owner",
-                    lastTeamOwner: true,
-                  },
-                ],
-              }
-            : {
-                member: member("member"),
-                teams: [
-                  {
-                    team: { id: "7e7e7e7e-0000-4000-8000-000000000002", name: "Operations" },
-                    role: "member",
-                    lastTeamOwner: false,
-                  },
-                ],
-              },
-        ),
+      handlers.myTeams(
+        {
+          teams: [
+            {
+              organizationSlug: "contoso",
+              team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
+              role: "owner",
+            },
+            {
+              organizationSlug: "fabrikam",
+              team: { id: "7e7e7e7e-0000-4000-8000-000000000002", name: "Operations" },
+              role: "member",
+            },
+          ],
+        },
+        () => {
+          asked++;
+        },
       ),
     );
     renderApp("/account");
@@ -136,5 +120,25 @@ describe("AccountPage", () => {
     );
     expect(roles).toHaveTextContent("Team owner of Payments");
     expect(roles).toHaveTextContent("Team member of Operations");
+    // One request for every Organization's Teams.
+    expect(asked).toBe(1);
+  });
+
+  it("says when it can't load the Account's Teams", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      http.get("*/api/v1/me/teams", () =>
+        HttpResponse.json(
+          { code: "bad_request", message: "Lookout couldn't list your Teams." },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderApp("/account");
+    expect(await screen.findByRole("list", { name: "Your roles" })).toHaveTextContent(
+      "Organization admin of Contoso",
+    );
+    expect(await screen.findByText(/couldn't list your Teams/)).toBeInTheDocument();
   });
 });
