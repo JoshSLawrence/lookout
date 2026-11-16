@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -34,6 +36,11 @@ func unauthorized() apiError {
 // notFound explains a tenancy.ErrNotFound. Any other error is returned for
 // the generic 500.
 func failure(err error, notFound string) (apiError, error) {
+	if teams, ok := errors.AsType[*tenancy.TeamsNeedOwnerError](err); ok {
+		return apiError{http.StatusConflict, "last_team_owner", fmt.Sprintf(
+			"This member is the last Team owner of %s. Every Team keeps at least one Team owner, so name a replacement Team owner for each of them.",
+			strings.Join(teams.Teams, ", "))}, nil
+	}
 	type known struct {
 		err     error
 		status  int
@@ -42,7 +49,7 @@ func failure(err error, notFound string) (apiError, error) {
 	}
 	for _, k := range []known{
 		{tenancy.ErrNotFound, http.StatusNotFound, "not_found", notFound},
-		{tenancy.ErrForbidden, http.StatusForbidden, "forbidden", "Your role doesn't allow this. Ask an Organization admin, or a Platform operator for platform actions."},
+		{tenancy.ErrForbidden, http.StatusForbidden, "forbidden", "Your role doesn't allow this. Ask a Team owner or an Organization admin, or a Platform operator for platform actions."},
 		{tenancy.ErrInvalidName, http.StatusBadRequest, "invalid_name", "Give the Organization a name of 1 to 100 characters."},
 		{tenancy.ErrInvalidSlug, http.StatusBadRequest, "invalid_slug", "Use a slug of up to 40 lowercase letters and digits, in words joined by single hyphens, such as contoso-test."},
 		{tenancy.ErrSlugTaken, http.StatusConflict, "slug_taken", "Another Organization already uses this slug. Choose a different one."},
@@ -55,6 +62,16 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrAlreadyOperator, http.StatusConflict, "already_platform_operator", "This Account is already a Platform operator."},
 		{tenancy.ErrOperatorFromConfig, http.StatusConflict, "platform_operator_from_config", "This Platform operator is listed in " + config.EnvPlatformOperators + ", so only deployment config can take the role away. Remove them there and restart Lookout."},
 		{tenancy.ErrRevokeSelf, http.StatusConflict, "cannot_revoke_self", "You can't revoke your own Platform operator role. Ask another Platform operator to."},
+		{tenancy.ErrTeamNotFound, http.StatusNotFound, "team_not_found", "This Organization has no Team with this ID. Reload the list of Teams."},
+		{tenancy.ErrInvalidTeamName, http.StatusBadRequest, "invalid_team_name", "Give the Team a name of 1 to 100 characters."},
+		{tenancy.ErrTeamNameTaken, http.StatusConflict, "team_name_taken", "Another Team in this Organization already has this name, ignoring case. Choose a different one."},
+		{tenancy.ErrTeamNameMismatch, http.StatusBadRequest, "team_name_mismatch", "Type the Team's name exactly as it's shown to confirm deleting it."},
+		{tenancy.ErrAlreadyTeamMember, http.StatusConflict, "already_team_member", "This member is already on the Team. Change their Team role instead."},
+		{tenancy.ErrLastTeamOwner, http.StatusConflict, "last_team_owner", "Every Team keeps at least one Team owner. Name a replacement Team owner, or make someone else a Team owner first."},
+		{tenancy.ErrReplacementIsSame, http.StatusConflict, "replacement_is_same", "The Account taking over as Team owner must be someone other than the one handing over. Choose another member."},
+		{tenancy.ErrReplacementNotMember, http.StatusConflict, "replacement_not_member", "The Account you named to take over as Team owner isn't a member of this Organization. Reload the list of members and choose another."},
+		{tenancy.ErrReplacementNotNeeded, http.StatusConflict, "replacement_not_needed", "Name a replacement Team owner only when demoting or removing a Team owner, and only for Teams they're a Team owner of. Reload the page and try again."},
+		{tenancy.ErrTransferPlanChanged, http.StatusConflict, "transfer_plan_changed", "Team ownership changed since the preview, so nothing was transferred. Preview the transfer again and check it before applying it."},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
 	} {
 		if errors.Is(err, k.err) {
@@ -85,3 +102,16 @@ func (e apiError) VisitListPlatformOperatorsResponse(w http.ResponseWriter) erro
 func (e apiError) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitListPlatformAuditResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitGetMemberResponse(w http.ResponseWriter) error              { return e.visit(w) }
+func (e apiError) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitTransferOwnershipResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitListTeamsResponse(w http.ResponseWriter) error         { return e.visit(w) }
+func (e apiError) VisitCreateTeamResponse(w http.ResponseWriter) error        { return e.visit(w) }
+func (e apiError) VisitGetTeamResponse(w http.ResponseWriter) error           { return e.visit(w) }
+func (e apiError) VisitDeleteTeamResponse(w http.ResponseWriter) error        { return e.visit(w) }
+func (e apiError) VisitListTeamMembersResponse(w http.ResponseWriter) error   { return e.visit(w) }
+func (e apiError) VisitAddTeamMemberResponse(w http.ResponseWriter) error     { return e.visit(w) }
+func (e apiError) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitRemoveTeamMemberResponse(w http.ResponseWriter) error  { return e.visit(w) }

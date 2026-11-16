@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 
 import type { Member, Role } from "../../api/client";
 import { membersQuery, orgQuery, removeMember, setMemberRole } from "../../api/queries";
@@ -36,7 +37,9 @@ export function MembersPage() {
       <h2 className="text-lg font-semibold text-stone-900">Members</h2>
       {isAdmin && (
         <p className="mt-1 text-sm text-stone-600">
-          An Organization always keeps at least one Organization admin.
+          An Organization always keeps at least one Organization admin. Open a member to see their
+          Teams, transfer their Team ownership, or remove someone who is the last Team owner of a
+          Team.
         </p>
       )}
       <ErrorAlert error={roleMutation.error ?? removeMutation.error} />
@@ -81,11 +84,18 @@ function MemberRow({
   onRole: (role: Role) => void;
   onRemove: () => void;
 }) {
+  const orgSlug = useOrgSlug();
   const { account, role } = member;
   return (
     <tr>
       <Cell>
-        <span className="font-medium">{account.displayName}</span>
+        <Link
+          to="/o/$orgSlug/members/$accountId"
+          params={{ orgSlug, accountId: account.id }}
+          className="font-medium text-orange-700 hover:underline"
+        >
+          {account.displayName}
+        </Link>
         <span className="block text-xs text-stone-500">{account.email ?? account.username}</span>
       </Cell>
       <Cell>{roleLabel[role]}</Cell>

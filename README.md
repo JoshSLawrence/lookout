@@ -142,6 +142,19 @@ Organization's existence never leaks.
 The audit log is append-only: a Postgres trigger rejects every UPDATE,
 DELETE and TRUNCATE on it.
 
+### Teams
+
+Any Organization member can create a Team and becomes its first Team owner.
+Team owners add other Organization members as Team members or Team owners,
+and Organization admins can act as a Team owner of any Team. Every Team keeps
+at least one Team owner: demoting, removing or leaving as the last one, or
+removing them from the Organization, needs a replacement named in the same
+action. Organization admins can also transfer all of a member's Team
+ownership to someone else, after a preview. Team changes lock the
+Organization and read the acting Account's roles again inside the
+transaction, and a deferred Postgres trigger refuses to commit a Team with no
+Team owner.
+
 `.env.example` lists the settings for local development. Each process serves
 `/healthz`, `/readyz` and Prometheus `/metrics` on its listen address; the web
 container proxies only `/api/` to the API.

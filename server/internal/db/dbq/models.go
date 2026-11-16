@@ -87,3 +87,19 @@ type SignInAttempt struct {
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
 }
+
+type Team struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	Name           string
+	CreatedBy      uuid.UUID
+	CreatedAt      time.Time
+}
+
+type TeamMember struct {
+	TeamID         uuid.UUID
+	OrganizationID uuid.UUID
+	AccountID      uuid.UUID
+	Role           string
+	AddedAt        time.Time
+}

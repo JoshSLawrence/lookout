@@ -96,7 +96,7 @@ func (f *fixture) adminActions(m tenancy.Membership) []action {
 			_, err := f.svc.RevokeInvitation(ctx, m, f.invitationID)
 			return err
 		}},
-		{"remove a member", func(ctx context.Context) error { return f.svc.RemoveMember(ctx, m, f.c) }},
+		{"remove a member", func(ctx context.Context) error { return f.svc.RemoveMember(ctx, m, f.c, nil) }},
 	}
 }
 
@@ -163,7 +163,7 @@ func TestDemotionRacingAnAdminRequest(t *testing.T) {
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- f.svc.RemoveMember(ctx, stale, f.c) }()
+	go func() { done <- f.svc.RemoveMember(ctx, stale, f.c, nil) }()
 	select {
 	case err := <-done:
 		t.Fatalf("RemoveMember didn't wait for the Organization's lock: err = %v", err)

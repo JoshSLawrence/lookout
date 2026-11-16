@@ -281,12 +281,26 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get an Organization member and their Teams
+         * @description Any member. The member, and each Team they're on with their role
+         *     there. `lastTeamOwner` marks the Teams where removing them from the
+         *     Organization needs a replacement Team owner.
+         */
+        get: operations["getMember"];
         put?: never;
         post?: never;
         /**
          * Remove an Organization member
-         * @description Organization admins only. An Organization always keeps at least one Organization admin, so removing the last one answers 409.
+         * @description Organization admins only. An Organization always keeps at least one
+         *     Organization admin, so removing the last one answers 409.
+         *
+         *     Removing someone also removes them from every Team they're on. Every
+         *     Team keeps at least one Team owner, so for each Team where they're
+         *     the last Team owner, name a replacement with `replacementOwner`;
+         *     otherwise it answers 409 and names those Teams. GET
+         *     /api/v1/orgs/{orgSlug}/members/{accountId} lists them. The
+         *     replacements and the removal happen together, or not at all.
          */
         delete: operations["removeMember"];
         options?: never;
@@ -307,6 +321,182 @@ export interface paths {
          * @description Organization admins only. Demoting the last Organization admin answers 409.
          */
         put: operations["setMemberRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a Team ownership transfer
+         * @description Organization admins only. Shows what POST would do now, changing
+         *     nothing: for each Team the member is a Team owner of, whether the
+         *     target is added, promoted or already a Team owner, and whether the
+         *     member is demoted or removed.
+         */
+        get: operations["previewOwnershipTransfer"];
+        put?: never;
+        /**
+         * Transfer Team ownership
+         * @description Organization admins only. Makes the target a Team owner of every
+         *     Team the member is a Team owner of, adding them to a Team if they
+         *     aren't on it, then demotes the member to Team member there, or
+         *     removes them if `removeSource` is set. Teams where the member is
+         *     only a Team member are left alone.
+         *
+         *     Send `teamIds` from the preview. If the Teams the transfer would
+         *     change are no longer exactly those, because someone changed a Team
+         *     since the preview, it changes nothing and answers 409: preview
+         *     again. So sending the same request twice transfers once, and once
+         *     the member owns no Teams a transfer with no `teamIds` changes
+         *     nothing. Each Team it changes gets its own audit entry, all written
+         *     in the same transaction as the change.
+         */
+        post: operations["transferOwnership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Organization's Teams
+         * @description Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+         */
+        get: operations["listTeams"];
+        put?: never;
+        /**
+         * Create a Team
+         * @description Any member. The member who creates it becomes its first Team owner. Team names are unique in an Organization, ignoring case.
+         */
+        post: operations["createTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a Team
+         * @description Any member.
+         */
+        get: operations["getTeam"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a Team
+         * @description Team owners, and Organization admins for any Team. `confirmName` must
+         *     be the Team's name, exactly, or it answers 400. Deleting a Team ends
+         *     every membership of it.
+         */
+        post: operations["deleteTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a Team's members
+         * @description Any member. Every Team member and Team owner, with their last sign-in.
+         */
+        get: operations["listTeamMembers"];
+        put?: never;
+        /**
+         * Add an Organization member to a Team
+         * @description Team owners, and Organization admins for any Team. Only members of the Organization can join its Teams.
+         */
+        post: operations["addTeamMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove someone from a Team, or leave it
+         * @description Team owners, and Organization admins for any Team, can remove anyone.
+         *     Any Team member can remove themselves, which is leaving the Team.
+         *
+         *     Every Team keeps at least one Team owner. Removing the last one
+         *     answers 409 unless `replacementOwnerId` names who becomes a Team
+         *     owner in their place, in the same action.
+         */
+        delete: operations["removeTeamMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Make someone a Team owner or Team member
+         * @description Team owners, and Organization admins for any Team. Demoting the last
+         *     Team owner answers 409 unless `replacementOwnerId` names who becomes
+         *     a Team owner in their place, in the same action.
+         */
+        put: operations["setTeamMemberRole"];
         post?: never;
         delete?: never;
         options?: never;
@@ -633,6 +823,122 @@ export interface components {
         SetMemberRoleRequest: {
             role: components["schemas"]["Role"];
         };
+        MemberDetail: {
+            member: components["schemas"]["Member"];
+            /** @description The Teams the member is on, by name. */
+            teams: components["schemas"]["MemberTeam"][];
+        };
+        /** @description A Team an Organization member is on, and their role there. */
+        MemberTeam: {
+            team: components["schemas"]["TeamName"];
+            role: components["schemas"]["TeamRole"];
+            /** @description Whether they're the Team's only Team owner, so removing them from the Organization needs a replacement. */
+            lastTeamOwner: boolean;
+        };
+        /**
+         * @description A Team member's role in the Team. Team owners manage the Team.
+         * @enum {string}
+         */
+        TeamRole: "member" | "owner";
+        TeamName: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        Team: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description How many Team members and Team owners it has. */
+            memberCount: number;
+            /** @description The Team owners, by name. There's always at least one. */
+            owners: components["schemas"]["AccountName"][];
+            /**
+             * @description The signed-in Account's role in the Team, or null if it isn't on it.
+             * @enum {string|null}
+             */
+            myRole: "member" | "owner" | null;
+            /** @description Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin. */
+            canManage: boolean;
+        };
+        TeamList: {
+            teams: components["schemas"]["Team"][];
+        };
+        CreateTeamRequest: {
+            /** @example Payments */
+            name: string;
+        };
+        DeleteTeamRequest: {
+            /** @description The Team's name, typed to confirm. */
+            confirmName: string;
+        };
+        TeamMember: {
+            account: components["schemas"]["AccountSummary"];
+            role: components["schemas"]["TeamRole"];
+            /** Format: date-time */
+            addedAt: string;
+            /** Format: date-time */
+            lastSignInAt: string;
+        };
+        TeamMemberList: {
+            members: components["schemas"]["TeamMember"][];
+        };
+        AddTeamMemberRequest: {
+            /**
+             * Format: uuid
+             * @description An Organization member.
+             */
+            accountId: string;
+            role: components["schemas"]["TeamRole"];
+        };
+        SetTeamMemberRoleRequest: {
+            role: components["schemas"]["TeamRole"];
+            /**
+             * Format: uuid
+             * @description When demoting a Team owner: who becomes a Team owner in their
+             *     place, added to the Team if they aren't on it. Required when the
+             *     Team would otherwise lose its last Team owner.
+             */
+            replacementOwnerId?: string;
+        };
+        TransferOwnershipRequest: {
+            /**
+             * Format: uuid
+             * @description The Organization member who takes over.
+             */
+            targetAccountId: string;
+            /**
+             * @description Remove the member from the Teams they owned, instead of making them a Team member.
+             * @default false
+             */
+            removeSource: boolean;
+            /** @description The IDs of the Teams in the preview, in any order. The transfer goes ahead only if it would change exactly these Teams. */
+            teamIds: string[];
+        };
+        OwnershipTransfer: {
+            source: components["schemas"]["AccountName"];
+            target: components["schemas"]["AccountName"];
+            removeSource: boolean;
+            /** @description One per Team the source is a Team owner of, by name. Empty when there's nothing to transfer. */
+            teams: components["schemas"]["OwnershipTransferTeam"][];
+        };
+        OwnershipTransferTeam: {
+            team: components["schemas"]["TeamName"];
+            /**
+             * @description What happens to the target: `added` to the Team as a Team owner,
+             *     `promoted` from Team member, or `unchanged` because they're
+             *     already a Team owner.
+             * @enum {string}
+             */
+            target: "added" | "promoted" | "unchanged";
+            /**
+             * @description What happens to the source.
+             * @enum {string}
+             */
+            source: "demoted" | "removed";
+        };
         /**
          * @description A pending Invitation whose 14 days have passed is `expired`.
          * @enum {string}
@@ -733,7 +1039,7 @@ export interface components {
              * @description The role the actor acted in.
              * @enum {string}
              */
-            actingRole: "platform_operator" | "organization_admin" | "invitee" | "system";
+            actingRole: "platform_operator" | "organization_admin" | "organization_member" | "team_owner" | "team_member" | "invitee" | "system";
             /**
              * @description What happened, such as `organization.created` or `invitation.sent`.
              * @example invitation.sent
@@ -811,6 +1117,14 @@ export interface components {
         OrgSlug: components["schemas"]["OrganizationSlug"];
         AccountId: string;
         InvitationId: string;
+        TeamId: string;
+        /**
+         * @description Who becomes a Team owner in this same action, when you demote or
+         *     remove a Team owner: an Organization member other than that Team
+         *     owner, added to the Team if they aren't on it. Required when the
+         *     Team would otherwise lose its last Team owner.
+         */
+        ReplacementOwnerId: string;
         /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
         AuditCursor: string;
         /** @description How many entries to return. */
@@ -1119,9 +1433,44 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    removeMember: {
+    getMember: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The member and their Teams. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeMember: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A replacement Team owner, as `<teamId>:<accountId>`: the
+                 *     Organization member who becomes a Team owner of that Team, added
+                 *     to it if they aren't on it. Repeat it once per Team. Each Team
+                 *     must be one the removed member is a Team owner of.
+                 */
+                replacementOwner?: string[];
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -1170,6 +1519,318 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Member"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    previewOwnershipTransfer: {
+        parameters: {
+            query: {
+                /** @description The Organization member who takes over. */
+                targetAccountId: string;
+                /** @description Remove the member from those Teams, instead of making them a Team member. */
+                removeSource?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the transfer would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transferOwnership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOwnershipRequest"];
+            };
+        };
+        responses: {
+            /** @description What the transfer did. It matches the preview made just before. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listTeams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Teams, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTeamRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Team. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Team. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteTeamRequest"];
+            };
+        };
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listTeamMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Team's members, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addTeamMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddTeamMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Team member. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMember"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeTeamMember: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Who becomes a Team owner in this same action, when you demote or
+                 *     remove a Team owner: an Organization member other than that Team
+                 *     owner, added to the Team if they aren't on it. Required when the
+                 *     Team would otherwise lose its last Team owner.
+                 */
+                replacementOwnerId?: components["parameters"]["ReplacementOwnerId"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setTeamMemberRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTeamMemberRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description The Team member, with their new role. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMember"];
                 };
             };
             400: components["responses"]["BadRequest"];
