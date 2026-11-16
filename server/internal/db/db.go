@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -23,7 +24,7 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
 		// pgx errors can include the connection string, so don't wrap them.
-		return nil, errors.New("can't parse the database URL: check LOOKOUT_DATABASE_URL")
+		return nil, errors.New("can't parse the database URL: check " + urlSettings)
 	}
 	if err := Ping(ctx, pool); err != nil {
 		pool.Close()
@@ -35,18 +36,36 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 // Ping checks that the database answers queries.
 func Ping(ctx context.Context, pool *pgxpool.Pool) error {
 	if _, err := dbq.New(pool).Ping(ctx); err != nil {
-		return fmt.Errorf("can't reach Postgres: check that it's running and that LOOKOUT_DATABASE_URL is correct: %w", err)
+		// A role that doesn't exist fails authentication too.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == "28P01" || pgErr.Code == "28000") {
+			return fmt.Errorf("can't sign in to Postgres: check the user and password in %s; if this deployment predates Lookout's separate database roles, %s: %w",
+				urlSettings, upgradeDoc, err)
+		}
+		return fmt.Errorf("can't reach Postgres: check that it's running and that %s is correct: %w", urlSettings, err)
 	}
 	return nil
 }
 
+// urlSettings names the settings a database URL comes from.
+const urlSettings = "LOOKOUT_DATABASE_URL (LOOKOUT_MIGRATE_DATABASE_URL for migrate)"
+
 // Migrate applies every pending goose migration and then River's own
-// migrations. It holds a Postgres advisory lock, so concurrent runs are safe.
-func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+// migrations, then grants appRole, the app role, what api and worker need.
+// pool must connect as the owner role. Each step holds a Postgres advisory
+// lock, so concurrent runs are safe.
+func Migrate(ctx context.Context, pool *pgxpool.Pool, appRole string, log *slog.Logger) error {
 	if err := migrateSchema(ctx, pool, log); err != nil {
 		return err
 	}
-	return migrateRiver(ctx, pool, log)
+	if err := migrateRiver(ctx, pool, log); err != nil {
+		return err
+	}
+	if err := GrantAppRole(ctx, pool, appRole); err != nil {
+		return err
+	}
+	log.InfoContext(ctx, "granted the app role its privileges", "role", appRole)
+	return nil
 }
 
 func migrateSchema(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {

@@ -13,7 +13,9 @@ x-server: &server
     args:
       VERSION: ${LOOKOUT_VERSION:-dev}
   environment:
-    LOOKOUT_DATABASE_URL: postgres://lookout:${POSTGRES_PASSWORD:-lookout}@postgres:5432/lookout?sslmode=disable
+    # api and worker connect as the app role, which can't change the schema
+    # or the audit log. migrate, below, connects as the owner role instead.
+    LOOKOUT_DATABASE_URL: postgres://lookout_app:${POSTGRES_APP_PASSWORD:-lookout}@postgres:5432/lookout?sslmode=disable
     LOOKOUT_AZURE: ${LOOKOUT_AZURE:-fake}
     LOOKOUT_LOG_LEVEL: ${LOOKOUT_LOG_LEVEL:-info}
     # Where the browser opens Lookout: the web container's published port.
@@ -44,15 +46,25 @@ services:
   postgres:
     image: postgres:17.12-trixie@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
     environment:
+      # The superuser, for the init script and backups. Lookout never
+      # connects as it.
       POSTGRES_USER: lookout
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lookout}
       POSTGRES_DB: lookout
+      # Passwords for the roles the init script creates: lookout_owner, for
+      # migrate, and lookout_app, for api and worker. Like
+      # POSTGRES_PASSWORD, they take effect only when the volume is created.
+      POSTGRES_OWNER_PASSWORD: ${POSTGRES_OWNER_PASSWORD:-lookout}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-lookout}
     ports:
       - "127.0.0.1:${LOOKOUT_POSTGRES_PORT:-54329}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # Runs once, when the volume is new.
+      - ./compose/postgres/init-roles.sh:/docker-entrypoint-initdb.d/10-lookout-roles.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U lookout -d lookout"]
+      # Over TCP, which Postgres opens only after the init script has run.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lookout -d lookout"]
       interval: 2s
       timeout: 5s
       retries: 30
@@ -61,6 +73,12 @@ services:
   migrate:
     <<: *server
     command: ["migrate"]
+    # Only migrate connects as the owner role, so only it has its password.
+    environment:
+      LOOKOUT_MIGRATE_DATABASE_URL: postgres://lookout_owner:${POSTGRES_OWNER_PASSWORD:-lookout}@postgres:5432/lookout?sslmode=disable
+      LOOKOUT_DATABASE_APP_ROLE: lookout_app
+      LOOKOUT_AZURE: ${LOOKOUT_AZURE:-fake}
+      LOOKOUT_LOG_LEVEL: ${LOOKOUT_LOG_LEVEL:-info}
     restart: "no"
     depends_on:
       postgres:
