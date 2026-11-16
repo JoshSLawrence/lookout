@@ -63,6 +63,40 @@ const guardKey = "lookout.autoSignInAt";
 /** How long after an automatic sign-in the app won't start another. */
 export const autoSignInGuardMs = 60_000;
 
+// Set when Sign out starts, until the next successful sign-in.
+const signedOutKey = "lookout.signedOut";
+
+/**
+ * Records that the person is signing out, before the API ends the session,
+ * so a request that finds the session gone meanwhile can't sign them
+ * straight back in.
+ */
+export function markSignedOut() {
+  try {
+    window.sessionStorage.setItem(signedOutKey, "1");
+  } catch {
+    // Without sessionStorage, the signed-out page's URL still says so.
+  }
+}
+
+/** Whether this tab signed out, and hasn't signed in since. */
+export function signedOutHere(): boolean {
+  try {
+    return window.sessionStorage.getItem(signedOutKey) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Forgets markSignedOut, as when sign-out fails. */
+export function clearSignedOut() {
+  try {
+    window.sessionStorage.removeItem(signedOutKey);
+  } catch {
+    // Without sessionStorage there's nothing to clear.
+  }
+}
+
 /**
  * Decides whether to start sign-in automatically, and if so records the
  * attempt. It won't after Sign out, when there's an error to show, or when
@@ -71,7 +105,7 @@ export const autoSignInGuardMs = 60_000;
  * either.
  */
 export function claimAutoSignIn(search: SignInSearch, now = Date.now()): boolean {
-  if (search.error !== undefined || search.signedOut) return false;
+  if (search.error !== undefined || search.signedOut || signedOutHere()) return false;
   try {
     const last = Number(window.sessionStorage.getItem(guardKey) ?? Number.NaN);
     // A timestamp in the future means the clock moved: ignore it.
@@ -84,10 +118,11 @@ export function claimAutoSignIn(search: SignInSearch, now = Date.now()): boolean
 }
 
 /**
- * Forgets the last automatic sign-in, once it has worked, so a session that
- * ends later can start another.
+ * Once sign-in has worked, forgets the last automatic sign-in and any Sign
+ * out, so a session that ends later can start another.
  */
 export function clearAutoSignInGuard() {
+  clearSignedOut();
   try {
     window.sessionStorage.removeItem(guardKey);
   } catch {

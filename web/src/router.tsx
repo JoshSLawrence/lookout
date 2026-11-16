@@ -38,6 +38,7 @@ import {
   browser,
   claimAutoSignIn,
   clearAutoSignInGuard,
+  signedOutHere,
   signInPath,
   type SignInSearch,
 } from "./signIn";
@@ -81,7 +82,11 @@ const signedInRoute = createRoute({
       clearAutoSignInGuard();
     } catch (error) {
       if (error instanceof UnauthorizedError) {
-        redirect({ to: "/sign-in", throw: true });
+        redirect({
+          to: "/sign-in",
+          search: signedOutHere() ? { signedOut: true } : {},
+          throw: true,
+        });
       }
       throw error;
     }

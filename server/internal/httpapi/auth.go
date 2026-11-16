@@ -37,6 +37,15 @@ const signInPath = "/api/v1/auth/login"
 // configured public base URL and never to anything taken from the request
 // except its query, so a spoofed Host header can't make it an open
 // redirect. Every other route is unaffected.
+//
+// The redirect adds movedParam, so it happens at most once. A request that
+// already carries it and still names another host has come through a
+// proxy that rewrites Host: redirecting again would loop forever, so
+// sign-in starts anyway, as it did before this redirect existed, and the
+// API warns about the proxy. Anyone can add the marker, but all it does is
+// skip the redirect: sign-in then redirects only to the identity provider,
+// whose redirect URI is the public base URL's, and never to the request's
+// host.
 func (s *Server) signInOnPublicHost(f api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
 	if operationID != "StartSignIn" {
 		return f
@@ -50,11 +59,21 @@ func (s *Server) signInOnPublicHost(f api.StrictHandlerFunc, operationID string)
 		if strings.EqualFold(host, public.Hostname()) {
 			return f(ctx, w, r, req)
 		}
-		target := url.URL{Scheme: public.Scheme, Host: public.Host, Path: signInPath, RawQuery: r.URL.Query().Encode()}
+		query := r.URL.Query()
+		if query.Get(movedParam) == "1" {
+			s.Log.WarnContext(ctx, "sign-in reached a host other than the public base URL's even after a redirect there: a proxy in front of Lookout is probably rewriting the Host header, so sign-in may fail. Make it pass the browser's Host header through unchanged",
+				"host", r.Host, "public_base_url", s.PublicBaseURL)
+			return f(ctx, w, r, req)
+		}
+		query.Set(movedParam, "1")
+		target := url.URL{Scheme: public.Scheme, Host: public.Host, Path: signInPath, RawQuery: query.Encode()}
 		s.Log.InfoContext(ctx, "moved sign-in to the public base URL", "host", r.Host, "public_base_url", s.PublicBaseURL)
 		return redirect{location: target.String()}, nil
 	}
 }
+
+// movedParam marks a sign-in that signInOnPublicHost has already moved.
+const movedParam = "moved"
 
 // StartSignIn implements GET /api/v1/auth/login.
 func (s *Server) StartSignIn(ctx context.Context, _ api.StartSignInRequestObject) (api.StartSignInResponseObject, error) {

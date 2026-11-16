@@ -48,9 +48,16 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
   await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   await expect(page).toHaveURL(/\/sign-in\?signedOut=true$/);
 
-  // The session is gone: opening a page starts sign-in again.
+  // The session is gone, and this tab signed out: opening a page shows the
+  // signed-out page rather than signing straight back in, until the person
+  // signs in themselves.
   await page.goto("/account");
-  await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
+  await expect(page).toHaveURL(/\/sign-in\?signedOut=true$/);
+  await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+  await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
+  await page.getByRole("link", { name: /Avery Operator/ }).click();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
 
 test("opening Lookout at another address signs in at the public URL", async ({ page, baseURL }) => {

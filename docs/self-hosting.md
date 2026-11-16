@@ -460,8 +460,9 @@ Notes:
   the name in `LOOKOUT_PUBLIC_BASE_URL`, and pass the browser's `Host` header
   through unchanged, as Caddy does by default; consider adding an HSTS header
   there. `api` sends sign-in started on any other host name to
-  `LOOKOUT_PUBLIC_BASE_URL`, so a proxy that rewrites `Host` makes sign-in
-  redirect in a loop.
+  `LOOKOUT_PUBLIC_BASE_URL`, once. Behind a proxy that rewrites `Host`, as
+  plain nginx `proxy_pass` or a host override does, it starts sign-in after
+  that one redirect anyway, and logs a warning naming the `Host` it got.
 - **Prebuilt images.** `compose.yaml` builds both images from your checkout,
   so check out the release tag you deploy. To pull the published
   `ghcr.io/joshslawrence/lookout-server` and `lookout-web` images instead, add
@@ -826,7 +827,7 @@ reason and Entra's error code.
 | Lookout: signed in as a guest                                    | Sign in with a home-tenant account. Guest (B2B) accounts can't sign in. |
 | Lookout: personal Microsoft accounts aren't accepted             | Use a work or school account. |
 | Lookout: your browser didn't send back the cookie; `no sign-in attempt cookie` in the log | Sign-in started at an address other than `LOOKOUT_PUBLIC_BASE_URL`, or the browser blocked the cookie. Open Lookout at `LOOKOUT_PUBLIC_BASE_URL`, and check that the proxy in front of `web` passes the `Host` header through. |
-| The browser reports too many redirects at `/api/v1/auth/login` | The proxy in front of `web` rewrites the `Host` header, so `api` keeps sending sign-in to `LOOKOUT_PUBLIC_BASE_URL`. Pass the browser's `Host` header through. |
+| `api` warns that a proxy in front of Lookout is probably rewriting the `Host` header | The proxy in front of `web` sends a `Host` other than the one in `LOOKOUT_PUBLIC_BASE_URL`, the one the log names. Pass the browser's `Host` header through unchanged. |
 
 **Entra connection, Mail connection and Key Vault errors.** Each setup page
 has a table of the messages Lookout shows and what to do:

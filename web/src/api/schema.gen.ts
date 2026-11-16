@@ -44,8 +44,13 @@ export interface paths {
          *     set only on the host that started the flow. So a request whose
          *     `Host` names any other host name is redirected to
          *     `GET /api/v1/auth/login` on the public base URL instead, with the
-         *     same query. The redirect always goes to the configured public base
-         *     URL, whatever the `Host` header says.
+         *     same query, plus `moved=1`. The redirect always goes to the
+         *     configured public base URL, whatever the `Host` header says.
+         *
+         *     A request that carries `moved=1` has already been redirected, so if
+         *     its `Host` still isn't the public one, a proxy in front of Lookout is
+         *     rewriting it. Sign-in then starts anyway, rather than redirecting in
+         *     a loop, and the API logs a warning.
          *
          *     If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
          */
@@ -3364,7 +3369,10 @@ export interface operations {
     };
     startSignIn: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Set to `1` by the redirect to the public base URL, so that redirect happens at most once. */
+                moved?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

@@ -4,7 +4,10 @@ import {
   autoSignInGuardMs,
   claimAutoSignIn,
   clearAutoSignInGuard,
+  clearSignedOut,
+  markSignedOut,
   publicOriginURL,
+  signedOutHere,
 } from "./signIn";
 
 const publicBaseUrl = "https://lookout.contoso.example";
@@ -86,6 +89,21 @@ describe("claimAutoSignIn", () => {
       throw new DOMException("full", "QuotaExceededError");
     });
     expect(claimAutoSignIn({})).toBe(false);
+  });
+
+  it("doesn't once Sign out has started, until sign-in works again", () => {
+    markSignedOut();
+    expect(signedOutHere()).toBe(true);
+    expect(claimAutoSignIn({})).toBe(false);
+    clearAutoSignInGuard();
+    expect(signedOutHere()).toBe(false);
+    expect(claimAutoSignIn({})).toBe(true);
+  });
+
+  it("signs in automatically again when Sign out fails", () => {
+    markSignedOut();
+    clearSignedOut();
+    expect(claimAutoSignIn({})).toBe(true);
   });
 
   it("ignores an attempt recorded in the future", () => {
