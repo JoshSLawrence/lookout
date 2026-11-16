@@ -38,6 +38,11 @@ x-server: &server
     LOOKOUT_FAKE_MAIL_SMTP_ADDR: mailpit:1025
     # Key Vault DNS suffixes for sovereign clouds, besides vault.azure.net.
     LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES: ${LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES:-}
+    # The api believes X-Forwarded-For only from these networks. By
+    # default, only this project's network: web's nginx reaches the api
+    # over it, and a proxy on the host reaches web's published port from
+    # its gateway. Behind a reverse proxy elsewhere, add its address.
+    LOOKOUT_TRUSTED_PROXIES: ${LOOKOUT_TRUSTED_PROXIES:-${LOOKOUT_COMPOSE_SUBNET:-172.16.123.0/24}}
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -132,6 +137,15 @@ services:
       - "127.0.0.1:${LOOKOUT_MAILPIT_UI_PORT:-8025}:8025"
       - "127.0.0.1:${LOOKOUT_MAILPIT_SMTP_PORT:-1025}:1025"
     restart: unless-stopped
+
+networks:
+  default:
+    # A fixed subnet, so LOOKOUT_TRUSTED_PROXIES can name exactly this
+    # network. It's outside Docker's default address pools. Stacks run side
+    # by side each need their own: the mise tasks pick one per worktree.
+    ipam:
+      config:
+        - subnet: ${LOOKOUT_COMPOSE_SUBNET:-172.16.123.0/24}
 
 volumes:
   postgres-data:

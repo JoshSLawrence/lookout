@@ -6,14 +6,26 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { browser } from "./signIn";
+import { startupRedirect } from "./startup";
 
 const root = document.getElementById("root");
 if (!root) {
   throw new Error("index.html has no #root element");
 }
 
-createRoot(root).render(
-  <StrictMode>
-    <App queryClient={new QueryClient()} />
-  </StrictMode>,
-);
+const queryClient = new QueryClient();
+
+// Before anything else, move to the public base URL if the app was opened
+// at another origin: sign-in only works there.
+const target = await startupRedirect(queryClient, window.location.href);
+
+if (target) {
+  browser.replace(target);
+} else {
+  createRoot(root).render(
+    <StrictMode>
+      <App queryClient={queryClient} />
+    </StrictMode>,
+  );
+}

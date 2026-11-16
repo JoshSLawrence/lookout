@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
 
 import { meQuery, signOut } from "../api/queries";
+import { clearSignedOut, markSignedOut } from "../signIn";
 import { ThemeToggle } from "./ThemeToggle";
 import { pageWidth } from "./ui";
 
@@ -11,10 +12,17 @@ export function AppShell() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const signOutMutation = useMutation({
-    mutationFn: signOut,
+    // Recorded first, so a request that finds the session gone before the
+    // navigation below lands on the signed-out page too.
+    mutationFn: () => {
+      markSignedOut();
+      return signOut();
+    },
+    onError: clearSignedOut,
     onSuccess: async () => {
       queryClient.clear();
-      await navigate({ to: "/sign-in" });
+      // The signed-out page, which doesn't sign straight back in.
+      await navigate({ to: "/sign-in", search: { signedOut: true } });
     },
   });
 

@@ -1567,6 +1567,11 @@ type MemberTeam struct {
 
 // Meta defines model for Meta.
 type Meta struct {
+	// PublicBaseUrl The origin people open Lookout on (`LOOKOUT_PUBLIC_BASE_URL`), with no path. The web app moves to it when it's loaded at any other origin, because sign-in only works there.
+	//
+	// Example: https://lookout.contoso.example
+	PublicBaseUrl string `json:"publicBaseUrl"`
+
 	// Version The version of the Lookout server, or `dev` for a local build.
 	//
 	// Example: 0.1.0
@@ -2637,6 +2642,12 @@ type ShowFakeSignInPageParams struct {
 // ShowFakeSignInPageParamsCodeChallengeMethod defines parameters for ShowFakeSignInPage.
 type ShowFakeSignInPageParamsCodeChallengeMethod string
 
+// StartSignInParams defines parameters for StartSignIn.
+type StartSignInParams struct {
+	// Moved Set to `1` by the redirect to the public base URL, so that redirect happens at most once.
+	Moved *string `form:"moved,omitempty" json:"moved,omitempty"`
+}
+
 // ListAppRegistrationsParams defines parameters for ListAppRegistrations.
 type ListAppRegistrationsParams struct {
 	// EntraTenantId Only app registrations in this Entra tenant.
@@ -2885,7 +2896,7 @@ type ServerInterface interface {
 	ShowFakeSignInPage(w http.ResponseWriter, r *http.Request, params ShowFakeSignInPageParams)
 	// StartSignIn Start signing in
 	// (GET /api/v1/auth/login)
-	StartSignIn(w http.ResponseWriter, r *http.Request)
+	StartSignIn(w http.ResponseWriter, r *http.Request, params StartSignInParams)
 	// SignOut Sign out
 	// (POST /api/v1/auth/logout)
 	SignOut(w http.ResponseWriter, r *http.Request)
@@ -3305,8 +3316,27 @@ func (siw *ServerInterfaceWrapper) ShowFakeSignInPage(w http.ResponseWriter, r *
 // StartSignIn operation middleware
 func (siw *ServerInterfaceWrapper) StartSignIn(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartSignInParams
+
+	// ------------- Optional query parameter "moved" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "moved", r.URL.Query(), &params.Moved, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "moved"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "moved", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.StartSignIn(w, r)
+		siw.Handler.StartSignIn(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6511,6 +6541,7 @@ func (response ShowFakeSignInPage404JSONResponse) VisitShowFakeSignInPageRespons
 }
 
 type StartSignInRequestObject struct {
+	Params StartSignInParams
 }
 
 type StartSignInResponseObject interface {
@@ -6533,6 +6564,28 @@ func (response StartSignIn302Response) VisitStartSignInResponse(w http.ResponseW
 	}
 	w.WriteHeader(302)
 	return nil
+}
+
+type StartSignIn429ResponseHeaders struct {
+	RetryAfter int
+}
+
+type StartSignIn429JSONResponse struct {
+	Body    Error
+	Headers StartSignIn429ResponseHeaders
+}
+
+func (response StartSignIn429JSONResponse) VisitStartSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type SignOutRequestObject struct {
@@ -13498,8 +13551,10 @@ func (sh *strictHandler) ShowFakeSignInPage(w http.ResponseWriter, r *http.Reque
 }
 
 // StartSignIn operation middleware
-func (sh *strictHandler) StartSignIn(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) StartSignIn(w http.ResponseWriter, r *http.Request, params StartSignInParams) {
 	var request StartSignInRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.StartSignIn(ctx, request.(StartSignInRequestObject))

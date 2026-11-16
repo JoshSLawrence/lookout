@@ -42,9 +42,16 @@ const (
 	ReasonPersonalAccount     Reason = "personal_account"
 	ReasonGuestAccount        Reason = "guest_account"
 	ReasonExpired             Reason = "expired"
-	ReasonCancelled           Reason = "cancelled"
-	ReasonUnavailable         Reason = "unavailable"
-	ReasonFailed              Reason = "failed"
+	// ReasonAttemptCookieMissing means the callback came without the
+	// sign-in attempt cookie: usually sign-in started at an address other
+	// than the public base URL, so the cookie is on another host.
+	ReasonAttemptCookieMissing Reason = "attempt_cookie_missing"
+	ReasonCancelled            Reason = "cancelled"
+	ReasonUnavailable          Reason = "unavailable"
+	ReasonFailed               Reason = "failed"
+	// ReasonTooManyAttempts is the one reason GET /api/v1/auth/login
+	// gives: the client IP started signing in too often.
+	ReasonTooManyAttempts Reason = "too_many_attempts"
 )
 
 // Error is a failed sign-in.
@@ -206,7 +213,7 @@ type Completed struct {
 // with. Every failure is an *Error.
 func (s *Service) Complete(ctx context.Context, attemptToken, state, code string) (Completed, error) {
 	if attemptToken == "" {
-		return Completed{}, fail(ReasonExpired, "no sign-in attempt cookie")
+		return Completed{}, fail(ReasonAttemptCookieMissing, "no sign-in attempt cookie: sign-in probably started at an address other than the public base URL, or the browser blocked the cookie")
 	}
 	attempt, err := s.q.TakeSignInAttempt(ctx, session.Hash(attemptToken))
 	if errors.Is(err, pgx.ErrNoRows) {

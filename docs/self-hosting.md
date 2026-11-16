@@ -103,10 +103,11 @@ and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 | `LOOKOUT_API_LISTEN_ADDR`          | `api`                  | No                                               | `:8081`                                              | No      | The `host:port` the API, its health checks and its metrics listen on. |
 | `LOOKOUT_WORKER_LISTEN_ADDR`       | `worker`               | No                                               | `:8082`                                              | No      | The `host:port` the worker's health checks and metrics listen on. |
 | `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | `api`, `worker`        | No                                               | none                                                 | No      | Comma-separated Key Vault DNS suffixes, besides `vault.azure.net`, that Rotation bindings may use, for sovereign clouds, such as `vault.azure.cn,vault.usgovcloudapi.net`. Lookout calls no other Key Vault hosts. |
-| `LOOKOUT_PUBLIC_BASE_URL`          | `api`, `worker`        | `api`, in real mode                              | none; `http://localhost:8080` in fake mode           | No      | The URL people open Lookout on, with no path, such as `https://lookout.contoso.example`. It must be `https`, except for `localhost`, because Lookout's cookies are Secure. `api` builds the sign-in redirect URI from it. `worker` uses it, if set, to link its emails back to Lookout: set it for both. |
+| `LOOKOUT_PUBLIC_BASE_URL`          | `api`, `worker`        | `api`, in real mode                              | none; `http://localhost:8080` in fake mode           | No      | The URL people open Lookout on, with no path, such as `https://lookout.contoso.example`. It must be `https`, except for `localhost`, because Lookout's cookies are Secure. `api` builds the sign-in redirect URI from it, and sign-in only works there: opened at any other address, the web app moves to this URL. `worker` uses it, if set, to link its emails back to Lookout: set it for both. |
 | `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`                  | In real mode                                     | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
 | `LOOKOUT_PLATFORM_OPERATORS`       | `api`                  | No, but without one nobody can create an Organization | none; the fake sign-in page's seeded Platform operator in fake mode | No | Comma-separated `<tenant ID>:<object ID>` pairs: each [Platform operator](#3-name-the-first-platform-operator)'s home Entra tenant ID and object ID. |
+| `LOOKOUT_TRUSTED_PROXIES`          | `api`                  | No                                               | none; the Compose network's subnet in Compose        | No      | Comma-separated CIDRs, such as `172.16.123.0/24`, of the proxies in front of `api`: the `web` container's nginx, and any reverse proxy in front of `web`. `api` takes a request's client IP from `X-Forwarded-For` only when the request comes from one of them; see [Client IPs](#client-ips). |
 | `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections and Mail connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR`      | `api`, `worker`        | No; fake mode only                               | `localhost:1025` (`mailpit:1025` in Compose)         | No      | The SMTP server, normally Mailpit, that fake mode delivers notification email to instead of Graph. Real mode ignores it: each Organization's Mail connection sends through Graph. |
 
@@ -136,6 +137,51 @@ file, so `api` and `worker` never see the owner role's password:
 LOOKOUT_DATABASE_URL='postgres://lookout_app@db.contoso.example:5432/lookout?sslmode=verify-full&passfile=/run/secrets/pgpass'
 ```
 
+#### Client IPs
+
+Anyone can start signing in, and each start saves a short-lived sign-in
+attempt in Postgres, so `api` lets each client IP start signing in about 10
+times a minute, in bursts of up to 20. Past that, it sends the browser back
+to the sign-in page, which says how many seconds to wait, and answers an API
+client that asks for JSON with 429 and `Retry-After`. Each `api` replica
+counts on its own.
+
+IPv6 clients count by their `/64`, because one site usually holds a whole
+`/64` and could otherwise step around the limit by changing address. A
+holder of a larger prefix, such as a `/48`, gets one budget per `/64` in it;
+that's an accepted trade-off.
+
+`web`'s nginx appends the address it received each request from to
+`X-Forwarded-For`, as every proxy should. `api` reads that header from the
+right, skipping each address in `LOOKOUT_TRUSTED_PROXIES`, and takes the
+first one that isn't as the client IP. Anything further left came from the
+client and is ignored, so a client can't pick its own address. If the
+request didn't come from a trusted proxy at all, the client IP is the TCP
+peer.
+
+**Any client inside a trusted range can forge its client IP**, by sending
+`X-Forwarded-For` itself, and so give itself as many budgets as it likes.
+List only your proxies, as narrowly as you can, and never a whole LAN or a
+private range such as `192.168.0.0/16`. Lookout refuses `0.0.0.0/0` and
+`::/0`. Set `LOOKOUT_TRUSTED_PROXIES` to:
+
+- **The network `web` reaches `api` from.** `compose.yaml` gives its
+  network a fixed subnet, `LOOKOUT_COMPOSE_SUBNET` (default
+  `172.16.123.0/24`; give each stack on a host its own), and by default
+  trusts only that, so the two can't disagree. It also covers a proxy on the
+  host, which reaches `web`'s published port from the network's gateway;
+  Compose publishes that port on `127.0.0.1` only, so nothing else can. On
+  Kubernetes, use the cluster's pod CIDR, and keep `api` unreachable from
+  outside the cluster. Left unset, every client looks like `web`, and they
+  all share one budget.
+- **Behind another reverse proxy, add its address.** Caddy, `tailscale
+  serve`, a load balancer or an ingress controller in front of `web` passes
+  the client's address on in `X-Forwarded-For`, and `api` believes it only
+  if the proxy is listed. Otherwise everyone behind that proxy shares one
+  budget. In Compose, a proxy in the same project or on the host is already
+  covered; to add another, set `LOOKOUT_TRUSTED_PROXIES` to the Compose
+  subnet plus the proxy's address.
+
 ### Web image settings
 
 The `lookout-web` image's nginx renders these into its config as it starts.
@@ -154,7 +200,9 @@ Postgres's passwords `POSTGRES_PASSWORD` (its superuser, `lookout`),
 [Database roles](#database-roles)), the host ports `LOOKOUT_WEB_PORT`,
 `LOOKOUT_POSTGRES_PORT`, `LOOKOUT_MAILPIT_UI_PORT`,
 `LOOKOUT_MAILPIT_SMTP_PORT` and `LOOKOUT_API_PORT`, the image tag `LOOKOUT_IMAGE_TAG` and build version
-`LOOKOUT_VERSION`, and the opt-in test variables `LOOKOUT_TEST_*`,
+`LOOKOUT_VERSION`, the Compose network's subnet `LOOKOUT_COMPOSE_SUBNET`
+(the `mise` tasks pick one per linked Git worktree, so stacks run side by
+side don't clash), and the opt-in test variables `LOOKOUT_TEST_*`,
 `LOOKOUT_DEV_*` and `LOOKOUT_E2E_*` that the [README](../README.md) describes.
 
 ## Database roles
@@ -534,7 +582,12 @@ Notes:
   start; and give `migrate` `depends_on: !reset {}`.
 - **TLS terminates in front of `web`**, which publishes plain HTTP on
   `127.0.0.1:8080` for a proxy on the host. Whatever terminates TLS must serve
-  the name in `LOOKOUT_PUBLIC_BASE_URL`; consider adding an HSTS header there.
+  the name in `LOOKOUT_PUBLIC_BASE_URL`, and pass the browser's `Host` header
+  through unchanged, as Caddy does by default; consider adding an HSTS header
+  there. `api` sends sign-in started on any other host name to
+  `LOOKOUT_PUBLIC_BASE_URL`, once. Behind a proxy that rewrites `Host`, as
+  plain nginx `proxy_pass` or a host override does, it starts sign-in after
+  that one redirect anyway, and logs a warning naming the `Host` it got.
 - **Prebuilt images.** `compose.yaml` builds both images from your checkout,
   so check out the release tag you deploy. To pull the published
   `ghcr.io/joshslawrence/lookout-server` and `lookout-web` images instead, add
@@ -612,6 +665,8 @@ data:
   LOOKOUT_SIGNIN_CLIENT_SECRET_FILE: /etc/lookout/signin-client-secret
   LOOKOUT_MASTER_KEY_FILE: /etc/lookout/master-key
   LOOKOUT_PLATFORM_OPERATORS: 00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000
+  # The cluster's pod CIDR, which web reaches api from.
+  LOOKOUT_TRUSTED_PROXIES: 10.244.0.0/16
 ---
 apiVersion: batch/v1
 kind: Job
@@ -753,7 +808,8 @@ spec:
 ```
 
 Point your Ingress, or Gateway API route, for `lookout.contoso.example` at
-the `lookout-web` Service on port 8080, with TLS. In practice, keep the
+the `lookout-web` Service on port 8080, with TLS, keeping the browser's
+`Host` header (ingress controllers do by default). In practice, keep the
 Secret out of your manifests, for example with the Key Vault provider for the
 Secrets Store CSI driver or External Secrets, and add resource requests,
 NetworkPolicies allowing egress only to cluster DNS, Postgres, Entra, Graph
@@ -987,6 +1043,17 @@ setting that's wrong and how to fix it. Common ones:
 | `no master key: set LOOKOUT_MASTER_KEY or LOOKOUT_MASTER_KEY_FILE`             | Real mode needs one for `api` and `worker`; see [step 2](#2-generate-the-master-key). |
 | `master key version N isn't a base64-encoded 32-byte key`                      | Generate keys with `openssl rand -base64 32`. |
 | `LOOKOUT_PLATFORM_OPERATORS has entries that aren't <tenant ID>:<object ID> pairs of GUIDs` | Check the format in [step 3](#3-name-the-first-platform-operator). |
+| `LOOKOUT_TRUSTED_PROXIES has entries that aren't CIDRs`                        | Use CIDRs such as `172.16.123.0/24`, or single IP addresses, separated by commas. |
+| `LOOKOUT_TRUSTED_PROXIES has "0.0.0.0/0", which trusts every address`          | List only your proxies' networks; see [Client IPs](#client-ips). |
+
+**`docker compose up` fails with `Pool overlaps with other one on this
+address space`.** Another Docker network, often a second Lookout stack on
+the same host, already uses this stack's subnet: every stack started from a
+main checkout uses `172.16.123.0/24` unless told otherwise. Give each stack
+its own `LOOKOUT_COMPOSE_SUBNET`, such as `172.16.124.0/24`, in its `.env`,
+then run `docker compose up` again. `LOOKOUT_TRUSTED_PROXIES` follows it by
+default; if you set `LOOKOUT_TRUSTED_PROXIES` yourself, change the subnet in
+it too.
 
 **`can't reach Postgres`.** Check Postgres is running, and the host, port,
 credentials and `sslmode` in `LOOKOUT_DATABASE_URL`, or for `migrate`,
@@ -1052,6 +1119,9 @@ reason and Entra's error code.
 | Lookout: doesn't know you yet                                    | The person isn't a Platform operator or Organization member, has no pending Invitation to their UPN, and their Entra tenant isn't registered with **Users may sign in**. For the first operator, check `LOOKOUT_PLATFORM_OPERATORS` against [step 3](#3-name-the-first-platform-operator). |
 | Lookout: signed in as a guest                                    | Sign in with a home-tenant account. Guest (B2B) accounts can't sign in. |
 | Lookout: personal Microsoft accounts aren't accepted             | Use a work or school account. |
+| Lookout: your browser didn't send back the cookie; `no sign-in attempt cookie` in the log | Sign-in started at an address other than `LOOKOUT_PUBLIC_BASE_URL`, or the browser blocked the cookie. Open Lookout at `LOOKOUT_PUBLIC_BASE_URL`, and check that the proxy in front of `web` passes the `Host` header through. |
+| `api` warns that a proxy in front of Lookout is probably rewriting the `Host` header | The proxy in front of `web` sends a `Host` other than the one in `LOOKOUT_PUBLIC_BASE_URL`, the one the log names. Pass the browser's `Host` header through unchanged. |
+| Lookout: too many sign-in attempts, and `api` logs `rate-limited a sign-in start` | That client IP started signing in more than about 10 times a minute; it can sign in again after the seconds shown. If the logged `client_ip` is a proxy's rather than the person's, add that proxy to `LOOKOUT_TRUSTED_PROXIES`: see [Client IPs](#client-ips). |
 
 **Entra connection, Mail connection and Key Vault errors.** Each setup page
 has a table of the messages Lookout shows and what to do:

@@ -17,11 +17,13 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
@@ -68,19 +70,28 @@ type Server struct {
 	Digests *digest.Service
 	// Subscriptions manages Accounts' and Teams' Subscriptions.
 	Subscriptions *subscriptions.Service
+	// SignInStarts, if set, rate-limits sign-in starts per client IP; see
+	// NewSignInStartLimiter.
+	SignInStarts *ratelimit.Keyed
+	// ClientIP finds each request's client IP. The zero value trusts no
+	// proxy.
+	ClientIP clientip.Resolver
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
 
 // GetMeta implements GET /api/v1/meta.
 func (s *Server) GetMeta(context.Context, api.GetMetaRequestObject) (api.GetMetaResponseObject, error) {
-	return api.GetMeta200JSONResponse{Version: s.Version}, nil
+	return api.GetMeta200JSONResponse{Version: s.Version, PublicBaseUrl: s.PublicBaseURL}, nil
 }
 
 // Register mounts every API route on mux, behind the session and CSRF
 // middleware and the authorization layer.
 func Register(mux *http.ServeMux, s *Server) {
-	strict := api.NewStrictHandlerWithOptions(s, nil, api.StrictHTTPServerOptions{
+	// The last middleware runs first: every sign-in start counts against
+	// the rate limit, including the move to the public base URL and its
+	// moved=1 loop breaker.
+	strict := api.NewStrictHandlerWithOptions(s, []api.StrictMiddlewareFunc{s.signInOnPublicHost, s.limitSignInStarts}, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  s.badRequest,
 		ResponseErrorHandlerFunc: s.internalError,
 	})

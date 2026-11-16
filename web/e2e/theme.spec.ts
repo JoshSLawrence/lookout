@@ -10,11 +10,12 @@ function bodyBackground() {
   return getComputedStyle(document.body).backgroundColor;
 }
 
+// The signed-out page, which doesn't start sign-in by itself.
 test.describe("with a browser that prefers dark", () => {
   test.use({ colorScheme: "dark" });
 
   test("the page is dark when no theme is stored", async ({ page }) => {
-    await page.goto("/sign-in");
+    await page.goto("/sign-in?signedOut=true");
     expect(await page.evaluate(bodyBackground)).toBe(darkBg);
   });
 
@@ -27,12 +28,12 @@ test.describe("with a browser that prefers dark", () => {
       localStorage.setItem("lookout-theme", "light");
     });
 
-    await page.goto("/sign-in");
+    await page.goto("/sign-in?signedOut=true");
     expect(await page.evaluate(bodyBackground)).toBe(lightBg);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
 
     // The inline script that applies it passes the Content-Security-Policy.
-    await expect(page.getByRole("heading", { name: "Sign in to Lookout" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
     expect(consoleErrors).toEqual([]);
   });
 });
