@@ -255,22 +255,34 @@ func TestResealSecretsRetiresOldMasterKeys(t *testing.T) {
 		t.Errorf("after resealing: %+v, before: %+v", after, before)
 	}
 
-	// A value sealed with a key that's no longer configured is skipped, and
-	// the Mail connection is marked unreadable, naming the version it needs.
+	// A value sealed with a key that's no longer configured is the
+	// keyring's fault, not the Mail connection's: resealing fails and says
+	// which version it needs.
 	if _, err := pool.Exec(ctx, `UPDATE mail_connections SET client_secret_key_version = 7 WHERE organization_id = $1`, a.OrgID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := mailconn.ResealSecrets(ctx, pool, onlyNew, log); err == nil || !strings.Contains(err.Error(), "version 7") {
+		t.Errorf("reseal without the key: %v", err)
+	}
+
+	// One that was tampered with is skipped, and the Mail connection is
+	// marked unreadable, saying what to do.
+	if _, err := pool.Exec(ctx, `UPDATE mail_connections SET client_secret_key_version = 2,
+		client_secret_ciphertext = set_byte(client_secret_ciphertext, 0, get_byte(client_secret_ciphertext, 0) # 1)
+		WHERE organization_id = $1`, a.OrgID); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := mailconn.ResealSecrets(ctx, pool, onlyNew, log); err != nil || n != 0 {
-		t.Errorf("reseal without the key = %d, %v; want 0 and no error", n, err)
+		t.Errorf("reseal of a tampered client secret = %d, %v; want 0 and no error", n, err)
 	}
 	marked, err := mailconn.New(pool, onlyNew).Get(ctx, a)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if marked.ClientSecretUnreadableAt == nil || marked.ClientSecretUnreadableReason == nil ||
-		!strings.Contains(*marked.ClientSecretUnreadableReason, "master key version 7") ||
+		!strings.Contains(*marked.ClientSecretUnreadableReason, "tampered with") ||
 		!strings.Contains(*marked.ClientSecretUnreadableReason, "Enter the Mail connection's client secret again") {
-		t.Errorf("Mail connection after resealing without the key: unreadable since %v, %v; want marked, naming version 7",
+		t.Errorf("Mail connection after resealing a tampered client secret: unreadable since %v, %v; want marked, saying what to do",
 			marked.ClientSecretUnreadableAt, marked.ClientSecretUnreadableReason)
 	}
 	// Entering the client secret again clears the mark.

@@ -131,14 +131,14 @@ func TestResealSecretsRetiresOldMasterKeys(t *testing.T) {
 	if _, err := syncer.Sync(t.Context(), fabrikamSeed.TenantID); err != nil {
 		t.Errorf("sync with only the new master key: %v", err)
 	}
-	// A value sealed with a key that's no longer configured is skipped, and
-	// its Entra connection is marked unreadable, naming the version it needs.
+	// A value sealed with a key that's no longer configured is the
+	// keyring's fault, not the connection's: resealing fails, says which
+	// version it needs, and marks nothing.
 	h.exec(`UPDATE entra_tenants SET client_secret_key_version = 7 WHERE tenant_id = $1`, contosoSeed.TenantID)
-	if n, err := entra.ResealSecrets(t.Context(), h.pool, onlyNew, log); err != nil || n != 0 {
-		t.Errorf("reseal without the key = %d, %v; want 0 and no error", n, err)
+	if _, err := entra.ResealSecrets(t.Context(), h.pool, onlyNew, log); err == nil || !strings.Contains(err.Error(), "version 7") {
+		t.Errorf("reseal without the key: %v", err)
 	}
-	got := h.entraTenant(avery, "contoso", contosoSeed.TenantID).Connection.ClientSecretUnreadable
-	if got == nil || got.KeyVersion != 7 || !strings.Contains(got.Message, "master key version 7") {
-		t.Errorf("connection after resealing without the key: unreadable = %+v, want marked, naming version 7", got)
+	if got := h.entraTenant(avery, "contoso", contosoSeed.TenantID).Connection.ClientSecretUnreadable; got != nil {
+		t.Errorf("a missing master key marked the connection unreadable: %+v", got)
 	}
 }

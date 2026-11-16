@@ -357,7 +357,16 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 	// Outcomes are recorded even if ctx is cancelled mid-send, by a client
 	// disconnecting or a job timeout, so no row is left claimed.
 	record := context.WithoutCancel(ctx)
-	retry := false
+	retry, sent := false, false
+	defer func() {
+		// Email went out through the Mail connection, so its client secret
+		// decrypts: it no longer needs attention for that.
+		if sent {
+			if err := d.q.ClearMailConnectionUnreadableOf(record, ev.OrganizationID); err != nil {
+				log.WarnContext(ctx, "couldn't clear the Mail connection's unreadable mark", "error", err)
+			}
+		}
+	}()
 	for _, dl := range pending {
 		if _, err := d.q.ClaimDelivery(ctx, dl.ID); errors.Is(err, pgx.ErrNoRows) {
 			continue
@@ -370,6 +379,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 				return false, fmt.Errorf("record a sent notification email: %w", err)
 			}
 			log.InfoContext(ctx, "sent a notification email", "delivery_id", dl.ID, "recipient", dl.Recipient)
+			sent = true
 			continue
 		}
 		status := StatusFailed

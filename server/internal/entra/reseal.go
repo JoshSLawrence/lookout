@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -20,11 +19,13 @@ import (
 // how many it resealed. A value that changed meanwhile is left for the next
 // run.
 //
-// A client secret that doesn't decrypt fails only its own connection: it's
-// logged, marked as unreadable on its Entra tenant, where Organization
-// admins see it, and skipped, and the others are still checked. One that
-// decrypts again, such as once the missing master key is configured, has
-// its mark cleared.
+// It fails, without changing anything more, on a client secret sealed with
+// a master key version the keyring doesn't have: that's the keyring's
+// fault, not the connection's. A client secret that still doesn't decrypt,
+// such as one that was tampered with, fails only its own connection: it's
+// logged, marked as unreadable on its Entra tenant, where the
+// Organization's members see it, and skipped, and the others are still
+// checked. One that decrypts again has its mark cleared.
 func ResealSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) (int, error) {
 	current := keys.CurrentVersion()
 	if current < 1 || current > math.MaxInt32 {
@@ -37,6 +38,9 @@ func ResealSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyr
 	}
 	n := 0
 	for _, r := range rows {
+		if err := keys.CheckVersion(int(r.ClientSecretKeyVersion)); err != nil {
+			return n, fmt.Errorf("open the client secret of Entra tenant %s: %w", r.TenantID, err)
+		}
 		old := secretbox.Sealed{KeyVersion: int(r.ClientSecretKeyVersion), Ciphertext: r.ClientSecretCiphertext}
 		plain, err := keys.Open(old, aad(r.TenantID))
 		if errors.Is(err, secretbox.ErrOpen) {
@@ -103,11 +107,11 @@ func markUnreadable(ctx context.Context, q *dbq.Queries, keys *secretbox.Keyring
 	return nil
 }
 
-// unreadableAdvice is what Organization admins see when Lookout can't
-// decrypt an Entra connection's client secret, sealed under master key
-// version: why, and what to do. It never holds the value.
+// unreadableAdvice is what the Organization's members see when Lookout
+// can't decrypt an Entra connection's client secret, sealed under master
+// key version: why, and what to do. It never holds the value.
 func unreadableAdvice(keys *secretbox.Keyring, version int32, openErr error) string {
-	msg := "Lookout can't decrypt this Entra connection's client secret, so it can't reach the Entra tenant (" + openFailure(openErr) +
+	msg := "Lookout can't decrypt this Entra connection's client secret, so it can't reach the Entra tenant (" + secretbox.Reason(openErr) +
 		"). Enter the connection's client secret again, or check that " + keys.Source() +
 		fmt.Sprintf(" lists master key version %d.", version)
 	if len(msg) > maxErrorLength {
@@ -116,12 +120,23 @@ func unreadableAdvice(keys *secretbox.Keyring, version int32, openErr error) str
 	return msg
 }
 
-// openFailure is why a sealed value didn't open, from an error wrapping
-// secretbox.ErrOpen, without what wraps it.
-func openFailure(err error) string {
-	reason := err.Error()
-	if i := strings.Index(reason, secretbox.ErrOpen.Error()); i >= 0 {
-		reason = reason[i:]
+// CountReadable counts the Entra connections whose client secret
+// decrypts, and those whose doesn't, for package reseal, which refuses to
+// start the worker if none does. It changes nothing.
+func CountReadable(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring) (readable, unreadable int, err error) {
+	rows, err := dbq.New(pool).ListEntraConnectionSecrets(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list connection client secrets to check: %w", err)
 	}
-	return reason
+	for _, r := range rows {
+		sealed := secretbox.Sealed{KeyVersion: int(r.ClientSecretKeyVersion), Ciphertext: r.ClientSecretCiphertext}
+		plain, err := keys.Open(sealed, aad(r.TenantID))
+		clear(plain)
+		if err != nil {
+			unreadable++
+		} else {
+			readable++
+		}
+	}
+	return readable, unreadable, nil
 }

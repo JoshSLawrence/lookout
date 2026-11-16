@@ -1168,11 +1168,15 @@ type ClientSecretNote struct {
 	Note Note `json:"note"`
 }
 
-// ClientSecretUnreadable Lookout can't decrypt a connection's stored client secret, so the
-// connection doesn't work: the master key version it was saved under
-// isn't configured, or it was tampered with. The worker checks as it
-// starts, and clears this once the client secret decrypts again, or
-// once an Organization admin enters a new one.
+// ClientSecretUnreadable Lookout can't decrypt a connection's stored client secret, though
+// it can decrypt others, so this connection doesn't work: the client
+// secret was tampered with, for example. (A keyring that's wrong for
+// the whole deployment stops the worker from starting instead.) The
+// worker checks as it starts. Lookout clears this once the client
+// secret decrypts again, at a later start, sync or email, or once an
+// Organization admin enters a new one. Like the rest of an Entra
+// tenant, every member of the Organization sees it there; only
+// Organization admins see the Mail connection.
 type ClientSecretUnreadable struct {
 	// KeyVersion The master key version the client secret was saved under.
 	KeyVersion int `json:"keyVersion"`

@@ -35,6 +35,19 @@ func (q *Queries) ClearMailConnectionUnreadable(ctx context.Context, arg ClearMa
 	return result.RowsAffected(), nil
 }
 
+const clearMailConnectionUnreadableOf = `-- name: ClearMailConnectionUnreadableOf :exec
+UPDATE mail_connections
+SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE organization_id = $1 AND client_secret_unreadable_at IS NOT NULL
+`
+
+// Clears the mark once email was sent through the Mail connection, so its
+// client secret decrypted.
+func (q *Queries) ClearMailConnectionUnreadableOf(ctx context.Context, organizationID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearMailConnectionUnreadableOf, organizationID)
+	return err
+}
+
 const createMailConnection = `-- name: CreateMailConnection :exec
 INSERT INTO mail_connections (
     organization_id, tenant_id, client_id, sender_mailbox,

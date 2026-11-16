@@ -19,8 +19,10 @@ import (
 // worker runs at start. It returns how many it resealed. A value that
 // changed meanwhile is left for the next run.
 //
-// A pending client secret that doesn't decrypt fails only its own
-// self-rotation: it's logged and skipped, and the others are still
+// It fails on a pending client secret sealed with a master key version the
+// keyring doesn't have. One that still doesn't decrypt, such as one that
+// was tampered with, fails only its own self-rotation: it's logged and
+// skipped, and the others are still
 // resealed. The self-rotation records the failure, as its last error, when
 // it next tries to finish the rotation.
 func ResealPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) (int, error) {
@@ -38,6 +40,9 @@ func ResealPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretb
 		t, err := resealTarget(r)
 		if err != nil {
 			return n, err
+		}
+		if err := keys.CheckVersion(int(*r.PendingKeyVersion)); err != nil {
+			return n, fmt.Errorf("open the pending client secret of self-rotation %s: %w", r.ID, err)
 		}
 		version, ciphertext, err := t.reseal(keys, *r.PendingKeyVersion, r.PendingCiphertext)
 		if errors.Is(err, secretbox.ErrOpen) {

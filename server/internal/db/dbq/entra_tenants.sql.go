@@ -564,7 +564,10 @@ SET delta_link = $1,
     last_full_sync_at = CASE WHEN $2::boolean THEN now() ELSE last_full_sync_at END,
     owners_refreshed_at = CASE WHEN $3::boolean THEN now() ELSE owners_refreshed_at END,
     last_sync_error = NULL,
-    last_sync_error_at = NULL
+    last_sync_error_at = NULL,
+    -- The sync reached Entra, so its client secret decrypted.
+    client_secret_unreadable_at = NULL,
+    client_secret_unreadable_reason = NULL
 WHERE tenant_id = $4 AND client_secret_set_at = $5
 `
 

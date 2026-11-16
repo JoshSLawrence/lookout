@@ -78,3 +78,10 @@ JOIN claims c ON c.app_registration_id = a.id
 JOIN teams t ON t.id = c.team_id
 WHERE a.organization_id = @organization_id AND a.app_id = @client_id
 ORDER BY a.display_name;
+
+-- name: ClearMailConnectionUnreadableOf :exec
+-- Clears the mark once email was sent through the Mail connection, so its
+-- client secret decrypted.
+UPDATE mail_connections
+SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE organization_id = $1 AND client_secret_unreadable_at IS NOT NULL;

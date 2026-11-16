@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +114,39 @@ func TestKeyRotation(t *testing.T) {
 	_, err = dropped.Open(s, nil)
 	if !errors.Is(err, secretbox.ErrOpen) || !strings.Contains(err.Error(), "version 1") {
 		t.Errorf("Open with the old key dropped: err = %v", err)
+	}
+}
+
+// CheckVersion tells a keyring that's missing a version, or older than
+// what sealed a value, apart from a value that won't open.
+func TestCheckVersion(t *testing.T) {
+	keys, err := secretbox.Parse("3:" + newKey(t) + ",1:" + newKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version int
+		want    string
+	}{
+		{3, ""},
+		{1, ""},
+		{2, "master key version 2, which LOOKOUT_MASTER_KEY doesn't list"},
+		{4, "master key version 4, newer than version 3"},
+	} {
+		err := keys.CheckVersion(tc.version)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("CheckVersion(%d) = %v, want nil", tc.version, err)
+		case tc.want != "" && (!errors.Is(err, secretbox.ErrKeyNotConfigured) || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("CheckVersion(%d) = %v, want ErrKeyNotConfigured saying %q", tc.version, err, tc.want)
+		}
+	}
+
+	s, _ := keys.Seal([]byte("value"), nil)
+	s.Ciphertext[0] ^= 1
+	_, err = keys.Open(s, nil)
+	if got := secretbox.Reason(fmt.Errorf("open it: %w", err)); !strings.HasPrefix(got, secretbox.ErrOpen.Error()) || !strings.Contains(got, "tampered") {
+		t.Errorf("Reason = %q, want only secretbox's reason", got)
 	}
 }
 

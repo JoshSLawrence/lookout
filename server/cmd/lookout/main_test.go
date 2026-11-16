@@ -3,15 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
@@ -95,9 +98,9 @@ func TestAPIWithoutMigrationsSaysToMigrate(t *testing.T) {
 }
 
 // A worker whose database holds one Entra connection with a client secret
-// it can't decrypt, sealed under a master key version that isn't
-// configured, still starts: it logs that connection, marks it, and syncs
-// the others.
+// it can't decrypt, because it was tampered with, while the other's
+// decrypts, still starts: it logs that connection, marks it, and syncs the
+// other.
 func TestWorkerStartsWithAnUndecryptableConnection(t *testing.T) {
 	pool := dbtest.Pool(t)
 	env := map[string]string{
@@ -109,34 +112,8 @@ func TestWorkerStartsWithAnUndecryptableConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// An Organization with two of the fake Entra tenants. The first's
-	// connection works; the second's was sealed under master key version 7.
 	ctx := t.Context()
-	var accountID, orgID uuid.UUID
-	if err := pool.QueryRow(ctx, `INSERT INTO accounts (entra_tenant_id, entra_object_id, display_name)
-		VALUES (gen_random_uuid(), gen_random_uuid(), 'Avery') RETURNING id`).Scan(&accountID); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `INSERT INTO organizations (slug, name, created_by) VALUES ('contoso', 'Contoso', $1) RETURNING id`,
-		accountID).Scan(&orgID); err != nil {
-		t.Fatal(err)
-	}
-	good, bad := azure.FakeTenants[0], azure.FakeTenants[1]
-	for _, seed := range []azure.FakeTenantSeed{good, bad} {
-		version, ciphertext, err := entra.SealClientSecret(cfg.MasterKey, seed.TenantID, logging.Secret(seed.ClientSecret))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if seed == bad {
-			version = 7
-		}
-		if _, err := pool.Exec(ctx, `INSERT INTO entra_tenants (tenant_id, organization_id, display_name, client_id,
-			client_secret_key_version, client_secret_ciphertext) VALUES ($1, $2, $3, $4, $5, $6)`,
-			seed.TenantID, orgID, seed.DisplayName, seed.ClientID, version, ciphertext); err != nil {
-			t.Fatal(err)
-		}
-	}
+	good, bad := seedTenants(t, pool, cfg.MasterKey, true)
 
 	var logs bytes.Buffer
 	workerCtx, stop := context.WithCancel(ctx)
@@ -144,13 +121,13 @@ func TestWorkerStartsWithAnUndecryptableConnection(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- runWorker(workerCtx, cfg, logging.New(&logs, slog.LevelInfo)) }()
 
-	// It syncs the good Entra tenant, and records why it can't the other.
+	// It syncs the good Entra tenant, and marks the other.
 	deadline := time.Now().Add(time.Minute)
 	for {
 		var synced, marked bool
 		if err := pool.QueryRow(ctx, `SELECT
 			EXISTS (SELECT 1 FROM entra_tenants WHERE tenant_id = $1 AND last_sync_succeeded_at IS NOT NULL),
-			EXISTS (SELECT 1 FROM entra_tenants WHERE tenant_id = $2 AND client_secret_unreadable_reason LIKE '%version 7%')`,
+			EXISTS (SELECT 1 FROM entra_tenants WHERE tenant_id = $2 AND client_secret_unreadable_at IS NOT NULL)`,
 			good.TenantID, bad.TenantID).Scan(&synced, &marked); err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +142,7 @@ func TestWorkerStartsWithAnUndecryptableConnection(t *testing.T) {
 		if time.Now().After(deadline) {
 			stop()
 			err := <-done
-			t.Fatalf("within a minute, synced %s: %v; recorded why %s can't sync: %v; the worker stopped with %v\n%s",
+			t.Fatalf("within a minute, synced %s: %v; marked %s: %v; the worker stopped with %v\n%s",
 				good.DisplayName, synced, bad.DisplayName, marked, err, logs.String())
 		}
 	}
@@ -178,6 +155,72 @@ func TestWorkerStartsWithAnUndecryptableConnection(t *testing.T) {
 	} else if strings.Contains(out, bad.ClientSecret) || strings.Contains(out, good.ClientSecret) {
 		t.Errorf("the worker logged a connection's client secret:\n%s", out)
 	}
+}
+
+// A worker whose keyring is wrong for the whole deployment, here missing
+// the master key version every connection was sealed with, refuses to
+// start and says what to fix, rather than marking every connection.
+func TestWorkerRefusesAShortKeyring(t *testing.T) {
+	pool := dbtest.Pool(t)
+	env := map[string]string{
+		config.EnvDatabaseURL:      pool.Config().ConnString(),
+		config.EnvAzure:            string(config.AzureFake),
+		config.EnvWorkerListenAddr: "127.0.0.1:0",
+	}
+	cfg, err := config.LoadWorker(func(name string) string { return env[name] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTenants(t, pool, cfg.MasterKey, false)
+
+	// Only a new version 2: version 1 was dropped too soon.
+	env[config.EnvMasterKey] = "2:" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("n"), secretbox.KeySize))
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"worker"}, func(name string) string { return env[name] }, &stdout, &stderr)
+	out := stdout.String() + stderr.String()
+	if code != 1 || !strings.Contains(out, "master key version 1") || !strings.Contains(out, config.EnvMasterKey) {
+		t.Errorf("worker with a short keyring: exit %d, output:\n%s\nwant exit 1 naming master key version 1 and %s", code, out, config.EnvMasterKey)
+	}
+	var marked int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM entra_tenants WHERE client_secret_unreadable_at IS NOT NULL`).Scan(&marked); err != nil {
+		t.Fatal(err)
+	}
+	if marked != 0 {
+		t.Errorf("a short keyring marked %d connections unreadable", marked)
+	}
+}
+
+// seedTenants gives the database an Organization with two of the fake
+// Entra tenants, their connections sealed with keys. If tamperBad is set,
+// the second one's ciphertext was tampered with. It returns both.
+func seedTenants(t *testing.T, pool *pgxpool.Pool, keys *secretbox.Keyring, tamperBad bool) (good, bad azure.FakeTenantSeed) {
+	t.Helper()
+	ctx := t.Context()
+	var accountID, orgID uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO accounts (entra_tenant_id, entra_object_id, display_name)
+		VALUES (gen_random_uuid(), gen_random_uuid(), 'Avery') RETURNING id`).Scan(&accountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO organizations (slug, name, created_by) VALUES ('contoso', 'Contoso', $1) RETURNING id`,
+		accountID).Scan(&orgID); err != nil {
+		t.Fatal(err)
+	}
+	good, bad = azure.FakeTenants[0], azure.FakeTenants[1]
+	for _, seed := range []azure.FakeTenantSeed{good, bad} {
+		version, ciphertext, err := entra.SealClientSecret(keys, seed.TenantID, logging.Secret(seed.ClientSecret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seed == bad && tamperBad {
+			ciphertext[len(ciphertext)-1] ^= 1
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO entra_tenants (tenant_id, organization_id, display_name, client_id,
+			client_secret_key_version, client_secret_ciphertext) VALUES ($1, $2, $3, $4, $5, $6)`,
+			seed.TenantID, orgID, seed.DisplayName, seed.ClientID, version, ciphertext); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return good, bad
 }
 
 // The worker and migrate don't need the sign-in app registration, so they

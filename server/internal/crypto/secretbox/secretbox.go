@@ -156,6 +156,34 @@ func (k *Keyring) Versions() []int {
 	return vs
 }
 
+// ErrKeyNotConfigured means a value was sealed with a master key version
+// that the keyring doesn't have, so nothing sealed with it opens.
+var ErrKeyNotConfigured = errors.New("secretbox: master key version isn't configured")
+
+// CheckVersion returns an error wrapping ErrKeyNotConfigured, saying what
+// to do, if the keyring has no key of version.
+func (k *Keyring) CheckVersion(version int) error {
+	if _, ok := k.aeads[version]; ok {
+		return nil
+	}
+	if version > k.current {
+		return fmt.Errorf("%w: values are sealed with master key version %d, newer than version %d, the newest in %s: give every Lookout component the same keyring",
+			ErrKeyNotConfigured, version, k.current, k.source)
+	}
+	return fmt.Errorf("%w: values are sealed with master key version %d, which %s doesn't list: add it back alongside the current key",
+		ErrKeyNotConfigured, version, k.source)
+}
+
+// Reason is why a value didn't open, from an error wrapping ErrOpen,
+// without what wraps it.
+func Reason(err error) string {
+	reason := err.Error()
+	if i := strings.Index(reason, ErrOpen.Error()); i >= 0 {
+		reason = reason[i:]
+	}
+	return reason
+}
+
 // Seal encrypts plaintext under the current key, bound to aad.
 func (k *Keyring) Seal(plaintext, aad []byte) (Sealed, error) {
 	aead := k.aeads[k.current]
