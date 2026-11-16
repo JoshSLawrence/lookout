@@ -46,13 +46,21 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
 
 export interface SignInSearch {
   error?: string;
+  /** Seconds to wait, with error=too_many_attempts. */
+  retryAfter?: number;
 }
 
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
-  validateSearch: (search: Record<string, unknown>): SignInSearch =>
-    typeof search.error === "string" ? { error: search.error } : {},
+  validateSearch: (search: Record<string, unknown>): SignInSearch => {
+    // The router parses ?retryAfter=12 as a number.
+    const retryAfter = Number(search.retryAfter);
+    return {
+      error: typeof search.error === "string" ? search.error : undefined,
+      retryAfter: Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    };
+  },
   component: SignInPage,
 });
 

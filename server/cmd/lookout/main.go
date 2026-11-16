@@ -25,6 +25,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
@@ -199,6 +200,8 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digest.New(pool, log),
 		Subscriptions:   subscriptions.New(pool, entraTenants),
+		SignInStarts:    httpapi.NewSignInStartLimiter(nil),
+		ClientIP:        clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
