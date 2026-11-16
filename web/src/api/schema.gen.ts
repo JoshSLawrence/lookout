@@ -1065,6 +1065,9 @@ export interface paths {
          *     client secret. When changing it, leave `clientSecret` out to keep
          *     the stored one. The client secret is encrypted with the deployment's
          *     master key before it's stored, and no response ever includes it.
+         *     A Mail connection's app registration can never be claimed, so a
+         *     client ID of an app registration a Team claims answers 409: release
+         *     it first.
          */
         put: operations["setMailConnection"];
         post?: never;

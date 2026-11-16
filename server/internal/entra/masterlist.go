@@ -245,7 +245,8 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		q.add(either(*f.Claimed, "", "NOT ") + "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)")
 	}
 	if f.Managed != nil {
-		q.add(either(*f.Managed, "a.managed", "NOT a.managed"))
+		// A managed app registration is one a Team claims.
+		q.add(either(*f.Managed, "", "NOT ") + "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)")
 	}
 	if f.HasUnmanagedClientSecrets != nil {
 		q.add(either(*f.HasUnmanagedClientSecrets, "", "NOT ") +

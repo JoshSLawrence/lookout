@@ -62,6 +62,11 @@ func failure(err error, notFound string) (apiError, error) {
 				int(entra.TestInterval.Seconds()), wait),
 			retryAfter: wait}, nil
 	}
+	if claimed, ok := errors.AsType[*mailconn.ClaimedAppError](err); ok {
+		return apiError{status: http.StatusConflict, code: "app_registration_claimed", message: fmt.Sprintf(
+			"The app registration %s, whose client ID this is, is claimed by the %s Team, and a Mail connection's app registration can't be claimed. Ask its Team owners or an Organization admin to release it first, or use another app registration for the Mail connection.",
+			claimed.AppRegistration, claimed.Team)}, nil
+	}
 	if errors.Is(err, notify.ErrTestEmailRateLimited) {
 		return apiError{status: http.StatusTooManyRequests, code: "test_email_rate_limited",
 			message:    "This Organization has sent 5 test emails in the last minute. Wait a minute, then try again.",

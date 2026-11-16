@@ -45,3 +45,14 @@ SET client_secret_key_version = sqlc.arg(new_version)::integer,
 WHERE organization_id = sqlc.arg(organization_id)::uuid
   AND client_secret_key_version = sqlc.arg(old_version)::integer
   AND client_secret_ciphertext = sqlc.arg(old_ciphertext)::bytea;
+
+-- name: ListClaimedAppRegistrationsWithClientID :many
+-- The Organization's claimed app registrations with a client ID, and the
+-- Teams that claim them: a Mail connection's app registration can't be
+-- claimed, so one of these can't become the Mail connection.
+SELECT a.display_name, t.name AS team_name
+FROM app_registrations a
+JOIN claims c ON c.app_registration_id = a.id
+JOIN teams t ON t.id = c.team_id
+WHERE a.organization_id = @organization_id AND a.app_id = @client_id
+ORDER BY a.display_name;

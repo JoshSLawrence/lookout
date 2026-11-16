@@ -106,10 +106,8 @@ func TestMasterListFilters(t *testing.T) {
 		{"name, anywhere in it", "name=line", []string{build}},
 		{"name with LIKE wildcards matches them literally", "name=" + url.QueryEscape("%"), nil},
 		{"name and Entra tenant together", "name=lookout&entraTenantId=" + o.contoso.String(), []string{conn}},
-		// TestMasterListTeamFilters covers the Team and claimed filters,
-		// with claimed app registrations.
-		{"unmanaged", "managed=false", all},
-		{"managed", "managed=true", nil},
+		// TestMasterListTeamFilters covers the Team, claimed and managed
+		// filters, with claimed app registrations.
 		{"has unmanaged client secrets", "hasUnmanagedClientSecrets=true", o.except(crm)},
 		{"has no unmanaged client secrets", "hasUnmanagedClientSecrets=false", []string{crm}},
 		{"at least 2 client secrets", "minClientSecrets=2", []string{build, payroll}},

@@ -84,10 +84,12 @@ ALTER TABLE notification_events
 
 -- app_registration_view, now with its claim: team_id and team_name are the
 -- Team that claims it, through a LEFT JOIN to claims, and NULL while it's
--- unclaimed. is_mail_connection is whether it's the app registration of
--- the Organization's Mail connection, by client ID; like an Entra
--- connection's, it can never be claimed. managed stays as it was: the
--- Rotation bindings slice derives it.
+-- unclaimed, and managed is whether one does (GLOSSARY.md: a managed app
+-- registration is one a Team has claimed). is_mail_connection is whether
+-- it's the app registration of the Organization's Mail connection, by
+-- client ID; like an Entra connection's, it can never be claimed.
+-- client_secret_view's managed stays as it was: the Rotation bindings
+-- slice derives it.
 CREATE OR REPLACE VIEW app_registration_view AS
 SELECT
     a.id,
@@ -104,7 +106,7 @@ SELECT
     a.last_synced_at,
     a.refreshed_at,
     c.team_id,
-    (NULL::uuid IS NOT NULL)::boolean AS managed,
+    (c.team_id IS NOT NULL)::boolean AS managed,
     (a.app_id = t.client_id) AS is_entra_connection,
     coalesce(t.service_principal_id = ANY (a.owner_object_ids), false)::boolean AS lookout_is_owner,
     coalesce(a.deleted_in_entra_at IS NULL AND (

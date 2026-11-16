@@ -500,6 +500,39 @@ func TestDeletedInEntraCantBeClaimed(t *testing.T) {
 	wantError(t, h.requestClaim(o.blake, o.hr.Id, o.payments.Id, "Restore it"), http.StatusConflict, "deleted_in_entra")
 }
 
+// A Mail connection's app registration can never be claimed, so the Mail
+// connection can't be pointed at an app registration a Team claims until
+// it's released.
+func TestMailConnectionCantUseAClaimedAppRegistration(t *testing.T) {
+	o := newClaimsOrg(t)
+	h := o.h
+	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
+	before := h.count(`SELECT count(*) FROM audit_entries WHERE action LIKE 'mail_connection.%'`)
+
+	mail := mailSettings(nil)
+	mail.ClientId = o.hr.AppId
+	res := h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", mail)
+	wantError(t, res, http.StatusConflict, "app_registration_claimed")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "Contoso HR Portal") ||
+		!strings.Contains(msg, "Payments") || !strings.Contains(msg, "release it first") {
+		t.Errorf("message: %s", msg)
+	}
+	if n := h.count(`SELECT count(*) FROM mail_connections WHERE client_id = $1`, o.hr.AppId); n != 0 {
+		t.Error("the Mail connection was saved with a claimed app registration's client ID")
+	}
+	if after := h.count(`SELECT count(*) FROM audit_entries WHERE action LIKE 'mail_connection.%'`); after != before {
+		t.Error("a refused Mail connection change was audited")
+	}
+	// Another Organization's claims don't count, nor do the same client
+	// ID's unclaimed app registrations: released, it can be used.
+	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
+	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", mail), http.StatusOK)
+	if a := h.appRegistration(o.blake, "contoso", o.hr.Id).AppRegistration; !a.IsMailConnection {
+		t.Errorf("after the change: %+v", a)
+	}
+	wantError(t, h.claim(o.avery, o.hr.Id, o.payments.Id), http.StatusConflict, "connection_app_registration")
+}
+
 // Releasing ends the claim, deletes no Notes, and is audited.
 func TestRelease(t *testing.T) {
 	o := newClaimsOrg(t)
@@ -510,7 +543,8 @@ func TestRelease(t *testing.T) {
 	res := h.release(o.blake, o.hr.Id)
 	wantStatus(t, res, http.StatusOK)
 	got := decode[api.ReleaseResult](t, res)
-	if got.AppRegistration.AppRegistration.TeamId != nil || got.AppRegistration.AppRegistration.TeamName != nil || len(got.DeletedBindings) != 0 {
+	if got.AppRegistration.AppRegistration.TeamId != nil || got.AppRegistration.AppRegistration.TeamName != nil ||
+		got.AppRegistration.AppRegistration.Managed || len(got.DeletedBindings) != 0 {
 		t.Errorf("release result: %+v", got)
 	}
 	if got.AppRegistration.Note.Body != "Rotated by hand each spring." {
@@ -620,6 +654,10 @@ func TestMasterListTeamFilters(t *testing.T) {
 		{"unclaimed", "claimed=false", o.except(hr, export, orders)},
 		{"a Team's, filtered further", "teamId=" + o.payments.Id.String() + "&name=portal", []string{hr}},
 		{"claimed in one Entra tenant", "claimed=true&entraTenantId=" + o.fabr.String(), []string{orders}},
+		// A managed app registration is one a Team claims.
+		{"managed", "managed=true", []string{hr, export, orders}},
+		{"unmanaged", "managed=false", o.except(hr, export, orders)},
+		{"managed in one Entra tenant", "managed=true&entraTenantId=" + o.contoso.String(), []string{hr, export}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := sorted(o.names(t, tc.query)); !slices.Equal(got, sorted(tc.want)) {
@@ -628,8 +666,18 @@ func TestMasterListTeamFilters(t *testing.T) {
 		})
 	}
 	for _, a := range h.appRegistrations(o.blake, "contoso", "claimed=true") {
-		if a.TeamName == nil || a.ClaimedAt == nil || (o.label(a) == orders) != (*a.TeamName == "Operations") {
-			t.Errorf("%s: Team %v", o.label(a), a.TeamName)
+		if a.TeamName == nil || a.ClaimedAt == nil || !a.Managed || (o.label(a) == orders) != (*a.TeamName == "Operations") {
+			t.Errorf("%s: Team %v, managed %v", o.label(a), a.TeamName, a.Managed)
+		}
+		for _, s := range a.ClientSecrets {
+			if s.Managed {
+				t.Errorf("%s: client secret %s is managed with no Rotation binding", o.label(a), s.Id)
+			}
+		}
+	}
+	for _, a := range h.appRegistrations(o.blake, "contoso", "claimed=false") {
+		if a.Managed {
+			t.Errorf("%s: unclaimed but managed", o.label(a))
 		}
 	}
 }
