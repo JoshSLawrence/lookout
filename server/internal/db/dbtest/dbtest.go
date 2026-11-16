@@ -36,6 +36,11 @@ type DB struct {
 	App *pgxpool.Pool
 	// AppRole is the app role's name, to pass to db.Migrate.
 	AppRole string
+	// Admin connects as the test server's administrator, for tests that
+	// misconfigure the roles on purpose.
+	Admin *pgxpool.Pool
+	// Name is the database's name.
+	Name string
 }
 
 // Pool creates a database, applies every migration to it as the owner role,
@@ -132,9 +137,10 @@ func New(t testing.TB) *DB {
 			t.Fatalf("set up test database: %s: %v", stmt, err)
 		}
 	}
-	setup.Close()
 
 	return &DB{
+		Admin:   setup,
+		Name:    name,
 		Owner:   connect(url.UserPassword(owner, ownerPassword)),
 		App:     connect(url.UserPassword(app, appPassword)),
 		AppRole: app,

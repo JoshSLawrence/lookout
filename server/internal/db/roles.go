@@ -115,15 +115,16 @@ func GrantAppRole(ctx context.Context, pool *pgxpool.Pool, role string) error {
 		return err
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, which %s: name a role that owns nothing and is neither a superuser nor a member of the owner role; %s",
+		return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, which %s: name a new role, created as the guide describes, that owns nothing (no table, schema or database), may create nothing, and is neither a superuser nor a member of the owner role; %s",
 			role, strings.Join(problems, ", and "), rolesDoc)
 	}
 	return nil
 }
 
 // CheckAppRole checks that the role pool connects as can't change the
-// schema or the audit log: that it isn't a superuser, owns no table, and
-// can't alter, update or delete audit_entries. api and worker run it at
+// schema or the audit log: that it isn't a superuser, owns no table, schema
+// or database, may create nothing in the schema, and can't alter, update,
+// delete or add triggers to audit_entries. api and worker run it at
 // start, so a deployment that connects them as the owner role, or as a
 // superuser, refuses to start rather than leaving the audit log open.
 func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
@@ -145,20 +146,32 @@ func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 // roleProblems lists what role can do that the app role mustn't. A role
 // that owns a table, or is a member of its owner, can alter it, so the
 // ownership check also covers being able to disable audit_entries'
-// triggers; superusers count as members of every role.
+// triggers; superusers count as members of every role. Owning the schema
+// lets a role drop any table in it, and owning the database makes a role
+// the owner of public (through pg_database_owner, in Postgres 15 and later),
+// so both count too, as does being able to create objects in the schema.
 func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) ([]string, error) {
 	var (
-		super, ownsAudit, writesAudit bool
-		owned                         int
-		example                       *string
+		super, ownsAudit, writesAudit, ownsSchema, ownsDB, createsInSchema bool
+		schema                                                             string
+		owned                                                              int
+		example                                                            *string
 	)
 	err := pool.QueryRow(ctx, `
 		SELECT r.rolsuper,
 		       a.oid IS NOT NULL AND pg_has_role(r.oid, a.relowner, 'MEMBER'),
-		       a.oid IS NOT NULL AND has_table_privilege(r.oid, a.oid, 'UPDATE, DELETE, TRUNCATE'),
+		       a.oid IS NOT NULL AND has_table_privilege(r.oid, a.oid, 'UPDATE, DELETE, TRUNCATE, TRIGGER'),
+		       ns.nspname,
+		       pg_has_role(r.oid, ns.nspowner, 'MEMBER'),
+		       pg_has_role(r.oid, d.datdba, 'MEMBER'),
+		       has_schema_privilege(r.oid, ns.oid, 'CREATE'),
 		       o.n, o.example
 		FROM pg_roles r
 		LEFT JOIN pg_class a ON a.oid = to_regclass('audit_entries')
+		-- The schema Lookout's tables are in: audit_entries', or before
+		-- migrate has run, the one it would create them in.
+		JOIN pg_namespace ns ON ns.oid = coalesce(a.relnamespace, (SELECT oid FROM pg_namespace WHERE nspname = current_schema()))
+		JOIN pg_database d ON d.datname = current_database()
 		CROSS JOIN LATERAL (
 		    SELECT count(*)::int AS n, min(c.oid::regclass::text) AS example
 		    FROM pg_class c
@@ -168,7 +181,7 @@ func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) ([]strin
 		      AND ns.nspname NOT LIKE 'pg\_%'
 		      AND pg_has_role(r.oid, c.relowner, 'MEMBER')
 		) o
-		WHERE r.rolname = $1`, role).Scan(&super, &ownsAudit, &writesAudit, &owned, &example)
+		WHERE r.rolname = $1`, role).Scan(&super, &ownsAudit, &writesAudit, &schema, &ownsSchema, &ownsDB, &createsInSchema, &owned, &example)
 	if err != nil {
 		return nil, fmt.Errorf("check the privileges of database role %q: %w", role, err)
 	}
@@ -180,7 +193,16 @@ func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) ([]strin
 		problems = append(problems, "can alter audit_entries, and so disable the audit log's append-only trigger, because it owns the table or is a member of its owner")
 	}
 	if writesAudit {
-		problems = append(problems, "holds UPDATE, DELETE or TRUNCATE on audit_entries")
+		problems = append(problems, "holds UPDATE, DELETE, TRUNCATE or TRIGGER on audit_entries")
+	}
+	if ownsSchema {
+		problems = append(problems, fmt.Sprintf("owns schema %q, or is a member of its owner, and so could drop the audit log", schema))
+	}
+	if ownsDB {
+		problems = append(problems, "owns the database, or is a member of its owner, and so owns schema public and could drop the audit log")
+	}
+	if createsInSchema {
+		problems = append(problems, fmt.Sprintf("may create objects in schema %q", schema))
 	}
 	if owned > 0 && example != nil {
 		problems = append(problems, fmt.Sprintf("owns %d tables or sequences, such as %s, or is a member of their owner", owned, *example))

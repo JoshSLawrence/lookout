@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
@@ -77,6 +78,55 @@ func TestCheckAppRole(t *testing.T) {
 	}
 }
 
+// A role that could drop or tamper with the audit log other than through
+// owning a table is refused too, by api and worker at start and by migrate.
+// Owning the database is the trap: in Postgres 15 and later its owner owns
+// schema public, through pg_database_owner, and so may drop any table in it.
+func TestCheckAppRoleRefusesSchemaAndDatabasePower(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(d *dbtest.DB) (*pgxpool.Pool, string)
+		want  string
+	}{
+		{"owns the database", func(d *dbtest.DB) (*pgxpool.Pool, string) {
+			return d.Admin, "ALTER DATABASE " + pgx.Identifier{d.Name}.Sanitize() + " OWNER TO " + pgx.Identifier{d.AppRole}.Sanitize()
+		}, "owns the database"},
+		{"owns the schema", func(d *dbtest.DB) (*pgxpool.Pool, string) {
+			return d.Admin, "ALTER SCHEMA public OWNER TO " + pgx.Identifier{d.AppRole}.Sanitize()
+		}, `owns schema "public"`},
+		{"may create in the schema", func(d *dbtest.DB) (*pgxpool.Pool, string) {
+			return d.Admin, "GRANT CREATE ON SCHEMA public TO " + pgx.Identifier{d.AppRole}.Sanitize()
+		}, `may create objects in schema "public"`},
+		{"may add triggers to the audit log", func(d *dbtest.DB) (*pgxpool.Pool, string) {
+			return d.Owner, "GRANT TRIGGER ON audit_entries TO " + pgx.Identifier{d.AppRole}.Sanitize()
+		}, "TRIGGER on audit_entries"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := dbtest.Migrated(t)
+			ctx := t.Context()
+			pool, stmt := tc.setup(d)
+			if _, err := pool.Exec(ctx, stmt); err != nil {
+				t.Fatalf("%s: %v", stmt, err)
+			}
+			err := db.CheckAppRole(ctx, d.App)
+			if !errors.Is(err, db.ErrAppRoleTooPrivileged) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("CheckAppRole = %v, want ErrAppRoleTooPrivileged saying %q", err, tc.want)
+			}
+			err = db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler))
+			if pool == d.Owner {
+				// A table privilege, which migrate revokes again.
+				if err != nil || db.CheckAppRole(ctx, d.App) != nil {
+					t.Errorf("Migrate = %v, want it to revoke the privilege", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				// Only an administrator can take this away, so migrate
+				// refuses too.
+				t.Errorf("Migrate = %v, want it to refuse the app role saying %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // Migrate grants the app role exactly its privileges each run, so one
 // granted by hand since is taken away again.
 func TestMigrateResetsTheAppRolesPrivileges(t *testing.T) {
@@ -86,7 +136,7 @@ func TestMigrateResetsTheAppRolesPrivileges(t *testing.T) {
 	if _, err := d.Owner.Exec(ctx, "GRANT UPDATE, TRUNCATE ON audit_entries TO "+pgx.Identifier{d.AppRole}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CheckAppRole(ctx, d.App); err == nil || !strings.Contains(err.Error(), "holds UPDATE, DELETE or TRUNCATE on audit_entries") {
+	if err := db.CheckAppRole(ctx, d.App); err == nil || !strings.Contains(err.Error(), "holds UPDATE, DELETE, TRUNCATE or TRIGGER on audit_entries") {
 		t.Errorf("after granting UPDATE on audit_entries: CheckAppRole = %v, want it refused", err)
 	}
 	if err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler)); err != nil {
