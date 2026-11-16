@@ -46,3 +46,16 @@ func TestGetMetaReturnsVersion(t *testing.T) {
 		t.Errorf("version = %q, want 1.2.3", meta.Version)
 	}
 }
+
+// Methods the spec doesn't list get 405, before CSRF protection can answer
+// 403. The request isn't in the spec, so it bypasses apitest.
+func TestUnknownMethodsAreNotAllowed(t *testing.T) {
+	h := httpapi.NewHandler(&httpapi.Server{Version: "1.2.3", Log: slog.New(slog.DiscardHandler)})
+	for _, method := range []string{http.MethodTrace, http.MethodPost, http.MethodDelete} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, "/api/v1/meta", nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /api/v1/meta: status %d, want 405", method, rec.Code)
+		}
+	}
+}

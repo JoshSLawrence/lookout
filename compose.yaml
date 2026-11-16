@@ -16,6 +16,11 @@ x-server: &server
     LOOKOUT_DATABASE_URL: postgres://lookout:${POSTGRES_PASSWORD:-lookout}@postgres:5432/lookout?sslmode=disable
     LOOKOUT_AZURE: ${LOOKOUT_AZURE:-fake}
     LOOKOUT_LOG_LEVEL: ${LOOKOUT_LOG_LEVEL:-info}
+    # Where the browser opens Lookout: the web container's published port.
+    LOOKOUT_PUBLIC_BASE_URL: ${LOOKOUT_PUBLIC_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT:-8080}}
+    # Empty means the default: in fake mode, the seeded fake Platform operator.
+    LOOKOUT_PLATFORM_OPERATORS: ${LOOKOUT_PLATFORM_OPERATORS:-}
+    LOOKOUT_SIGNIN_CLIENT_ID: ${LOOKOUT_SIGNIN_CLIENT_ID:-}
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]

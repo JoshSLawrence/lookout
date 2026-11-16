@@ -12,7 +12,7 @@ import (
 )
 
 func TestFakeModeSelectsFakes(t *testing.T) {
-	set, err := providers.New(config.AzureFake)
+	set, err := providers.New(config.Config{Azure: config.AzureFake, PublicBaseURL: "http://localhost:8080", SignInClientID: config.FakeSignInClientID})
 	if err != nil {
 		t.Fatalf("New(fake): %v", err)
 	}
@@ -31,7 +31,7 @@ func TestFakeModeSelectsFakes(t *testing.T) {
 }
 
 func TestRealModeIsNotImplementedYet(t *testing.T) {
-	_, err := providers.New(config.AzureReal)
+	_, err := providers.New(config.Config{Azure: config.AzureReal})
 	if err == nil {
 		t.Fatal("New(real) succeeded, want an error until real implementations exist")
 	}

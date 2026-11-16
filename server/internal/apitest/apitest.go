@@ -4,6 +4,10 @@
 // every response it writes is validated with kin-openapi's openapi3filter,
 // and any mismatch fails the test: an undocumented path or status code, a
 // missing or extra field, a wrong type or content type.
+//
+// A test that sends a request the spec forbids on purpose, to check that the
+// API rejects it, passes AllowInvalidRequests; its responses are still
+// validated.
 package apitest
 
 import (
@@ -37,6 +41,8 @@ var (
 
 func load() (routers.Router, error) {
 	loadOnce.Do(func() {
+		// HTML pages are validated as plain strings.
+		openapi3filter.RegisterBodyDecoder("text/html", openapi3filter.PlainBodyDecoder)
 		spec, loadErr = api.GetSpec()
 		if loadErr != nil {
 			return
@@ -49,12 +55,27 @@ func load() (routers.Router, error) {
 	return specRoute, loadErr
 }
 
+// Option changes what Validate checks.
+type Option func(*options)
+
+type options struct{ allowInvalidRequests bool }
+
+// AllowInvalidRequests stops Validate failing the test when a request
+// doesn't match the spec. Responses are still validated.
+func AllowInvalidRequests() Option {
+	return func(o *options) { o.allowInvalidRequests = true }
+}
+
 // Validate returns h wrapped so that each request and response is checked
 // against the spec, reporting mismatches through t.Errorf. Requests still
 // reach h, and responses still reach the client, so the test can make its own
 // assertions too.
-func Validate(t TB, h http.Handler) http.Handler {
+func Validate(t TB, h http.Handler, with ...Option) http.Handler {
 	t.Helper()
+	var o options
+	for _, opt := range with {
+		opt(&o)
+	}
 	router, err := load()
 	if err != nil {
 		t.Errorf("apitest: load openapi spec: %v", err)
@@ -80,7 +101,7 @@ func Validate(t TB, h http.Handler) http.Handler {
 			Route:      route,
 			Options:    opts,
 		}
-		if err := openapi3filter.ValidateRequest(r.Context(), reqInput); err != nil {
+		if err := openapi3filter.ValidateRequest(r.Context(), reqInput); err != nil && !o.allowInvalidRequests {
 			t.Errorf("apitest: request %s %s doesn't match openapi.yaml: %v", r.Method, r.URL.Path, err)
 		}
 

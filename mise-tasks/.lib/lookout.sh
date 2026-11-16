@@ -36,6 +36,7 @@ load_env() {
   export LOOKOUT_WEB_PORT="${LOOKOUT_WEB_PORT:-8080}"
   export LOOKOUT_API_PORT="${LOOKOUT_API_PORT:-8081}"
   export LOOKOUT_AZURE="${LOOKOUT_AZURE:-fake}"
+  export LOOKOUT_PUBLIC_BASE_URL="${LOOKOUT_PUBLIC_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT}}"
   export LOOKOUT_DATABASE_URL="${LOOKOUT_DATABASE_URL:-postgres://lookout:${POSTGRES_PASSWORD}@localhost:${LOOKOUT_POSTGRES_PORT}/lookout?sslmode=disable}"
 }
 

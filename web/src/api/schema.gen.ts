@@ -24,6 +24,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start signing in
+         * @description Starts the OpenID Connect authorization-code flow with PKCE against
+         *     the deployment's sign-in app registration. It records the flow's
+         *     state, nonce and PKCE verifier server-side, sets a short-lived
+         *     HttpOnly cookie that refers to them, and redirects the browser to
+         *     Entra. In fake mode it redirects to the fake sign-in page instead.
+         *
+         *     If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
+         */
+        get: operations["startSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish signing in
+         * @description The redirect URI of the sign-in app registration. It redeems the
+         *     authorization code, validates the ID token, applies the sign-in gate,
+         *     creates or updates the Account and starts a session.
+         *
+         *     It always redirects: to `/` with the session cookie set, or
+         *     to `/sign-in?error=<code>`, where the code says why sign-in failed:
+         *
+         *     - `tenant_not_registered`: the home Entra tenant isn't registered to
+         *       an Organization that lets its users sign in.
+         *     - `personal_account`: a personal Microsoft account, which Lookout
+         *       never accepts.
+         *     - `expired`: the sign-in took too long, or was started in another tab.
+         *     - `cancelled`: the person cancelled at the identity provider.
+         *     - `unavailable`: Lookout couldn't reach Entra.
+         *     - `failed`: anything else.
+         */
+        get: operations["completeSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/fake/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show the fake sign-in page
+         * @description Only in fake mode (`LOOKOUT_AZURE=fake`); otherwise it answers 404.
+         *     It stands in for Entra's authorize endpoint: an HTML page listing the
+         *     seeded identities, each a link back to GET /api/v1/auth/callback with
+         *     an authorization code, so everything after the identity provider
+         *     runs the real code path.
+         */
+        get: operations["showFakeSignInPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out
+         * @description Deletes the session server-side, so the session cookie stops working
+         *     at once, and clears it from the browser.
+         */
+        post: operations["signOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the signed-in Account */
+        get: operations["getMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -35,11 +157,96 @@ export interface components {
              */
             version: string;
         };
+        Error: {
+            /**
+             * @description A stable, machine-readable error code.
+             * @example unauthorized
+             */
+            code: string;
+            /**
+             * @description What went wrong and what to do about it.
+             * @example You're not signed in. Sign in and try again.
+             */
+            message: string;
+        };
+        Me: {
+            account: components["schemas"]["Account"];
+            /** @description Whether the Account holds the Platform operator role. */
+            isPlatformOperator: boolean;
+            /**
+             * @description The session's CSRF token. Send it in the `X-Lookout-CSRF` header
+             *     on every request that isn't GET, HEAD or OPTIONS. Keep it in
+             *     memory only.
+             */
+            csrfToken: string;
+        };
+        /** @description One person's Lookout identity, keyed on their home Entra tenant ID and object ID. */
+        Account: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The ID of the Account's home Entra tenant.
+             */
+            entraTenantId: string;
+            /**
+             * Format: uuid
+             * @description The Account's object ID in its home Entra tenant.
+             */
+            entraObjectId: string;
+            displayName: string;
+            /** @description The email address from the ID token, if Entra supplied one. */
+            email: string | null;
+            /** @description The `preferred_username` from the ID token, usually the user principal name (UPN). */
+            username: string | null;
+            /** Format: date-time */
+            lastSignInAt: string;
+        };
     };
-    responses: never;
+    responses: {
+        /** @description The request doesn't match this API. */
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Not signed in, or the session has expired or been revoked. */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The `X-Lookout-CSRF` header is missing or isn't the session's CSRF token. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Not found. */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+    };
     parameters: never;
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description Where the browser goes next. */
+        Location: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -62,6 +269,130 @@ export interface operations {
                     "application/json": components["schemas"]["Meta"];
                 };
             };
+        };
+    };
+    startSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the identity provider, or to the sign-in page with an error. */
+            302: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    /** @description The short-lived `__Host-lookout_signin` cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    completeSignIn: {
+        parameters: {
+            query?: {
+                /** @description The authorization code from the identity provider. */
+                code?: string;
+                /** @description The state value sent with the authorization request. */
+                state?: string;
+                /** @description An OAuth error code, when the identity provider didn't sign the person in. */
+                error?: string;
+                /** @description The identity provider's explanation of `error`. */
+                error_description?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                /** @description Refers to the sign-in flow that GET /api/v1/auth/login started. */
+                "__Host-lookout_signin"?: string;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the app, or to the sign-in page with an error. */
+            302: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    /** @description The session cookie on success; always clears the sign-in cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    showFakeSignInPage: {
+        parameters: {
+            query: {
+                state: string;
+                nonce: string;
+                /** @description The PKCE S256 code challenge. */
+                code_challenge: string;
+                code_challenge_method: "S256";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fake sign-in page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    signOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed-in Account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
 }

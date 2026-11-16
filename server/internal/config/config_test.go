@@ -15,8 +15,19 @@ func env(vars map[string]string) func(string) string {
 
 const validDB = "postgres://lookout@localhost:5432/lookout?sslmode=disable"
 
+// realSignIn is the sign-in config that real mode requires, plus the
+// database URL.
+func realSignIn() map[string]string {
+	return map[string]string{
+		config.EnvDatabaseURL:    validDB,
+		config.EnvPublicBaseURL:  "https://lookout.contoso.example",
+		config.EnvSignInClientID: "11111111-2222-3333-4444-555555555555",
+		config.EnvSignInSecret:   "not-a-real-secret",
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
-	cfg, err := config.Load(env(map[string]string{config.EnvDatabaseURL: validDB}))
+	cfg, err := config.Load(env(realSignIn()))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

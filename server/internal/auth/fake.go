@@ -1,0 +1,228 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/subtle"
+	"embed"
+	"fmt"
+	"html/template"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/google/uuid"
+	"golang.org/x/oauth2"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+)
+
+// FakeSignInPagePath is where the fake identity provider's sign-in page is
+// served: it stands in for Entra's authorize endpoint.
+const FakeSignInPagePath = "/api/v1/auth/fake/authorize"
+
+const (
+	fakeCodeLifetime = 5 * time.Minute
+	// fakeMaxCodes bounds memory if the page is loaded over and over.
+	fakeMaxCodes  = 10_000
+	fakeKeyID     = "lookout-fake"
+	fakeTokenLife = 10 * time.Minute
+)
+
+// FakeIdentity is a seeded identity on the fake sign-in page.
+type FakeIdentity struct {
+	// Key identifies the identity on the page, for tests.
+	Key string
+	Identity
+	// Note says what happens when this identity signs in.
+	Note string
+}
+
+var contosoTenantID = uuid.MustParse(config.FakeOperatorTenantID)
+
+// FakeIdentities are the identities the fake sign-in page lists.
+var FakeIdentities = []FakeIdentity{
+	{
+		Key: "operator",
+		Identity: Identity{
+			TenantID:    contosoTenantID,
+			ObjectID:    uuid.MustParse(config.FakeOperatorObjectID),
+			DisplayName: "Avery Operator",
+			Email:       "avery@contoso.example",
+			Username:    "avery@contoso.example",
+		},
+		Note: "Platform operator. Signs in.",
+	},
+	{
+		Key: "member",
+		Identity: Identity{
+			TenantID:    contosoTenantID,
+			ObjectID:    uuid.MustParse("33d3e7a2-3aad-40d7-9375-f3ef56845c59"),
+			DisplayName: "Blake Member",
+			Email:       "blake@contoso.example",
+			Username:    "blake@contoso.example",
+		},
+		Note: "Not a Platform operator, and the Entra tenant isn't registered to an Organization. Rejected.",
+	},
+	{
+		Key: "personal",
+		Identity: Identity{
+			TenantID:    PersonalAccountTenantID,
+			ObjectID:    uuid.MustParse("08b7029d-9548-4739-92ac-85407eed41b0"),
+			DisplayName: "Casey Personal",
+			Email:       "casey@outlook.example",
+			Username:    "casey@outlook.example",
+		},
+		Note: "Personal Microsoft account. Always rejected.",
+	},
+}
+
+// FakeIdentityProvider stands in for Entra in fake mode. Its sign-in page
+// lists FakeIdentities; choosing one redirects to the real callback with an
+// authorization code. Exchange checks the PKCE verifier, issues a real
+// signed ID token and validates it exactly as the Entra implementation does.
+type FakeIdentityProvider struct {
+	baseURL     string
+	redirectURI string
+	clientID    string
+	key         *rsa.PrivateKey
+	verifier    *oidc.IDTokenVerifier
+	now         func() time.Time
+
+	mu    sync.Mutex
+	codes map[string]fakeCode
+}
+
+type fakeCode struct {
+	identity  Identity
+	nonce     string
+	challenge string
+	expires   time.Time
+}
+
+// NewFake returns a FakeIdentityProvider for cfg, with a new signing key.
+func NewFake(cfg config.Config) (*FakeIdentityProvider, error) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, fmt.Errorf("generate the fake identity provider's signing key: %w", err)
+	}
+	f := &FakeIdentityProvider{
+		baseURL:     cfg.PublicBaseURL,
+		redirectURI: cfg.SignInRedirectURI(),
+		clientID:    cfg.SignInClientID,
+		key:         key,
+		now:         time.Now,
+		codes:       map[string]fakeCode{},
+	}
+	f.verifier = newVerifier(&oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}, f.clientID, oidc.Config{})
+	return f, nil
+}
+
+// AuthCodeURL implements IdentityProvider. It points at the fake sign-in
+// page.
+func (f *FakeIdentityProvider) AuthCodeURL(_ context.Context, req AuthRequest) (string, error) {
+	q := url.Values{
+		"state":                 {req.State},
+		"nonce":                 {req.Nonce},
+		"code_challenge":        {req.CodeChallenge},
+		"code_challenge_method": {"S256"},
+	}
+	return f.baseURL + FakeSignInPagePath + "?" + q.Encode(), nil
+}
+
+//go:embed fake_signin.html.tmpl
+var fakeTemplates embed.FS
+
+var fakePage = template.Must(template.ParseFS(fakeTemplates, "fake_signin.html.tmpl"))
+
+type fakePageChoice struct {
+	FakeIdentity
+	URL string
+}
+
+// SignInPage renders the fake sign-in page for an authorization request. It
+// issues one single-use authorization code per identity.
+func (f *FakeIdentityProvider) SignInPage(state, nonce, codeChallenge string) ([]byte, error) {
+	f.mu.Lock()
+	now := f.now()
+	for code, c := range f.codes {
+		if now.After(c.expires) {
+			delete(f.codes, code)
+		}
+	}
+	if len(f.codes)+len(FakeIdentities) > fakeMaxCodes {
+		clear(f.codes)
+	}
+	choices := make([]fakePageChoice, 0, len(FakeIdentities))
+	for _, id := range FakeIdentities {
+		code := oauth2.GenerateVerifier()
+		f.codes[code] = fakeCode{identity: id.Identity, nonce: nonce, challenge: codeChallenge, expires: now.Add(fakeCodeLifetime)}
+		q := url.Values{"code": {code}, "state": {state}}
+		choices = append(choices, fakePageChoice{FakeIdentity: id, URL: f.redirectURI + "?" + q.Encode()})
+	}
+	f.mu.Unlock()
+
+	var buf bytes.Buffer
+	if err := fakePage.Execute(&buf, choices); err != nil {
+		return nil, fmt.Errorf("render the fake sign-in page: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// Exchange implements IdentityProvider.
+func (f *FakeIdentityProvider) Exchange(ctx context.Context, code, codeVerifier, nonce string) (Identity, error) {
+	f.mu.Lock()
+	c, ok := f.codes[code]
+	delete(f.codes, code)
+	f.mu.Unlock()
+
+	if !ok || f.now().After(c.expires) {
+		return Identity{}, fmt.Errorf("%w: unknown, used or expired authorization code", ErrInvalidIDToken)
+	}
+	if subtle.ConstantTimeCompare([]byte(oauth2.S256ChallengeFromVerifier(codeVerifier)), []byte(c.challenge)) != 1 {
+		return Identity{}, fmt.Errorf("%w: the PKCE code verifier doesn't match the code challenge", ErrInvalidIDToken)
+	}
+	raw, err := f.issueIDToken(c.identity, c.nonce)
+	if err != nil {
+		return Identity{}, err
+	}
+	return validateIDToken(ctx, f.verifier, raw, nonce)
+}
+
+func (f *FakeIdentityProvider) issueIDToken(id Identity, nonce string) (string, error) {
+	signer, err := jose.NewSigner(
+		jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: f.key, KeyID: fakeKeyID}},
+		(&jose.SignerOptions{}).WithType("JWT"),
+	)
+	if err != nil {
+		return "", fmt.Errorf("create the fake ID token signer: %w", err)
+	}
+	now := f.now()
+	tid := id.TenantID.String()
+	claims := map[string]any{
+		"iss":                IssuerForTenant(tid),
+		"aud":                f.clientID,
+		"sub":                id.ObjectID.String(),
+		"iat":                now.Unix(),
+		"nbf":                now.Unix(),
+		"exp":                now.Add(fakeTokenLife).Unix(),
+		"nonce":              nonce,
+		"tid":                tid,
+		"oid":                id.ObjectID.String(),
+		"name":               id.DisplayName,
+		"preferred_username": id.Username,
+		"email":              id.Email,
+		"ver":                "2.0",
+	}
+	raw, err := jwt.Signed(signer).Claims(claims).Serialize()
+	if err != nil {
+		return "", fmt.Errorf("sign the fake ID token: %w", err)
+	}
+	return raw, nil
+}

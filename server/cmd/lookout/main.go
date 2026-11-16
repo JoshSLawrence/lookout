@@ -27,6 +27,8 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/version"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
@@ -94,7 +96,8 @@ const fakeModeWarning = "FAKE MODE: LOOKOUT_AZURE=fake replaces Graph, Key Vault
 	"Never run a real deployment like this: unset LOOKOUT_AZURE or set it to real."
 
 func logStartup(ctx context.Context, log *slog.Logger, cfg config.Config) {
-	log.InfoContext(ctx, "starting", "version", version.Version, "azure", cfg.Azure)
+	log.InfoContext(ctx, "starting", "version", version.Version, "azure", cfg.Azure,
+		"public_base_url", cfg.PublicBaseURL, "platform_operators", len(cfg.PlatformOperators))
 	if cfg.Azure == config.AzureFake {
 		log.WarnContext(ctx, fakeModeWarning, "azure", cfg.Azure)
 	}
@@ -110,7 +113,8 @@ func runMigrate(ctx context.Context, cfg config.Config, log *slog.Logger) error 
 }
 
 func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	if _, err := providers.New(cfg.Azure); err != nil {
+	set, err := providers.New(cfg)
+	if err != nil {
 		return err
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
@@ -119,14 +123,29 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	sessions := session.NewStore(pool)
 	mux := http.NewServeMux()
-	httpapi.Register(mux, &httpapi.Server{Version: version.Version, Log: log})
+	httpapi.Register(mux, &httpapi.Server{
+		Version:       version.Version,
+		Log:           log,
+		PublicBaseURL: cfg.PublicBaseURL,
+		Identity:      set.Identity,
+		Sessions:      sessions,
+		SignIn: signin.New(signin.Options{
+			Pool:              pool,
+			Identity:          set.Identity,
+			Tenants:           signin.NoRegisteredTenants{},
+			Sessions:          sessions,
+			PlatformOperators: cfg.PlatformOperators,
+			Log:               log,
+		}),
+	})
 	ops.Register(mux, ops.NewRegistry("api"), readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
 }
 
 func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	if _, err := providers.New(cfg.Azure); err != nil {
+	if _, err := providers.New(cfg); err != nil {
 		return err
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)

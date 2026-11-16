@@ -11,14 +11,80 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for ShowFakeSignInPageParamsCodeChallengeMethod.
+const (
+	S256 ShowFakeSignInPageParamsCodeChallengeMethod = "S256"
+)
+
+// Valid indicates whether the value is a known member of the ShowFakeSignInPageParamsCodeChallengeMethod enum.
+func (e ShowFakeSignInPageParamsCodeChallengeMethod) Valid() bool {
+	switch e {
+	case S256:
+		return true
+	default:
+		return false
+	}
+}
+
+// Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
+type Account struct {
+	DisplayName string `json:"displayName"`
+
+	// Email The email address from the ID token, if Entra supplied one.
+	Email *string `json:"email"`
+
+	// EntraObjectId The Account's object ID in its home Entra tenant.
+	EntraObjectId openapi_types.UUID `json:"entraObjectId"`
+
+	// EntraTenantId The ID of the Account's home Entra tenant.
+	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
+	Id            openapi_types.UUID `json:"id"`
+	LastSignInAt  time.Time          `json:"lastSignInAt"`
+
+	// Username The `preferred_username` from the ID token, usually the user principal name (UPN).
+	Username *string `json:"username"`
+}
+
+// Error defines model for Error.
+type Error struct {
+	// Code A stable, machine-readable error code.
+	//
+	// Example: unauthorized
+	Code string `json:"code"`
+
+	// Message What went wrong and what to do about it.
+	//
+	// Example: You're not signed in. Sign in and try again.
+	Message string `json:"message"`
+}
+
+// Me defines model for Me.
+type Me struct {
+	// Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
+	Account Account `json:"account"`
+
+	// CsrfToken The session's CSRF token. Send it in the `X-Lookout-CSRF` header
+	// on every request that isn't GET, HEAD or OPTIONS. Keep it in
+	// memory only.
+	CsrfToken string `json:"csrfToken"`
+
+	// IsPlatformOperator Whether the Account holds the Platform operator role.
+	IsPlatformOperator bool `json:"isPlatformOperator"`
+}
 
 // Meta defines model for Meta.
 type Meta struct {
@@ -28,8 +94,66 @@ type Meta struct {
 	Version string `json:"version"`
 }
 
+// BadRequest defines model for BadRequest.
+type BadRequest = Error
+
+// Forbidden defines model for Forbidden.
+type Forbidden = Error
+
+// NotFound defines model for NotFound.
+type NotFound = Error
+
+// Unauthorized defines model for Unauthorized.
+type Unauthorized = Error
+
+// CompleteSignInParams defines parameters for CompleteSignIn.
+type CompleteSignInParams struct {
+	// Code The authorization code from the identity provider.
+	Code *string `form:"code,omitempty" json:"code,omitempty"`
+
+	// State The state value sent with the authorization request.
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+
+	// Error An OAuth error code, when the identity provider didn't sign the person in.
+	Error *string `form:"error,omitempty" json:"error,omitempty"`
+
+	// ErrorDescription The identity provider's explanation of `error`.
+	ErrorDescription *string `form:"error_description,omitempty" json:"error_description,omitempty"`
+
+	// UnderscoreUnderscoreHostLookoutSignin Refers to the sign-in flow that GET /api/v1/auth/login started.
+	UnderscoreUnderscoreHostLookoutSignin *string `form:"__Host-lookout_signin,omitempty" json:"__Host-lookout_signin,omitempty"`
+}
+
+// ShowFakeSignInPageParams defines parameters for ShowFakeSignInPage.
+type ShowFakeSignInPageParams struct {
+	State string `form:"state" json:"state"`
+	Nonce string `form:"nonce" json:"nonce"`
+
+	// CodeChallenge The PKCE S256 code challenge.
+	CodeChallenge       string                                      `form:"code_challenge" json:"code_challenge"`
+	CodeChallengeMethod ShowFakeSignInPageParamsCodeChallengeMethod `form:"code_challenge_method" json:"code_challenge_method"`
+}
+
+// ShowFakeSignInPageParamsCodeChallengeMethod defines parameters for ShowFakeSignInPage.
+type ShowFakeSignInPageParamsCodeChallengeMethod string
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// CompleteSignIn Finish signing in
+	// (GET /api/v1/auth/callback)
+	CompleteSignIn(w http.ResponseWriter, r *http.Request, params CompleteSignInParams)
+	// ShowFakeSignInPage Show the fake sign-in page
+	// (GET /api/v1/auth/fake/authorize)
+	ShowFakeSignInPage(w http.ResponseWriter, r *http.Request, params ShowFakeSignInPageParams)
+	// StartSignIn Start signing in
+	// (GET /api/v1/auth/login)
+	StartSignIn(w http.ResponseWriter, r *http.Request)
+	// SignOut Sign out
+	// (POST /api/v1/auth/logout)
+	SignOut(w http.ResponseWriter, r *http.Request)
+	// GetMe Get the signed-in Account
+	// (GET /api/v1/me)
+	GetMe(w http.ResponseWriter, r *http.Request)
 	// GetMeta Get deployment metadata
 	// (GET /api/v1/meta)
 	GetMeta(w http.ResponseWriter, r *http.Request)
@@ -43,6 +167,207 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// CompleteSignIn operation middleware
+func (siw *ServerInterfaceWrapper) CompleteSignIn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompleteSignInParams
+
+	// ------------- Optional query parameter "code" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "code", r.URL.Query(), &params.Code, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "code"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "code", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "error" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error", r.URL.Query(), &params.Error, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "error"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "error", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "error_description" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error_description", r.URL.Query(), &params.ErrorDescription, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "error_description"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "error_description", Err: err})
+		}
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("__Host-lookout_signin"); err == nil {
+			var value string
+			err = runtime.BindStyledParameterWithOptions("simple", "__Host-lookout_signin", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "__Host-lookout_signin", Err: err})
+				return
+			}
+			params.UnderscoreUnderscoreHostLookoutSignin = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompleteSignIn(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ShowFakeSignInPage operation middleware
+func (siw *ServerInterfaceWrapper) ShowFakeSignInPage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ShowFakeSignInPageParams
+
+	// ------------- Required query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "nonce" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "nonce", r.URL.Query(), &params.Nonce, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "nonce"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nonce", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "code_challenge" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "code_challenge", r.URL.Query(), &params.CodeChallenge, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "code_challenge"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "code_challenge", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "code_challenge_method" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "code_challenge_method", r.URL.Query(), &params.CodeChallengeMethod, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "code_challenge_method"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "code_challenge_method", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ShowFakeSignInPage(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartSignIn operation middleware
+func (siw *ServerInterfaceWrapper) StartSignIn(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartSignIn(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignOut operation middleware
+func (siw *ServerInterfaceWrapper) SignOut(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignOut(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMe operation middleware
+func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMe(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetMeta operation middleware
 func (siw *ServerInterfaceWrapper) GetMeta(w http.ResponseWriter, r *http.Request) {
@@ -179,8 +504,220 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/meta", wrapper.GetMeta)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/auth/login", wrapper.StartSignIn)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/auth/callback", wrapper.CompleteSignIn)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/auth/fake/authorize", wrapper.ShowFakeSignInPage)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/auth/logout", wrapper.SignOut)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/me", wrapper.GetMe)
 
 	return m
+}
+
+type BadRequestJSONResponse Error
+
+type ForbiddenJSONResponse Error
+
+type NotFoundJSONResponse Error
+
+type UnauthorizedJSONResponse Error
+
+type CompleteSignInRequestObject struct {
+	Params CompleteSignInParams
+}
+
+type CompleteSignInResponseObject interface {
+	VisitCompleteSignInResponse(w http.ResponseWriter) error
+}
+
+type CompleteSignIn302ResponseHeaders struct {
+	Location  string
+	SetCookie *string
+}
+
+type CompleteSignIn302Response struct {
+	Headers CompleteSignIn302ResponseHeaders
+}
+
+func (response CompleteSignIn302Response) VisitCompleteSignInResponse(w http.ResponseWriter) error {
+	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(302)
+	return nil
+}
+
+type CompleteSignIn400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CompleteSignIn400JSONResponse) VisitCompleteSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ShowFakeSignInPageRequestObject struct {
+	Params ShowFakeSignInPageParams
+}
+
+type ShowFakeSignInPageResponseObject interface {
+	VisitShowFakeSignInPageResponse(w http.ResponseWriter) error
+}
+
+type ShowFakeSignInPage200TexthtmlResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ShowFakeSignInPage200TexthtmlResponse) VisitShowFakeSignInPageResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/html")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ShowFakeSignInPage400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ShowFakeSignInPage400JSONResponse) VisitShowFakeSignInPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ShowFakeSignInPage404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ShowFakeSignInPage404JSONResponse) VisitShowFakeSignInPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSignInRequestObject struct {
+}
+
+type StartSignInResponseObject interface {
+	VisitStartSignInResponse(w http.ResponseWriter) error
+}
+
+type StartSignIn302ResponseHeaders struct {
+	Location  string
+	SetCookie *string
+}
+
+type StartSignIn302Response struct {
+	Headers StartSignIn302ResponseHeaders
+}
+
+func (response StartSignIn302Response) VisitStartSignInResponse(w http.ResponseWriter) error {
+	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(302)
+	return nil
+}
+
+type SignOutRequestObject struct {
+}
+
+type SignOutResponseObject interface {
+	VisitSignOutResponse(w http.ResponseWriter) error
+}
+
+type SignOut204Response struct {
+}
+
+func (response SignOut204Response) VisitSignOutResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SignOut401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SignOut401JSONResponse) VisitSignOutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignOut403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SignOut403JSONResponse) VisitSignOutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMeRequestObject struct {
+}
+
+type GetMeResponseObject interface {
+	VisitGetMeResponse(w http.ResponseWriter) error
+}
+
+type GetMe200JSONResponse Me
+
+func (response GetMe200JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMe401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMe401JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type GetMetaRequestObject struct {
@@ -206,6 +743,21 @@ func (response GetMeta200JSONResponse) VisitGetMetaResponse(w http.ResponseWrite
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// CompleteSignIn Finish signing in
+	// (GET /api/v1/auth/callback)
+	CompleteSignIn(ctx context.Context, request CompleteSignInRequestObject) (CompleteSignInResponseObject, error)
+	// ShowFakeSignInPage Show the fake sign-in page
+	// (GET /api/v1/auth/fake/authorize)
+	ShowFakeSignInPage(ctx context.Context, request ShowFakeSignInPageRequestObject) (ShowFakeSignInPageResponseObject, error)
+	// StartSignIn Start signing in
+	// (GET /api/v1/auth/login)
+	StartSignIn(ctx context.Context, request StartSignInRequestObject) (StartSignInResponseObject, error)
+	// SignOut Sign out
+	// (POST /api/v1/auth/logout)
+	SignOut(ctx context.Context, request SignOutRequestObject) (SignOutResponseObject, error)
+	// GetMe Get the signed-in Account
+	// (GET /api/v1/me)
+	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
 	// GetMeta Get deployment metadata
 	// (GET /api/v1/meta)
 	GetMeta(ctx context.Context, request GetMetaRequestObject) (GetMetaResponseObject, error)
@@ -250,6 +802,130 @@ type strictHandler struct {
 	options     StrictHTTPServerOptions
 }
 
+// CompleteSignIn operation middleware
+func (sh *strictHandler) CompleteSignIn(w http.ResponseWriter, r *http.Request, params CompleteSignInParams) {
+	var request CompleteSignInRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CompleteSignIn(ctx, request.(CompleteSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CompleteSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CompleteSignInResponseObject); ok {
+		if err := validResponse.VisitCompleteSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ShowFakeSignInPage operation middleware
+func (sh *strictHandler) ShowFakeSignInPage(w http.ResponseWriter, r *http.Request, params ShowFakeSignInPageParams) {
+	var request ShowFakeSignInPageRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ShowFakeSignInPage(ctx, request.(ShowFakeSignInPageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ShowFakeSignInPage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ShowFakeSignInPageResponseObject); ok {
+		if err := validResponse.VisitShowFakeSignInPageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartSignIn operation middleware
+func (sh *strictHandler) StartSignIn(w http.ResponseWriter, r *http.Request) {
+	var request StartSignInRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartSignIn(ctx, request.(StartSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartSignInResponseObject); ok {
+		if err := validResponse.VisitStartSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignOut operation middleware
+func (sh *strictHandler) SignOut(w http.ResponseWriter, r *http.Request) {
+	var request SignOutRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SignOut(ctx, request.(SignOutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignOut")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignOutResponseObject); ok {
+		if err := validResponse.VisitSignOutResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMe operation middleware
+func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
+	var request GetMeRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMe(ctx, request.(GetMeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMe")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMeResponseObject); ok {
+		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetMeta operation middleware
 func (sh *strictHandler) GetMeta(w http.ResponseWriter, r *http.Request) {
 	var request GetMetaRequestObject
@@ -279,16 +955,53 @@ func (sh *strictHandler) GetMeta(w http.ResponseWriter, r *http.Request) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"jM+uA9cL+4DebGsgt7pa/XcA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

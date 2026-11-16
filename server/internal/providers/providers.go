@@ -19,11 +19,12 @@ type Set struct {
 	Identity auth.IdentityProvider
 }
 
-// New builds the Set for mode, reporting every service it can't build.
-func New(mode config.AzureMode) (Set, error) {
-	az, azErr := azure.New(mode)
-	m, mailErr := mail.New(mode)
-	id, idErr := auth.New(mode)
+// New builds the Set that cfg selects, reporting every service it can't
+// build.
+func New(cfg config.Config) (Set, error) {
+	az, azErr := azure.New(cfg.Azure)
+	m, mailErr := mail.New(cfg.Azure)
+	id, idErr := auth.New(cfg)
 	if err := errors.Join(azErr, mailErr, idErr); err != nil {
 		return Set{}, err
 	}

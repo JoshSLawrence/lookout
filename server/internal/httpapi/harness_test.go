@@ -1,0 +1,249 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"html"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+)
+
+// harness is the API over TLS, in front of a fresh database, with the fake
+// identity provider. Every request and response is validated against
+// openapi.yaml.
+type harness struct {
+	t        *testing.T
+	srv      *httptest.Server
+	base     string
+	pool     *pgxpool.Pool
+	sessions *session.Store
+	client   *http.Client
+	// lastLogin is the response to the last GET /auth/login.
+	lastLogin *response
+}
+
+type harnessOptions struct {
+	tenants   signin.TenantPolicy
+	operators []config.EntraIdentity
+	identity  func(cfg config.Config) auth.IdentityProvider
+	// invalidRequests lets the test send requests the spec forbids.
+	invalidRequests bool
+}
+
+func newHarness(t *testing.T, opts harnessOptions) *harness {
+	t.Helper()
+	pool := dbtest.Pool(t)
+
+	// The listener exists before the server starts, so its URL can go into
+	// the config the handler is built from.
+	srv := httptest.NewUnstartedServer(nil)
+	base := "https://" + srv.Listener.Addr().String()
+	cfg := config.Config{Azure: config.AzureFake, PublicBaseURL: base, SignInClientID: config.FakeSignInClientID}
+
+	var idp auth.IdentityProvider
+	if opts.identity != nil {
+		idp = opts.identity(cfg)
+	} else {
+		fake, err := auth.NewFake(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idp = fake
+	}
+	if opts.tenants == nil {
+		opts.tenants = signin.NoRegisteredTenants{}
+	}
+	if opts.operators == nil {
+		opts.operators = []config.EntraIdentity{{TenantID: auth.FakeIdentities[0].TenantID, ObjectID: auth.FakeIdentities[0].ObjectID}}
+	}
+
+	log := slog.New(slog.DiscardHandler)
+	sessions := session.NewStore(pool)
+	h := httpapi.NewHandler(&httpapi.Server{
+		Version:       "1.2.3",
+		Log:           log,
+		PublicBaseURL: base,
+		Identity:      idp,
+		Sessions:      sessions,
+		SignIn: signin.New(signin.Options{
+			Pool:              pool,
+			Identity:          idp,
+			Tenants:           opts.tenants,
+			Sessions:          sessions,
+			PlatformOperators: opts.operators,
+			Log:               log,
+		}),
+	})
+	var vopts []apitest.Option
+	if opts.invalidRequests {
+		vopts = append(vopts, apitest.AllowInvalidRequests())
+	}
+	srv.Config.Handler = apitest.Validate(t, h, vopts...)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	return &harness{t: t, srv: srv, base: base, pool: pool, sessions: sessions, client: newBrowser(t, srv)}
+}
+
+// newBrowser returns a client with its own cookie jar that, like a test
+// inspecting each hop, doesn't follow redirects.
+func newBrowser(t *testing.T, srv *httptest.Server) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := srv.Client()
+	c.Jar = jar
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
+// response is an HTTP response, read in full.
+type response struct {
+	StatusCode int
+	Header     http.Header
+	Body       []byte
+	cookies    []*http.Cookie
+	method     string
+	path       string
+}
+
+func (h *harness) do(c *http.Client, method, target string, header http.Header) *response {
+	h.t.Helper()
+	if !strings.HasPrefix(target, "https://") {
+		target = h.base + target
+	}
+	req, err := http.NewRequestWithContext(h.t.Context(), method, target, nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		h.t.Fatalf("%s %s: %v", method, target, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		h.t.Fatalf("%s %s: read body: %v", method, target, err)
+	}
+	return &response{
+		StatusCode: res.StatusCode,
+		Header:     res.Header,
+		Body:       body,
+		cookies:    res.Cookies(),
+		method:     method,
+		path:       req.URL.Path,
+	}
+}
+
+func (h *harness) get(c *http.Client, target string) *response {
+	h.t.Helper()
+	return h.do(c, http.MethodGet, target, nil)
+}
+
+var fakeLink = regexp.MustCompile(`href="([^"]+)" data-identity="([a-z]+)"`)
+
+// startSignIn follows GET /auth/login to the fake sign-in page and returns
+// the callback URL for the identity with key.
+func (h *harness) startSignIn(c *http.Client, key string) string {
+	h.t.Helper()
+	res := h.get(c, "/api/v1/auth/login")
+	wantStatus(h.t, res, http.StatusFound)
+	h.lastLogin = res
+	page := h.get(c, res.Header.Get("Location"))
+	wantStatus(h.t, page, http.StatusOK)
+	for _, m := range fakeLink.FindAllStringSubmatch(string(page.Body), -1) {
+		if m[2] == key {
+			return html.UnescapeString(m[1])
+		}
+	}
+	h.t.Fatalf("the fake sign-in page has no identity %q:\n%s", key, page.Body)
+	return ""
+}
+
+// signIn signs c in as the fake identity with key and returns the
+// callback's response.
+func (h *harness) signIn(c *http.Client, key string) *response {
+	h.t.Helper()
+	return h.get(c, h.startSignIn(c, key))
+}
+
+func (h *harness) me(c *http.Client) (api.Me, *response) {
+	h.t.Helper()
+	res := h.get(c, "/api/v1/me")
+	var me api.Me
+	if res.StatusCode == http.StatusOK {
+		if err := json.Unmarshal(res.Body, &me); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	return me, res
+}
+
+func wantStatus(t *testing.T, res *response, want int) {
+	t.Helper()
+	if res.StatusCode != want {
+		t.Fatalf("%s %s: status %d, want %d\n%s", res.method, res.path, res.StatusCode, want, res.Body)
+	}
+}
+
+// wantSignInError checks that res redirects to the web app's sign-in page
+// with reason.
+func wantSignInError(t *testing.T, h *harness, res *response, reason signin.Reason) {
+	t.Helper()
+	wantStatus(t, res, http.StatusFound)
+	want := h.base + "/sign-in?" + url.Values{"error": {string(reason)}}.Encode()
+	if got := res.Header.Get("Location"); got != want {
+		t.Errorf("Location = %q, want %q", got, want)
+	}
+	if c := findCookie(res, session.CookieName); c != nil && c.MaxAge >= 0 {
+		t.Errorf("a failed sign-in set a session cookie")
+	}
+}
+
+func findCookie(res *response, name string) *http.Cookie {
+	for _, c := range res.cookies {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+// count runs a SELECT count(*) query.
+func (h *harness) count(query string, args ...any) int {
+	h.t.Helper()
+	var n int
+	if err := h.pool.QueryRow(h.t.Context(), query, args...).Scan(&n); err != nil {
+		h.t.Fatal(err)
+	}
+	return n
+}
+
+func (h *harness) exec(query string, args ...any) {
+	h.t.Helper()
+	if _, err := h.pool.Exec(h.t.Context(), query, args...); err != nil {
+		h.t.Fatal(err)
+	}
+}

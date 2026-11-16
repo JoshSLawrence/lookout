@@ -10,7 +10,13 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
 // AzureMode selects the implementations behind Lookout's Graph, Key Vault,
@@ -31,13 +37,37 @@ const (
 	EnvAPIListenAddr     = "LOOKOUT_API_LISTEN_ADDR"
 	EnvWorkerListenAddr  = "LOOKOUT_WORKER_LISTEN_ADDR"
 	EnvLogLevel          = "LOOKOUT_LOG_LEVEL"
+	EnvPublicBaseURL     = "LOOKOUT_PUBLIC_BASE_URL"
+	EnvSignInClientID    = "LOOKOUT_SIGNIN_CLIENT_ID"
+	EnvSignInSecret      = "LOOKOUT_SIGNIN_CLIENT_SECRET"
+	EnvSignInSecretFile  = "LOOKOUT_SIGNIN_CLIENT_SECRET_FILE"
+	EnvPlatformOperators = "LOOKOUT_PLATFORM_OPERATORS"
 	defaultAPIListen     = ":8081"
 	defaultWorkerListen  = ":8082"
 	defaultLogLevel      = "info"
 	defaultAzureMode     = AzureReal
+	defaultFakeBaseURL   = "http://localhost:8080"
 	exampleDatabaseURL   = "postgres://lookout:<password>@localhost:5432/lookout?sslmode=disable"
+	examplePublicBaseURL = "https://lookout.contoso.example"
+	exampleOperator      = "<tenant ID>:<object ID>"
 	listenAddrHintFormat = "set %s to a host:port such as %q, or unset it to use the default"
 )
+
+// The fake sign-in app registration and the seeded fake Platform operator.
+// Fake mode falls back to them when the real values aren't configured, and
+// the fake identity provider seeds an identity with the operator's IDs.
+const (
+	FakeSignInClientID   = "6f1d3a0e-7c2b-4e8a-9d55-0c4b7e2f9a13"
+	FakeOperatorTenantID = "ec843c53-e1e9-48c9-92cf-65c23f43a754"
+	FakeOperatorObjectID = "54ae1db5-e59a-4ec6-99ae-cf4eff2d9df0"
+)
+
+// EntraIdentity identifies a person by their home Entra tenant ID and object
+// ID, which is what an Account is keyed on.
+type EntraIdentity struct {
+	TenantID uuid.UUID
+	ObjectID uuid.UUID
+}
 
 // Config is Lookout's validated deployment configuration.
 type Config struct {
@@ -51,6 +81,24 @@ type Config struct {
 	WorkerListenAddr string
 	// LogLevel is the minimum level written to the log.
 	LogLevel slog.Level
+	// PublicBaseURL is the origin people open Lookout on, such as
+	// https://lookout.contoso.example, with no trailing slash.
+	PublicBaseURL string
+	// SignInClientID is the client ID of the deployment's sign-in app
+	// registration.
+	SignInClientID string
+	// SignInClientSecret is a client secret of the sign-in app registration.
+	// It's empty in fake mode unless configured.
+	SignInClientSecret logging.Secret
+	// PlatformOperators are the Accounts that deployment config makes
+	// Platform operators.
+	PlatformOperators []EntraIdentity
+}
+
+// SignInRedirectURI is the redirect URI to register on the sign-in app
+// registration.
+func (c Config) SignInRedirectURI() string {
+	return c.PublicBaseURL + "/api/v1/auth/callback"
 }
 
 // Load reads the configuration through getenv, normally os.Getenv. It returns
@@ -95,6 +143,8 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, fmt.Errorf("%s is %q: set it to debug, info, warn or error", EnvLogLevel, level))
 	}
 
+	errs = append(errs, loadSignIn(&cfg, get)...)
+
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration:\n%w", errors.Join(errs...))
 	}
@@ -111,4 +161,118 @@ func validateDatabaseURL(raw string) error {
 		return fmt.Errorf("%s is not a valid Postgres URL: use the form %q", EnvDatabaseURL, exampleDatabaseURL)
 	}
 	return nil
+}
+
+// loadSignIn reads the sign-in settings into cfg. Real mode requires each
+// one. Fake mode falls back to a localhost base URL, the fake sign-in app
+// registration and the seeded fake Platform operator.
+func loadSignIn(cfg *Config, get func(name, fallback string) string) []error {
+	var errs []error
+	fake := cfg.Azure == AzureFake
+	inFake := func(value string) string {
+		if fake {
+			return value
+		}
+		return ""
+	}
+
+	base, err := parsePublicBaseURL(get(EnvPublicBaseURL, inFake(defaultFakeBaseURL)))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.PublicBaseURL = base
+
+	cfg.SignInClientID = get(EnvSignInClientID, inFake(FakeSignInClientID))
+	if _, err := uuid.Parse(cfg.SignInClientID); err != nil {
+		if cfg.SignInClientID == "" {
+			errs = append(errs, fmt.Errorf("%s is not set: set it to the client ID (a GUID) of the sign-in app registration", EnvSignInClientID))
+		} else {
+			errs = append(errs, fmt.Errorf("%s is %q, which is not a GUID: set it to the client ID of the sign-in app registration", EnvSignInClientID, cfg.SignInClientID))
+		}
+	}
+
+	secret, err := readSecret(get, EnvSignInSecret, EnvSignInSecretFile)
+	switch {
+	case err != nil:
+		errs = append(errs, err)
+	case secret == "" && !fake:
+		errs = append(errs, fmt.Errorf("neither %s nor %s is set: set one to a client secret of the sign-in app registration", EnvSignInSecret, EnvSignInSecretFile))
+	}
+	cfg.SignInClientSecret = logging.Secret(secret)
+
+	ops, err := parsePlatformOperators(get(EnvPlatformOperators, inFake(FakeOperatorTenantID+":"+FakeOperatorObjectID)))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.PlatformOperators = ops
+	return errs
+}
+
+func parsePublicBaseURL(raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("%s is not set: set it to the URL people open Lookout on, such as %q", EnvPublicBaseURL, examplePublicBaseURL)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", fmt.Errorf("%s is %q: set it to a URL with no path, such as %q", EnvPublicBaseURL, raw, examplePublicBaseURL)
+	}
+	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
+		return "", fmt.Errorf("%s is %q: use https, because browsers only send Lookout's Secure cookies over https (plain http works only for localhost)", EnvPublicBaseURL, raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// readSecret reads a secret from the variable name, or from the file that the
+// variable nameFile points to. Setting both is an error. It never echoes the
+// value.
+func readSecret(get func(name, fallback string) string, name, nameFile string) (string, error) {
+	value, file := get(name, ""), get(nameFile, "")
+	switch {
+	case value != "" && file != "":
+		return "", fmt.Errorf("both %s and %s are set: set only one", name, nameFile)
+	case file == "":
+		return value, nil
+	}
+	b, err := os.ReadFile(filepath.Clean(file))
+	if err != nil {
+		return "", fmt.Errorf("%s is %q, which can't be read: check the path and its permissions: %w", nameFile, file, err)
+	}
+	secret := strings.TrimSpace(string(b))
+	if secret == "" {
+		return "", fmt.Errorf("%s is %q, which is an empty file: put the client secret in it", nameFile, file)
+	}
+	return secret, nil
+}
+
+func parsePlatformOperators(raw string) ([]EntraIdentity, error) {
+	var ops []EntraIdentity
+	var bad []string
+	for entry := range strings.SplitSeq(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		tid, oid, ok := strings.Cut(entry, ":")
+		t, tErr := uuid.Parse(strings.TrimSpace(tid))
+		o, oErr := uuid.Parse(strings.TrimSpace(oid))
+		if !ok || tErr != nil || oErr != nil {
+			bad = append(bad, fmt.Sprintf("%q", entry))
+			continue
+		}
+		ops = append(ops, EntraIdentity{TenantID: t, ObjectID: o})
+	}
+	if len(bad) > 0 {
+		return nil, fmt.Errorf("%s has entries that aren't %s pairs of GUIDs: %s. Separate entries with commas",
+			EnvPlatformOperators, exampleOperator, strings.Join(bad, ", "))
+	}
+	return ops, nil
 }
