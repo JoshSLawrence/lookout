@@ -57,11 +57,7 @@ func migrateSchema(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) er
 	if err != nil {
 		return fmt.Errorf("create migration lock: %w", err)
 	}
-	// Slices claim migration numbers in advance, so one can merge after a
-	// higher-numbered one has been applied. Apply it anyway rather than
-	// refuse to start.
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS,
-		goose.WithSessionLocker(locker), goose.WithAllowOutofOrder(true))
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS, goose.WithSessionLocker(locker))
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}

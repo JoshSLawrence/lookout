@@ -46,6 +46,9 @@ var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/entra-tenants":            true,
 	"GET " + OrgPrefix + "{orgSlug}/entra-tenants/{tenantId}": true,
 	"GET " + OrgPrefix + "{orgSlug}/app-registrations":        true,
+	// Team owners need the Organization defaults to create Rotation
+	// bindings. Only Organization admins change them.
+	"GET " + OrgPrefix + "{orgSlug}/defaults": true,
 }
 
 // TeamRoutes are the Organization-scoped routes, as ServeMux patterns, that

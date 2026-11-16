@@ -130,6 +130,33 @@ func (e InvitationStatus) Valid() bool {
 	}
 }
 
+// Defines values for LifetimeDays.
+const (
+	N180 LifetimeDays = 180
+	N365 LifetimeDays = 365
+	N545 LifetimeDays = 545
+	N730 LifetimeDays = 730
+	N90  LifetimeDays = 90
+)
+
+// Valid indicates whether the value is a known member of the LifetimeDays enum.
+func (e LifetimeDays) Valid() bool {
+	switch e {
+	case N180:
+		return true
+	case N365:
+		return true
+	case N545:
+		return true
+	case N730:
+		return true
+	case N90:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OwnershipTransferTeamSource.
 const (
 	Demoted OwnershipTransferTeamSource = "demoted"
@@ -241,6 +268,60 @@ func (e TeamRole) Valid() bool {
 	case TeamRoleMember:
 		return true
 	case TeamRoleOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ViolationRule.
+const (
+	AllowedLifetimesExcludeDefault ViolationRule = "allowed_lifetimes_exclude_default"
+	AllowedLifetimesInvalid        ViolationRule = "allowed_lifetimes_invalid"
+	DaysPositive                   ViolationRule = "days_positive"
+	DeletionWarningBelowThreshold  ViolationRule = "deletion_warning_below_threshold"
+	HeadsUpAboveThreshold          ViolationRule = "heads_up_above_threshold"
+	HeadsUpBelowLifetime           ViolationRule = "heads_up_below_lifetime"
+	LifetimeMax                    ViolationRule = "lifetime_max"
+	LifetimeNotAllowed             ViolationRule = "lifetime_not_allowed"
+	LifetimeNotOffered             ViolationRule = "lifetime_not_offered"
+	LifetimePolicyCap              ViolationRule = "lifetime_policy_cap"
+	Locked                         ViolationRule = "locked"
+	ThresholdBelowLifetime         ViolationRule = "threshold_below_lifetime"
+	UnmanagedOffsetDuplicate       ViolationRule = "unmanaged_offset_duplicate"
+	UnmanagedOffsetRange           ViolationRule = "unmanaged_offset_range"
+)
+
+// Valid indicates whether the value is a known member of the ViolationRule enum.
+func (e ViolationRule) Valid() bool {
+	switch e {
+	case AllowedLifetimesExcludeDefault:
+		return true
+	case AllowedLifetimesInvalid:
+		return true
+	case DaysPositive:
+		return true
+	case DeletionWarningBelowThreshold:
+		return true
+	case HeadsUpAboveThreshold:
+		return true
+	case HeadsUpBelowLifetime:
+		return true
+	case LifetimeMax:
+		return true
+	case LifetimeNotAllowed:
+		return true
+	case LifetimeNotOffered:
+		return true
+	case LifetimePolicyCap:
+		return true
+	case Locked:
+		return true
+	case ThresholdBelowLifetime:
+		return true
+	case UnmanagedOffsetDuplicate:
+		return true
+	case UnmanagedOffsetRange:
 		return true
 	default:
 		return false
@@ -509,6 +590,16 @@ type CreateTeamRequest struct {
 	Name string `json:"name"`
 }
 
+// DaysDefault A number of days before a managed client secret expires, and whether it's Locked.
+type DaysDefault struct {
+	// Days A number of days.
+	Days   DefaultDays `json:"days"`
+	Locked bool        `json:"locked"`
+}
+
+// DefaultDays A number of days.
+type DefaultDays = int
+
 // DeleteTeamRequest defines model for DeleteTeamRequest.
 type DeleteTeamRequest struct {
 	// ConfirmName The Team's name, typed to confirm.
@@ -626,6 +717,23 @@ type InvitationList struct {
 // InvitationStatus A pending Invitation whose 14 days have passed is `expired`.
 type InvitationStatus string
 
+// LifetimeDays A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
+type LifetimeDays int
+
+// LifetimeDefault How long a new client secret stays valid. Locked, every Rotation
+// binding uses `days`. Unlocked, a Rotation binding may choose any of
+// `allowedDays`.
+//
+// Example: {"allowedDays":[90,180,365,545,730],"days":180,"locked":false}
+type LifetimeDefault struct {
+	// AllowedDays The Lifetimes a Rotation binding may choose while the Lifetime isn't Locked. They include `days`. Ignored while it's Locked.
+	AllowedDays []LifetimeDays `json:"allowedDays"`
+
+	// Days A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
+	Days   LifetimeDays `json:"days"`
+	Locked bool         `json:"locked"`
+}
+
 // Me defines model for Me.
 type Me struct {
 	// Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
@@ -718,6 +826,13 @@ type MyOrganization struct {
 	Slug OrganizationSlug `json:"slug"`
 }
 
+// OffsetsDefault The days before an unmanaged client secret expires that an Expiry warning goes out. Empty means none.
+//
+// Example: {"days":[30,14,7]}
+type OffsetsDefault struct {
+	Days []DefaultDays `json:"days"`
+}
+
 // Organization defines model for Organization.
 type Organization struct {
 	CreatedAt time.Time          `json:"createdAt"`
@@ -728,6 +843,38 @@ type Organization struct {
 	//
 	// Example: contoso
 	Slug OrganizationSlug `json:"slug"`
+}
+
+// OrganizationDefaults An Organization's defaults for rotation and notification timing.
+// Each applies when a Rotation binding doesn't set its own. A Locked
+// one can't be overridden: every Rotation binding uses it. The
+// Expiry warning offsets apply to the whole Organization, so nothing
+// overrides them. The rotation threshold is how many days before a managed client
+// secret expires its replacement is created; the Heads-up and the
+// Deletion warning go out the heads-up offset and the
+// deletion-warning offset days before it expires.
+type OrganizationDefaults struct {
+	// DeletionWarningOffset A number of days before a managed client secret expires, and whether it's Locked.
+	DeletionWarningOffset DaysDefault `json:"deletionWarningOffset"`
+
+	// HeadsUpOffset A number of days before a managed client secret expires, and whether it's Locked.
+	HeadsUpOffset DaysDefault `json:"headsUpOffset"`
+
+	// Lifetime How long a new client secret stays valid. Locked, every Rotation
+	// binding uses `days`. Unlocked, a Rotation binding may choose any of
+	// `allowedDays`.
+	//
+	//
+	// Example: {"allowedDays":[90,180,365,545,730],"days":180,"locked":false}
+	Lifetime LifetimeDefault `json:"lifetime"`
+
+	// RotationThreshold A number of days before a managed client secret expires, and whether it's Locked.
+	RotationThreshold DaysDefault `json:"rotationThreshold"`
+
+	// UnmanagedExpiryWarningOffsets The days before an unmanaged client secret expires that an Expiry warning goes out. Empty means none.
+	//
+	// Example: {"days":[30,14,7]}
+	UnmanagedExpiryWarningOffsets OffsetsDefault `json:"unmanagedExpiryWarningOffsets"`
 }
 
 // OrganizationList defines model for OrganizationList.
@@ -940,6 +1087,39 @@ type UpdateEntraTenantRequest struct {
 	UsersMaySignIn *bool                   `json:"usersMaySignIn,omitempty"`
 }
 
+// ValidationError defines model for ValidationError.
+type ValidationError struct {
+	// Code Example: invalid_organization_defaults
+	Code string `json:"code"`
+
+	// Message Every violation's message, together.
+	Message    string      `json:"message"`
+	Violations []Violation `json:"violations"`
+}
+
+// Violation defines model for Violation.
+type Violation struct {
+	// Field The field the rule is about, as a dotted path into the request body.
+	//
+	// Example: rotationThreshold.days
+	Field string `json:"field"`
+
+	// Message What's wrong and how to fix it.
+	Message string `json:"message"`
+
+	// Rule The rule broken. `lifetime_policy_cap` (the Lifetime is over the
+	// Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
+	// Lifetime the Organization doesn't allow) and `locked` (an override
+	// of a Locked Organization default) apply to Rotation bindings.
+	Rule ViolationRule `json:"rule"`
+}
+
+// ViolationRule The rule broken. `lifetime_policy_cap` (the Lifetime is over the
+// Entra tenant's passwordLifetime policy), `lifetime_not_allowed` (a
+// Lifetime the Organization doesn't allow) and `locked` (an override
+// of a Locked Organization default) apply to Rotation bindings.
+type ViolationRule string
+
 // WriteMode What the Entra connection may change, detected from the Microsoft
 // Graph application permissions granted to it, or null if that isn't
 // known yet:
@@ -1021,6 +1201,9 @@ type TooManyRequests = Error
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
+
+// ValidationFailed defines model for ValidationFailed.
+type ValidationFailed = ValidationError
 
 // CompleteSignInParams defines parameters for CompleteSignIn.
 type CompleteSignInParams struct {
@@ -1119,6 +1302,9 @@ type ListPlatformAuditParams struct {
 // SetDefaultOrganizationJSONRequestBody defines body for SetDefaultOrganization for application/json ContentType.
 type SetDefaultOrganizationJSONRequestBody = SetDefaultOrganizationRequest
 
+// SetOrganizationDefaultsJSONRequestBody defines body for SetOrganizationDefaults for application/json ContentType.
+type SetOrganizationDefaultsJSONRequestBody = OrganizationDefaults
+
 // RegisterEntraTenantJSONRequestBody defines body for RegisterEntraTenant for application/json ContentType.
 type RegisterEntraTenantJSONRequestBody = RegisterEntraTenantRequest
 
@@ -1193,6 +1379,12 @@ type ServerInterface interface {
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
+	// GetOrganizationDefaults Get the Organization defaults
+	// (GET /api/v1/orgs/{orgSlug}/defaults)
+	GetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetOrganizationDefaults Change the Organization defaults
+	// (PUT /api/v1/orgs/{orgSlug}/defaults)
+	SetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListEntraTenants List the Organization's Entra tenants
 	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
 	ListEntraTenants(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -1729,6 +1921,58 @@ func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListOrganizationAudit(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrganizationDefaults operation middleware
+func (siw *ServerInterfaceWrapper) GetOrganizationDefaults(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrganizationDefaults(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrganizationDefaults operation middleware
+func (siw *ServerInterfaceWrapper) SetOrganizationDefaults(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrganizationDefaults(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2888,6 +3132,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", wrapper.RevokeInvitation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit", wrapper.ListOrganizationAudit)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.GetOrganizationDefaults)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.SetOrganizationDefaults)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.ListEntraTenants)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.RegisterEntraTenant)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.RemoveEntraTenant)
@@ -2916,6 +3162,8 @@ type NotFoundJSONResponse Error
 type TooManyRequestsJSONResponse Error
 
 type UnauthorizedJSONResponse Error
+
+type ValidationFailedJSONResponse ValidationError
 
 type CompleteSignInRequestObject struct {
 	Params CompleteSignInParams
@@ -3612,6 +3860,163 @@ func (response ListOrganizationAudit404JSONResponse) VisitListOrganizationAuditR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDefaultsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetOrganizationDefaultsResponseObject interface {
+	VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) error
+}
+
+type GetOrganizationDefaults200JSONResponse OrganizationDefaults
+
+func (response GetOrganizationDefaults200JSONResponse) VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDefaults400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOrganizationDefaults400JSONResponse) VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDefaults401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOrganizationDefaults401JSONResponse) VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDefaults404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetOrganizationDefaults404JSONResponse) VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDefaultsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetOrganizationDefaultsJSONRequestBody
+}
+
+type SetOrganizationDefaultsResponseObject interface {
+	VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error
+}
+
+type SetOrganizationDefaults200JSONResponse OrganizationDefaults
+
+func (response SetOrganizationDefaults200JSONResponse) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDefaults400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetOrganizationDefaults400JSONResponse) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDefaults401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetOrganizationDefaults401JSONResponse) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDefaults403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetOrganizationDefaults403JSONResponse) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDefaults404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetOrganizationDefaults404JSONResponse) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDefaults422JSONResponse struct{ ValidationFailedJSONResponse }
+
+func (response SetOrganizationDefaults422JSONResponse) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -6053,6 +6458,12 @@ type StrictServerInterface interface {
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
+	// GetOrganizationDefaults Get the Organization defaults
+	// (GET /api/v1/orgs/{orgSlug}/defaults)
+	GetOrganizationDefaults(ctx context.Context, request GetOrganizationDefaultsRequestObject) (GetOrganizationDefaultsResponseObject, error)
+	// SetOrganizationDefaults Change the Organization defaults
+	// (PUT /api/v1/orgs/{orgSlug}/defaults)
+	SetOrganizationDefaults(ctx context.Context, request SetOrganizationDefaultsRequestObject) (SetOrganizationDefaultsResponseObject, error)
 	// ListEntraTenants List the Organization's Entra tenants
 	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
 	ListEntraTenants(ctx context.Context, request ListEntraTenantsRequestObject) (ListEntraTenantsResponseObject, error)
@@ -6512,6 +6923,65 @@ func (sh *strictHandler) ListOrganizationAudit(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListOrganizationAuditResponseObject); ok {
 		if err := validResponse.VisitListOrganizationAuditResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOrganizationDefaults operation middleware
+func (sh *strictHandler) GetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetOrganizationDefaultsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOrganizationDefaults(ctx, request.(GetOrganizationDefaultsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrganizationDefaults")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrganizationDefaultsResponseObject); ok {
+		if err := validResponse.VisitGetOrganizationDefaultsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetOrganizationDefaults operation middleware
+func (sh *strictHandler) SetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetOrganizationDefaultsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetOrganizationDefaultsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetOrganizationDefaults(ctx, request.(SetOrganizationDefaultsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetOrganizationDefaults")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetOrganizationDefaultsResponseObject); ok {
+		if err := validResponse.VisitSetOrganizationDefaultsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

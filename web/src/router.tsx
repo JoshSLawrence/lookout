@@ -13,6 +13,7 @@ import { AppShell } from "./components/AppShell";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
+import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { InvitationsPage } from "./pages/org/InvitationsPage";
 import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
@@ -142,6 +143,12 @@ const entraTenantsRoute = createRoute({
   component: EntraTenantsPage,
 });
 
+const defaultsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/defaults",
+  component: DefaultsPage,
+});
+
 const orgAuditRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/audit",
@@ -186,6 +193,7 @@ export const routeTree = rootRoute.addChildren([
       teamRoute,
       invitationsRoute,
       entraTenantsRoute,
+      defaultsRoute,
       orgAuditRoute,
     ]),
     platformRoute.addChildren([platformIndexRoute, platformOperatorsRoute, platformAuditRoute]),

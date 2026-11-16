@@ -243,4 +243,18 @@ export const handlers = {
 
   operators: (body: ResponseBody<"/api/v1/platform/operators", "get", 200>) =>
     json("get", "/api/v1/platform/operators", 200, body),
+
+  orgDefaults: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/defaults", 200, body),
+
+  /** Answers each PUT with the defaults it was sent. */
+  setOrgDefaults: (onRequest: (body: unknown, request: Request) => void = () => undefined) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/defaults"), async ({ request }) => {
+      const body: unknown = await request.clone().json();
+      onRequest(body, request);
+      return HttpResponse.json(body as object, { status: 200 });
+    }),
+
+  setOrgDefaultsInvalid: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "put", 422>) =>
+    json("put", "/api/v1/orgs/{orgSlug}/defaults", 422, body),
 };

@@ -3,13 +3,16 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import {
   ApiError,
   UnauthorizedError,
+  ValidationFailedError,
   api,
   setCsrfToken,
   type AuditPage,
   type RegisterEntraTenantRequest,
+  type OrganizationDefaults,
   type Role,
   type UpdateEntraTenantRequest,
   type TeamRole,
+  type Violation,
 } from "./client";
 
 /**
@@ -18,12 +21,19 @@ import {
  */
 function unwrap<T>(
   what: string,
-  result: { data?: T; error?: { code: string; message: string }; response: Response },
+  result: {
+    data?: T;
+    error?: { code: string; message: string; violations?: Violation[] };
+    response: Response;
+  },
 ): T {
   const { data, error, response } = result;
   if (response.status === 401) {
     setCsrfToken(undefined);
     throw new UnauthorizedError();
+  }
+  if (response.status === 422 && error?.violations) {
+    throw new ValidationFailedError(error.code, error.message, error.violations);
   }
   if (!response.ok || data === undefined) {
     throw new ApiError(
@@ -436,6 +446,30 @@ export async function testEntraConnection(orgSlug: string, tenantId: string) {
     "Testing the connection",
     await api.POST("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", {
       params: { path: { orgSlug, tenantId } },
+    }),
+  );
+}
+
+// --- Organization defaults ---------------------------------------------------
+
+export const orgDefaultsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "defaults"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Organization defaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/defaults", { params: { path: { orgSlug } } }),
+      ),
+    retry: retryTransient,
+  });
+
+/** Saves the Organization defaults. Broken rules throw ValidationFailedError. */
+export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefaults) {
+  return unwrap(
+    "Saving the Organization defaults",
+    await api.PUT("/api/v1/orgs/{orgSlug}/defaults", {
+      params: { path: { orgSlug } },
+      body: defaults,
     }),
   );
 }
