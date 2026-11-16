@@ -1,0 +1,5 @@
+# Generated client secret values exist only in memory
+
+A rotation creates the client secret in Entra, writes its value to the binding's Key Vault secret, and only then marks it current. The value is never written to Postgres, logs or the job queue. If the Key Vault write fails, Lookout deletes the client secret it just created and retries the whole rotation later, rather than keeping the value to retry only the Key Vault write. Keeping the value would make Lookout's database a store of live credentials for every managed app registration.
+
+The one exception is the client secret of an Entra connection or Mail connection. Its target is Lookout's own credential store, so it is stored encrypted (see ADR-0003).

@@ -1,0 +1,10 @@
+# One app registration per Entra tenant, with a separate one for mail
+
+Lookout reaches each Entra tenant through its own **Entra connection**: a single-tenant app registration and client secret that an Organization admin registers in the UI. Notification email goes through a separate **Mail connection**: its own app registration, with `Mail.Send` limited to one shared mailbox by Exchange RBAC for Applications. Lookout is open source and self-hosted, so a single multi-tenant app run by a vendor doesn't fit. Splitting mail from app management means a compromise of one identity can't both create app credentials and send phishing from the Organization's mailbox.
+
+## Consequences
+
+- Connection client secrets are entered in the UI, so they are stored in Postgres, encrypted with AES-256-GCM under a master key supplied at deployment. Each value records its key version so the master key can be rotated. The API never returns them.
+- Lookout rotates connection client secrets itself. It rotates a Mail connection through the Entra connection of the same Entra tenant, so the mail app registration never needs app-write permissions.
+- Connection app registrations are recognised by client ID, shown with a badge, and can't be claimed or bound to a Key Vault.
+- Managed identity and certificate credentials are left out of v1 to keep the setup simple.
