@@ -21,11 +21,13 @@ const countBudget = 20 * time.Millisecond
 // through the master list's count query: each within countBudget, and
 // without reading client secrets unless the rule is on one.
 func TestSubscriptionCountPerformance(t *testing.T) {
-	pool := dbtest.Pool(t)
+	d := dbtest.Migrated(t)
+	pool := d.App
 	ctx := t.Context()
 	m := seedPerfOrganization(t, pool, "perf", perfAppRegistrations)
 	seedPerfOrganization(t, pool, "neighbour", 3*perfAppRegistrations)
-	if _, err := pool.Exec(ctx, `VACUUM ANALYZE`); err != nil {
+	// As autovacuum would; only the owner role may vacuum the tables.
+	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE`); err != nil {
 		t.Fatal(err)
 	}
 	svc := entra.New(pool, nil, nil, slog.New(slog.DiscardHandler))

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-#MISE description="Lint every shell task and helper (shellcheck + shfmt)"
-#MISE sources=["mise-tasks/**/*", ".shellcheckrc", ".editorconfig"]
+#MISE description="Lint every shell task, helper and Compose script (shellcheck + shfmt)"
+#MISE sources=["mise-tasks/**/*", "compose/**/*", ".shellcheckrc", ".editorconfig"]
 #USAGE flag "--fix" help="Apply shfmt formatting instead of only checking"
 set -euo pipefail
 
@@ -17,9 +17,9 @@ while IFS= read -r f; do
   if head -n1 "$f" | grep -Eq '^#!.*\b(ba|z)?sh\b'; then
     files+=("$f")
   fi
-done < <(find mise-tasks -type f ! -name '*.md')
+done < <(find mise-tasks compose -type f ! -name '*.md')
 
-[[ ${#files[@]} -gt 0 ]] || die "No shell scripts found under mise-tasks/."
+[[ ${#files[@]} -gt 0 ]] || die "No shell scripts found under mise-tasks/ or compose/."
 
 log_step "shellcheck (${#files[@]} files)"
 shellcheck -x "${files[@]}"
