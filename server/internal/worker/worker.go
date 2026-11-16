@@ -225,10 +225,6 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		Queues:       map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
 		Workers:      workers,
 		PeriodicJobs: periodic,
-		// River's nightly REINDEX needs to own its tables, and the worker's
-		// app role owns nothing. Lookout's job volume is small enough to
-		// do without it.
-		ReindexerIndexNames: []string{},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create River client: %w", err)

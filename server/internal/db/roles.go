@@ -14,7 +14,8 @@ import (
 // and runs `lookout migrate`, and nothing else. The app role, which api and
 // worker connect as, owns nothing: migrate grants it DML on every table and
 // SELECT on every view, except that it may only insert into and read the
-// audit log, and only read the migration bookkeeping tables. Since it doesn't own audit_entries, it can't
+// audit log, and only read the migration bookkeeping tables. It also holds
+// MAINTAIN on River's jobs table, for River's nightly reindex. Since it doesn't own audit_entries, it can't
 // ALTER TABLE ... DISABLE TRIGGER to get around the audit log's append-only
 // trigger.
 
@@ -90,6 +91,16 @@ func GrantAppRole(ctx context.Context, pool *pgxpool.Pool, role string) error {
 		if tables != nil {
 			stmts = append(stmts, "GRANT INSERT, UPDATE, DELETE ON "+*tables+" TO "+r)
 		}
+		// River's worker reindexes its jobs table's indexes each night,
+		// which takes MAINTAIN (Postgres 17 and later): it allows VACUUM,
+		// ANALYZE, REINDEX and LOCK, but no ALTER.
+		var riverJobs bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", pgx.Identifier{schema, "river_job"}.Sanitize()).Scan(&riverJobs); err != nil {
+			return err
+		}
+		if riverJobs {
+			stmts = append(stmts, "GRANT MAINTAIN ON "+pgx.Identifier{schema, "river_job"}.Sanitize()+" TO "+r)
+		}
 		for _, t := range readOnlyTables {
 			var found bool
 			if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", pgx.Identifier{schema, t.name}.Sanitize()).Scan(&found); err != nil {
@@ -110,15 +121,20 @@ func GrantAppRole(ctx context.Context, pool *pgxpool.Pool, role string) error {
 		return fmt.Errorf("grant the app role %q its privileges: check that migrate connects as the role that owns Lookout's tables; %s: %w", role, rolesDoc, err)
 	}
 
-	problems, err := roleProblems(ctx, pool, role)
+	problems, ownsContainer, err := roleProblems(ctx, pool, role)
 	if err != nil {
 		return err
 	}
-	if len(problems) > 0 {
-		return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, which %s: name a new role, created as the guide describes, that owns nothing (no table, schema or database), may create nothing, and is neither a superuser nor a member of the owner role; %s",
+	switch {
+	case len(problems) == 0:
+		return nil
+	case ownsContainer:
+		return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, which %s: as an administrator, move the database's and the schema's ownership off it (ALTER DATABASE ... OWNER TO, ALTER SCHEMA ... OWNER TO), for example to the administrator; %s",
+			role, strings.Join(problems, ", and "), rolesDoc)
+	default:
+		return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, which %s: name a new role, created as the guide describes, that owns nothing, may create nothing, and is neither a superuser nor a member of the owner role; %s",
 			role, strings.Join(problems, ", and "), rolesDoc)
 	}
-	return nil
 }
 
 // CheckAppRole checks that the role pool connects as can't change the
@@ -132,7 +148,7 @@ func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&role); err != nil {
 		return fmt.Errorf("check the database role: %w", err)
 	}
-	problems, err := roleProblems(ctx, pool, role)
+	problems, _, err := roleProblems(ctx, pool, role)
 	if err != nil {
 		return err
 	}
@@ -150,17 +166,20 @@ func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 // lets a role drop any table in it, and owning the database makes a role
 // the owner of public (through pg_database_owner, in Postgres 15 and later),
 // so both count too, as does being able to create objects in the schema.
-func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) ([]string, error) {
+// Owning a function counts as much as owning a table: dropping the audit
+// log's trigger function drops its triggers. ownsContainer reports owning
+// the database or the schema, which only an administrator can undo.
+func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) (problems []string, ownsContainer bool, err error) {
 	var (
 		super, ownsAudit, writesAudit, ownsSchema, ownsDB, createsInSchema bool
 		schema                                                             string
 		owned                                                              int
 		example                                                            *string
 	)
-	err := pool.QueryRow(ctx, `
+	err = pool.QueryRow(ctx, `
 		SELECT r.rolsuper,
 		       a.oid IS NOT NULL AND pg_has_role(r.oid, a.relowner, 'MEMBER'),
-		       a.oid IS NOT NULL AND has_table_privilege(r.oid, a.oid, 'UPDATE, DELETE, TRUNCATE, TRIGGER'),
+		       a.oid IS NOT NULL AND has_table_privilege(r.oid, a.oid, 'UPDATE, DELETE, TRUNCATE, TRIGGER, MAINTAIN'),
 		       ns.nspname,
 		       pg_has_role(r.oid, ns.nspowner, 'MEMBER'),
 		       pg_has_role(r.oid, d.datdba, 'MEMBER'),
@@ -173,19 +192,32 @@ func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) ([]strin
 		JOIN pg_namespace ns ON ns.oid = coalesce(a.relnamespace, (SELECT oid FROM pg_namespace WHERE nspname = current_schema()))
 		JOIN pg_database d ON d.datname = current_database()
 		CROSS JOIN LATERAL (
-		    SELECT count(*)::int AS n, min(c.oid::regclass::text) AS example
-		    FROM pg_class c
-		    JOIN pg_namespace ns ON ns.oid = c.relnamespace
-		    WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
-		      AND ns.nspname <> 'information_schema'
-		      AND ns.nspname NOT LIKE 'pg\_%'
-		      AND pg_has_role(r.oid, c.relowner, 'MEMBER')
+		    SELECT count(*)::int AS n, min(descr) AS example
+		    FROM (
+		        -- Every object in this database that the role, or a role
+		        -- it's a member of, owns: tables, functions, types,
+		        -- schemas and the rest. Postgres records ownership here
+		        -- for every role but the bootstrap superuser...
+		        SELECT pg_describe_object(s.classid, s.objid, s.objsubid) AS descr
+		        FROM pg_shdepend s
+		        WHERE s.dbid = d.oid AND s.deptype = 'o'
+		          AND s.refclassid = 'pg_authid'::regclass
+		          AND pg_has_role(r.oid, s.refobjid, 'MEMBER')
+		        UNION
+		        -- ...whose tables, outside the system schemas, count too.
+		        SELECT pg_describe_object('pg_class'::regclass, c.oid, 0)
+		        FROM pg_class c
+		        JOIN pg_namespace cns ON cns.oid = c.relnamespace
+		        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+		          AND cns.nspname <> 'information_schema'
+		          AND cns.nspname NOT LIKE 'pg\_%'
+		          AND pg_has_role(r.oid, c.relowner, 'MEMBER')
+		    ) owned
 		) o
 		WHERE r.rolname = $1`, role).Scan(&super, &ownsAudit, &writesAudit, &schema, &ownsSchema, &ownsDB, &createsInSchema, &owned, &example)
 	if err != nil {
-		return nil, fmt.Errorf("check the privileges of database role %q: %w", role, err)
+		return nil, false, fmt.Errorf("check the privileges of database role %q: %w", role, err)
 	}
-	var problems []string
 	if super {
 		problems = append(problems, "is a superuser")
 	}
@@ -193,7 +225,7 @@ func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) ([]strin
 		problems = append(problems, "can alter audit_entries, and so disable the audit log's append-only trigger, because it owns the table or is a member of its owner")
 	}
 	if writesAudit {
-		problems = append(problems, "holds UPDATE, DELETE, TRUNCATE or TRIGGER on audit_entries")
+		problems = append(problems, "holds UPDATE, DELETE, TRUNCATE, TRIGGER or MAINTAIN on audit_entries")
 	}
 	if ownsSchema {
 		problems = append(problems, fmt.Sprintf("owns schema %q, or is a member of its owner, and so could drop the audit log", schema))
@@ -205,7 +237,7 @@ func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) ([]strin
 		problems = append(problems, fmt.Sprintf("may create objects in schema %q", schema))
 	}
 	if owned > 0 && example != nil {
-		problems = append(problems, fmt.Sprintf("owns %d tables or sequences, such as %s, or is a member of their owner", owned, *example))
+		problems = append(problems, fmt.Sprintf("owns %d database objects, such as %s, or is a member of their owner", owned, *example))
 	}
-	return problems, nil
+	return problems, ownsSchema || ownsDB, nil
 }

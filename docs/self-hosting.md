@@ -166,7 +166,7 @@ append-only:
 | Role           | Default name    | Connects as it                                            | What it may do |
 | -------------- | --------------- | --------------------------------------------------------- | -------------- |
 | The owner role | `lookout_owner` | `migrate`, through `LOOKOUT_MIGRATE_DATABASE_URL`         | Owns every table, and creates and changes them. |
-| The app role   | `lookout_app`   | `api` and `worker`, through `LOOKOUT_DATABASE_URL`        | Reads and writes rows. On the audit log it may only insert and read. It owns nothing, so it can't alter a table or disable a trigger. |
+| The app role   | `lookout_app`   | `api` and `worker`, through `LOOKOUT_DATABASE_URL`        | Reads and writes rows. On the audit log it may only insert and read. It owns nothing, so it can't alter or drop a table, function or trigger. |
 
 Neither is a superuser. Lookout never creates roles, so it never needs
 administrator credentials: you create the two roles once, and each `migrate`
@@ -177,10 +177,10 @@ they connect as, and refuse to start if it is a superuser, owns a table, the
 schema or the database, may create objects in the schema, or could change the
 audit log.
 
-River, the job queue, normally reindexes its jobs table every night, which
-only the table's owner may do, so Lookout turns that off. Its job volume is
-small, but now and then, as the owner role, run
-`REINDEX TABLE CONCURRENTLY river_job;`.
+River, the job queue, reindexes its jobs table every night from `worker`.
+`migrate` grants the app role the `MAINTAIN` privilege (Postgres 17 and
+later) on that table alone for it, which allows reindexing, vacuuming and
+locking it, but not altering it.
 
 **With Docker Compose**, `compose.yaml`'s Postgres creates both roles itself,
 with the passwords in `POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD`,
@@ -863,28 +863,38 @@ used until now (`lookout_legacy` below) owns the database and its tables:
 
 1. [Back up](#backups) Postgres, and stop `api` and `worker`.
 2. Connect to Lookout's database with `psql` as an administrator that may
-   create roles and databases, and in that one session run:
+   create roles and databases and holds ADMIN OPTION on the legacy role. On
+   Postgres 16 and later, that normally means the administrator that created
+   the legacy role. Run everything below in that one session. First, act for
+   the legacy role, which owns the database and its tables:
 
    ```sql
    -- The role Lookout connected as until now.
    \set legacy lookout_legacy
+   GRANT :"legacy" TO CURRENT_USER;
+   ```
+
+   If Postgres refuses that, you lack ADMIN OPTION on the legacy role.
+   Nothing has changed yet: connect as an administrator that has it, or a
+   superuser, and start this step again.
+
+3. Create the new roles, and act for the owner role too:
+
+   ```sql
    CREATE ROLE lookout_owner LOGIN;
    CREATE ROLE lookout_app LOGIN;
    \password lookout_owner
    \password lookout_app
-   -- Act for the legacy role, which owns the database and its tables, and
-   -- for the owner role, to hand them from one to the other.
-   GRANT :"legacy", lookout_owner TO CURRENT_USER;
+   -- Act for the owner role too, to hand it the tables.
+   GRANT lookout_owner TO CURRENT_USER;
    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
    GRANT USAGE, CREATE ON SCHEMA public TO lookout_owner;
    GRANT USAGE ON SCHEMA public TO lookout_app;
    ```
 
-3. In the same session, run the SQL below, which hands the tables to
-   `lookout_owner`.
-4. Still in the same session, take the database from the legacy role too,
-   since its owner owns schema `public` and could drop the audit log, and
-   drop the legacy role:
+4. Run the SQL below, which hands the tables to `lookout_owner`.
+5. Take the database from the legacy role too, since its owner owns schema
+   `public` and could drop the audit log, and drop the legacy role:
 
    ```sql
    ALTER DATABASE :"DBNAME" OWNER TO CURRENT_USER;
@@ -893,12 +903,13 @@ used until now (`lookout_legacy` below) owns the database and its tables:
    DROP ROLE :"legacy";
    ```
 
-5. Set `LOOKOUT_MIGRATE_DATABASE_URL` for `migrate` and
+6. Set `LOOKOUT_MIGRATE_DATABASE_URL` for `migrate` and
    `LOOKOUT_DATABASE_URL` for `api` and `worker` to the new roles' URLs, run
    `migrate`, and start `api` and `worker`.
 
-If Lookout connected as the administrator itself, leave `:"legacy",` out of
-the `GRANT` and `REVOKE`, and skip the `ALTER DATABASE` and `DROP ROLE`.
+If Lookout connected as the administrator itself, skip the `GRANT` in step
+2, leave `:"legacy",` out of the `REVOKE`, and skip the `ALTER DATABASE` and
+`DROP ROLE`.
 
 The SQL hands every table, view, sequence, function and type in the `public`
 schema to `lookout_owner`:

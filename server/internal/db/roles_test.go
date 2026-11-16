@@ -43,6 +43,12 @@ func TestAppRoleCannotTamperWithTheAuditLog(t *testing.T) {
 		`CREATE TABLE app_role_scratch (id int)`,
 		`DELETE FROM goose_db_version`,
 		`DELETE FROM river_migration`,
+		// MAINTAIN, which the app role holds on River's jobs table, lets it
+		// reindex that table but alter nothing, and the audit log not even
+		// that.
+		`REINDEX TABLE audit_entries`,
+		`ALTER TABLE river_job DISABLE TRIGGER ALL`,
+		`ALTER TABLE river_job OWNER TO CURRENT_USER`,
 	} {
 		_, err := d.App.Exec(ctx, stmt)
 		var pgErr *pgconn.PgError
@@ -57,6 +63,18 @@ func TestAppRoleCannotTamperWithTheAuditLog(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("%d entries left, want the 1 recorded", n)
+	}
+}
+
+// River's worker reindexes its jobs table each night, which the app role
+// may do through MAINTAIN.
+func TestAppRoleMayReindexRiversJobs(t *testing.T) {
+	d := dbtest.Migrated(t)
+	if _, err := d.App.Exec(t.Context(), `REINDEX INDEX CONCURRENTLY river_job_kind`); err != nil {
+		t.Errorf("app role can't reindex River's jobs table: %v", err)
+	}
+	if err := db.CheckAppRole(t.Context(), d.App); err != nil {
+		t.Errorf("CheckAppRole = %v, want nil", err)
 	}
 }
 
@@ -99,7 +117,15 @@ func TestCheckAppRoleRefusesSchemaAndDatabasePower(t *testing.T) {
 		}, `may create objects in schema "public"`},
 		{"may add triggers to the audit log", func(d *dbtest.DB) (*pgxpool.Pool, string) {
 			return d.Owner, "GRANT TRIGGER ON audit_entries TO " + pgx.Identifier{d.AppRole}.Sanitize()
-		}, "TRIGGER on audit_entries"},
+		}, "TRIGGER or MAINTAIN on audit_entries"},
+		{"may maintain the audit log", func(d *dbtest.DB) (*pgxpool.Pool, string) {
+			return d.Owner, "GRANT MAINTAIN ON audit_entries TO " + pgx.Identifier{d.AppRole}.Sanitize()
+		}, "TRIGGER or MAINTAIN on audit_entries"},
+		// Dropping the trigger function, which its owner may, drops the
+		// audit log's triggers with it.
+		{"owns the trigger function", func(d *dbtest.DB) (*pgxpool.Pool, string) {
+			return d.Admin, "ALTER FUNCTION audit_entries_append_only() OWNER TO " + pgx.Identifier{d.AppRole}.Sanitize()
+		}, "function audit_entries_append_only()"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := dbtest.Migrated(t)
@@ -122,6 +148,8 @@ func TestCheckAppRoleRefusesSchemaAndDatabasePower(t *testing.T) {
 				// Only an administrator can take this away, so migrate
 				// refuses too.
 				t.Errorf("Migrate = %v, want it to refuse the app role saying %q", err, tc.want)
+			} else if container := tc.name == "owns the database" || tc.name == "owns the schema"; container != strings.Contains(err.Error(), "move the database's and the schema's ownership off it") {
+				t.Errorf("Migrate = %v, want it to say to move ownership off the role: %v", err, container)
 			}
 		})
 	}
@@ -136,7 +164,7 @@ func TestMigrateResetsTheAppRolesPrivileges(t *testing.T) {
 	if _, err := d.Owner.Exec(ctx, "GRANT UPDATE, TRUNCATE ON audit_entries TO "+pgx.Identifier{d.AppRole}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CheckAppRole(ctx, d.App); err == nil || !strings.Contains(err.Error(), "holds UPDATE, DELETE, TRUNCATE or TRIGGER on audit_entries") {
+	if err := db.CheckAppRole(ctx, d.App); err == nil || !strings.Contains(err.Error(), "holds UPDATE, DELETE, TRUNCATE, TRIGGER or MAINTAIN on audit_entries") {
 		t.Errorf("after granting UPDATE on audit_entries: CheckAppRole = %v, want it refused", err)
 	}
 	if err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler)); err != nil {
