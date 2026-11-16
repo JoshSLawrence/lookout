@@ -180,6 +180,25 @@ SET pending_key_id = @key_id, pending_end_at = @end_at,
     pending_key_version = @key_version, pending_ciphertext = @ciphertext, updated_at = now()
 WHERE id = @id AND lease = @lease AND generation = @generation;
 
+-- name: ListPendingClientSecretsToReseal :many
+-- Pending client secrets sealed with a master key version other than the
+-- current one.
+SELECT * FROM connection_self_rotations
+WHERE pending_key_version IS NOT NULL
+  AND pending_key_version <> sqlc.arg(current_version)::integer;
+
+-- name: ResealPendingClientSecret :execrows
+-- Replaces a sealed pending client secret with the same value sealed under
+-- the current master key, unless it has changed since it was read. It
+-- leaves updated_at alone: the self-rotation itself is unchanged.
+UPDATE connection_self_rotations
+SET pending_key_version = sqlc.arg(new_version)::integer,
+    pending_ciphertext = sqlc.arg(new_ciphertext)::bytea
+WHERE id = sqlc.arg(id)::uuid
+  AND pending_key_id = sqlc.arg(key_id)::uuid
+  AND pending_key_version = sqlc.arg(old_version)::integer
+  AND pending_ciphertext = sqlc.arg(old_ciphertext)::bytea;
+
 -- name: ClearPendingClientSecret :exec
 -- Forgets a new client secret that was removed from Entra again.
 UPDATE connection_self_rotations

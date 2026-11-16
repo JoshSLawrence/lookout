@@ -13,11 +13,9 @@ import (
 )
 
 // ResealSecrets seals every Mail connection's client secret again under
-// the current master key, if an older one sealed it. The worker runs it at
-// start, after entra.ResealSecrets, so an old master key can be retired:
-// once it has run with the new key configured, the old one can be dropped
-// from LOOKOUT_MASTER_KEY. It returns how many it resealed. A value that
-// changed meanwhile is left for the next run.
+// the current master key, if an older one sealed it, for package reseal,
+// which the worker runs at start. It returns how many it resealed. A value
+// that changed meanwhile is left for the next run.
 func ResealSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) (int, error) {
 	current := keys.CurrentVersion()
 	if current < 1 || current > math.MaxInt32 {

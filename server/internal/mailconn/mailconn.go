@@ -237,7 +237,7 @@ func (s *Service) Credentials(ctx context.Context, orgID uuid.UUID) (mail.Connec
 	}
 	secret, err := s.keys.Open(secretbox.Sealed{KeyVersion: int(row.ClientSecretKeyVersion), Ciphertext: row.ClientSecretCiphertext}, aad(orgID))
 	if err != nil {
-		return mail.Connection{}, fmt.Errorf("decrypt the Mail connection's client secret: check that LOOKOUT_MASTER_KEY is the key it was saved under, or enter the client secret again: %w", err)
+		return mail.Connection{}, fmt.Errorf("decrypt the Mail connection's client secret: check that %s is the key it was saved under, or enter the client secret again: %w", s.keys.Source(), err)
 	}
 	return mail.Connection{
 		TenantID:     row.TenantID.String(),
@@ -266,7 +266,7 @@ func SealClientSecret(keys *secretbox.Keyring, orgID uuid.UUID, secret logging.S
 func OpenClientSecret(keys *secretbox.Keyring, orgID uuid.UUID, version int32, ciphertext []byte) (logging.Secret, error) {
 	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(orgID))
 	if err != nil {
-		return "", fmt.Errorf("decrypt the Mail connection's client secret: check that LOOKOUT_MASTER_KEY is the key it was saved under, or enter the client secret again: %w", err)
+		return "", fmt.Errorf("decrypt the Mail connection's client secret: check that %s is the key it was saved under, or enter the client secret again: %w", keys.Source(), err)
 	}
 	return logging.Secret(plain), nil
 }

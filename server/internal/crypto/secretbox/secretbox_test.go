@@ -164,6 +164,43 @@ func TestFromEnv(t *testing.T) {
 	}
 }
 
+// A value sealed with a key that isn't configured says to add it to the
+// variable the keys actually came from.
+func TestOpenNamesTheVariableInUse(t *testing.T) {
+	old, current := newKey(t), newKey(t)
+	sealedBy, err := secretbox.Parse(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := sealedBy.Seal([]byte("value"), []byte("row"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "master-key")
+	if err := os.WriteFile(file, []byte("2:"+current+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		env    map[string]string
+		source string
+	}{
+		{map[string]string{secretbox.EnvKey: "2:" + current}, secretbox.EnvKey},
+		{map[string]string{secretbox.EnvKeyFile: file}, secretbox.EnvKeyFile},
+	} {
+		k, err := secretbox.FromEnv(func(name string) string { return tc.env[name] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if k.Source() != tc.source {
+			t.Errorf("Source() = %q, want %q", k.Source(), tc.source)
+		}
+		want := "add it to " + tc.source + " alongside"
+		if _, err := k.Open(sealed, []byte("row")); !errors.Is(err, secretbox.ErrOpen) || !strings.Contains(err.Error(), want) {
+			t.Errorf("keys from %s: Open error = %v, want one saying %q", tc.source, err, want)
+		}
+	}
+}
+
 func TestPackageLevelSealAndOpen(t *testing.T) {
 	k, err := secretbox.Parse(newKey(t))
 	if err != nil {

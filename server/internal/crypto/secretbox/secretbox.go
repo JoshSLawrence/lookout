@@ -58,6 +58,8 @@ var ErrOpen = errors.New("secretbox: can't decrypt the value")
 type Keyring struct {
 	current int
 	aeads   map[int]cipher.AEAD
+	// source is the variable the keys came from, for error messages.
+	source string
 }
 
 // Parse reads a keyring from the configured value: one base64 key (version
@@ -68,7 +70,7 @@ func Parse(raw string) (*Keyring, error) {
 	if raw == "" {
 		return nil, fmt.Errorf("no master key: set %s or %s to a base64-encoded %d-byte key, such as the output of `openssl rand -base64 32`", EnvKey, EnvKeyFile, KeySize)
 	}
-	k := &Keyring{aeads: map[int]cipher.AEAD{}}
+	k := &Keyring{aeads: map[int]cipher.AEAD{}, source: EnvKey}
 	entries := strings.Split(raw, ",")
 	for i, entry := range entries {
 		entry = strings.TrimSpace(entry)
@@ -114,7 +116,14 @@ func FromEnv(getenv func(string) string) (*Keyring, error) {
 		}
 		value = string(b)
 	}
-	return Parse(value)
+	k, err := Parse(value)
+	if err != nil {
+		return nil, err
+	}
+	if file != "" {
+		k.source = EnvKeyFile
+	}
+	return k, nil
 }
 
 func newAEAD(key []byte) (cipher.AEAD, error) {
@@ -128,6 +137,11 @@ func newAEAD(key []byte) (cipher.AEAD, error) {
 	}
 	return aead, nil
 }
+
+// Source is the environment variable the keys came from: EnvKeyFile if
+// FromEnv read them from a file, and otherwise EnvKey. Error messages that
+// ask for a key to be added name it.
+func (k *Keyring) Source() string { return k.source }
 
 // CurrentVersion is the version of the key that Seal uses.
 func (k *Keyring) CurrentVersion() int { return k.current }
@@ -156,7 +170,7 @@ func (k *Keyring) Seal(plaintext, aad []byte) (Sealed, error) {
 func (k *Keyring) Open(s Sealed, aad []byte) ([]byte, error) {
 	aead, ok := k.aeads[s.KeyVersion]
 	if !ok {
-		return nil, fmt.Errorf("%w: it was sealed with master key version %d, which isn't configured: add it to %s alongside the current key", ErrOpen, s.KeyVersion, EnvKey)
+		return nil, fmt.Errorf("%w: it was sealed with master key version %d, which isn't configured: add it to %s alongside the current key", ErrOpen, s.KeyVersion, k.source)
 	}
 	if len(s.Ciphertext) < aead.NonceSize()+aead.Overhead() {
 		return nil, fmt.Errorf("%w: the ciphertext is truncated", ErrOpen)

@@ -271,7 +271,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	}
 	creds, err := entra.OpenCredentials(r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
-		return r.fail(ctx, log, row, lease, "Lookout can't open the Entra connection's client secret with its master key. Check that LOOKOUT_MASTER_KEY lists every key version in use.", err)
+		return r.fail(ctx, log, row, lease, "Lookout can't open the Entra connection's client secret with its master key. Check that "+r.keys.Source()+" lists every key version in use.", err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, RotateTimeout)

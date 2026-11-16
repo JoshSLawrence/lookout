@@ -433,6 +433,63 @@ func (q *Queries) GetSelfRotation(ctx context.Context, id uuid.UUID) (Connection
 	return i, err
 }
 
+const listPendingClientSecretsToReseal = `-- name: ListPendingClientSecretsToReseal :many
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at FROM connection_self_rotations
+WHERE pending_key_version IS NOT NULL
+  AND pending_key_version <> $1::integer
+`
+
+// Pending client secrets sealed with a master key version other than the
+// current one.
+func (q *Queries) ListPendingClientSecretsToReseal(ctx context.Context, currentVersion int32) ([]ConnectionSelfRotation, error) {
+	rows, err := q.db.Query(ctx, listPendingClientSecretsToReseal, currentVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ConnectionSelfRotation
+	for rows.Next() {
+		var i ConnectionSelfRotation
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.Connection,
+			&i.EntraTenantID,
+			&i.MailOrganizationID,
+			&i.Enabled,
+			&i.Generation,
+			&i.KeyID,
+			&i.EndAt,
+			&i.ExpiryStatus,
+			&i.ExpiryUnknownNotifiedAt,
+			&i.ExpiryWarnedOffset,
+			&i.Blocked,
+			&i.PendingKeyID,
+			&i.PendingEndAt,
+			&i.PendingKeyVersion,
+			&i.PendingCiphertext,
+			&i.Lease,
+			&i.StartedAt,
+			&i.AttemptName,
+			&i.AttemptEnd,
+			&i.ConsecutiveFailures,
+			&i.FailingSince,
+			&i.LastError,
+			&i.LastAttemptAt,
+			&i.LastRotatedAt,
+			&i.LastCheckedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSelfRotationsDue = `-- name: ListSelfRotationsDue :many
 SELECT id FROM connection_self_rotations
 WHERE last_checked_at IS NULL
@@ -870,6 +927,43 @@ type RecordSelfRotationSucceededParams struct {
 func (q *Queries) RecordSelfRotationSucceeded(ctx context.Context, arg RecordSelfRotationSucceededParams) error {
 	_, err := q.db.Exec(ctx, recordSelfRotationSucceeded, arg.ID, arg.Lease)
 	return err
+}
+
+const resealPendingClientSecret = `-- name: ResealPendingClientSecret :execrows
+UPDATE connection_self_rotations
+SET pending_key_version = $1::integer,
+    pending_ciphertext = $2::bytea
+WHERE id = $3::uuid
+  AND pending_key_id = $4::uuid
+  AND pending_key_version = $5::integer
+  AND pending_ciphertext = $6::bytea
+`
+
+type ResealPendingClientSecretParams struct {
+	NewVersion    int32
+	NewCiphertext []byte
+	ID            uuid.UUID
+	KeyID         uuid.UUID
+	OldVersion    int32
+	OldCiphertext []byte
+}
+
+// Replaces a sealed pending client secret with the same value sealed under
+// the current master key, unless it has changed since it was read. It
+// leaves updated_at alone: the self-rotation itself is unchanged.
+func (q *Queries) ResealPendingClientSecret(ctx context.Context, arg ResealPendingClientSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resealPendingClientSecret,
+		arg.NewVersion,
+		arg.NewCiphertext,
+		arg.ID,
+		arg.KeyID,
+		arg.OldVersion,
+		arg.OldCiphertext,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resetEntraSelfRotation = `-- name: ResetEntraSelfRotation :exec
