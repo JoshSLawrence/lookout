@@ -190,6 +190,25 @@ func (q *Queries) GetAppRegistrationRefreshWait(ctx context.Context, arg GetAppR
 	return retry_after_seconds, err
 }
 
+const getRefreshBudgetWait = `-- name: GetRefreshBudgetWait :one
+SELECT greatest(ceil(extract(epoch FROM window_started_at + interval '1 minute' - now())), 1)::integer AS retry_after_seconds
+FROM refresh_budgets
+WHERE scope = $1 AND subject_id = $2
+`
+
+type GetRefreshBudgetWaitParams struct {
+	Scope     string
+	SubjectID uuid.UUID
+}
+
+// How many whole seconds until a spent refresh budget's window starts again.
+func (q *Queries) GetRefreshBudgetWait(ctx context.Context, arg GetRefreshBudgetWaitParams) (int32, error) {
+	row := q.db.QueryRow(ctx, getRefreshBudgetWait, arg.Scope, arg.SubjectID)
+	var retry_after_seconds int32
+	err := row.Scan(&retry_after_seconds)
+	return retry_after_seconds, err
+}
+
 const listCertificatesOf = `-- name: ListCertificatesOf :many
 SELECT id, app_registration_id, key_id, display_name, end_at, first_synced_at FROM certificates
 WHERE app_registration_id = ANY ($1::uuid[])
@@ -331,6 +350,35 @@ func (q *Queries) SetAppRegistrationOwners(ctx context.Context, arg SetAppRegist
 	return result.RowsAffected(), nil
 }
 
+const takeRefreshBudget = `-- name: TakeRefreshBudget :execrows
+INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used)
+VALUES ($1, $2, now(), 1)
+ON CONFLICT (scope, subject_id) DO UPDATE
+SET window_started_at = CASE WHEN refresh_budgets.window_started_at <= now() - interval '1 minute'
+        THEN now() ELSE refresh_budgets.window_started_at END,
+    used = CASE WHEN refresh_budgets.window_started_at <= now() - interval '1 minute'
+        THEN 1 ELSE refresh_budgets.used + 1 END
+WHERE refresh_budgets.window_started_at <= now() - interval '1 minute'
+   OR refresh_budgets.used < $3::integer
+`
+
+type TakeRefreshBudgetParams struct {
+	Scope     string
+	SubjectID uuid.UUID
+	MaxUsed   int32
+}
+
+// Takes one refresh from an Entra tenant's or an Account's budget of
+// max_used a minute. It changes no row when the budget is spent; a window
+// that started a minute or more ago starts again.
+func (q *Queries) TakeRefreshBudget(ctx context.Context, arg TakeRefreshBudgetParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeRefreshBudget, arg.Scope, arg.SubjectID, arg.MaxUsed)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateAppRegistrationOwners = `-- name: UpdateAppRegistrationOwners :execrows
 UPDATE app_registrations
 SET owner_object_ids = given.owners, last_synced_at = now()
@@ -390,8 +438,9 @@ type UpsertAppRegistrationParams struct {
 }
 
 // The mirror of each Entra tenant's app registrations, client secrets and
-// certificates. The worker's sync writes it; the API only reads it, always
-// scoped to the Organization.
+// certificates. The worker's sync writes it; the API reads it, always
+// scoped to the Organization, and writes only one app registration a person
+// refreshes or claims (ADR-0001).
 // Mirrors one app registration. It returns no row if the Entra tenant has
 // been removed meanwhile. An app registration seen again after being
 // deleted in Entra has been restored, so its deletion is cleared.

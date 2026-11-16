@@ -1,7 +1,7 @@
 package audit
 
 // Actions on app registrations and their Notes. A Note's entry records the
-// lengths and SHA-256 hashes of its old and new text, never the text.
+// lengths of its old and new text, never the text or a hash of it.
 const (
 	// AppRegistrationDropped is the system dropping an app registration
 	// that was deleted in Entra more than 30 days ago.

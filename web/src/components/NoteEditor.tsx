@@ -13,13 +13,17 @@ export const NOTE_MAX_LENGTH = 10000;
 /**
  * Renders a Note's Markdown safely: raw HTML in it is dropped, not
  * rendered, and what Markdown produces is sanitized too, so a Note can't
- * run scripts or inject markup. Links open in a new tab.
+ * run scripts or inject markup, and images are dropped. Links open in a new
+ * tab.
  */
 export function NoteMarkdown({ body }: { body: string }) {
   return (
     <div className="markdown text-sm text-stone-800">
       <Markdown
         skipHtml
+        // Images would load from anywhere when the Note is read, telling
+        // their host who read it and when.
+        disallowedElements={["img"]}
         rehypePlugins={[rehypeSanitize]}
         components={{
           a: ({ href, children }) => (

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +236,27 @@ func TestMasterListSortsAndPages(t *testing.T) {
 	}
 	wantError(t, o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?sort=nextExpiry&cursor="+*page.NextCursor),
 		http.StatusBadRequest, "invalid_cursor")
+
+	// Later pages are read as of the first page's time, so a client secret
+	// expiring between pages doesn't reorder them. A week on, Build
+	// Pipeline's 6-day client secret has expired, which would move it from
+	// first to near last by next expiry.
+	whole := o.names(t, "sort=nextExpiry")
+	res = o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations?sort=nextExpiry&limit=3")
+	first := decode[api.AppRegistrationPage](t, res)
+	o.h.entra.Now = func() time.Time { return time.Now().Add(7 * 24 * time.Hour) }
+	defer func() { o.h.entra.Now = time.Now }()
+	if o.names(t, "sort=nextExpiry")[0] == whole[0] {
+		t.Fatal("a week on, the order by next expiry didn't change, so this checks nothing")
+	}
+	paged := make([]string, 0, len(whole))
+	for _, a := range first.AppRegistrations {
+		paged = append(paged, o.label(a))
+	}
+	paged = append(paged, o.names(t, "sort=nextExpiry&limit=3&cursor="+*first.NextCursor)...)
+	if !slices.Equal(paged, whole) {
+		t.Errorf("pages read across an expiry = %v, want %v", paged, whole)
+	}
 }
 
 func TestAppRegistrationDetail(t *testing.T) {
@@ -318,7 +340,7 @@ func TestNotes(t *testing.T) {
 	}
 	wantError(t, h.setNote(o.blake, "contoso", app.Id, nil, "mine now", 2), http.StatusForbidden, "forbidden")
 
-	// Every edit is audited, with lengths and hashes, never the text.
+	// Every edit is audited, with lengths, never the text or a hash of it.
 	var org uuid.UUID
 	if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = 'contoso'`).Scan(&org); err != nil {
 		t.Fatal(err)
@@ -337,7 +359,10 @@ func TestNotes(t *testing.T) {
 			t.Errorf("the audit log holds Note text %q: %s", text, details)
 		}
 	}
-	for _, want := range []string{`"length": 36`, `"sha256":`, `"clientSecretId": "` + secret.String()} {
+	if strings.Contains(details, "sha256") {
+		t.Errorf("the audit log holds a hash of a Note: %s", details)
+	}
+	for _, want := range []string{`"length": 36`, `"clientSecretId": "` + secret.String()} {
 		if !strings.Contains(details, want) {
 			t.Errorf("the audit log lacks %s: %s", want, details)
 		}
@@ -440,4 +465,72 @@ func TestRefresh(t *testing.T) {
 	wantError(t, h.call(o.blake, http.MethodPost, path, nil), http.StatusBadGateway, "graph_failed")
 	wantError(t, h.call(o.blake, http.MethodPost, "/api/v1/orgs/contoso/app-registrations/"+uuid.NewString()+"/refresh", nil),
 		http.StatusNotFound, "not_found")
+}
+
+// Refreshes can't fan out into Graph traffic: each Account has 10 a minute,
+// and each Entra tenant 30, whoever asks.
+func TestRefreshBudgets(t *testing.T) {
+	o := newMasterListOrg(t)
+	h := o.h
+	refresh := func(b *browser, a api.AppRegistration) *response {
+		t.Helper()
+		return h.call(b, http.MethodPost, "/api/v1/orgs/contoso/app-registrations/"+a.Id.String()+"/refresh", nil)
+	}
+	used := func(scope string, subject uuid.UUID) int {
+		t.Helper()
+		return h.count(`SELECT coalesce(sum(used), 0) FROM refresh_budgets WHERE scope = $1 AND subject_id = $2`, scope, subject)
+	}
+	tenants := func() int {
+		t.Helper()
+		return used("entra_tenant", o.contoso) + used("entra_tenant", o.fabr)
+	}
+	if len(o.apps) != 9 {
+		t.Fatalf("%d app registrations, want 9", len(o.apps))
+	}
+
+	// Blake has refreshed twice this minute; 8 more spend his budget, and
+	// the 11th is refused, taking nothing from the Entra tenant's or the
+	// app registration's.
+	h.exec(`INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used) VALUES ('account', $1, now(), 2)`, o.blake.accountID)
+	for _, a := range o.apps[:8] {
+		wantStatus(t, refresh(o.blake, a), http.StatusOK)
+	}
+	if n := used("account", o.blake.accountID); n != 10 {
+		t.Fatalf("Blake has used %d refreshes, want 10", n)
+	}
+	before := tenants()
+	last := o.apps[8]
+	res := refresh(o.blake, last)
+	wantError(t, res, http.StatusTooManyRequests, "rate_limited")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "at most 10 app registrations a minute") {
+		t.Errorf("message = %q", msg)
+	}
+	if ra, err := strconv.Atoi(res.Header.Get("Retry-After")); err != nil || ra < 1 || ra > 60 {
+		t.Errorf("Retry-After = %q", res.Header.Get("Retry-After"))
+	}
+	if after := tenants(); after != before {
+		t.Errorf("a refused refresh took from the Entra tenants' budgets: %d, then %d", before, after)
+	}
+	if n := h.count(`SELECT count(*) FROM app_registrations WHERE id = $1 AND refreshed_at IS NOT NULL`, last.Id); n != 0 {
+		t.Error("a refused refresh took from the app registration's budget")
+	}
+	// Avery, another Account, still can.
+	wantStatus(t, refresh(o.avery, last), http.StatusOK)
+
+	// An Entra tenant that has had 30 this minute takes no more, from
+	// anyone, until the minute is up; its neighbour still does.
+	h.exec(`UPDATE app_registrations SET refreshed_at = NULL`)
+	h.exec(`UPDATE refresh_budgets SET used = 30 WHERE scope = 'entra_tenant' AND subject_id = $1`, o.fabr)
+	orders, hr := findApp(o.apps, "Fabrikam Orders"), findApp(o.apps, "Contoso HR Portal")
+	res = refresh(o.avery, *orders)
+	wantError(t, res, http.StatusTooManyRequests, "rate_limited")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "30 app registrations a minute in each Entra tenant") {
+		t.Errorf("message = %q", msg)
+	}
+	wantStatus(t, refresh(o.avery, *hr), http.StatusOK)
+	h.exec(`UPDATE refresh_budgets SET window_started_at = now() - interval '61 seconds' WHERE scope = 'entra_tenant' AND subject_id = $1`, o.fabr)
+	wantStatus(t, refresh(o.avery, *orders), http.StatusOK)
+	if n := used("entra_tenant", o.fabr); n != 1 {
+		t.Errorf("a new minute's budget has %d used, want 1", n)
+	}
 }

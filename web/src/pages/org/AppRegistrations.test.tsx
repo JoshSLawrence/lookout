@@ -252,6 +252,27 @@ describe("an app registration", () => {
     expect(box).toHaveValue("New text");
   });
 
+  it("drops Markdown images from Notes, so reading one loads nothing", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          note: {
+            body: "See ![the runbook](https://tracker.example/pixel.png) and ![](https://tracker.example/x.gif).",
+            version: 1,
+            updatedAt: "2026-11-15T12:00:00Z",
+            updatedBy: null,
+          },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    const note = await screen.findByRole("region", { name: "Note on Payroll API" });
+    expect(within(note).getByText(/See/)).toBeInTheDocument();
+    expect(note.querySelector("img")).toBeNull();
+    expect(note.innerHTML).not.toContain("tracker.example");
+  });
+
   it("offers no Note editing to those who can't edit", async () => {
     useOrg();
     server.use(handlers.appRegistration(detail({ canEditNotes: false })));

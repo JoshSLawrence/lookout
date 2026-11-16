@@ -174,6 +174,10 @@ type listCursor struct {
 	Expiry *time.Time `json:"e,omitempty"`
 	Count  int        `json:"c,omitempty"`
 	ID     uuid.UUID  `json:"i"`
+	// Now is the time the first page was read as of. Later pages use it
+	// too, so which client secrets count as expired, and so the next
+	// expiry each row sorts by, stay as they were on the first page.
+	Now time.Time `json:"t"`
 }
 
 func (c listCursor) encode() string {
@@ -187,7 +191,7 @@ func decodeListCursor(s string) (listCursor, error) {
 		return listCursor{}, ErrInvalidCursor
 	}
 	var c listCursor
-	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || !c.Sort.Valid() {
+	if err := json.Unmarshal(raw, &c); err != nil || c.ID == uuid.Nil || c.Now.IsZero() || !c.Sort.Valid() {
 		return listCursor{}, ErrInvalidCursor
 	}
 	return c, nil
@@ -339,6 +343,9 @@ func (s *Service) AppRegistrations(ctx context.Context, m tenancy.Membership, o 
 	}
 
 	now := s.Now()
+	if after != nil {
+		now = after.Now
+	}
 	q := o.Filter.build(m.OrgID, now)
 	var page AppRegistrationPage
 	if err := s.pool.QueryRow(ctx, q.countSQL(), q.args).Scan(&page.Total); err != nil {
@@ -357,6 +364,7 @@ func (s *Service) AppRegistrations(ctx context.Context, m tenancy.Membership, o 
 		last := items[len(items)-1]
 		page.Next = listCursor{
 			Sort: o.Sort, Desc: o.Descending, Name: last.SortName, Expiry: last.NextExpiry, Count: last.ClientSecretCount, ID: last.ID,
+			Now: now,
 		}.encode()
 	}
 	if len(items) == 0 {

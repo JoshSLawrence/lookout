@@ -15,20 +15,42 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
-// RefreshInterval is how often one app registration may be refreshed.
-const RefreshInterval = 10 * time.Second
+// Refresh budgets (ADR-0001). A refresh takes from all three.
+const (
+	// RefreshInterval is how often one app registration may be refreshed.
+	RefreshInterval = 10 * time.Second
+	// RefreshesPerTenant is how many refreshes one Entra tenant may have a
+	// minute, whoever asks, so many people refreshing can't fan out into
+	// Graph throttling.
+	RefreshesPerTenant = 30
+	// RefreshesPerAccount is how many refreshes one Account may make a
+	// minute, so one person can't spend an Entra tenant's whole budget.
+	RefreshesPerAccount = 10
+)
 
 // refreshTimeout bounds a refresh, which a person waits on.
 const refreshTimeout = 30 * time.Second
 
-// RefreshLimitedError means the app registration was refreshed less than
-// RefreshInterval ago.
+// RefreshLimit is which refresh budget is spent.
+type RefreshLimit string
+
+// Refresh budgets, as refresh_budgets names their scopes.
+const (
+	LimitAppRegistration RefreshLimit = "app_registration"
+	LimitEntraTenant     RefreshLimit = "entra_tenant"
+	LimitAccount         RefreshLimit = "account"
+)
+
+// RefreshLimitedError means a refresh budget is spent: the app
+// registration was refreshed less than RefreshInterval ago, or its Entra
+// tenant or the Account has had its refreshes for this minute.
 type RefreshLimitedError struct {
+	Limit      RefreshLimit
 	RetryAfter time.Duration
 }
 
 func (e *RefreshLimitedError) Error() string {
-	return fmt.Sprintf("the app registration was refreshed less than %s ago", RefreshInterval)
+	return fmt.Sprintf("the %s refresh budget is spent", e.Limit)
 }
 
 // RefreshFailedError means Microsoft Graph wouldn't answer a refresh.
@@ -50,8 +72,10 @@ func (e *RefreshFailedError) Unwrap() error { return e.Err }
 // Entra is flagged as deleted in Entra; one that's back is restored.
 //
 // Any Organization member may refresh, at most once every RefreshInterval
-// per app registration; sooner fails with *RefreshLimitedError. Postgres
-// enforces the limit, so it holds across API replicas. A refresh that
+// per app registration, RefreshesPerTenant times a minute per Entra tenant
+// and RefreshesPerAccount times a minute per Account; past any of them it
+// fails with *RefreshLimitedError, taking nothing from the others. Postgres
+// enforces the budgets, so they hold across API replicas. A refresh that
 // Graph then fails still counts, so retrying can't hammer Graph.
 //
 // It's one of the few times an API request reaches Entra (ADR-0001): a
@@ -64,7 +88,7 @@ func (s *Service) Refresh(ctx context.Context, m tenancy.Membership, id uuid.UUI
 	if err != nil {
 		return fmt.Errorf("read app registration: %w", err)
 	}
-	if err := s.claimRefresh(ctx, m, id); err != nil {
+	if err := s.claimRefresh(ctx, m, row); err != nil {
 		return err
 	}
 
@@ -114,30 +138,55 @@ func (s *Service) Refresh(ctx context.Context, m tenancy.Membership, id uuid.UUI
 	return nil
 }
 
-// claimRefresh records that the app registration is being refreshed now,
-// or fails with *RefreshLimitedError if it was less than RefreshInterval
-// ago.
-func (s *Service) claimRefresh(ctx context.Context, m tenancy.Membership, id uuid.UUID) error {
-	interval := int32(RefreshInterval / time.Second)
-	n, err := s.q.ClaimAppRegistrationRefresh(ctx, dbq.ClaimAppRegistrationRefreshParams{
-		OrganizationID: m.OrgID, ID: id, IntervalSeconds: interval,
-	})
-	if err != nil {
-		return fmt.Errorf("claim the refresh: %w", err)
-	}
-	if n == 1 {
+// claimRefresh takes a refresh from the app registration's, its Entra
+// tenant's and the Account's budgets, all in one transaction, or fails with
+// *RefreshLimitedError for the first that's spent and takes from none.
+func (s *Service) claimRefresh(ctx context.Context, m tenancy.Membership, row dbq.AppRegistrationView) error {
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		interval := int32(RefreshInterval / time.Second)
+		n, err := q.ClaimAppRegistrationRefresh(ctx, dbq.ClaimAppRegistrationRefreshParams{
+			OrganizationID: m.OrgID, ID: row.ID, IntervalSeconds: interval,
+		})
+		if err != nil {
+			return fmt.Errorf("claim the refresh: %w", err)
+		}
+		if n == 0 {
+			wait, err := q.GetAppRegistrationRefreshWait(ctx, dbq.GetAppRegistrationRefreshWaitParams{
+				OrganizationID: m.OrgID, ID: row.ID, IntervalSeconds: interval,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return tenancy.ErrNotFound
+			}
+			if err != nil {
+				return fmt.Errorf("read when the app registration was last refreshed: %w", err)
+			}
+			return &RefreshLimitedError{Limit: LimitAppRegistration, RetryAfter: time.Duration(wait) * time.Second}
+		}
+		for _, b := range []struct {
+			limit   RefreshLimit
+			subject uuid.UUID
+			max     int32
+		}{
+			{LimitEntraTenant, row.EntraTenantID, RefreshesPerTenant},
+			{LimitAccount, m.AccountID, RefreshesPerAccount},
+		} {
+			n, err := q.TakeRefreshBudget(ctx, dbq.TakeRefreshBudgetParams{Scope: string(b.limit), SubjectID: b.subject, MaxUsed: b.max})
+			if err != nil {
+				return fmt.Errorf("take from the %s refresh budget: %w", b.limit, err)
+			}
+			if n == 1 {
+				continue
+			}
+			wait, err := q.GetRefreshBudgetWait(ctx, dbq.GetRefreshBudgetWaitParams{Scope: string(b.limit), SubjectID: b.subject})
+			if err != nil {
+				return fmt.Errorf("read the %s refresh budget: %w", b.limit, err)
+			}
+			s.log.WarnContext(ctx, "refused a refresh over budget", "limit", b.limit, "organization_id", m.OrgID,
+				"account_id", m.AccountID, "tenant_id", row.EntraTenantID)
+			return &RefreshLimitedError{Limit: b.limit, RetryAfter: time.Duration(wait) * time.Second}
+		}
 		return nil
-	}
-	wait, err := s.q.GetAppRegistrationRefreshWait(ctx, dbq.GetAppRegistrationRefreshWaitParams{
-		OrganizationID: m.OrgID, ID: id, IntervalSeconds: interval,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return tenancy.ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("read when the app registration was last refreshed: %w", err)
-	}
-	return &RefreshLimitedError{RetryAfter: time.Duration(wait) * time.Second}
 }
 
 func (s *Service) markDeleted(ctx context.Context, row dbq.AppRegistrationView) error {

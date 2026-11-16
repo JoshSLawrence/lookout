@@ -232,6 +232,13 @@ type PlatformOperatorGrant struct {
 	GrantedAt time.Time
 }
 
+type RefreshBudget struct {
+	Scope           string
+	SubjectID       uuid.UUID
+	WindowStartedAt time.Time
+	Used            int32
+}
+
 type Session struct {
 	TokenHash  []byte
 	AccountID  uuid.UUID

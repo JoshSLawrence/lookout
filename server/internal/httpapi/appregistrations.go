@@ -108,10 +108,16 @@ func (s *Server) RefreshAppRegistration(ctx context.Context, req api.RefreshAppR
 	err = s.Entra.Refresh(ctx, m, req.AppRegistrationId)
 	if limited, ok := errors.AsType[*entra.RefreshLimitedError](err); ok {
 		wait := max(int(limited.RetryAfter.Seconds()), 1)
+		why := fmt.Sprintf("Lookout refreshes an app registration at most once every %d seconds", int(entra.RefreshInterval.Seconds()))
+		switch limited.Limit {
+		case entra.LimitEntraTenant:
+			why = fmt.Sprintf("Lookout refreshes at most %d app registrations a minute in each Entra tenant, so it doesn't overload Microsoft Graph",
+				entra.RefreshesPerTenant)
+		case entra.LimitAccount:
+			why = fmt.Sprintf("You can refresh at most %d app registrations a minute", entra.RefreshesPerAccount)
+		}
 		return api.RefreshAppRegistration429JSONResponse{
-			Body: api.Error{Code: "rate_limited", Message: fmt.Sprintf(
-				"Lookout refreshes an app registration at most once every %d seconds. Try again in %d seconds.",
-				int(entra.RefreshInterval.Seconds()), wait)},
+			Body:    api.Error{Code: "rate_limited", Message: fmt.Sprintf("%s. Try again in %d seconds.", why, wait)},
 			Headers: api.RefreshAppRegistration429ResponseHeaders{RetryAfter: wait},
 		}, nil
 	}

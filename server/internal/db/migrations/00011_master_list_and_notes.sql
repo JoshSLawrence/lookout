@@ -6,6 +6,20 @@
 -- limit holds across API replicas.
 ALTER TABLE app_registrations ADD COLUMN refreshed_at timestamptz;
 
+-- How many refreshes an Entra tenant, or an Account, has had in the
+-- current one-minute window, so refreshes can't fan out into Graph
+-- traffic (ADR-0001). A refresh takes from both budgets, and from the app
+-- registration's own, in one transaction, with an atomic conditional
+-- upsert, so the budgets hold across API replicas.
+CREATE TABLE refresh_budgets (
+    scope text NOT NULL CHECK (scope IN ('entra_tenant', 'account')),
+    -- The Entra tenant's ID or the Account's ID.
+    subject_id uuid NOT NULL,
+    window_started_at timestamptz NOT NULL,
+    used integer NOT NULL CHECK (used >= 1),
+    PRIMARY KEY (scope, subject_id)
+);
+
 -- Targets of the Notes' composite foreign keys below, which keep a Note in
 -- its app registration's Organization, and a client secret's Note on that
 -- client secret's own app registration.
@@ -117,4 +131,5 @@ DROP VIEW app_registration_view;
 DROP INDEX client_secrets_app_registration_end_at_idx;
 ALTER TABLE client_secrets DROP CONSTRAINT client_secrets_id_app_registration_key;
 ALTER TABLE app_registrations DROP CONSTRAINT app_registrations_id_organization_key;
+DROP TABLE refresh_budgets;
 ALTER TABLE app_registrations DROP COLUMN refreshed_at;

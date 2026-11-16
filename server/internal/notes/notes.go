@@ -5,14 +5,12 @@
 //
 // Edits use optimistic concurrency: each names the version it started
 // from, and fails with ErrConflict if someone saved another meanwhile.
-// Every edit is audited with the lengths and hashes of the old and new
-// text, never the text itself.
+// Every edit is audited with the lengths of the old and new text, never
+// the text itself, nor a hash that could confirm a guess at it.
 package notes
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -136,11 +134,10 @@ func validate(body string) error {
 	return nil
 }
 
-// fingerprint is how the audit log records a Note's text: its length and
-// a hash, so an edit can be traced without copying what it said.
+// fingerprint is how the audit log records a Note's text: only its
+// length, so an edit can be traced without revealing what it said.
 func fingerprint(body string) map[string]any {
-	sum := sha256.Sum256([]byte(body))
-	return map[string]any{"length": utf8.RuneCountInString(body), "sha256": hex.EncodeToString(sum[:])}
+	return map[string]any{"length": utf8.RuneCountInString(body)}
 }
 
 // Save replaces the Note on t with body. version is the version the editor

@@ -808,8 +808,10 @@ export interface paths {
          *     for the next sync, and answers with it as Lookout now has it. If
          *     it's gone from Entra, it's flagged as deleted in Entra; if it's
          *     back, it's restored. Any member can refresh an app registration,
-         *     at most once every 10 seconds; sooner answers 429, with
-         *     `Retry-After`.
+         *     within three budgets: once every 10 seconds per app registration,
+         *     30 refreshes a minute per Entra tenant, and 10 a minute per
+         *     Account. Past any of them it answers 429, with `Retry-After`, and
+         *     takes nothing from the others.
          */
         post: operations["refreshAppRegistration"];
         delete?: never;
@@ -832,8 +834,8 @@ export interface paths {
          *     Note you started from, 0 if nobody had written it: if someone has
          *     saved another version since, nothing changes and it answers 409, so
          *     reload it and edit again. For now only Organization admins can edit
-         *     Notes. Every edit is audited, with the lengths and hashes of the old
-         *     and new text.
+         *     Notes. Every edit is audited, with the lengths of the old and new
+         *     text.
          */
         put: operations["setAppRegistrationNote"];
         post?: never;
@@ -3171,7 +3173,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The app registration was refreshed less than 10 seconds ago. */
+            /** @description A refresh budget is spent. The message says which. */
             429: {
                 headers: {
                     /** @description Seconds until it can be refreshed again. */
