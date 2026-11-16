@@ -102,7 +102,9 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 }
 
 const getActiveSession = `-- name: GetActiveSession :one
-SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_platform_operator, accounts.created_at, accounts.last_sign_in_at, sessions.csrf_token, sessions.last_seen_at
+SELECT accounts.id, accounts.entra_tenant_id, accounts.entra_object_id, accounts.display_name, accounts.email, accounts.username, accounts.is_config_platform_operator, accounts.created_at, accounts.last_sign_in_at, accounts.default_organization_id, sessions.csrf_token, sessions.last_seen_at,
+    (accounts.is_config_platform_operator
+        OR EXISTS (SELECT 1 FROM platform_operator_grants g WHERE g.account_id = accounts.id))::boolean AS is_platform_operator
 FROM sessions
 JOIN accounts ON accounts.id = sessions.account_id
 WHERE sessions.token_hash = $1
@@ -116,13 +118,15 @@ type GetActiveSessionParams struct {
 }
 
 type GetActiveSessionRow struct {
-	Account    Account
-	CsrfToken  string
-	LastSeenAt time.Time
+	Account            Account
+	CsrfToken          string
+	LastSeenAt         time.Time
+	IsPlatformOperator bool
 }
 
 // A session is active until its absolute expiry, and while it has been used
-// within the idle timeout.
+// within the idle timeout. The Platform operator role is read afresh on
+// every request, from config and from grants made in the app.
 func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (GetActiveSessionRow, error) {
 	row := q.db.QueryRow(ctx, getActiveSession, arg.TokenHash, arg.IdleTimeoutSeconds)
 	var i GetActiveSessionRow
@@ -133,11 +137,13 @@ func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionPara
 		&i.Account.DisplayName,
 		&i.Account.Email,
 		&i.Account.Username,
-		&i.Account.IsPlatformOperator,
+		&i.Account.IsConfigPlatformOperator,
 		&i.Account.CreatedAt,
 		&i.Account.LastSignInAt,
+		&i.Account.DefaultOrganizationID,
 		&i.CsrfToken,
 		&i.LastSeenAt,
+		&i.IsPlatformOperator,
 	)
 	return i, err
 }

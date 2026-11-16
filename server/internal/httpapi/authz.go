@@ -1,0 +1,100 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// The authorization layer. Every route under OrgPrefix is scoped to the
+// Organization its {orgSlug} names, and every route under PlatformPrefix
+// is for Platform operators. authorize runs in front of each of them, after
+// routing, and before the handler:
+//
+//   - Under OrgPrefix it resolves the signed-in Account's membership of the
+//     Organization. A non-member gets the same 404 as for an Organization
+//     that doesn't exist, so an Organization's existence never leaks; being
+//     a Platform operator changes nothing. A member gets 403 from routes
+//     that need an Organization admin. Handlers read the membership with
+//     membershipFrom, and pass its Organization ID to every query.
+//   - Under PlatformPrefix it requires the Platform operator role.
+const (
+	OrgPrefix      = "/api/v1/orgs/"
+	PlatformPrefix = "/api/v1/platform/"
+)
+
+// OrgMemberRoutes are the Organization-scoped routes, as ServeMux patterns,
+// that any Organization member may use. Every other route under OrgPrefix
+// needs an Organization admin, so a new route is admin-only until it's
+// listed here.
+var OrgMemberRoutes = map[string]bool{
+	"GET " + OrgPrefix + "{orgSlug}":         true,
+	"GET " + OrgPrefix + "{orgSlug}/members": true,
+}
+
+func (s *Server) authorize(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.Pattern
+		if _, p, ok := strings.Cut(path, " "); ok {
+			path = p
+		}
+		org := strings.HasPrefix(path, OrgPrefix)
+		platform := strings.HasPrefix(path, PlatformPrefix)
+		if !org && !platform {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		ctx := r.Context()
+		sess, ok := session.FromContext(ctx)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, notSignedIn.Code, notSignedIn.Message)
+			return
+		}
+
+		if platform {
+			if !sess.IsPlatformOperator {
+				writeError(w, http.StatusForbidden, "platform_operator_required",
+					"Only Platform operators can use the operator console. Ask a Platform operator to grant you the role.")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		m, err := s.Tenancy.Membership(ctx, sess.Account.ID, r.PathValue("orgSlug"))
+		if errors.Is(err, tenancy.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "organization_not_found", orgNotFoundMessage)
+			return
+		}
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if !OrgMemberRoutes[r.Pattern] && !m.IsAdmin() {
+			writeError(w, http.StatusForbidden, "organization_admin_required",
+				"Only Organization admins can do this. Ask one of this Organization's admins.")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, membershipKey{}, m)))
+	})
+}
+
+const orgNotFoundMessage = "There's no Organization with this slug that you're a member of. Check the address, or ask an Organization admin to invite you."
+
+type membershipKey struct{}
+
+// membershipFrom returns the membership that authorize resolved for an
+// Organization-scoped request.
+func membershipFrom(ctx context.Context) (tenancy.Membership, error) {
+	m, ok := ctx.Value(membershipKey{}).(tenancy.Membership)
+	if !ok {
+		return tenancy.Membership{}, fmt.Errorf("no Organization membership in the request context: is the route under %s?", OrgPrefix)
+	}
+	return m, nil
+}

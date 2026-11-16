@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
 
 import { meQuery, signOut } from "../api/queries";
 
@@ -21,11 +21,17 @@ export function AppShell() {
       <header className="border-b border-stone-200">
         <nav
           aria-label="Main"
-          className="mx-auto flex max-w-4xl items-center gap-6 px-6 py-3 text-sm text-stone-700"
+          className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-2 px-6 py-3 text-sm text-stone-700"
         >
           <Link to="/" className="text-base font-semibold text-stone-900">
             Lookout
           </Link>
+          <OrganizationSwitcher />
+          {me.data?.isPlatformOperator && (
+            <Link to="/platform" className="hover:text-stone-900 [&.active]:font-medium">
+              Operator console
+            </Link>
+          )}
           <Link to="/account" className="hover:text-stone-900 [&.active]:font-medium">
             Account
           </Link>
@@ -49,5 +55,40 @@ export function AppShell() {
       )}
       <Outlet />
     </div>
+  );
+}
+
+/**
+ * Moves between the Account's Organizations. It shows the Organization in
+ * the URL, or else the Default Organization.
+ */
+function OrganizationSwitcher() {
+  const me = useQuery(meQuery);
+  const navigate = useNavigate();
+  const { orgSlug } = useParams({ strict: false });
+  const orgs = me.data?.organizations ?? [];
+  if (orgs.length === 0) return null;
+
+  const current = orgSlug ?? me.data?.defaultOrganizationSlug ?? "";
+  return (
+    <select
+      aria-label="Organization"
+      value={orgs.some((o) => o.slug === current) ? current : ""}
+      onChange={(e) => {
+        void navigate({ to: "/o/$orgSlug", params: { orgSlug: e.target.value } });
+      }}
+      className="rounded-md border border-stone-300 bg-white px-2 py-1 text-sm text-stone-900"
+    >
+      {!orgs.some((o) => o.slug === current) && (
+        <option value="" disabled>
+          Choose an Organization
+        </option>
+      )}
+      {orgs.map((o) => (
+        <option key={o.slug} value={o.slug}>
+          {o.name}
+        </option>
+      ))}
+    </select>
   );
 }

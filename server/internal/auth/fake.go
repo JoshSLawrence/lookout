@@ -44,7 +44,10 @@ type FakeIdentity struct {
 	Note string
 }
 
-var contosoTenantID = uuid.MustParse(config.FakeOperatorTenantID)
+var (
+	contosoTenantID  = uuid.MustParse(config.FakeOperatorTenantID)
+	fabrikamTenantID = uuid.MustParse("2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f")
+)
 
 // FakeIdentities are the identities the fake sign-in page lists.
 var FakeIdentities = []FakeIdentity{
@@ -68,7 +71,18 @@ var FakeIdentities = []FakeIdentity{
 			Email:       "blake@contoso.example",
 			Username:    "blake@contoso.example",
 		},
-		Note: "Not a Platform operator, and the Entra tenant isn't registered to an Organization. Rejected.",
+		Note: "Not a Platform operator, and the Entra tenant isn't registered to an Organization. Rejected unless invited, or already an Organization member.",
+	},
+	{
+		Key: "invitee",
+		Identity: Identity{
+			TenantID:    fabrikamTenantID,
+			ObjectID:    uuid.MustParse("6b0e4f21-8d3c-4a7e-b1f5-2c9d8e7a6f40"),
+			DisplayName: "Dana Invitee",
+			Email:       "Dana@Fabrikam.example",
+			Username:    "dana@fabrikam.example",
+		},
+		Note: "From another Entra tenant. Invite dana@fabrikam.example to let her sign in.",
 	},
 	{
 		Key: "personal",

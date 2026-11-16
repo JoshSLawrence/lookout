@@ -11,15 +11,62 @@ import (
 )
 
 type Account struct {
-	ID                 uuid.UUID
-	EntraTenantID      uuid.UUID
-	EntraObjectID      uuid.UUID
-	DisplayName        string
-	Email              *string
-	Username           *string
-	IsPlatformOperator bool
-	CreatedAt          time.Time
-	LastSignInAt       time.Time
+	ID                       uuid.UUID
+	EntraTenantID            uuid.UUID
+	EntraObjectID            uuid.UUID
+	DisplayName              string
+	Email                    *string
+	Username                 *string
+	IsConfigPlatformOperator bool
+	CreatedAt                time.Time
+	LastSignInAt             time.Time
+	DefaultOrganizationID    *uuid.UUID
+}
+
+type AuditEntry struct {
+	ID             int64
+	OrganizationID *uuid.UUID
+	ActorAccountID *uuid.UUID
+	ActingRole     string
+	Action         string
+	TargetType     string
+	TargetID       string
+	Details        []byte
+	CreatedAt      time.Time
+}
+
+type Invitation struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	Email          string
+	Status         string
+	InvitedBy      uuid.UUID
+	CreatedAt      time.Time
+	SentAt         time.Time
+	ExpiresAt      time.Time
+	RespondedAt    *time.Time
+	RespondedBy    *uuid.UUID
+}
+
+type Organization struct {
+	ID        uuid.UUID
+	Slug      string
+	Name      string
+	CreatedBy uuid.UUID
+	CreatedAt time.Time
+}
+
+type OrganizationMember struct {
+	OrganizationID uuid.UUID
+	AccountID      uuid.UUID
+	Role           string
+	JoinedAt       time.Time
+}
+
+type PlatformOperatorGrant struct {
+	AccountID uuid.UUID
+	GrantedBy uuid.UUID
+	GrantedAt time.Time
 }
 
 type Session struct {

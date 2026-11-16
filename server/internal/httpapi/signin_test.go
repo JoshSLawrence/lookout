@@ -150,7 +150,7 @@ func TestRemovingPlatformOperatorFromConfigRevokesTheRole(t *testing.T) {
 	}
 	isOperatorInDB := func(t *testing.T, h *harness) bool {
 		t.Helper()
-		return h.count(`SELECT count(*) FROM accounts WHERE entra_object_id = $1 AND is_platform_operator`, member.ObjectID) == 1
+		return h.count(`SELECT count(*) FROM accounts WHERE entra_object_id = $1 AND is_config_platform_operator`, member.ObjectID) == 1
 	}
 
 	t.Run("and the tenant still lets them in", func(t *testing.T) {

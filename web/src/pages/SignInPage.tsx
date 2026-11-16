@@ -12,8 +12,8 @@ export function SignInPage() {
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6">
       <h1 className="text-3xl font-semibold tracking-tight text-stone-900">Sign in to Lookout</h1>
       <p className="text-stone-600">
-        Sign in with your work or school Microsoft account. Your Entra tenant must be registered to
-        a Lookout Organization.
+        Sign in with your work or school Microsoft account. You need an Invitation to a Lookout
+        Organization, or to be a member of one already.
       </p>
       {error !== undefined && (
         <p

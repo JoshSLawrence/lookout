@@ -1,0 +1,199 @@
+package tenancy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+)
+
+// CreateOrganization creates an Organization. Only Platform operators can.
+// The operator becomes its first Organization admin and, if they have no
+// Default Organization yet, it becomes theirs.
+func (s *Service) CreateOrganization(ctx context.Context, operatorID uuid.UUID, name, slug string) (dbq.Organization, error) {
+	if err := s.requireOperator(ctx, operatorID); err != nil {
+		return dbq.Organization{}, err
+	}
+	name, err := cleanName(name)
+	if err != nil {
+		return dbq.Organization{}, err
+	}
+	if !ValidSlug(slug) {
+		return dbq.Organization{}, ErrInvalidSlug
+	}
+
+	var org dbq.Organization
+	err = s.inTx(ctx, func(q *dbq.Queries) error {
+		var err error
+		org, err = q.CreateOrganization(ctx, dbq.CreateOrganizationParams{Slug: slug, Name: name, CreatedBy: operatorID})
+		if isUniqueViolation(err, "organizations_slug_key") {
+			return ErrSlugTaken
+		}
+		if err != nil {
+			return fmt.Errorf("create Organization: %w", err)
+		}
+		if _, err := q.AddMember(ctx, dbq.AddMemberParams{OrganizationID: org.ID, AccountID: operatorID, Role: string(RoleAdmin)}); err != nil {
+			return fmt.Errorf("make the Platform operator the first Organization admin: %w", err)
+		}
+		if err := q.SetDefaultOrganizationIfUnset(ctx, dbq.SetDefaultOrganizationIfUnsetParams{ID: operatorID, OrganizationID: org.ID}); err != nil {
+			return fmt.Errorf("set the Default Organization: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &org.ID,
+			Actor:        audit.Account(operatorID, audit.RolePlatformOperator),
+			Action:       audit.OrganizationCreated,
+			TargetType:   audit.TargetOrganization,
+			TargetID:     org.ID.String(),
+			Details:      map[string]any{"name": org.Name, "slug": org.Slug},
+		})
+	})
+	if err != nil {
+		return dbq.Organization{}, err
+	}
+	return org, nil
+}
+
+// ListOrganizations lists every Organization, for the Platform operator
+// console. It returns nothing from inside them.
+func (s *Service) ListOrganizations(ctx context.Context, operatorID uuid.UUID) ([]dbq.ListOrganizationsRow, error) {
+	if err := s.requireOperator(ctx, operatorID); err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListOrganizations(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list Organizations: %w", err)
+	}
+	return rows, nil
+}
+
+// Members lists the Organization's members.
+func (s *Service) Members(ctx context.Context, m Membership) ([]dbq.ListMembersRow, error) {
+	rows, err := s.q.ListMembers(ctx, m.OrgID)
+	if err != nil {
+		return nil, fmt.Errorf("list members: %w", err)
+	}
+	return rows, nil
+}
+
+// SetMemberRole promotes or demotes a member. Only Organization admins can,
+// and the Organization must keep at least one Organization admin.
+func (s *Service) SetMemberRole(ctx context.Context, m Membership, accountID uuid.UUID, role Role) (dbq.GetMemberRow, error) {
+	if !m.IsAdmin() {
+		return dbq.GetMemberRow{}, ErrForbidden
+	}
+	if !role.Valid() {
+		return dbq.GetMemberRow{}, fmt.Errorf("unknown role %q", role)
+	}
+	var member dbq.GetMemberRow
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		target, err := s.lockedMember(ctx, q, m.OrgID, accountID)
+		if err != nil {
+			return err
+		}
+		member = target
+		if Role(target.Role) == role {
+			return nil
+		}
+		if Role(target.Role) == RoleAdmin {
+			if err := lastAdminCheck(ctx, q, m.OrgID); err != nil {
+				return err
+			}
+		}
+		if _, err := q.SetMemberRole(ctx, dbq.SetMemberRoleParams{OrganizationID: m.OrgID, AccountID: accountID, Role: string(role)}); err != nil {
+			return fmt.Errorf("set member role: %w", err)
+		}
+		member.Role = string(role)
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.actor(),
+			Action:       audit.MemberRoleChanged,
+			TargetType:   audit.TargetAccount,
+			TargetID:     accountID.String(),
+			Details:      map[string]any{"displayName": target.DisplayName, "from": target.Role, "to": string(role)},
+		})
+	})
+	if err != nil {
+		return dbq.GetMemberRow{}, err
+	}
+	return member, nil
+}
+
+// RemoveMember removes a member from the Organization. Only Organization
+// admins can, and the Organization must keep at least one Organization
+// admin.
+func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid.UUID) error {
+	if !m.IsAdmin() {
+		return ErrForbidden
+	}
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		target, err := s.lockedMember(ctx, q, m.OrgID, accountID)
+		if err != nil {
+			return err
+		}
+		if Role(target.Role) == RoleAdmin {
+			if err := lastAdminCheck(ctx, q, m.OrgID); err != nil {
+				return err
+			}
+		}
+		if _, err := q.RemoveMember(ctx, dbq.RemoveMemberParams{OrganizationID: m.OrgID, AccountID: accountID}); err != nil {
+			return fmt.Errorf("remove member: %w", err)
+		}
+		if err := q.ClearDefaultOrganization(ctx, dbq.ClearDefaultOrganizationParams{ID: accountID, OrganizationID: m.OrgID}); err != nil {
+			return fmt.Errorf("clear the removed member's Default Organization: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.actor(),
+			Action:       audit.MemberRemoved,
+			TargetType:   audit.TargetAccount,
+			TargetID:     accountID.String(),
+			Details:      map[string]any{"displayName": target.DisplayName, "role": target.Role},
+		})
+	})
+}
+
+// lockedMember locks the Organization against other membership changes and
+// returns one of its members.
+func (s *Service) lockedMember(ctx context.Context, q *dbq.Queries, orgID, accountID uuid.UUID) (dbq.GetMemberRow, error) {
+	if _, err := q.LockOrganization(ctx, orgID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return dbq.GetMemberRow{}, ErrNotFound
+		}
+		return dbq.GetMemberRow{}, fmt.Errorf("lock Organization: %w", err)
+	}
+	member, err := q.GetMember(ctx, dbq.GetMemberParams{OrganizationID: orgID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dbq.GetMemberRow{}, ErrNotFound
+	}
+	if err != nil {
+		return dbq.GetMemberRow{}, fmt.Errorf("read member: %w", err)
+	}
+	return member, nil
+}
+
+// lastAdminCheck fails with ErrLastAdmin if the Organization, which the
+// caller has locked, has only one Organization admin left.
+func lastAdminCheck(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) error {
+	n, err := q.CountAdmins(ctx, orgID)
+	if err != nil {
+		return fmt.Errorf("count Organization admins: %w", err)
+	}
+	if n <= 1 {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+// OrganizationAudit returns a page of the Organization's audit log. Only
+// Organization admins can read it.
+func (s *Service) OrganizationAudit(ctx context.Context, m Membership, before int64, size int32) (audit.Page, error) {
+	if !m.IsAdmin() {
+		return audit.Page{}, ErrForbidden
+	}
+	return audit.ListOrganization(ctx, s.q, m.OrgID, before, size)
+}

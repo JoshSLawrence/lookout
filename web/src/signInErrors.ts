@@ -4,7 +4,7 @@
  */
 const signInErrors: Record<string, string> = {
   tenant_not_registered:
-    "Your Entra tenant isn’t registered to a Lookout Organization that lets its users sign in. Ask an Organization admin to register your Entra tenant, then sign in again.",
+    "Lookout doesn’t know you yet: you aren’t a member of an Organization, no pending Invitation is addressed to your email or username, and your Entra tenant isn’t registered to an Organization that lets its users sign in. Ask an Organization admin to invite you, then sign in again.",
   personal_account:
     "Lookout doesn’t accept personal Microsoft accounts. Sign in with your work or school account.",
   expired: "Your sign-in took too long, or was started in another tab. Sign in again.",

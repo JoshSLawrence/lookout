@@ -2,25 +2,75 @@ import { HttpResponse, http } from "msw/http";
 
 import type { paths } from "../api/schema.gen";
 
+type Method = "get" | "post" | "put" | "patch" | "delete";
+
 /** The JSON body an operation returns with a given status, from openapi.yaml. */
 export type ResponseBody<
   Path extends keyof paths,
-  Method extends "get" | "post" | "put" | "patch" | "delete",
+  M extends Method,
   Status extends number,
-> = paths[Path][Method] extends {
+> = paths[Path][M] extends {
   responses: { [S in Status]: { content: { "application/json": infer Body } } };
 }
   ? Body
   : never;
 
-/** Matches an API path on any origin. */
+/** The JSON body an operation takes, from openapi.yaml. */
+export type RequestBody<Path extends keyof paths, M extends Method> = paths[Path][M] extends {
+  requestBody: { content: { "application/json": infer Body } };
+}
+  ? Body
+  : never;
+
+/** Matches an API path, with its {params}, on any origin. */
 function apiPath(path: keyof paths): string {
-  return `*${path}`;
+  return `*${path.replace(/\{(\w+)\}/g, ":$1")}`;
+}
+
+/** Answers one operation with a JSON body. */
+function json<Path extends keyof paths, M extends Method, Status extends number>(
+  method: M,
+  path: Path,
+  status: Status,
+  body: ResponseBody<Path, M, Status>,
+  onRequest: (request: Request, params: Record<string, string>) => void = () => undefined,
+) {
+  return http[method](apiPath(path), ({ request, params }) => {
+    onRequest(request, params as Record<string, string>);
+    return HttpResponse.json(body as object, { status });
+  });
+}
+
+/** Answers one operation with 204 and no body. */
+function noContent(
+  method: Method,
+  path: keyof paths,
+  onRequest: (request: Request, params: Record<string, string>) => void = () => undefined,
+) {
+  return http[method](apiPath(path), ({ request, params }) => {
+    onRequest(request, params as Record<string, string>);
+    return new HttpResponse(null, { status: 204 });
+  });
 }
 
 type Me = ResponseBody<"/api/v1/me", "get", 200>;
+type MyOrganization = Me["organizations"][number];
 
-/** A signed-in Platform operator, as GET /api/v1/me returns it. */
+export const contoso: MyOrganization = {
+  id: "c0c0c0c0-0000-4000-8000-000000000001",
+  slug: "contoso",
+  name: "Contoso",
+  role: "admin",
+};
+
+export const fabrikam: MyOrganization = {
+  id: "c0c0c0c0-0000-4000-8000-000000000002",
+  slug: "fabrikam",
+  name: "Fabrikam",
+  role: "member",
+};
+
+/** A signed-in Platform operator with no Organizations, as GET /api/v1/me returns it. */
 export const testMe: Me = {
   account: {
     id: "0e1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b",
@@ -32,7 +82,16 @@ export const testMe: Me = {
     lastSignInAt: "2026-11-15T12:00:00Z",
   },
   isPlatformOperator: true,
+  organizations: [],
+  defaultOrganizationSlug: null,
   csrfToken: "test-csrf-token",
+};
+
+/** testMe as an Organization admin of Contoso and a member of Fabrikam. */
+export const testMeWithOrgs: Me = {
+  ...testMe,
+  organizations: [contoso, fabrikam],
+  defaultOrganizationSlug: "contoso",
 };
 
 const unauthorized: ResponseBody<"/api/v1/me", "get", 401> = {
@@ -43,20 +102,65 @@ const unauthorized: ResponseBody<"/api/v1/me", "get", 401> = {
 /** MSW handlers whose responses are typed from the generated client. */
 export const handlers = {
   getMeta: (body: ResponseBody<"/api/v1/meta", "get", 200> = { version: "1.2.3" }) =>
-    http.get(apiPath("/api/v1/meta"), () => HttpResponse.json(body)),
+    json("get", "/api/v1/meta", 200, body),
 
   getMetaFails: (status = 503) =>
     http.get(apiPath("/api/v1/meta"), () => new HttpResponse(null, { status })),
 
-  getMe: (body: Me = testMe) => http.get(apiPath("/api/v1/me"), () => HttpResponse.json(body)),
+  getMe: (body: Me = testMe) => json("get", "/api/v1/me", 200, body),
 
   getMeUnauthorized: () =>
     http.get(apiPath("/api/v1/me"), () => HttpResponse.json(unauthorized, { status: 401 })),
 
   /** Calls onRequest with each sign-out request, then answers 204. */
   signOut: (onRequest: (request: Request) => void = () => undefined) =>
-    http.post(apiPath("/api/v1/auth/logout"), ({ request }) => {
-      onRequest(request);
-      return new HttpResponse(null, { status: 204 });
+    noContent("post", "/api/v1/auth/logout", onRequest),
+
+  myInvitations: (body: ResponseBody<"/api/v1/me/invitations", "get", 200> = { invitations: [] }) =>
+    json("get", "/api/v1/me/invitations", 200, body),
+
+  acceptInvitation: (
+    org: MyOrganization,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/me/invitations/{invitationId}/accept", 200, org, onRequest),
+
+  setDefaultOrganization: (onRequest?: (r: Request) => void) =>
+    noContent("put", "/api/v1/me/default-organization", onRequest),
+
+  getOrganization: (org: MyOrganization) => json("get", "/api/v1/orgs/{orgSlug}", 200, org),
+
+  getOrganizationNotFound: () =>
+    json("get", "/api/v1/orgs/{orgSlug}", 404, {
+      code: "organization_not_found",
+      message: "There's no Organization with this slug that you're a member of.",
     }),
+
+  members: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/members", 200, body),
+
+  setMemberRoleConflict: (message: string) =>
+    json("put", "/api/v1/orgs/{orgSlug}/members/{accountId}/role", 409, {
+      code: "last_organization_admin",
+      message,
+    }),
+
+  invitations: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/invitations", 200, body),
+
+  createInvitation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/invitations", 201, body, onRequest),
+
+  allOrganizations: (
+    body: ResponseBody<"/api/v1/platform/organizations", "get", 200> = { organizations: [] },
+  ) => json("get", "/api/v1/platform/organizations", 200, body),
+
+  createOrganization: (
+    body: ResponseBody<"/api/v1/platform/organizations", "post", 201>,
+    onRequest?: (r: Request) => void,
+  ) => json("post", "/api/v1/platform/organizations", 201, body, onRequest),
+
+  operators: (body: ResponseBody<"/api/v1/platform/operators", "get", 200>) =>
+    json("get", "/api/v1/platform/operators", 200, body),
 };

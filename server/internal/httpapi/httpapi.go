@@ -17,6 +17,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // Server implements api.StrictServerInterface.
@@ -34,6 +35,9 @@ type Server struct {
 	SignIn *signin.Service
 	// Sessions holds sessions.
 	Sessions *session.Store
+	// Tenancy manages Organizations, their members and Invitations, and the
+	// Platform operator role.
+	Tenancy *tenancy.Service
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -44,7 +48,7 @@ func (s *Server) GetMeta(context.Context, api.GetMetaRequestObject) (api.GetMeta
 }
 
 // Register mounts every API route on mux, behind the session and CSRF
-// middleware.
+// middleware and the authorization layer.
 func Register(mux *http.ServeMux, s *Server) {
 	strict := api.NewStrictHandlerWithOptions(s, nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  s.badRequest,
@@ -54,6 +58,9 @@ func Register(mux *http.ServeMux, s *Server) {
 	api.HandlerWithOptions(strict, api.StdHTTPServerOptions{
 		BaseRouter:       routes,
 		ErrorHandlerFunc: s.badRequest,
+		// Runs after routing, so it sees each route's pattern and path
+		// values.
+		Middlewares: []api.MiddlewareFunc{s.authorize},
 	})
 	mux.Handle("/api/", s.sessions(routes))
 }

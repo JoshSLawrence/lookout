@@ -98,17 +98,42 @@ registration** per deployment
    `LOOKOUT_PLATFORM_OPERATORS`.
 
 Only `lookout api` reads these settings; `worker` and `migrate` start
-without them. `LOOKOUT_PLATFORM_OPERATORS` is authoritative: removing an
-Account from it takes the Platform operator role away at that Account's next
-sign-in, and ends its other sessions.
+without them. `LOOKOUT_PLATFORM_OPERATORS` is authoritative for the role it
+grants: removing an Account from it takes that away when the API next starts
+or the Account next signs in, and ends its sessions. Platform operators can
+also grant the role to other Accounts in the operator console (`/platform`).
+Those grants are separate: config changes never touch them, and the console
+can't revoke a config-listed Platform operator.
 
-Until Organizations exist, only Platform operators can sign in. Personal
-Microsoft accounts never can. Sessions live in Postgres behind an HttpOnly,
-Secure, SameSite=Lax cookie; they end after 12 hours, or 2 hours unused.
+Lookout admits someone at sign-in if they're a Platform operator, a member of
+an Organization, or have a pending Invitation addressed to their email or
+username (compared ignoring case). Personal Microsoft accounts never get in.
+Sessions live in Postgres behind an HttpOnly, Secure, SameSite=Lax cookie;
+they end after 12 hours, or 2 hours unused.
 
 In fake mode, **Sign in with Microsoft** opens a fake sign-in page that lists
 seeded identities instead: a Platform operator, someone whose Entra tenant
-isn't registered, and a personal Microsoft account.
+isn't registered, someone from another Entra tenant to invite
+(`dana@fabrikam.example`), and a personal Microsoft account.
+
+### Organizations
+
+Organizations are the tenancy boundary
+([ADR-0007](docs/adr/0007-organizations-from-day-one.md)). A Platform
+operator creates each one in the operator console and becomes its first
+Organization admin; being a Platform operator gives no access to any other
+Organization. Organization admins invite people by email, promote, demote and
+remove members, and read the Organization's audit log. Invitations expire
+after 14 days and can be resent or revoked. Lookout doesn't email them yet:
+invitees accept them from their Account page.
+
+Every Organization's API lives under `/api/v1/orgs/{orgSlug}/`. One
+authorization layer resolves the signed-in Account's membership for each of
+those requests, and answers 404 to anyone who isn't a member, so an
+Organization's existence never leaks.
+
+The audit log is append-only: a Postgres trigger rejects every UPDATE,
+DELETE and TRUNCATE on it.
 
 `.env.example` lists the settings for local development. Each process serves
 `/healthz`, `/readyz` and Prometheus `/metrics` on its listen address; the web

@@ -29,6 +29,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/version"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
@@ -147,6 +148,8 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Identity:      set.Identity,
 		Sessions:      sessions,
 		SignIn:        signIn,
+		// Invitations aren't emailed until Mail connections exist (#8).
+		Tenancy: tenancy.New(pool, tenancy.NoInvitationMail{Log: log}, log),
 	})
 	ops.Register(mux, ops.NewRegistry("api"), readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)

@@ -12,6 +12,15 @@ import { meQuery } from "./api/queries";
 import { AppShell } from "./components/AppShell";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
+import { InvitationsPage } from "./pages/org/InvitationsPage";
+import { MembersPage } from "./pages/org/MembersPage";
+import { OrgAuditPage } from "./pages/org/OrgAuditPage";
+import { OrgHomePage } from "./pages/org/OrgHomePage";
+import { OrgLayout } from "./pages/org/OrgLayout";
+import { PlatformAuditPage } from "./pages/platform/PlatformAuditPage";
+import { PlatformLayout } from "./pages/platform/PlatformLayout";
+import { PlatformOperatorsPage } from "./pages/platform/PlatformOperatorsPage";
+import { PlatformOrganizationsPage } from "./pages/platform/PlatformOrganizationsPage";
 import { SignInPage } from "./pages/SignInPage";
 
 export interface RouterContext {
@@ -53,9 +62,23 @@ const signedInRoute = createRoute({
   component: AppShell,
 });
 
+// The home page sends anyone with an Organization to their Default
+// Organization. It reloads the Account, whose Organizations may have
+// changed.
 const indexRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/",
+  beforeLoad: async ({ context }) => {
+    const me = await context.queryClient.query(meQuery);
+    if (me.defaultOrganizationSlug) {
+      redirect({
+        to: "/o/$orgSlug",
+        params: { orgSlug: me.defaultOrganizationSlug },
+        replace: true,
+        throw: true,
+      });
+    }
+  },
   component: HomePage,
 });
 
@@ -65,9 +88,71 @@ const accountRoute = createRoute({
   component: AccountPage,
 });
 
+// An Organization's pages. The API answers 404 for an Organization the
+// Account isn't a member of, and OrgLayout says so.
+const orgRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/o/$orgSlug",
+  component: OrgLayout,
+});
+
+const orgIndexRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/",
+  component: OrgHomePage,
+});
+
+const membersRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/members",
+  component: MembersPage,
+});
+
+const invitationsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/invitations",
+  component: InvitationsPage,
+});
+
+const orgAuditRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/audit",
+  component: OrgAuditPage,
+});
+
+// The Platform operator console.
+const platformRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/platform",
+  component: PlatformLayout,
+});
+
+const platformIndexRoute = createRoute({
+  getParentRoute: () => platformRoute,
+  path: "/",
+  component: PlatformOrganizationsPage,
+});
+
+const platformOperatorsRoute = createRoute({
+  getParentRoute: () => platformRoute,
+  path: "/operators",
+  component: PlatformOperatorsPage,
+});
+
+const platformAuditRoute = createRoute({
+  getParentRoute: () => platformRoute,
+  path: "/audit",
+  component: PlatformAuditPage,
+});
+
 export const routeTree = rootRoute.addChildren([
   signInRoute,
-  signedInRoute.addChildren([indexRoute, accountRoute]),
+  signedInRoute.addChildren([
+    indexRoute,
+    accountRoute,
+    orgRoute.addChildren([orgIndexRoute, membersRoute, invitationsRoute, orgAuditRoute]),
+    platformRoute.addChildren([platformIndexRoute, platformOperatorsRoute, platformAuditRoute]),
+  ]),
 ]);
 
 export function createAppRouter(queryClient: QueryClient) {

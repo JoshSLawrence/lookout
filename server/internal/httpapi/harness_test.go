@@ -23,6 +23,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // harness is the API over TLS, in front of a fresh database, with the fake
@@ -47,6 +48,8 @@ type harnessOptions struct {
 	invalidRequests bool
 	// pool, if set, is the database to use, so two harnesses can share one.
 	pool *pgxpool.Pool
+	// mailer, if set, receives Invitation emails.
+	mailer tenancy.InvitationMailer
 }
 
 func newHarness(t *testing.T, opts harnessOptions) *harness {
@@ -87,6 +90,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		PublicBaseURL: base,
 		Identity:      idp,
 		Sessions:      sessions,
+		Tenancy:       tenancy.New(pool, opts.mailer, log),
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -115,10 +119,12 @@ func newBrowser(t *testing.T, srv *httptest.Server) *http.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := srv.Client()
+	// srv.Client returns the same client every time, so copy it: each
+	// browser needs its own cookie jar.
+	c := *srv.Client()
 	c.Jar = jar
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return c
+	return &c
 }
 
 // response is an HTTP response, read in full.
@@ -133,10 +139,15 @@ type response struct {
 
 func (h *harness) do(c *http.Client, method, target string, header http.Header) *response {
 	h.t.Helper()
+	return h.send(c, method, target, header, nil)
+}
+
+func (h *harness) send(c *http.Client, method, target string, header http.Header, reqBody io.Reader) *response {
+	h.t.Helper()
 	if !strings.HasPrefix(target, "https://") {
 		target = h.base + target
 	}
-	req, err := http.NewRequestWithContext(h.t.Context(), method, target, nil)
+	req, err := http.NewRequestWithContext(h.t.Context(), method, target, reqBody)
 	if err != nil {
 		h.t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 const getAccountByEntraIdentity = `-- name: GetAccountByEntraIdentity :one
-SELECT id, entra_tenant_id, entra_object_id, display_name, email, username, is_platform_operator, created_at, last_sign_in_at FROM accounts
+SELECT id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id FROM accounts
 WHERE entra_tenant_id = $1 AND entra_object_id = $2
 `
 
@@ -31,23 +31,25 @@ func (q *Queries) GetAccountByEntraIdentity(ctx context.Context, arg GetAccountB
 		&i.DisplayName,
 		&i.Email,
 		&i.Username,
-		&i.IsPlatformOperator,
+		&i.IsConfigPlatformOperator,
 		&i.CreatedAt,
 		&i.LastSignInAt,
+		&i.DefaultOrganizationID,
 	)
 	return i, err
 }
 
 const revokeDelistedPlatformOperators = `-- name: RevokeDelistedPlatformOperators :many
-UPDATE accounts SET is_platform_operator = false
-WHERE is_platform_operator
+UPDATE accounts SET is_config_platform_operator = false
+WHERE is_config_platform_operator
   AND entra_tenant_id::text || ':' || entra_object_id::text <> ALL ($1::text[])
 RETURNING id
 `
 
 // Takes the config-derived Platform operator role away from every Account
 // not in LOOKOUT_PLATFORM_OPERATORS, given as "<tenant ID>:<object ID>"
-// pairs of lowercase GUIDs, and returns their IDs.
+// pairs of lowercase GUIDs, and returns their IDs. Grants made in the app
+// are separate, and stay.
 func (q *Queries) RevokeDelistedPlatformOperators(ctx context.Context, listed []string) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, revokeDelistedPlatformOperators, listed)
 	if err != nil {
@@ -69,8 +71,8 @@ func (q *Queries) RevokeDelistedPlatformOperators(ctx context.Context, listed []
 }
 
 const revokePlatformOperator = `-- name: RevokePlatformOperator :execrows
-UPDATE accounts SET is_platform_operator = false
-WHERE id = $1 AND is_platform_operator
+UPDATE accounts SET is_config_platform_operator = false
+WHERE id = $1 AND is_config_platform_operator
 `
 
 // Takes the config-derived Platform operator role away from an Account no
@@ -85,7 +87,7 @@ func (q *Queries) RevokePlatformOperator(ctx context.Context, id uuid.UUID) (int
 
 const upsertAccountOnSignIn = `-- name: UpsertAccountOnSignIn :one
 INSERT INTO accounts (
-    entra_tenant_id, entra_object_id, display_name, email, username, is_platform_operator, last_sign_in_at
+    entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, last_sign_in_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, now()
 )
@@ -93,25 +95,25 @@ ON CONFLICT (entra_tenant_id, entra_object_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     email = EXCLUDED.email,
     username = EXCLUDED.username,
-    is_platform_operator = EXCLUDED.is_platform_operator,
+    is_config_platform_operator = EXCLUDED.is_config_platform_operator,
     last_sign_in_at = now()
-RETURNING id, entra_tenant_id, entra_object_id, display_name, email, username, is_platform_operator, created_at, last_sign_in_at
+RETURNING id, entra_tenant_id, entra_object_id, display_name, email, username, is_config_platform_operator, created_at, last_sign_in_at, default_organization_id
 `
 
 type UpsertAccountOnSignInParams struct {
-	EntraTenantID      uuid.UUID
-	EntraObjectID      uuid.UUID
-	DisplayName        string
-	Email              *string
-	Username           *string
-	IsPlatformOperator bool
+	EntraTenantID            uuid.UUID
+	EntraObjectID            uuid.UUID
+	DisplayName              string
+	Email                    *string
+	Username                 *string
+	IsConfigPlatformOperator bool
 }
 
 // Creates the Account on its first sign-in, or refreshes its profile, last
-// sign-in time and Platform operator role. The role comes from
-// LOOKOUT_PLATFORM_OPERATORS alone, so removing an Account from it revokes
-// the role at the next sign-in. (#7 adds in-app grants as a separate stored
-// grant.)
+// sign-in time and config-derived Platform operator role. That part of the
+// role comes from LOOKOUT_PLATFORM_OPERATORS alone, so removing an Account
+// from it revokes it at the next sign-in. Grants made in the app live in
+// platform_operator_grants, which this leaves alone.
 func (q *Queries) UpsertAccountOnSignIn(ctx context.Context, arg UpsertAccountOnSignInParams) (Account, error) {
 	row := q.db.QueryRow(ctx, upsertAccountOnSignIn,
 		arg.EntraTenantID,
@@ -119,7 +121,7 @@ func (q *Queries) UpsertAccountOnSignIn(ctx context.Context, arg UpsertAccountOn
 		arg.DisplayName,
 		arg.Email,
 		arg.Username,
-		arg.IsPlatformOperator,
+		arg.IsConfigPlatformOperator,
 	)
 	var i Account
 	err := row.Scan(
@@ -129,9 +131,10 @@ func (q *Queries) UpsertAccountOnSignIn(ctx context.Context, arg UpsertAccountOn
 		&i.DisplayName,
 		&i.Email,
 		&i.Username,
-		&i.IsPlatformOperator,
+		&i.IsConfigPlatformOperator,
 		&i.CreatedAt,
 		&i.LastSignInAt,
+		&i.DefaultOrganizationID,
 	)
 	return i, err
 }

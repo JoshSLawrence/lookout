@@ -18,7 +18,7 @@ describe("SignInPage", () => {
     server.use(handlers.getMeta());
     renderApp("/sign-in?error=tenant_not_registered");
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Ask an Organization admin to register your Entra tenant",
+      "Ask an Organization admin to invite you",
     );
   });
 

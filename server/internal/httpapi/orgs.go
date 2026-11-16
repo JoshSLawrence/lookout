@@ -1,0 +1,246 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// The Organization-scoped handlers. authorize has already resolved the
+// signed-in Account's membership of {orgSlug}, and checked its role; every
+// handler passes the membership, and so its Organization ID, to package
+// tenancy.
+
+const (
+	memberNotFound     = "This Account isn't a member of this Organization. Reload the list of members."
+	invitationNotFound = "This Organization has no Invitation with this ID. Reload the list of Invitations."
+)
+
+// GetOrganization implements GET /api/v1/orgs/{orgSlug}.
+func (s *Server) GetOrganization(ctx context.Context, _ api.GetOrganizationRequestObject) (api.GetOrganizationResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetOrganization200JSONResponse(myOrganization(m)), nil
+}
+
+// ListMembers implements GET /api/v1/orgs/{orgSlug}/members.
+func (s *Server) ListMembers(ctx context.Context, _ api.ListMembersRequestObject) (api.ListMembersResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Tenancy.Members(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out := api.MemberList{Members: make([]api.Member, len(rows))}
+	for i, r := range rows {
+		out.Members[i] = memberJSON(dbq.GetMemberRow(r))
+	}
+	return api.ListMembers200JSONResponse(out), nil
+}
+
+// SetMemberRole implements PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role.
+func (s *Server) SetMemberRole(ctx context.Context, req api.SetMemberRoleRequestObject) (api.SetMemberRoleResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	role := tenancy.Role(req.Body.Role)
+	if !role.Valid() {
+		return badRequest(fmt.Sprintf("%q isn't a role. Use member or admin.", req.Body.Role)), nil
+	}
+	member, err := s.Tenancy.SetMemberRole(ctx, m, req.AccountId, role)
+	if err != nil {
+		return failure(err, memberNotFound)
+	}
+	return api.SetMemberRole200JSONResponse(memberJSON(member)), nil
+}
+
+// RemoveMember implements DELETE /api/v1/orgs/{orgSlug}/members/{accountId}.
+func (s *Server) RemoveMember(ctx context.Context, req api.RemoveMemberRequestObject) (api.RemoveMemberResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Tenancy.RemoveMember(ctx, m, req.AccountId); err != nil {
+		return failure(err, memberNotFound)
+	}
+	return api.RemoveMember204Response{}, nil
+}
+
+// ListInvitations implements GET /api/v1/orgs/{orgSlug}/invitations.
+func (s *Server) ListInvitations(ctx context.Context, _ api.ListInvitationsRequestObject) (api.ListInvitationsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Tenancy.Invitations(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	now := time.Now()
+	out := api.InvitationList{Invitations: make([]api.Invitation, len(rows))}
+	for i, r := range rows {
+		out.Invitations[i] = invitationJSON(dbq.GetInvitationRow(r), now)
+	}
+	return api.ListInvitations200JSONResponse(out), nil
+}
+
+// CreateInvitation implements POST /api/v1/orgs/{orgSlug}/invitations.
+func (s *Server) CreateInvitation(ctx context.Context, req api.CreateInvitationRequestObject) (api.CreateInvitationResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inv, err := s.Tenancy.Invite(ctx, m, accountName(ctx), req.Body.Email)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	return api.CreateInvitation201JSONResponse(invitationJSON(inv, time.Now())), nil
+}
+
+// ResendInvitation implements POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend.
+func (s *Server) ResendInvitation(ctx context.Context, req api.ResendInvitationRequestObject) (api.ResendInvitationResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inv, err := s.Tenancy.ResendInvitation(ctx, m, accountName(ctx), req.InvitationId)
+	if err != nil {
+		return failure(err, invitationNotFound)
+	}
+	return api.ResendInvitation200JSONResponse(invitationJSON(inv, time.Now())), nil
+}
+
+// RevokeInvitation implements POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke.
+func (s *Server) RevokeInvitation(ctx context.Context, req api.RevokeInvitationRequestObject) (api.RevokeInvitationResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inv, err := s.Tenancy.RevokeInvitation(ctx, m, req.InvitationId)
+	if err != nil {
+		return failure(err, invitationNotFound)
+	}
+	return api.RevokeInvitation200JSONResponse(invitationJSON(inv, time.Now())), nil
+}
+
+// ListOrganizationAudit implements GET /api/v1/orgs/{orgSlug}/audit.
+func (s *Server) ListOrganizationAudit(ctx context.Context, req api.ListOrganizationAuditRequestObject) (api.ListOrganizationAuditResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	before, size, bad := pageParams(req.Params.Cursor, req.Params.Limit)
+	if bad != nil {
+		return *bad, nil
+	}
+	page, err := s.Tenancy.OrganizationAudit(ctx, m, before, size)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out, err := auditPageJSON(page)
+	if err != nil {
+		return nil, err
+	}
+	return api.ListOrganizationAudit200JSONResponse(out), nil
+}
+
+// accountName is the signed-in Account's display name.
+func accountName(ctx context.Context) string {
+	sess, _ := session.FromContext(ctx)
+	return sess.Account.DisplayName
+}
+
+func myOrganization(m tenancy.Membership) api.MyOrganization {
+	return api.MyOrganization{Id: m.OrgID, Slug: m.Slug, Name: m.Name, Role: api.Role(m.Role)}
+}
+
+func memberJSON(r dbq.GetMemberRow) api.Member {
+	return api.Member{
+		Account:      api.AccountSummary{Id: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username},
+		Role:         api.Role(r.Role),
+		JoinedAt:     r.JoinedAt,
+		LastSignInAt: r.LastSignInAt,
+	}
+}
+
+func invitationJSON(r dbq.GetInvitationRow, now time.Time) api.Invitation {
+	return api.Invitation{
+		Id:          r.ID,
+		Email:       r.Email,
+		Status:      api.InvitationStatus(tenancy.InvitationStatus(r.Status, r.ExpiresAt, now)),
+		InvitedBy:   api.AccountName{Id: r.InvitedBy, DisplayName: r.InvitedByName},
+		CreatedAt:   r.CreatedAt,
+		SentAt:      r.SentAt,
+		ExpiresAt:   r.ExpiresAt,
+		RespondedAt: r.RespondedAt,
+	}
+}
+
+// pageParams reads an audit page's cursor and size, or returns the 400 to
+// send if they're wrong.
+func pageParams(cursor *string, limit *int) (int64, int32, *apiError) {
+	size := int32(audit.DefaultPageSize)
+	if limit != nil {
+		if *limit < 1 || *limit > audit.MaxPageSize {
+			e := badRequest(fmt.Sprintf("limit must be between 1 and %d.", audit.MaxPageSize))
+			return 0, 0, &e
+		}
+		size = int32(*limit)
+	}
+	var before int64
+	if cursor != nil {
+		n, err := strconv.ParseInt(*cursor, 10, 64)
+		if err != nil || n < 1 {
+			e := badRequest("cursor isn't one Lookout gave out. Use the nextCursor of the previous page, or leave it out.")
+			return 0, 0, &e
+		}
+		before = n
+	}
+	return before, size, nil
+}
+
+func auditPageJSON(p audit.Page) (api.AuditPage, error) {
+	out := api.AuditPage{Entries: make([]api.AuditEntry, len(p.Entries))}
+	for i, e := range p.Entries {
+		details := map[string]any{}
+		if err := json.Unmarshal(e.Details, &details); err != nil {
+			return api.AuditPage{}, fmt.Errorf("decode audit entry %d: %w", e.ID, err)
+		}
+		actor := api.AuditActor{Type: api.AuditActorTypeSystem}
+		if e.ActorAccountID != nil {
+			name := "Unknown Account"
+			if e.ActorName != nil {
+				name = *e.ActorName
+			}
+			actor = api.AuditActor{Type: api.AuditActorTypeAccount, Account: &api.AuditActorAccount{Id: *e.ActorAccountID, DisplayName: name}}
+		}
+		out.Entries[i] = api.AuditEntry{
+			Id:             strconv.FormatInt(e.ID, 10),
+			At:             e.CreatedAt,
+			Actor:          actor,
+			ActingRole:     api.AuditEntryActingRole(e.ActingRole),
+			Action:         e.Action,
+			Target:         api.AuditTarget{Type: e.TargetType, Id: e.TargetID},
+			OrganizationId: e.OrganizationID,
+			Details:        details,
+		}
+	}
+	if p.Next > 0 {
+		next := strconv.FormatInt(p.Next, 10)
+		out.NextCursor = &next
+	}
+	return out, nil
+}
