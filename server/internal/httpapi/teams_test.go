@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 )
 
 func (h *harness) createTeam(b *browser, slug, name string) api.Team {
@@ -562,7 +563,7 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 // TestTeamIsolationCoversEveryTeamChange fails when an operation that
 // changes a Team isn't attacked by TestTeamIsolationWithinAnOrganization.
 func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
-	spec, err := api.GetSpec()
+	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)
 	}

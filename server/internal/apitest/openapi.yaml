@@ -1,0 +1,2030 @@
+openapi: 3.0.3
+info:
+  title: Lookout API
+  version: 0.1.0
+  description: |
+    The HTTP API behind the Lookout web app. This file is the source of truth:
+    the Go server interfaces and the TypeScript client are generated from it,
+    and tests validate every request and response against it.
+
+    **Sessions.** Signing in sets an HttpOnly, Secure, SameSite=Lax session
+    cookie, `__Host-lookout_session`. It's an opaque reference to a row in
+    Postgres, so no token reaches the browser and signing out revokes it
+    server-side.
+
+    **CSRF.** Every request that isn't GET, HEAD or OPTIONS must send the
+    `X-Lookout-CSRF` header, or it's rejected with 403. With a session, the
+    header must be the session's `csrfToken` from GET /api/v1/me.
+
+    **Tenancy.** Organizations are the tenancy boundary. Everything inside
+    one lives under `/api/v1/orgs/{orgSlug}/`, and only that Organization's
+    members can see it: for anyone else the Organization answers 404, as if
+    it didn't exist. Being a Platform operator grants no access to an
+    Organization the Account isn't a member of. An action that needs an
+    Organization admin answers 403 to other members.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: /
+tags:
+  - name: meta
+    description: Information about this Lookout deployment.
+  - name: auth
+    description: Signing in with Entra and signing out.
+  - name: accounts
+    description: The signed-in Account, its Organizations and its Invitations.
+  - name: organizations
+    description: An Organization and its members. Only its members can see it.
+  - name: teams
+    description: |
+      Teams in an Organization, their Team members and Team owners. Any
+      member can see them and create one. Team owners manage their Team, and
+      Organization admins can act as a Team owner of any Team.
+  - name: invitations
+    description: Invitations to join an Organization, which Organization admins send.
+  - name: audit
+    description: The append-only audit log.
+  - name: platform
+    description: The Platform operator console. Only Platform operators can use it.
+security:
+  - session: []
+paths:
+  /api/v1/meta:
+    get:
+      operationId: getMeta
+      summary: Get deployment metadata
+      description: Returns information about the running Lookout deployment, such as its version.
+      tags:
+        - meta
+      security: []
+      responses:
+        "200":
+          description: Metadata about this deployment.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Meta"
+  /api/v1/auth/login:
+    get:
+      operationId: startSignIn
+      summary: Start signing in
+      description: |
+        Starts the OpenID Connect authorization-code flow with PKCE against
+        the deployment's sign-in app registration. It records the flow's
+        state, nonce and PKCE verifier server-side, sets a short-lived
+        HttpOnly cookie that refers to them, and redirects the browser to
+        Entra. In fake mode it redirects to the fake sign-in page instead.
+
+        If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
+      tags:
+        - auth
+      security: []
+      responses:
+        "302":
+          description: Redirect to the identity provider, or to the sign-in page with an error.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Set-Cookie:
+              description: The short-lived `__Host-lookout_signin` cookie.
+              schema:
+                type: string
+  /api/v1/auth/callback:
+    get:
+      operationId: completeSignIn
+      summary: Finish signing in
+      description: |
+        The redirect URI of the sign-in app registration. It redeems the
+        authorization code, validates the ID token, applies the sign-in gate,
+        creates or updates the Account and starts a session.
+
+        It always redirects: with the session cookie set, to `/o/<slug>`
+        for the Account's Default Organization, or to `/` if it has none; or
+        to `/sign-in?error=<code>`, where the code says why sign-in failed:
+
+        - `tenant_not_registered`: the person isn't a Platform operator or an
+          Organization member, no pending Invitation is addressed to their
+          UPN, and their home Entra tenant isn't registered to an
+          Organization that lets its users sign in.
+        - `personal_account`: a personal Microsoft account, which Lookout
+          never accepts.
+        - `guest_account`: a guest (B2B) ID token, issued by a tenant other
+          than the person's home tenant. Accounts are keyed on the home
+          tenant, so the person must sign in with their home organization
+          account.
+        - `expired`: the sign-in took too long, or was started in another tab.
+        - `cancelled`: the person cancelled at the identity provider.
+        - `unavailable`: Lookout couldn't reach Entra.
+        - `failed`: anything else.
+      tags:
+        - auth
+      security: []
+      parameters:
+        - name: code
+          in: query
+          description: The authorization code from the identity provider.
+          schema:
+            type: string
+        - name: state
+          in: query
+          description: The state value sent with the authorization request.
+          schema:
+            type: string
+        - name: error
+          in: query
+          description: An OAuth error code, when the identity provider didn't sign the person in.
+          schema:
+            type: string
+        - name: error_description
+          in: query
+          description: The identity provider's explanation of `error`.
+          schema:
+            type: string
+        - name: __Host-lookout_signin
+          in: cookie
+          description: Refers to the sign-in flow that GET /api/v1/auth/login started.
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to the app, or to the sign-in page with an error.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Set-Cookie:
+              description: The session cookie on success; always clears the sign-in cookie.
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/auth/fake/authorize:
+    get:
+      operationId: showFakeSignInPage
+      summary: Show the fake sign-in page
+      description: |
+        Only in fake mode (`LOOKOUT_AZURE=fake`); otherwise it answers 404.
+        It stands in for Entra's authorize endpoint: an HTML page listing the
+        seeded identities, each a link back to GET /api/v1/auth/callback with
+        an authorization code, so everything after the identity provider
+        runs the real code path.
+      tags:
+        - auth
+      security: []
+      parameters:
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: nonce
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: code_challenge
+          in: query
+          required: true
+          description: The PKCE S256 code challenge.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{43}$"
+        - name: code_challenge_method
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - S256
+      responses:
+        "200":
+          description: The fake sign-in page.
+          content:
+            text/html:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/auth/logout:
+    post:
+      operationId: signOut
+      summary: Sign out
+      description: |
+        Deletes the session server-side, so the session cookie stops working
+        at once, and clears it from the browser.
+      tags:
+        - auth
+      security:
+        - session: []
+          csrf: []
+      responses:
+        "204":
+          description: Signed out.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/me:
+    get:
+      operationId: getMe
+      summary: Get the signed-in Account
+      tags:
+        - accounts
+      responses:
+        "200":
+          description: The signed-in Account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/me/default-organization:
+    put:
+      operationId: setDefaultOrganization
+      summary: Set the Default Organization
+      description: Sets the Organization the Account lands in after signing in. It must be one of the Account's Organizations; otherwise it answers 404.
+      tags:
+        - accounts
+      security:
+        - session: []
+          csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetDefaultOrganizationRequest"
+      responses:
+        "204":
+          description: The Default Organization is set.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/me/invitations:
+    get:
+      operationId: listMyInvitations
+      summary: List the Account's pending Invitations
+      description: |
+        Pending, unexpired Invitations addressed to the signed-in Account's
+        UPN, compared ignoring case. The email claim never counts.
+      tags:
+        - accounts
+      responses:
+        "200":
+          description: The pending Invitations, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyInvitationList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/me/invitations/{invitationId}/accept:
+    post:
+      operationId: acceptInvitation
+      summary: Accept an Invitation
+      description: |
+        Joins the Organization as a member. The Invitation must be pending and
+        addressed to the signed-in Account's UPN, ignoring case; otherwise it
+        answers 404. The email claim never counts. An expired Invitation answers 409. If the Account has no
+        Default Organization yet, this Organization becomes it.
+      tags:
+        - accounts
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/InvitationId"
+      responses:
+        "200":
+          description: The Account's membership of the Organization it joined.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyOrganization"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/me/invitations/{invitationId}/decline:
+    post:
+      operationId: declineInvitation
+      summary: Decline an Invitation
+      description: The Invitation must be pending and addressed to the signed-in Account's UPN, ignoring case; otherwise it answers 404.
+      tags:
+        - accounts
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/InvitationId"
+      responses:
+        "204":
+          description: Declined.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}:
+    get:
+      operationId: getOrganization
+      summary: Get an Organization
+      description: The Organization, and the signed-in Account's role in it.
+      tags:
+        - organizations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyOrganization"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/members:
+    get:
+      operationId: listMembers
+      summary: List Organization members
+      tags:
+        - organizations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: Every member, with their role and last sign-in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/members/{accountId}:
+    get:
+      operationId: getMember
+      summary: Get an Organization member and their Teams
+      description: |
+        Any member. The member, and each Team they're on with their role
+        there. `lastTeamOwner` marks the Teams where removing them from the
+        Organization needs a replacement Team owner.
+      tags:
+        - organizations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: The member and their Teams.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: removeMember
+      summary: Remove an Organization member
+      description: |
+        Organization admins only. An Organization always keeps at least one
+        Organization admin, so removing the last one answers 409.
+
+        Removing someone also removes them from every Team they're on. Every
+        Team keeps at least one Team owner, so for each Team where they're
+        the last Team owner, name a replacement with `replacementOwner`;
+        otherwise it answers 409 and names those Teams. GET
+        /api/v1/orgs/{orgSlug}/members/{accountId} lists them. The
+        replacements and the removal happen together, or not at all.
+      tags:
+        - organizations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+        - name: replacementOwner
+          in: query
+          description: |
+            A replacement Team owner, as `<teamId>:<accountId>`: the
+            Organization member who becomes a Team owner of that Team, added
+            to it if they aren't on it. Repeat it once per Team. Each Team
+            must be one the removed member is a Team owner of.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 100
+            items:
+              type: string
+              pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/members/{accountId}/role:
+    put:
+      operationId: setMemberRole
+      summary: Promote or demote an Organization member
+      description: Organization admins only. Demoting the last Organization admin answers 409.
+      tags:
+        - organizations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetMemberRoleRequest"
+      responses:
+        "200":
+          description: The member, with their new role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer:
+    get:
+      operationId: previewOwnershipTransfer
+      summary: Preview a Team ownership transfer
+      description: |
+        Organization admins only. Shows what POST would do now, changing
+        nothing: for each Team the member is a Team owner of, whether the
+        target is added, promoted or already a Team owner, and whether the
+        member is demoted or removed.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+        - name: targetAccountId
+          in: query
+          required: true
+          description: The Organization member who takes over.
+          schema:
+            type: string
+            format: uuid
+        - name: removeSource
+          in: query
+          description: Remove the member from those Teams, instead of making them a Team member.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: What the transfer would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: transferOwnership
+      summary: Transfer Team ownership
+      description: |
+        Organization admins only. Makes the target a Team owner of every
+        Team the member is a Team owner of, adding them to a Team if they
+        aren't on it, then demotes the member to Team member there, or
+        removes them if `removeSource` is set. Teams where the member is
+        only a Team member are left alone.
+
+        It's idempotent: once the member owns no Teams, it changes nothing.
+        Each Team it changes gets its own audit entry, all written in the
+        same transaction as the change.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferOwnershipRequest"
+      responses:
+        "200":
+          description: What the transfer did. It matches the preview made just before.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams:
+    get:
+      operationId: listTeams
+      summary: List the Organization's Teams
+      description: Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Teams, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createTeam
+      summary: Create a Team
+      description: Any member. The member who creates it becomes its first Team owner. Team names are unique in an Organization, ignoring case.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTeamRequest"
+      responses:
+        "201":
+          description: The new Team.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}:
+    get:
+      operationId: getTeam
+      summary: Get a Team
+      description: Any member.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: The Team.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/delete:
+    post:
+      operationId: deleteTeam
+      summary: Delete a Team
+      description: |
+        Team owners, and Organization admins for any Team. `confirmName` must
+        be the Team's name, exactly, or it answers 400. Deleting a Team ends
+        every membership of it.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteTeamRequest"
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members:
+    get:
+      operationId: listTeamMembers
+      summary: List a Team's members
+      description: Any member. Every Team member and Team owner, with their last sign-in.
+      tags:
+        - teams
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: The Team's members, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMemberList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: addTeamMember
+      summary: Add an Organization member to a Team
+      description: Team owners, and Organization admins for any Team. Only members of the Organization can join its Teams.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddTeamMemberRequest"
+      responses:
+        "201":
+          description: The new Team member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMember"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}:
+    delete:
+      operationId: removeTeamMember
+      summary: Remove someone from a Team, or leave it
+      description: |
+        Team owners, and Organization admins for any Team, can remove anyone.
+        Any Team member can remove themselves, which is leaving the Team.
+
+        Every Team keeps at least one Team owner. Removing the last one
+        answers 409 unless `replacementOwnerId` names who becomes a Team
+        owner in their place, in the same action.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/AccountId"
+        - $ref: "#/components/parameters/ReplacementOwnerId"
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role:
+    put:
+      operationId: setTeamMemberRole
+      summary: Make someone a Team owner or Team member
+      description: |
+        Team owners, and Organization admins for any Team. Demoting the last
+        Team owner answers 409 unless `replacementOwnerId` names who becomes
+        a Team owner in their place, in the same action.
+      tags:
+        - teams
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTeamMemberRoleRequest"
+      responses:
+        "200":
+          description: The Team member, with their new role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamMember"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/invitations:
+    get:
+      operationId: listInvitations
+      summary: List the Organization's Invitations
+      description: Organization admins only. Newest first, whatever their status.
+      tags:
+        - invitations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Invitations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createInvitation
+      summary: Invite someone by email
+      description: |
+        Organization admins only. The Invitation expires after 14 days.
+        Until the Organization has a Mail connection it isn't emailed: the
+        invitee finds it on their Account page after signing in with an
+        Entra account whose UPN is the address.
+      tags:
+        - invitations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInvitationRequest"
+      responses:
+        "201":
+          description: The new Invitation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invitation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend:
+    post:
+      operationId: resendInvitation
+      summary: Resend an Invitation
+      description: Organization admins only. A pending or expired Invitation gets a new 14 days.
+      tags:
+        - invitations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/InvitationId"
+      responses:
+        "200":
+          description: The Invitation, with its new expiry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invitation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke:
+    post:
+      operationId: revokeInvitation
+      summary: Revoke an Invitation
+      description: Organization admins only. A revoked Invitation, pending or expired before, can no longer be accepted.
+      tags:
+        - invitations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/InvitationId"
+      responses:
+        "200":
+          description: The revoked Invitation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invitation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/audit:
+    get:
+      operationId: listOrganizationAudit
+      summary: Read the Organization's audit log
+      description: Organization admins only. Newest first, one page at a time.
+      tags:
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AuditCursor"
+        - $ref: "#/components/parameters/AuditLimit"
+      responses:
+        "200":
+          description: One page of audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/platform/organizations:
+    get:
+      operationId: listAllOrganizations
+      summary: List every Organization
+      description: Platform operators only. It lists the Organizations themselves, never what's in them.
+      tags:
+        - platform
+      responses:
+        "200":
+          description: Every Organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createOrganization
+      summary: Create an Organization
+      description: |
+        Platform operators only. The Platform operator becomes the new
+        Organization's first Organization admin and, if they have none yet,
+        it becomes their Default Organization.
+      tags:
+        - platform
+      security:
+        - session: []
+          csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrganizationRequest"
+      responses:
+        "201":
+          description: The new Organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Organization"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/platform/operators:
+    get:
+      operationId: listPlatformOperators
+      summary: List Platform operators
+      description: Platform operators only. Each says whether its role comes from deployment config, a grant in the app, or both.
+      tags:
+        - platform
+      responses:
+        "200":
+          description: Every Platform operator.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformOperatorList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: grantPlatformOperator
+      summary: Grant the Platform operator role
+      description: |
+        Platform operators only. Grants the role to the Account whose UPN is
+        `upn`, ignoring case. The Account must have signed in at least once.
+      tags:
+        - platform
+      security:
+        - session: []
+          csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrantPlatformOperatorRequest"
+      responses:
+        "201":
+          description: The new Platform operator.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformOperator"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/platform/operators/{accountId}:
+    delete:
+      operationId: revokePlatformOperator
+      summary: Revoke the Platform operator role
+      description: |
+        Platform operators only. Revokes a grant made in the app. A Platform
+        operator listed in `LOOKOUT_PLATFORM_OPERATORS` can't be revoked here
+        (409): remove them from deployment config and restart Lookout.
+        Platform operators can't revoke themselves either.
+      tags:
+        - platform
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "204":
+          description: Revoked.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/platform/audit:
+    get:
+      operationId: listPlatformAudit
+      summary: Read the platform audit log
+      description: Platform operators only. Organization creation and Platform operator role changes, newest first.
+      tags:
+        - platform
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/AuditCursor"
+        - $ref: "#/components/parameters/AuditLimit"
+      responses:
+        "200":
+          description: One page of audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-lookout_session
+      description: The session cookie set by GET /api/v1/auth/callback.
+    csrf:
+      type: apiKey
+      in: header
+      name: X-Lookout-CSRF
+      description: The session's `csrfToken` from GET /api/v1/me.
+  parameters:
+    OrgSlug:
+      name: orgSlug
+      in: path
+      required: true
+      description: The Organization's slug.
+      schema:
+        $ref: "#/components/schemas/OrganizationSlug"
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TeamId:
+      name: teamId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ReplacementOwnerId:
+      name: replacementOwnerId
+      in: query
+      description: |
+        Who becomes a Team owner in this same action, when you demote or
+        remove a Team owner: an Organization member other than that Team
+        owner, added to the Team if they aren't on it. Required when the
+        Team would otherwise lose its last Team owner.
+      schema:
+        type: string
+        format: uuid
+    AuditCursor:
+      name: cursor
+      in: query
+      description: The `nextCursor` of the previous page. Leave it out for the newest entries.
+      schema:
+        type: string
+        pattern: "^[1-9][0-9]{0,17}$"
+    AuditLimit:
+      name: limit
+      in: query
+      description: How many entries to return.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+  headers:
+    Location:
+      description: Where the browser goes next.
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: The request doesn't match this API.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Not signed in, or the session has expired or been revoked.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: |
+        The `X-Lookout-CSRF` header is missing or isn't the session's CSRF
+        token, or the signed-in Account lacks the role this needs.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Not found, or not visible to the signed-in Account.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: The request conflicts with the current state, as the message explains.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Meta:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+      properties:
+        version:
+          type: string
+          minLength: 1
+          description: The version of the Lookout server, or `dev` for a local build.
+          example: 0.1.0
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          minLength: 1
+          description: A stable, machine-readable error code.
+          example: unauthorized
+        message:
+          type: string
+          minLength: 1
+          description: What went wrong and what to do about it.
+          example: You're not signed in. Sign in and try again.
+    Me:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+        - isPlatformOperator
+        - organizations
+        - defaultOrganizationSlug
+        - csrfToken
+      properties:
+        account:
+          $ref: "#/components/schemas/Account"
+        isPlatformOperator:
+          type: boolean
+          description: Whether the Account holds the Platform operator role, from deployment config or a grant in the app.
+        organizations:
+          type: array
+          description: The Account's Organizations, oldest membership first.
+          items:
+            $ref: "#/components/schemas/MyOrganization"
+        defaultOrganizationSlug:
+          type: string
+          nullable: true
+          description: |
+            The slug of the Organization the Account lands in after signing
+            in: the one it chose, or else its first. Null when it has no
+            Organizations.
+        csrfToken:
+          type: string
+          minLength: 1
+          description: |
+            The session's CSRF token. Send it in the `X-Lookout-CSRF` header
+            on every request that isn't GET, HEAD or OPTIONS. Keep it in
+            memory only.
+    Account:
+      type: object
+      additionalProperties: false
+      description: One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
+      required:
+        - id
+        - entraTenantId
+        - entraObjectId
+        - displayName
+        - email
+        - username
+        - upn
+        - lastSignInAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        entraTenantId:
+          type: string
+          format: uuid
+          description: The ID of the Account's home Entra tenant.
+        entraObjectId:
+          type: string
+          format: uuid
+          description: The Account's object ID in its home Entra tenant.
+        displayName:
+          type: string
+          minLength: 1
+        email:
+          type: string
+          nullable: true
+          description: The email address from the ID token, if Entra supplied one.
+        username:
+          type: string
+          nullable: true
+          description: The `preferred_username` from the ID token, usually the user principal name (UPN).
+        upn:
+          type: string
+          nullable: true
+          description: |
+            The Account's user principal name: `username`, when it's a UPN in a
+            domain its home Entra tenant has verified. Invitations are matched
+            against it, never against `email`, which a tenant admin can set to
+            any address. Null when the ID token had no such UPN.
+        lastSignInAt:
+          type: string
+          format: date-time
+    AccountSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - displayName
+        - email
+        - username
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          minLength: 1
+        email:
+          type: string
+          nullable: true
+        username:
+          type: string
+          nullable: true
+    AccountName:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - displayName
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          minLength: 1
+    OrganizationSlug:
+      type: string
+      description: The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+      minLength: 1
+      maxLength: 40
+      pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+      example: contoso
+    Role:
+      type: string
+      description: An Organization member's role.
+      enum:
+        - member
+        - admin
+    Organization:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - slug
+        - name
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          $ref: "#/components/schemas/OrganizationSlug"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        createdAt:
+          type: string
+          format: date-time
+    OrganizationList:
+      type: object
+      additionalProperties: false
+      required:
+        - organizations
+      properties:
+        organizations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Organization"
+    OrganizationName:
+      type: object
+      additionalProperties: false
+      required:
+        - slug
+        - name
+      properties:
+        slug:
+          $ref: "#/components/schemas/OrganizationSlug"
+        name:
+          type: string
+          minLength: 1
+    MyOrganization:
+      type: object
+      additionalProperties: false
+      description: An Organization the signed-in Account is a member of, and its role there.
+      required:
+        - id
+        - slug
+        - name
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          $ref: "#/components/schemas/OrganizationSlug"
+        name:
+          type: string
+          minLength: 1
+        role:
+          $ref: "#/components/schemas/Role"
+    CreateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - slug
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Contoso
+        slug:
+          $ref: "#/components/schemas/OrganizationSlug"
+    SetDefaultOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - slug
+      properties:
+        slug:
+          $ref: "#/components/schemas/OrganizationSlug"
+    Member:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+        - role
+        - joinedAt
+        - lastSignInAt
+      properties:
+        account:
+          $ref: "#/components/schemas/AccountSummary"
+        role:
+          $ref: "#/components/schemas/Role"
+        joinedAt:
+          type: string
+          format: date-time
+        lastSignInAt:
+          type: string
+          format: date-time
+    MemberList:
+      type: object
+      additionalProperties: false
+      required:
+        - members
+      properties:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/Member"
+    SetMemberRoleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+    MemberDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - member
+        - teams
+      properties:
+        member:
+          $ref: "#/components/schemas/Member"
+        teams:
+          type: array
+          description: The Teams the member is on, by name.
+          items:
+            $ref: "#/components/schemas/MemberTeam"
+    MemberTeam:
+      type: object
+      additionalProperties: false
+      description: A Team an Organization member is on, and their role there.
+      required:
+        - team
+        - role
+        - lastTeamOwner
+      properties:
+        team:
+          $ref: "#/components/schemas/TeamName"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        lastTeamOwner:
+          type: boolean
+          description: Whether they're the Team's only Team owner, so removing them from the Organization needs a replacement.
+    TeamRole:
+      type: string
+      description: A Team member's role in the Team. Team owners manage the Team.
+      enum:
+        - member
+        - owner
+    TeamName:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+    Team:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - createdAt
+        - memberCount
+        - owners
+        - myRole
+        - canManage
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        createdAt:
+          type: string
+          format: date-time
+        memberCount:
+          type: integer
+          minimum: 1
+          description: How many Team members and Team owners it has.
+        owners:
+          type: array
+          description: The Team owners, by name. There's always at least one.
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/AccountName"
+        myRole:
+          type: string
+          nullable: true
+          enum:
+            - member
+            - owner
+          description: The signed-in Account's role in the Team, or null if it isn't on it.
+        canManage:
+          type: boolean
+          description: Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin.
+    TeamList:
+      type: object
+      additionalProperties: false
+      required:
+        - teams
+      properties:
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/Team"
+    CreateTeamRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Payments
+    DeleteTeamRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - confirmName
+      properties:
+        confirmName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The Team's name, typed to confirm.
+    TeamMember:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+        - role
+        - addedAt
+        - lastSignInAt
+      properties:
+        account:
+          $ref: "#/components/schemas/AccountSummary"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        addedAt:
+          type: string
+          format: date-time
+        lastSignInAt:
+          type: string
+          format: date-time
+    TeamMemberList:
+      type: object
+      additionalProperties: false
+      required:
+        - members
+      properties:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/TeamMember"
+    AddTeamMemberRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - accountId
+        - role
+      properties:
+        accountId:
+          type: string
+          format: uuid
+          description: An Organization member.
+        role:
+          $ref: "#/components/schemas/TeamRole"
+    SetTeamMemberRoleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+      properties:
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        replacementOwnerId:
+          type: string
+          format: uuid
+          description: |
+            When demoting a Team owner: who becomes a Team owner in their
+            place, added to the Team if they aren't on it. Required when the
+            Team would otherwise lose its last Team owner.
+    TransferOwnershipRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - targetAccountId
+      properties:
+        targetAccountId:
+          type: string
+          format: uuid
+          description: The Organization member who takes over.
+        removeSource:
+          type: boolean
+          default: false
+          description: Remove the member from the Teams they owned, instead of making them a Team member.
+    OwnershipTransfer:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - target
+        - removeSource
+        - teams
+      properties:
+        source:
+          $ref: "#/components/schemas/AccountName"
+        target:
+          $ref: "#/components/schemas/AccountName"
+        removeSource:
+          type: boolean
+        teams:
+          type: array
+          description: One per Team the source is a Team owner of, by name. Empty when there's nothing to transfer.
+          items:
+            $ref: "#/components/schemas/OwnershipTransferTeam"
+    OwnershipTransferTeam:
+      type: object
+      additionalProperties: false
+      required:
+        - team
+        - target
+        - source
+      properties:
+        team:
+          $ref: "#/components/schemas/TeamName"
+        target:
+          type: string
+          description: |
+            What happens to the target: `added` to the Team as a Team owner,
+            `promoted` from Team member, or `unchanged` because they're
+            already a Team owner.
+          enum:
+            - added
+            - promoted
+            - unchanged
+        source:
+          type: string
+          description: What happens to the source.
+          enum:
+            - demoted
+            - removed
+    InvitationStatus:
+      type: string
+      description: A pending Invitation whose 14 days have passed is `expired`.
+      enum:
+        - pending
+        - expired
+        - accepted
+        - declined
+        - revoked
+    Invitation:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - email
+        - status
+        - invitedBy
+        - createdAt
+        - sentAt
+        - expiresAt
+        - respondedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          minLength: 3
+        status:
+          $ref: "#/components/schemas/InvitationStatus"
+        invitedBy:
+          $ref: "#/components/schemas/AccountName"
+        createdAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+          description: When it was last sent or resent.
+        expiresAt:
+          type: string
+          format: date-time
+        respondedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was accepted, declined or revoked.
+    InvitationList:
+      type: object
+      additionalProperties: false
+      required:
+        - invitations
+      properties:
+        invitations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Invitation"
+    CreateInvitationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: The address to invite. The invitee must sign in with an Entra account whose UPN is this address, ignoring case.
+          example: someone@contoso.example
+    MyInvitation:
+      type: object
+      additionalProperties: false
+      description: A pending Invitation addressed to the signed-in Account.
+      required:
+        - id
+        - email
+        - organization
+        - invitedBy
+        - createdAt
+        - expiresAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          minLength: 3
+        organization:
+          $ref: "#/components/schemas/OrganizationName"
+        invitedBy:
+          $ref: "#/components/schemas/AccountName"
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    MyInvitationList:
+      type: object
+      additionalProperties: false
+      required:
+        - invitations
+      properties:
+        invitations:
+          type: array
+          items:
+            $ref: "#/components/schemas/MyInvitation"
+    PlatformOperator:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+        - lastSignInAt
+        - fromConfig
+        - grant
+      properties:
+        account:
+          $ref: "#/components/schemas/AccountSummary"
+        lastSignInAt:
+          type: string
+          format: date-time
+        fromConfig:
+          type: boolean
+          description: Whether `LOOKOUT_PLATFORM_OPERATORS` lists the Account. Only deployment config can take that away.
+        grant:
+          $ref: "#/components/schemas/PlatformOperatorGrant"
+    PlatformOperatorGrant:
+      type: object
+      additionalProperties: false
+      nullable: true
+      description: The grant of the Platform operator role made in the app, if there is one.
+      required:
+        - grantedAt
+        - grantedBy
+      properties:
+        grantedAt:
+          type: string
+          format: date-time
+        grantedBy:
+          $ref: "#/components/schemas/AccountName"
+    PlatformOperatorList:
+      type: object
+      additionalProperties: false
+      required:
+        - operators
+      properties:
+        operators:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformOperator"
+    GrantPlatformOperatorRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - upn
+      properties:
+        upn:
+          type: string
+          minLength: 1
+          maxLength: 254
+          description: The UPN of the Account to grant the role to, ignoring case.
+          example: someone@contoso.example
+    AuditActor:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - account
+      properties:
+        type:
+          type: string
+          enum:
+            - account
+            - system
+        account:
+          $ref: "#/components/schemas/AuditActorAccount"
+    AuditActorAccount:
+      type: object
+      additionalProperties: false
+      nullable: true
+      description: The Account that acted. Null when the system did.
+      required:
+        - id
+        - displayName
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          minLength: 1
+    AuditTarget:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - id
+      properties:
+        type:
+          type: string
+          minLength: 1
+          example: invitation
+        id:
+          type: string
+          minLength: 1
+    AuditEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - at
+        - actor
+        - actingRole
+        - action
+        - target
+        - organizationId
+        - details
+      properties:
+        id:
+          type: string
+          minLength: 1
+        at:
+          type: string
+          format: date-time
+        actor:
+          $ref: "#/components/schemas/AuditActor"
+        actingRole:
+          type: string
+          description: The role the actor acted in.
+          enum:
+            - platform_operator
+            - organization_admin
+            - organization_member
+            - team_owner
+            - team_member
+            - invitee
+            - system
+        action:
+          type: string
+          minLength: 1
+          description: What happened, such as `organization.created` or `invitation.sent`.
+          example: invitation.sent
+        target:
+          $ref: "#/components/schemas/AuditTarget"
+        organizationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Null for platform-level actions.
+        details:
+          type: object
+          additionalProperties: true
+          description: More about the action, such as an invited address. Never holds secrets.
+    AuditPage:
+      type: object
+      additionalProperties: false
+      required:
+        - entries
+        - nextCursor
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        nextCursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next, older page. Null on the last page.

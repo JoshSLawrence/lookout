@@ -420,7 +420,7 @@ export interface paths {
          * Delete a Team
          * @description Team owners, and Organization admins for any Team. `confirmName` must
          *     be the Team's name, exactly, or it answers 400. Deleting a Team ends
-         *     every membership of it, in the same transaction.
+         *     every membership of it.
          */
         post: operations["deleteTeam"];
         delete?: never;

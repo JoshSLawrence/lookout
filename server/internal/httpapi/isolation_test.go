@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
 
@@ -298,7 +299,7 @@ func TestOrganizationIsolation(t *testing.T) {
 // TestIsolationCoversEveryEndpoint fails when an operation in openapi.yaml
 // is in neither isolationEndpoints nor notOrgScoped, or in both.
 func TestIsolationCoversEveryEndpoint(t *testing.T) {
-	spec, err := api.GetSpec()
+	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)
 	}
