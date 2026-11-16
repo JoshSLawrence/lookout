@@ -83,6 +83,18 @@ JOIN teams ON teams.id = team_members.team_id
 WHERE team_members.organization_id = $1 AND team_members.account_id = $2
 ORDER BY lower(teams.name), teams.id;
 
+-- name: ListAccountTeamsEverywhere :many
+-- The Teams an Account is on in every Organization it's a member of, with
+-- its role, by Organization slug and then Team name.
+SELECT organizations.slug AS organization_slug, teams.id, teams.name, team_members.role
+FROM team_members
+JOIN teams ON teams.id = team_members.team_id
+JOIN organizations ON organizations.id = team_members.organization_id
+JOIN organization_members ON organization_members.organization_id = team_members.organization_id
+    AND organization_members.account_id = team_members.account_id
+WHERE team_members.account_id = $1
+ORDER BY organizations.slug, lower(teams.name), teams.id;
+
 -- name: RemoveAccountFromTeams :execrows
 -- Ends every Team membership an Account has in an Organization.
 DELETE FROM team_members

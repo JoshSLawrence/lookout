@@ -326,6 +326,25 @@ paths:
                 $ref: "#/components/schemas/MyInvitationList"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/v1/me/teams:
+    get:
+      operationId: listMyTeams
+      summary: List the Account's Teams
+      description: |
+        Every Team the signed-in Account is on, across all of its
+        Organizations, with its Team role on each, so the Account page
+        lists them in one request.
+      tags:
+        - accounts
+      responses:
+        "200":
+          description: The Teams, by Organization slug and then Team name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTeamList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /api/v1/me/invitations/{invitationId}/accept:
     post:
       operationId: acceptInvitation
@@ -3982,6 +4001,31 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MyInvitation"
+    MyTeam:
+      type: object
+      additionalProperties: false
+      description: A Team the signed-in Account is on, and its role there.
+      required:
+        - organizationSlug
+        - team
+        - role
+      properties:
+        organizationSlug:
+          $ref: "#/components/schemas/OrganizationSlug"
+        team:
+          $ref: "#/components/schemas/TeamName"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+    MyTeamList:
+      type: object
+      additionalProperties: false
+      required:
+        - teams
+      properties:
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/MyTeam"
     PlatformOperator:
       type: object
       additionalProperties: false

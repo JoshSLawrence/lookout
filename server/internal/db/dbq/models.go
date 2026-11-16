@@ -145,6 +145,7 @@ type ClientSecret struct {
 	StartAt           *time.Time
 	EndAt             *time.Time
 	FirstSyncedAt     time.Time
+	Superseded        bool
 }
 
 type ClientSecretView struct {
@@ -453,11 +454,6 @@ type Subscription struct {
 	CreatedBy                     *uuid.UUID
 	CreatedAt                     time.Time
 	UpdatedAt                     time.Time
-}
-
-type SupersededClientSecret struct {
-	AppRegistrationID uuid.UUID
-	KeyID             uuid.UUID
 }
 
 type Team struct {

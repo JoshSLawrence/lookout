@@ -199,6 +199,28 @@ func (s *Service) MemberTeams(ctx context.Context, m Membership, accountID uuid.
 	return member, teams, nil
 }
 
+// MyTeam is a Team an Account is on, in one of its Organizations.
+type MyTeam struct {
+	OrganizationSlug string
+	ID               uuid.UUID
+	Name             string
+	Role             TeamRole
+}
+
+// MyTeams returns the Teams an Account is on in every Organization it's a
+// member of, by Organization slug and then Team name.
+func (s *Service) MyTeams(ctx context.Context, accountID uuid.UUID) ([]MyTeam, error) {
+	rows, err := s.q.ListAccountTeamsEverywhere(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list your Teams: %w", err)
+	}
+	out := make([]MyTeam, len(rows))
+	for i, r := range rows {
+		out[i] = MyTeam{OrganizationSlug: r.OrganizationSlug, ID: r.ID, Name: r.Name, Role: TeamRole(r.Role)}
+	}
+	return out, nil
+}
+
 func accountTeams(ctx context.Context, q *dbq.Queries, orgID, accountID uuid.UUID) ([]MemberTeam, error) {
 	rows, err := q.ListAccountTeams(ctx, dbq.ListAccountTeamsParams{OrganizationID: orgID, AccountID: accountID})
 	if err != nil {

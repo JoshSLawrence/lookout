@@ -170,18 +170,15 @@ const appRegistrationColumns = `a.id, a.organization_id, a.entra_tenant_id, a.ob
 
 // notSuperseded is the condition that the client secret aliased %[1]s
 // isn't a superseded one, which is expected to expire and so never counts
-// towards an expiry. It's a probe of binding_client_secrets' unique key per
-// client secret. An uncorrelated NOT IN would run once, but inside the
-// lateral join the planner charges it on every app registration, and the
-// inflated estimate turns on JIT optimization that costs more than the
-// query.
-const notSuperseded = `NOT EXISTS (SELECT 1 FROM superseded_client_secrets u
-	WHERE u.app_registration_id = %[1]s.app_registration_id AND u.key_id = %[1]s.key_id)`
+// towards an expiry. It's a flag stored on the mirror, which
+// client_secrets_app_registration_end_at_idx covers, so the master list
+// reads each client secret's expiry and flag from the index alone.
+const notSuperseded = `NOT %[1]s.superseded`
 
 // listFrom is the FROM clause of the page and count queries: each app
 // registration with its client secret count and next expiry, which an
-// index on client_secrets (app_registration_id, end_at) answers per app
-// registration.
+// index on client_secrets (app_registration_id, end_at), which includes
+// superseded, answers per app registration.
 var listFrom = `FROM app_registration_view a
 CROSS JOIN LATERAL (
 	SELECT count(*)::integer AS client_secret_count,

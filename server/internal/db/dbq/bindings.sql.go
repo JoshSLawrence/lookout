@@ -390,7 +390,7 @@ func (q *Queries) GetBindingOrganization(ctx context.Context, id uuid.UUID) (uui
 }
 
 const getClientSecretByID = `-- name: GetClientSecretByID :one
-SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at FROM client_secrets
+SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, superseded FROM client_secrets
 WHERE app_registration_id = $1 AND id = $2
 `
 
@@ -412,6 +412,7 @@ func (q *Queries) GetClientSecretByID(ctx context.Context, arg GetClientSecretBy
 		&i.StartAt,
 		&i.EndAt,
 		&i.FirstSyncedAt,
+		&i.Superseded,
 	)
 	return i, err
 }

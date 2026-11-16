@@ -45,6 +45,27 @@ func (s *Server) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetMe
 	}, nil
 }
 
+// ListMyTeams implements GET /api/v1/me/teams.
+func (s *Server) ListMyTeams(ctx context.Context, _ api.ListMyTeamsRequestObject) (api.ListMyTeamsResponseObject, error) {
+	sess, ok := session.FromContext(ctx)
+	if !ok {
+		return api.ListMyTeams401JSONResponse{UnauthorizedJSONResponse: notSignedIn}, nil
+	}
+	teams, err := s.Tenancy.MyTeams(ctx, sess.Account.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := api.MyTeamList{Teams: make([]api.MyTeam, len(teams))}
+	for i, t := range teams {
+		out.Teams[i] = api.MyTeam{
+			OrganizationSlug: t.OrganizationSlug,
+			Team:             api.TeamName{Id: t.ID, Name: t.Name},
+			Role:             api.TeamRole(t.Role),
+		}
+	}
+	return api.ListMyTeams200JSONResponse(out), nil
+}
+
 // SetDefaultOrganization implements PUT /api/v1/me/default-organization.
 func (s *Server) SetDefaultOrganization(ctx context.Context, req api.SetDefaultOrganizationRequestObject) (api.SetDefaultOrganizationResponseObject, error) {
 	sess, ok := session.FromContext(ctx)

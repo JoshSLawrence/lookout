@@ -194,6 +194,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Account's Teams
+         * @description Every Team the signed-in Account is on, across all of its
+         *     Organizations, with its Team role on each, so the Account page
+         *     lists them in one request.
+         */
+        get: operations["listMyTeams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/invitations/{invitationId}/accept": {
         parameters: {
             query?: never;
@@ -2053,6 +2075,15 @@ export interface components {
         MyInvitationList: {
             invitations: components["schemas"]["MyInvitation"][];
         };
+        /** @description A Team the signed-in Account is on, and its role there. */
+        MyTeam: {
+            organizationSlug: components["schemas"]["OrganizationSlug"];
+            team: components["schemas"]["TeamName"];
+            role: components["schemas"]["TeamRole"];
+        };
+        MyTeamList: {
+            teams: components["schemas"]["MyTeam"][];
+        };
         PlatformOperator: {
             account: components["schemas"]["AccountSummary"];
             /** Format: date-time */
@@ -3481,6 +3512,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyInvitationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listMyTeams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Teams, by Organization slug and then Team name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTeamList"];
                 };
             };
             401: components["responses"]["Unauthorized"];
