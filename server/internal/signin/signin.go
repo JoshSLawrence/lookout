@@ -45,6 +45,9 @@ const (
 	ReasonCancelled           Reason = "cancelled"
 	ReasonUnavailable         Reason = "unavailable"
 	ReasonFailed              Reason = "failed"
+	// ReasonTooManyAttempts is the one reason GET /api/v1/auth/login
+	// gives: the client IP started signing in too often.
+	ReasonTooManyAttempts Reason = "too_many_attempts"
 )
 
 // Error is a failed sign-in.

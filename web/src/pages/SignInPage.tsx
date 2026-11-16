@@ -5,7 +5,7 @@ import { metaQuery } from "../api/queries";
 import { signInErrorMessage } from "../signInErrors";
 
 export function SignInPage() {
-  const { error } = useSearch({ from: "/sign-in" });
+  const { error, retryAfter } = useSearch({ from: "/sign-in" });
   const meta = useQuery(metaQuery);
 
   return (
@@ -21,7 +21,7 @@ export function SignInPage() {
           role="alert"
           className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
         >
-          {signInErrorMessage(error)}
+          {signInErrorMessage(error, retryAfter)}
         </p>
       )}
       {/* A full page navigation: the API redirects to Entra and back. */}

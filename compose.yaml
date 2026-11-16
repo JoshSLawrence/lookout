@@ -37,10 +37,12 @@ x-server: &server
     # Key Vault DNS suffixes for sovereign clouds, besides vault.azure.net.
     LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES: ${LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES:-}
     # The api believes X-Forwarded-For only from these networks: this
-    # project's network, which web's nginx reaches it over. Docker gives
-    # Compose networks addresses from these pools unless its
+    # project's network, which web's nginx reaches it over, and which a
+    # proxy on the host reaching web's published port arrives from. Docker
+    # gives Compose networks addresses from these pools unless its
     # default-address-pools say otherwise; a fixed subnet would clash
-    # between stacks run side by side.
+    # between stacks run side by side. Behind a reverse proxy elsewhere,
+    # add its address.
     LOOKOUT_TRUSTED_PROXIES: ${LOOKOUT_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16}
   read_only: true
   cap_drop: [ALL]

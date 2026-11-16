@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { actAsNewClient } from "./helpers";
+
 // These run against the Compose stack in fake mode, whose fake sign-in page
 // stands in for Entra. Everything after it is the real code path.
 
@@ -7,6 +9,7 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
   page,
   context,
 }) => {
+  await actAsNewClient(page);
   await page.goto("/account");
   await expect(page).toHaveURL(/\/sign-in$/);
 
@@ -49,6 +52,7 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
 });
 
 test("someone whose Entra tenant isn't registered is told what to do", async ({ page }) => {
+  await actAsNewClient(page);
   await page.goto("/sign-in");
   await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
   await page.getByRole("link", { name: /Blake Member/ }).click();
@@ -58,10 +62,35 @@ test("someone whose Entra tenant isn't registered is told what to do", async ({ 
 });
 
 test("a personal Microsoft account is turned away", async ({ page }) => {
+  await actAsNewClient(page);
   await page.goto("/sign-in");
   await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
   await page.getByRole("link", { name: /Casey Personal/ }).click();
 
   await expect(page).toHaveURL(/\/sign-in\?error=personal_account$/);
   await expect(page.getByRole("alert")).toContainText("Sign in with your work or school account");
+});
+
+test("someone who starts signing in too often is told how long to wait", async ({ page }) => {
+  const address = await actAsNewClient(page);
+  // Spend this address's burst of 20.
+  for (let i = 0; i < 20; i++) {
+    const res = await page.request.get("/api/v1/auth/login", {
+      headers: { "X-Forwarded-For": address },
+      maxRedirects: 0,
+    });
+    expect(res.status()).toBe(302);
+  }
+
+  await page.goto("/sign-in");
+  await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?error=too_many_attempts&retryAfter=\d+$/);
+  await expect(page.getByRole("alert")).toContainText(
+    /Too many sign-in attempts from your network in a short time\. Wait \d+ seconds?, then sign in again\./,
+  );
+
+  // Another address isn't held back.
+  await actAsNewClient(page);
+  await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
+  await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
 });

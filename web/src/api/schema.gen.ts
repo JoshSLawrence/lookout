@@ -42,9 +42,12 @@ export interface paths {
          *     If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
          *
          *     Each client IP may start signing in about 10 times a minute, in
-         *     bursts of up to 20; past that it answers 429. The client IP is the
-         *     TCP peer, or, when the peer is a proxy in `LOOKOUT_TRUSTED_PROXIES`,
-         *     the client that `X-Forwarded-For` says it saw.
+         *     bursts of up to 20. Past that, it redirects to
+         *     `/sign-in?error=too_many_attempts&retryAfter=<seconds>`, or, if the
+         *     request's `Accept` header asks for `application/json` and not
+         *     `text/html`, answers 429. The client IP is the TCP peer or, when
+         *     the peer is in `LOOKOUT_TRUSTED_PROXIES`, the right-most address in
+         *     `X-Forwarded-For` that isn't.
          */
         get: operations["startSignIn"];
         put?: never;
@@ -3370,7 +3373,11 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description This client IP started signing in too often. The message says when to try again. */
+            /**
+             * @description This client IP started signing in too often, and the request asked
+             *     for JSON. The code is `too_many_attempts`, and the message says
+             *     when to try again.
+             */
             429: {
                 headers: {
                     /** @description Seconds until this client IP can start signing in again. */
