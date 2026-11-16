@@ -24,6 +24,7 @@ import {
   Time,
   inputStyles,
 } from "../../components/ui";
+import { SubscriptionsPanel } from "../../components/Subscriptions";
 import { teamRoleLabel } from "../../labels";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { useOrgSlug } from "./useOrgSlug";
@@ -52,7 +53,7 @@ export function TeamPage() {
   const navigate = useNavigate();
   // A change to the last Team owner, waiting for a replacement.
   const [replacing, setReplacing] = useState<Change | null>(null);
-  const [tab, setTab] = useState<"members" | "app-registrations">("members");
+  const [tab, setTab] = useState<"members" | "app-registrations" | "subscriptions">("members");
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
   const change = useMutation({
@@ -116,7 +117,18 @@ export function TeamPage() {
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-8">
-      <h2 className="text-lg font-semibold text-stone-900">{team.data.name}</h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-semibold text-stone-900">{team.data.name}</h2>
+        <Link
+          to="/o/$orgSlug/subscriptions"
+          params={{ orgSlug }}
+          search={{ subscribe: true, teamIds: [teamId] }}
+          aria-label={`Subscribe to ${team.data.name}’s app registrations`}
+          className="ml-auto rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-100"
+        >
+          Subscribe
+        </Link>
+      </div>
       <p className="mt-1 text-sm text-stone-600">
         {canManage
           ? "You can manage this Team. Every Team keeps at least one Team owner."
@@ -133,6 +145,9 @@ export function TeamPage() {
           [
             ["members", "Members"],
             ["app-registrations", "App registrations"],
+            // A Team's Subscriptions are for its Team owners and
+            // Organization admins to manage.
+            ...(canManage ? ([["subscriptions", "Subscriptions"]] as const) : []),
           ] as const
         ).map(([id, label]) => (
           <button
@@ -164,6 +179,16 @@ export function TeamPage() {
             </Link>
           </p>
           <AppRegistrationList orgSlug={orgSlug} filters={{ teamId }} filtered={false} />
+        </div>
+      )}
+
+      {tab === "subscriptions" && canManage && (
+        <div role="tabpanel" aria-label="Subscriptions">
+          <p className="mt-4 text-sm text-stone-600">
+            A Team’s Subscriptions email every member of {team.data.name}, as they are when each
+            event happens. Each person still gets each event once.
+          </p>
+          <SubscriptionsPanel orgSlug={orgSlug} teamId={teamId} />
         </div>
       )}
 

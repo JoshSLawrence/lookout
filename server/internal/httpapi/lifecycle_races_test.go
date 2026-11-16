@@ -95,6 +95,20 @@ func (h *harness) migrateTo(version int64) {
 	}
 }
 
+// migrateToLatest applies every migration that hasn't been.
+func (h *harness) migrateToLatest() {
+	h.t.Helper()
+	sqlDB := stdlib.OpenDBFromPool(h.pool)
+	defer func() { _ = sqlDB.Close() }()
+	p, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := p.Up(h.t.Context()); err != nil {
+		h.t.Fatalf("migrate up: %v", err)
+	}
+}
+
 // TestLifecycleUpgradeFiresNothingRetroactively covers deploying scheduled
 // events onto a database with a year of history: migration 00018 records
 // every offset and expiry that has passed, so the first run fires nothing,
@@ -120,6 +134,8 @@ func TestLifecycleUpgradeFiresNothingRetroactively(t *testing.T) {
 	h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '35 days' WHERE key_id = $1`, hr)
 
 	h.migrateTo(18)
+	// Later migrations, which this Lookout needs, change nothing of that.
+	h.migrateToLatest()
 	if n := h.fire(h.lifecycle); n != 0 {
 		t.Errorf("the first run after the upgrade fired %d events", n)
 	}

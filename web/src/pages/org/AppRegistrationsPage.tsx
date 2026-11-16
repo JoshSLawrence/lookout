@@ -9,6 +9,7 @@ import { SelfRotationSummary } from "../../components/SelfRotation";
 import { ClaimActions } from "../../components/Claims";
 import { Button, Cell, ErrorAlert, Loading, Table, inputStyles } from "../../components/ui";
 import { describeExpiry, expiresWithin, writeAccessLabel } from "../../labels";
+import { draftFromMasterList } from "../../subscriptions";
 import { isFiltered, validateMasterListSearch, type MasterListSearch } from "./masterListSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -395,6 +396,14 @@ function Filters({
           Clear filters
         </Button>
       )}
+      <Link
+        to="/o/$orgSlug/subscriptions"
+        params={{ orgSlug }}
+        search={draftFromMasterList(search)}
+        className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-100"
+      >
+        Subscribe to this filter
+      </Link>
     </form>
   );
 }

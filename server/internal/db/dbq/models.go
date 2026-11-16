@@ -303,6 +303,11 @@ type NotificationEvent struct {
 	ToOrganizationAdmins bool
 	ToTeamOwnersOf       *uuid.UUID
 	ToTeamMembersOf      *uuid.UUID
+	AppRegistrationID    *uuid.UUID
+	KeyIds               []uuid.UUID
+	EntraTenantID        *uuid.UUID
+	TeamID               *uuid.UUID
+	AppRegistrationName  *string
 }
 
 type Organization struct {
@@ -403,6 +408,25 @@ type SignInAttempt struct {
 	CodeVerifier string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
+}
+
+type Subscription struct {
+	ID                            uuid.UUID
+	OrganizationID                uuid.UUID
+	AccountID                     *uuid.UUID
+	TeamID                        *uuid.UUID
+	EventKinds                    []string
+	EntraTenantIds                []uuid.UUID
+	TeamIds                       []uuid.UUID
+	TeamNamePattern               *string
+	AppRegistrationIds            []uuid.UUID
+	AppRegistrationNamePattern    *string
+	Managed                       *bool
+	ClientSecretAppRegistrationID *uuid.UUID
+	ClientSecretKeyID             *uuid.UUID
+	CreatedBy                     *uuid.UUID
+	CreatedAt                     time.Time
+	UpdatedAt                     time.Time
 }
 
 type Team struct {

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import type { Me } from "../api/client";
@@ -50,6 +50,7 @@ export function AccountPage() {
       </dl>
       <PendingInvitations />
       <DefaultOrganization me={me.data} />
+      <Subscriptions me={me.data} />
     </main>
   );
 }
@@ -111,6 +112,34 @@ function PendingInvitations() {
           </li>
         ))}
       </ul>
+    </Section>
+  );
+}
+
+/** Links to the Account's Subscriptions page in each of its Organizations. */
+function Subscriptions({ me }: { me: Me }) {
+  return (
+    <Section
+      title="Subscriptions"
+      description="Choose which notification events you’re emailed about. Each Organization has its own Subscriptions."
+    >
+      {me.organizations.length === 0 ? (
+        <p className="text-sm text-stone-500">Join an Organization to subscribe to its events.</p>
+      ) : (
+        <ul className="space-y-1 text-sm">
+          {me.organizations.map((o) => (
+            <li key={o.slug}>
+              <Link
+                to="/o/$orgSlug/subscriptions"
+                params={{ orgSlug: o.slug }}
+                className="text-orange-700 hover:underline"
+              >
+                Your Subscriptions in {o.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </Section>
   );
 }
