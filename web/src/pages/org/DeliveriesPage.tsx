@@ -34,7 +34,7 @@ export function DeliveriesPage() {
       </div>
       <p className="mt-1 mb-4 text-sm text-stone-600">
         The 100 most recent notification emails, newest first. Pending emails are retried with
-        backoff for about three hours before they fail.
+        backoff for about four hours before they fail.
       </p>
       {deliveries.isPending && <Loading />}
       <ErrorAlert error={deliveries.error} />

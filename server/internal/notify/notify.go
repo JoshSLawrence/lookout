@@ -46,7 +46,7 @@ const (
 
 // MaxAttempts is how many times the worker tries to deliver an event
 // before it gives up on the recipients it couldn't reach. With River's
-// backoff (attempt⁴ seconds), the last try is about three hours after the
+// backoff (attempt⁴ seconds), the last try is about four hours after the
 // first.
 const MaxAttempts = 10
 

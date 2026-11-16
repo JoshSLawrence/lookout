@@ -171,7 +171,7 @@ keeps the stored one.
 
 The **Email deliveries** tab lists the 100 most recent notification emails,
 whether each was sent, and why any failed. Lookout retries a failure that
-might pass, such as Graph being unavailable, with backoff for about three
+might pass, such as Graph being unavailable, with backoff for about four
 hours. It doesn't retry one that won't pass without a change, such as a wrong
 client secret or a missing permission.
 
