@@ -67,8 +67,9 @@ CREATE TABLE entra_tenants (
 
 CREATE INDEX entra_tenants_organization_id_idx ON entra_tenants (organization_id, display_name);
 
--- The mirror of each Entra tenant's app registrations (ADR-0001). Lookout
--- never writes these from the API: the worker's sync does.
+-- The mirror of each Entra tenant's app registrations (ADR-0001). The
+-- worker's sync writes them; the API writes only the app registrations a
+-- person refreshes or claims, as it reads them live from Graph.
 CREATE TABLE app_registrations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id uuid NOT NULL,

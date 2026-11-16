@@ -1,6 +1,6 @@
 # Serve all reads from a Postgres mirror of Entra, with no cache tier
 
-The UI never causes Graph calls. A background worker keeps a Postgres mirror of each Entra tenant up to date: a delta sync every 60 seconds by default, a full sync nightly, and a per-app-registration refresh. The API reads only from Postgres. That way Graph traffic grows with the number of Entra tenants rather than the number of users, and Lookout's own data (claims, bindings, notes) lives alongside the mirrored data it refers to.
+Browsing never causes Graph calls. A background worker keeps a Postgres mirror of each Entra tenant up to date: a delta sync every 60 seconds by default, and a full sync nightly. The API reads only from Postgres, except in the few bounded cases listed below. That way Graph traffic grows with the number of Entra tenants rather than the number of users, and Lookout's own data (claims, bindings, notes) lives alongside the mirrored data it refers to.
 
 ## Considered Options
 
@@ -12,11 +12,16 @@ The job queue (River) also runs on Postgres, so jobs commit in the same transact
 
 Delta queries of app registrations don't report changes to their Entra owners. So a delta sync reads the owners of only the app registrations the delta reports changed; every app registration's owners are read, in a few paged requests per Entra tenant, by each full sync, plus an owners refresh that a delta sync runs when 15 minutes have passed since the last one. An owner change on its own can therefore take up to 15 minutes to show. The per-app-registration refresh, and the ownership check when a Team claims one, read that app registration's owners live.
 
-## Exception: checking an Entra connection
+## Exceptions: when the API calls Graph
 
-The API calls Graph in two bounded cases, both actions only an Organization admin can take, and neither ever reads app registrations:
+The API calls Graph in four bounded cases. Two check an Entra connection; they're actions only an Organization admin can take, and neither reads app registrations:
 
 - **Saving a connection.** Registering an Entra tenant, or changing its client ID or client secret, first proves the Organization admin controls that tenant. A tenant ID is public, so without this an admin could claim someone else's tenant, open sign-in to its users and lock out its real owner. A token alone isn't enough: any multi-tenant app gets a service principal, and so a token, in a tenant once a user there consents to it. So Lookout gets a token with the connection in that tenant, then reads its service principal and requires an admin-granted Microsoft Graph application role that reads app registrations (`Application.Read.All` or `Application.ReadWrite.All`), and that its app registration is homed in the tenant (`appOwnerOrganizationId`).
 - **Test connection.** It requests a new token and reads the connection's granted permissions, so an admin can check a connection on demand. It runs at most once every 10 seconds per Entra tenant.
 
-Both are a few requests per admin action, so Graph traffic still doesn't grow with the number of users.
+The other two read one app registration live, when someone asks for it:
+
+- **Refresh.** Any Organization member can refresh one app registration: the API reads it, its client secrets, certificates and Entra owners from Graph, and writes them to the mirror at once. Postgres enforces three budgets with atomic conditional updates, so they hold across API replicas: once every 10 seconds per app registration, 30 refreshes a minute per Entra tenant, and 10 a minute per Account. Over any of them, the API answers 429 with `Retry-After`.
+- **The ownership check when claiming.** Claiming an app registration reads its Entra owners live (`RefreshAppOwners`), because a mirrored owner can be up to 15 minutes old (ADR-0004). It's one request per claim attempt, and claims are Team owner actions.
+
+Each case is a few requests per person's action, capped per Entra tenant where any member can trigger it, so Graph traffic still doesn't grow with the number of people browsing.

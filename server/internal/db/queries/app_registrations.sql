@@ -1,6 +1,7 @@
 -- The mirror of each Entra tenant's app registrations, client secrets and
--- certificates. The worker's sync writes it; the API only reads it, always
--- scoped to the Organization.
+-- certificates. The worker's sync writes it; the API reads it, always
+-- scoped to the Organization, and writes only one app registration a person
+-- refreshes or claims (ADR-0001).
 
 -- name: UpsertAppRegistration :one
 -- Mirrors one app registration. It returns no row if the Entra tenant has
