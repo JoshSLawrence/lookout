@@ -25,6 +25,93 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AuditActorType.
+const (
+	AuditActorTypeAccount AuditActorType = "account"
+	AuditActorTypeSystem  AuditActorType = "system"
+)
+
+// Valid indicates whether the value is a known member of the AuditActorType enum.
+func (e AuditActorType) Valid() bool {
+	switch e {
+	case AuditActorTypeAccount:
+		return true
+	case AuditActorTypeSystem:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AuditEntryActingRole.
+const (
+	AuditEntryActingRoleInvitee           AuditEntryActingRole = "invitee"
+	AuditEntryActingRoleOrganizationAdmin AuditEntryActingRole = "organization_admin"
+	AuditEntryActingRolePlatformOperator  AuditEntryActingRole = "platform_operator"
+	AuditEntryActingRoleSystem            AuditEntryActingRole = "system"
+)
+
+// Valid indicates whether the value is a known member of the AuditEntryActingRole enum.
+func (e AuditEntryActingRole) Valid() bool {
+	switch e {
+	case AuditEntryActingRoleInvitee:
+		return true
+	case AuditEntryActingRoleOrganizationAdmin:
+		return true
+	case AuditEntryActingRolePlatformOperator:
+		return true
+	case AuditEntryActingRoleSystem:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InvitationStatus.
+const (
+	Accepted InvitationStatus = "accepted"
+	Declined InvitationStatus = "declined"
+	Expired  InvitationStatus = "expired"
+	Pending  InvitationStatus = "pending"
+	Revoked  InvitationStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the InvitationStatus enum.
+func (e InvitationStatus) Valid() bool {
+	switch e {
+	case Accepted:
+		return true
+	case Declined:
+		return true
+	case Expired:
+		return true
+	case Pending:
+		return true
+	case Revoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for Role.
+const (
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+)
+
+// Valid indicates whether the value is a known member of the Role enum.
+func (e Role) Valid() bool {
+	switch e {
+	case RoleAdmin:
+		return true
+	case RoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ShowFakeSignInPageParamsCodeChallengeMethod.
 const (
 	S256 ShowFakeSignInPageParamsCodeChallengeMethod = "S256"
@@ -55,8 +142,103 @@ type Account struct {
 	Id            openapi_types.UUID `json:"id"`
 	LastSignInAt  time.Time          `json:"lastSignInAt"`
 
+	// Upn The Account's user principal name: `username`, when it's a UPN in a
+	// domain its home Entra tenant has verified. Invitations are matched
+	// against it, never against `email`, which a tenant admin can set to
+	// any address. Null when the ID token had no such UPN.
+	Upn *string `json:"upn"`
+
 	// Username The `preferred_username` from the ID token, usually the user principal name (UPN).
 	Username *string `json:"username"`
+}
+
+// AccountName defines model for AccountName.
+type AccountName struct {
+	DisplayName string             `json:"displayName"`
+	Id          openapi_types.UUID `json:"id"`
+}
+
+// AccountSummary defines model for AccountSummary.
+type AccountSummary struct {
+	DisplayName string             `json:"displayName"`
+	Email       *string            `json:"email"`
+	Id          openapi_types.UUID `json:"id"`
+	Username    *string            `json:"username"`
+}
+
+// AuditActor defines model for AuditActor.
+type AuditActor struct {
+	// Account The Account that acted. Null when the system did.
+	Account *AuditActorAccount `json:"account"`
+	Type    AuditActorType     `json:"type"`
+}
+
+// AuditActorType defines model for AuditActor.Type.
+type AuditActorType string
+
+// AuditActorAccount The Account that acted. Null when the system did.
+type AuditActorAccount struct {
+	DisplayName string             `json:"displayName"`
+	Id          openapi_types.UUID `json:"id"`
+}
+
+// AuditEntry defines model for AuditEntry.
+type AuditEntry struct {
+	// ActingRole The role the actor acted in.
+	ActingRole AuditEntryActingRole `json:"actingRole"`
+
+	// Action What happened, such as `organization.created` or `invitation.sent`.
+	//
+	// Example: invitation.sent
+	Action string     `json:"action"`
+	Actor  AuditActor `json:"actor"`
+	At     time.Time  `json:"at"`
+
+	// Details More about the action, such as an invited address. Never holds secrets.
+	Details map[string]interface{} `json:"details"`
+	Id      string                 `json:"id"`
+
+	// OrganizationId Null for platform-level actions.
+	OrganizationId *openapi_types.UUID `json:"organizationId"`
+	Target         AuditTarget         `json:"target"`
+}
+
+// AuditEntryActingRole The role the actor acted in.
+type AuditEntryActingRole string
+
+// AuditPage defines model for AuditPage.
+type AuditPage struct {
+	Entries []AuditEntry `json:"entries"`
+
+	// NextCursor Pass it as `cursor` to get the next, older page. Null on the last page.
+	NextCursor *string `json:"nextCursor"`
+}
+
+// AuditTarget defines model for AuditTarget.
+type AuditTarget struct {
+	Id string `json:"id"`
+
+	// Type Example: invitation
+	Type string `json:"type"`
+}
+
+// CreateInvitationRequest defines model for CreateInvitationRequest.
+type CreateInvitationRequest struct {
+	// Email The address to invite. The invitee must sign in with an Entra account whose UPN is this address, ignoring case.
+	//
+	// Example: someone@contoso.example
+	Email string `json:"email"`
+}
+
+// CreateOrganizationRequest defines model for CreateOrganizationRequest.
+type CreateOrganizationRequest struct {
+	// Name Example: Contoso
+	Name string `json:"name"`
+
+	// Slug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+	//
+	// Example: contoso
+	Slug OrganizationSlug `json:"slug"`
 }
 
 // Error defines model for Error.
@@ -72,6 +254,40 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// GrantPlatformOperatorRequest defines model for GrantPlatformOperatorRequest.
+type GrantPlatformOperatorRequest struct {
+	// Upn The UPN of the Account to grant the role to, ignoring case.
+	//
+	// Example: someone@contoso.example
+	Upn string `json:"upn"`
+}
+
+// Invitation defines model for Invitation.
+type Invitation struct {
+	CreatedAt time.Time          `json:"createdAt"`
+	Email     string             `json:"email"`
+	ExpiresAt time.Time          `json:"expiresAt"`
+	Id        openapi_types.UUID `json:"id"`
+	InvitedBy AccountName        `json:"invitedBy"`
+
+	// RespondedAt When it was accepted, declined or revoked.
+	RespondedAt *time.Time `json:"respondedAt"`
+
+	// SentAt When it was last sent or resent.
+	SentAt time.Time `json:"sentAt"`
+
+	// Status A pending Invitation whose 14 days have passed is `expired`.
+	Status InvitationStatus `json:"status"`
+}
+
+// InvitationList defines model for InvitationList.
+type InvitationList struct {
+	Invitations []Invitation `json:"invitations"`
+}
+
+// InvitationStatus A pending Invitation whose 14 days have passed is `expired`.
+type InvitationStatus string
+
 // Me defines model for Me.
 type Me struct {
 	// Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
@@ -82,8 +298,31 @@ type Me struct {
 	// memory only.
 	CsrfToken string `json:"csrfToken"`
 
-	// IsPlatformOperator Whether the Account holds the Platform operator role.
+	// DefaultOrganizationSlug The slug of the Organization the Account lands in after signing
+	// in: the one it chose, or else its first. Null when it has no
+	// Organizations.
+	DefaultOrganizationSlug *string `json:"defaultOrganizationSlug"`
+
+	// IsPlatformOperator Whether the Account holds the Platform operator role, from deployment config or a grant in the app.
 	IsPlatformOperator bool `json:"isPlatformOperator"`
+
+	// Organizations The Account's Organizations, oldest membership first.
+	Organizations []MyOrganization `json:"organizations"`
+}
+
+// Member defines model for Member.
+type Member struct {
+	Account      AccountSummary `json:"account"`
+	JoinedAt     time.Time      `json:"joinedAt"`
+	LastSignInAt time.Time      `json:"lastSignInAt"`
+
+	// Role An Organization member's role.
+	Role Role `json:"role"`
+}
+
+// MemberList defines model for MemberList.
+type MemberList struct {
+	Members []Member `json:"members"`
 }
 
 // Meta defines model for Meta.
@@ -94,8 +333,129 @@ type Meta struct {
 	Version string `json:"version"`
 }
 
+// MyInvitation A pending Invitation addressed to the signed-in Account.
+type MyInvitation struct {
+	CreatedAt    time.Time          `json:"createdAt"`
+	Email        string             `json:"email"`
+	ExpiresAt    time.Time          `json:"expiresAt"`
+	Id           openapi_types.UUID `json:"id"`
+	InvitedBy    AccountName        `json:"invitedBy"`
+	Organization OrganizationName   `json:"organization"`
+}
+
+// MyInvitationList defines model for MyInvitationList.
+type MyInvitationList struct {
+	Invitations []MyInvitation `json:"invitations"`
+}
+
+// MyOrganization An Organization the signed-in Account is a member of, and its role there.
+type MyOrganization struct {
+	Id   openapi_types.UUID `json:"id"`
+	Name string             `json:"name"`
+
+	// Role An Organization member's role.
+	Role Role `json:"role"`
+
+	// Slug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+	//
+	// Example: contoso
+	Slug OrganizationSlug `json:"slug"`
+}
+
+// Organization defines model for Organization.
+type Organization struct {
+	CreatedAt time.Time          `json:"createdAt"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+
+	// Slug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+	//
+	// Example: contoso
+	Slug OrganizationSlug `json:"slug"`
+}
+
+// OrganizationList defines model for OrganizationList.
+type OrganizationList struct {
+	Organizations []Organization `json:"organizations"`
+}
+
+// OrganizationName defines model for OrganizationName.
+type OrganizationName struct {
+	Name string `json:"name"`
+
+	// Slug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+	//
+	// Example: contoso
+	Slug OrganizationSlug `json:"slug"`
+}
+
+// OrganizationSlug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+//
+// Example: contoso
+type OrganizationSlug = string
+
+// PlatformOperator defines model for PlatformOperator.
+type PlatformOperator struct {
+	Account AccountSummary `json:"account"`
+
+	// FromConfig Whether `LOOKOUT_PLATFORM_OPERATORS` lists the Account. Only deployment config can take that away.
+	FromConfig bool `json:"fromConfig"`
+
+	// Grant The grant of the Platform operator role made in the app, if there is one.
+	Grant        *PlatformOperatorGrant `json:"grant"`
+	LastSignInAt time.Time              `json:"lastSignInAt"`
+}
+
+// PlatformOperatorGrant The grant of the Platform operator role made in the app, if there is one.
+type PlatformOperatorGrant struct {
+	GrantedAt time.Time   `json:"grantedAt"`
+	GrantedBy AccountName `json:"grantedBy"`
+}
+
+// PlatformOperatorList defines model for PlatformOperatorList.
+type PlatformOperatorList struct {
+	Operators []PlatformOperator `json:"operators"`
+}
+
+// Role An Organization member's role.
+type Role string
+
+// SetDefaultOrganizationRequest defines model for SetDefaultOrganizationRequest.
+type SetDefaultOrganizationRequest struct {
+	// Slug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+	//
+	// Example: contoso
+	Slug OrganizationSlug `json:"slug"`
+}
+
+// SetMemberRoleRequest defines model for SetMemberRoleRequest.
+type SetMemberRoleRequest struct {
+	// Role An Organization member's role.
+	Role Role `json:"role"`
+}
+
+// AccountId defines model for AccountId.
+type AccountId = openapi_types.UUID
+
+// AuditCursor defines model for AuditCursor.
+type AuditCursor = string
+
+// AuditLimit defines model for AuditLimit.
+type AuditLimit = int
+
+// InvitationId defines model for InvitationId.
+type InvitationId = openapi_types.UUID
+
+// OrgSlug The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+//
+// Example: contoso
+type OrgSlug = OrganizationSlug
+
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
+
+// Conflict defines model for Conflict.
+type Conflict = Error
 
 // Forbidden defines model for Forbidden.
 type Forbidden = Error
@@ -137,6 +497,39 @@ type ShowFakeSignInPageParams struct {
 // ShowFakeSignInPageParamsCodeChallengeMethod defines parameters for ShowFakeSignInPage.
 type ShowFakeSignInPageParamsCodeChallengeMethod string
 
+// ListOrganizationAuditParams defines parameters for ListOrganizationAudit.
+type ListOrganizationAuditParams struct {
+	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
+	Cursor *AuditCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many entries to return.
+	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListPlatformAuditParams defines parameters for ListPlatformAudit.
+type ListPlatformAuditParams struct {
+	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
+	Cursor *AuditCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many entries to return.
+	Limit *AuditLimit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// SetDefaultOrganizationJSONRequestBody defines body for SetDefaultOrganization for application/json ContentType.
+type SetDefaultOrganizationJSONRequestBody = SetDefaultOrganizationRequest
+
+// CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
+type CreateInvitationJSONRequestBody = CreateInvitationRequest
+
+// SetMemberRoleJSONRequestBody defines body for SetMemberRole for application/json ContentType.
+type SetMemberRoleJSONRequestBody = SetMemberRoleRequest
+
+// GrantPlatformOperatorJSONRequestBody defines body for GrantPlatformOperator for application/json ContentType.
+type GrantPlatformOperatorJSONRequestBody = GrantPlatformOperatorRequest
+
+// CreateOrganizationJSONRequestBody defines body for CreateOrganization for application/json ContentType.
+type CreateOrganizationJSONRequestBody = CreateOrganizationRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// CompleteSignIn Finish signing in
@@ -154,9 +547,66 @@ type ServerInterface interface {
 	// GetMe Get the signed-in Account
 	// (GET /api/v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// SetDefaultOrganization Set the Default Organization
+	// (PUT /api/v1/me/default-organization)
+	SetDefaultOrganization(w http.ResponseWriter, r *http.Request)
+	// ListMyInvitations List the Account's pending Invitations
+	// (GET /api/v1/me/invitations)
+	ListMyInvitations(w http.ResponseWriter, r *http.Request)
+	// AcceptInvitation Accept an Invitation
+	// (POST /api/v1/me/invitations/{invitationId}/accept)
+	AcceptInvitation(w http.ResponseWriter, r *http.Request, invitationId InvitationId)
+	// DeclineInvitation Decline an Invitation
+	// (POST /api/v1/me/invitations/{invitationId}/decline)
+	DeclineInvitation(w http.ResponseWriter, r *http.Request, invitationId InvitationId)
 	// GetMeta Get deployment metadata
 	// (GET /api/v1/meta)
 	GetMeta(w http.ResponseWriter, r *http.Request)
+	// GetOrganization Get an Organization
+	// (GET /api/v1/orgs/{orgSlug})
+	GetOrganization(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ListOrganizationAudit Read the Organization's audit log
+	// (GET /api/v1/orgs/{orgSlug}/audit)
+	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
+	// ListInvitations List the Organization's Invitations
+	// (GET /api/v1/orgs/{orgSlug}/invitations)
+	ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// CreateInvitation Invite someone by email
+	// (POST /api/v1/orgs/{orgSlug}/invitations)
+	CreateInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ResendInvitation Resend an Invitation
+	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend)
+	ResendInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
+	// RevokeInvitation Revoke an Invitation
+	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
+	RevokeInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
+	// ListMembers List Organization members
+	// (GET /api/v1/orgs/{orgSlug}/members)
+	ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RemoveMember Remove an Organization member
+	// (DELETE /api/v1/orgs/{orgSlug}/members/{accountId})
+	RemoveMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId)
+	// SetMemberRole Promote or demote an Organization member
+	// (PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role)
+	SetMemberRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId)
+	// ListPlatformAudit Read the platform audit log
+	// (GET /api/v1/platform/audit)
+	ListPlatformAudit(w http.ResponseWriter, r *http.Request, params ListPlatformAuditParams)
+	// ListPlatformOperators List Platform operators
+	// (GET /api/v1/platform/operators)
+	ListPlatformOperators(w http.ResponseWriter, r *http.Request)
+	// GrantPlatformOperator Grant the Platform operator role
+	// (POST /api/v1/platform/operators)
+	GrantPlatformOperator(w http.ResponseWriter, r *http.Request)
+	// RevokePlatformOperator Revoke the Platform operator role
+	// (DELETE /api/v1/platform/operators/{accountId})
+	RevokePlatformOperator(w http.ResponseWriter, r *http.Request, accountId AccountId)
+	// ListAllOrganizations List every Organization
+	// (GET /api/v1/platform/organizations)
+	ListAllOrganizations(w http.ResponseWriter, r *http.Request)
+	// CreateOrganization Create an Organization
+	// (POST /api/v1/platform/organizations)
+	CreateOrganization(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -369,11 +819,518 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// SetDefaultOrganization operation middleware
+func (siw *ServerInterfaceWrapper) SetDefaultOrganization(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetDefaultOrganization(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMyInvitations operation middleware
+func (siw *ServerInterfaceWrapper) ListMyInvitations(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyInvitations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcceptInvitation operation middleware
+func (siw *ServerInterfaceWrapper) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "invitationId" -------------
+	var invitationId InvitationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "invitationId", r.PathValue("invitationId"), &invitationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "invitationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcceptInvitation(w, r, invitationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineInvitation operation middleware
+func (siw *ServerInterfaceWrapper) DeclineInvitation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "invitationId" -------------
+	var invitationId InvitationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "invitationId", r.PathValue("invitationId"), &invitationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "invitationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineInvitation(w, r, invitationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMeta operation middleware
 func (siw *ServerInterfaceWrapper) GetMeta(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMeta(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrganization operation middleware
+func (siw *ServerInterfaceWrapper) GetOrganization(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrganization(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOrganizationAudit operation middleware
+func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOrganizationAuditParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOrganizationAudit(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListInvitations operation middleware
+func (siw *ServerInterfaceWrapper) ListInvitations(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListInvitations(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateInvitation operation middleware
+func (siw *ServerInterfaceWrapper) CreateInvitation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateInvitation(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResendInvitation operation middleware
+func (siw *ServerInterfaceWrapper) ResendInvitation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "invitationId" -------------
+	var invitationId InvitationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "invitationId", r.PathValue("invitationId"), &invitationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "invitationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResendInvitation(w, r, orgSlug, invitationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeInvitation operation middleware
+func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "invitationId" -------------
+	var invitationId InvitationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "invitationId", r.PathValue("invitationId"), &invitationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "invitationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeInvitation(w, r, orgSlug, invitationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMembers operation middleware
+func (siw *ServerInterfaceWrapper) ListMembers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMembers(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveMember operation middleware
+func (siw *ServerInterfaceWrapper) RemoveMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "accountId" -------------
+	var accountId AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "accountId", r.PathValue("accountId"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accountId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveMember(w, r, orgSlug, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMemberRole operation middleware
+func (siw *ServerInterfaceWrapper) SetMemberRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "accountId" -------------
+	var accountId AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "accountId", r.PathValue("accountId"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accountId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMemberRole(w, r, orgSlug, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPlatformAudit operation middleware
+func (siw *ServerInterfaceWrapper) ListPlatformAudit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPlatformAuditParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPlatformAudit(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPlatformOperators operation middleware
+func (siw *ServerInterfaceWrapper) ListPlatformOperators(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPlatformOperators(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GrantPlatformOperator operation middleware
+func (siw *ServerInterfaceWrapper) GrantPlatformOperator(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GrantPlatformOperator(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokePlatformOperator operation middleware
+func (siw *ServerInterfaceWrapper) RevokePlatformOperator(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "accountId" -------------
+	var accountId AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "accountId", r.PathValue("accountId"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accountId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokePlatformOperator(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAllOrganizations operation middleware
+func (siw *ServerInterfaceWrapper) ListAllOrganizations(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAllOrganizations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateOrganization operation middleware
+func (siw *ServerInterfaceWrapper) CreateOrganization(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateOrganization(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -509,11 +1466,32 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/auth/fake/authorize", wrapper.ShowFakeSignInPage)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/auth/logout", wrapper.SignOut)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/me", wrapper.GetMe)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/me/default-organization", wrapper.SetDefaultOrganization)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/me/invitations", wrapper.ListMyInvitations)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/me/invitations/{invitationId}/accept", wrapper.AcceptInvitation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/me/invitations/{invitationId}/decline", wrapper.DeclineInvitation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}", wrapper.GetOrganization)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members", wrapper.ListMembers)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}", wrapper.RemoveMember)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}/role", wrapper.SetMemberRole)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", wrapper.RevokeInvitation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit", wrapper.ListOrganizationAudit)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.ListAllOrganizations)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.CreateOrganization)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/operators", wrapper.ListPlatformOperators)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/platform/operators", wrapper.GrantPlatformOperator)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/platform/operators/{accountId}", wrapper.RevokePlatformOperator)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/audit", wrapper.ListPlatformAudit)
 
 	return m
 }
 
 type BadRequestJSONResponse Error
+
+type ConflictJSONResponse Error
 
 type ForbiddenJSONResponse Error
 
@@ -720,6 +1698,277 @@ func (response GetMe401JSONResponse) VisitGetMeResponse(w http.ResponseWriter) e
 	return err
 }
 
+type SetDefaultOrganizationRequestObject struct {
+	Body *SetDefaultOrganizationJSONRequestBody
+}
+
+type SetDefaultOrganizationResponseObject interface {
+	VisitSetDefaultOrganizationResponse(w http.ResponseWriter) error
+}
+
+type SetDefaultOrganization204Response struct {
+}
+
+func (response SetDefaultOrganization204Response) VisitSetDefaultOrganizationResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetDefaultOrganization400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetDefaultOrganization400JSONResponse) VisitSetDefaultOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultOrganization401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetDefaultOrganization401JSONResponse) VisitSetDefaultOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultOrganization403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetDefaultOrganization403JSONResponse) VisitSetDefaultOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultOrganization404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetDefaultOrganization404JSONResponse) VisitSetDefaultOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyInvitationsRequestObject struct {
+}
+
+type ListMyInvitationsResponseObject interface {
+	VisitListMyInvitationsResponse(w http.ResponseWriter) error
+}
+
+type ListMyInvitations200JSONResponse MyInvitationList
+
+func (response ListMyInvitations200JSONResponse) VisitListMyInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyInvitations401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListMyInvitations401JSONResponse) VisitListMyInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitationRequestObject struct {
+	InvitationId InvitationId `json:"invitationId"`
+}
+
+type AcceptInvitationResponseObject interface {
+	VisitAcceptInvitationResponse(w http.ResponseWriter) error
+}
+
+type AcceptInvitation200JSONResponse MyOrganization
+
+func (response AcceptInvitation200JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AcceptInvitation400JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AcceptInvitation401JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AcceptInvitation403JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AcceptInvitation404JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitation409JSONResponse struct{ ConflictJSONResponse }
+
+func (response AcceptInvitation409JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineInvitationRequestObject struct {
+	InvitationId InvitationId `json:"invitationId"`
+}
+
+type DeclineInvitationResponseObject interface {
+	VisitDeclineInvitationResponse(w http.ResponseWriter) error
+}
+
+type DeclineInvitation204Response struct {
+}
+
+func (response DeclineInvitation204Response) VisitDeclineInvitationResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeclineInvitation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeclineInvitation400JSONResponse) VisitDeclineInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineInvitation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeclineInvitation401JSONResponse) VisitDeclineInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineInvitation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DeclineInvitation403JSONResponse) VisitDeclineInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineInvitation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeclineInvitation404JSONResponse) VisitDeclineInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMetaRequestObject struct {
 }
 
@@ -741,6 +1990,1169 @@ func (response GetMeta200JSONResponse) VisitGetMetaResponse(w http.ResponseWrite
 	return err
 }
 
+type GetOrganizationRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetOrganizationResponseObject interface {
+	VisitGetOrganizationResponse(w http.ResponseWriter) error
+}
+
+type GetOrganization200JSONResponse MyOrganization
+
+func (response GetOrganization200JSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganization400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOrganization400JSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganization401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOrganization401JSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganization404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetOrganization404JSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAuditRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListOrganizationAuditParams
+}
+
+type ListOrganizationAuditResponseObject interface {
+	VisitListOrganizationAuditResponse(w http.ResponseWriter) error
+}
+
+type ListOrganizationAudit200JSONResponse AuditPage
+
+func (response ListOrganizationAudit200JSONResponse) VisitListOrganizationAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAudit400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListOrganizationAudit400JSONResponse) VisitListOrganizationAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAudit401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListOrganizationAudit401JSONResponse) VisitListOrganizationAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAudit403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListOrganizationAudit403JSONResponse) VisitListOrganizationAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAudit404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListOrganizationAudit404JSONResponse) VisitListOrganizationAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListInvitationsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListInvitationsResponseObject interface {
+	VisitListInvitationsResponse(w http.ResponseWriter) error
+}
+
+type ListInvitations200JSONResponse InvitationList
+
+func (response ListInvitations200JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListInvitations400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListInvitations400JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListInvitations401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListInvitations401JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListInvitations403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListInvitations403JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListInvitations404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListInvitations404JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInvitationRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *CreateInvitationJSONRequestBody
+}
+
+type CreateInvitationResponseObject interface {
+	VisitCreateInvitationResponse(w http.ResponseWriter) error
+}
+
+type CreateInvitation201JSONResponse Invitation
+
+func (response CreateInvitation201JSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInvitation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateInvitation400JSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInvitation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateInvitation401JSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInvitation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CreateInvitation403JSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInvitation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CreateInvitation404JSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInvitation409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateInvitation409JSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResendInvitationRequestObject struct {
+	OrgSlug      OrgSlug      `json:"orgSlug"`
+	InvitationId InvitationId `json:"invitationId"`
+}
+
+type ResendInvitationResponseObject interface {
+	VisitResendInvitationResponse(w http.ResponseWriter) error
+}
+
+type ResendInvitation200JSONResponse Invitation
+
+func (response ResendInvitation200JSONResponse) VisitResendInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResendInvitation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ResendInvitation400JSONResponse) VisitResendInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResendInvitation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ResendInvitation401JSONResponse) VisitResendInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResendInvitation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ResendInvitation403JSONResponse) VisitResendInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResendInvitation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ResendInvitation404JSONResponse) VisitResendInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResendInvitation409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ResendInvitation409JSONResponse) VisitResendInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitationRequestObject struct {
+	OrgSlug      OrgSlug      `json:"orgSlug"`
+	InvitationId InvitationId `json:"invitationId"`
+}
+
+type RevokeInvitationResponseObject interface {
+	VisitRevokeInvitationResponse(w http.ResponseWriter) error
+}
+
+type RevokeInvitation200JSONResponse Invitation
+
+func (response RevokeInvitation200JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RevokeInvitation400JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RevokeInvitation401JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RevokeInvitation403JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RevokeInvitation404JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitation409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RevokeInvitation409JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembersRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListMembersResponseObject interface {
+	VisitListMembersResponse(w http.ResponseWriter) error
+}
+
+type ListMembers200JSONResponse MemberList
+
+func (response ListMembers200JSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembers400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListMembers400JSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListMembers401JSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembers404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListMembers404JSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMemberRequestObject struct {
+	OrgSlug   OrgSlug   `json:"orgSlug"`
+	AccountId AccountId `json:"accountId"`
+}
+
+type RemoveMemberResponseObject interface {
+	VisitRemoveMemberResponse(w http.ResponseWriter) error
+}
+
+type RemoveMember204Response struct {
+}
+
+func (response RemoveMember204Response) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveMember400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveMember400JSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveMember401JSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMember403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveMember403JSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveMember404JSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMember409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveMember409JSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMemberRoleRequestObject struct {
+	OrgSlug   OrgSlug   `json:"orgSlug"`
+	AccountId AccountId `json:"accountId"`
+	Body      *SetMemberRoleJSONRequestBody
+}
+
+type SetMemberRoleResponseObject interface {
+	VisitSetMemberRoleResponse(w http.ResponseWriter) error
+}
+
+type SetMemberRole200JSONResponse Member
+
+func (response SetMemberRole200JSONResponse) VisitSetMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMemberRole400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetMemberRole400JSONResponse) VisitSetMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMemberRole401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetMemberRole401JSONResponse) VisitSetMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMemberRole403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetMemberRole403JSONResponse) VisitSetMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMemberRole404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetMemberRole404JSONResponse) VisitSetMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMemberRole409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetMemberRole409JSONResponse) VisitSetMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlatformAuditRequestObject struct {
+	Params ListPlatformAuditParams
+}
+
+type ListPlatformAuditResponseObject interface {
+	VisitListPlatformAuditResponse(w http.ResponseWriter) error
+}
+
+type ListPlatformAudit200JSONResponse AuditPage
+
+func (response ListPlatformAudit200JSONResponse) VisitListPlatformAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlatformAudit400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListPlatformAudit400JSONResponse) VisitListPlatformAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlatformAudit401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListPlatformAudit401JSONResponse) VisitListPlatformAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlatformAudit403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListPlatformAudit403JSONResponse) VisitListPlatformAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlatformOperatorsRequestObject struct {
+}
+
+type ListPlatformOperatorsResponseObject interface {
+	VisitListPlatformOperatorsResponse(w http.ResponseWriter) error
+}
+
+type ListPlatformOperators200JSONResponse PlatformOperatorList
+
+func (response ListPlatformOperators200JSONResponse) VisitListPlatformOperatorsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlatformOperators401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListPlatformOperators401JSONResponse) VisitListPlatformOperatorsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlatformOperators403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListPlatformOperators403JSONResponse) VisitListPlatformOperatorsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantPlatformOperatorRequestObject struct {
+	Body *GrantPlatformOperatorJSONRequestBody
+}
+
+type GrantPlatformOperatorResponseObject interface {
+	VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error
+}
+
+type GrantPlatformOperator201JSONResponse PlatformOperator
+
+func (response GrantPlatformOperator201JSONResponse) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantPlatformOperator400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GrantPlatformOperator400JSONResponse) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantPlatformOperator401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GrantPlatformOperator401JSONResponse) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantPlatformOperator403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GrantPlatformOperator403JSONResponse) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantPlatformOperator404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GrantPlatformOperator404JSONResponse) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantPlatformOperator409JSONResponse struct{ ConflictJSONResponse }
+
+func (response GrantPlatformOperator409JSONResponse) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokePlatformOperatorRequestObject struct {
+	AccountId AccountId `json:"accountId"`
+}
+
+type RevokePlatformOperatorResponseObject interface {
+	VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error
+}
+
+type RevokePlatformOperator204Response struct {
+}
+
+func (response RevokePlatformOperator204Response) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RevokePlatformOperator400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RevokePlatformOperator400JSONResponse) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokePlatformOperator401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RevokePlatformOperator401JSONResponse) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokePlatformOperator403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RevokePlatformOperator403JSONResponse) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokePlatformOperator404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RevokePlatformOperator404JSONResponse) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokePlatformOperator409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RevokePlatformOperator409JSONResponse) VisitRevokePlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAllOrganizationsRequestObject struct {
+}
+
+type ListAllOrganizationsResponseObject interface {
+	VisitListAllOrganizationsResponse(w http.ResponseWriter) error
+}
+
+type ListAllOrganizations200JSONResponse OrganizationList
+
+func (response ListAllOrganizations200JSONResponse) VisitListAllOrganizationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAllOrganizations401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListAllOrganizations401JSONResponse) VisitListAllOrganizationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAllOrganizations403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListAllOrganizations403JSONResponse) VisitListAllOrganizationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganizationRequestObject struct {
+	Body *CreateOrganizationJSONRequestBody
+}
+
+type CreateOrganizationResponseObject interface {
+	VisitCreateOrganizationResponse(w http.ResponseWriter) error
+}
+
+type CreateOrganization201JSONResponse Organization
+
+func (response CreateOrganization201JSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateOrganization400JSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateOrganization401JSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CreateOrganization403JSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateOrganization409JSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// CompleteSignIn Finish signing in
@@ -758,9 +3170,66 @@ type StrictServerInterface interface {
 	// GetMe Get the signed-in Account
 	// (GET /api/v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// SetDefaultOrganization Set the Default Organization
+	// (PUT /api/v1/me/default-organization)
+	SetDefaultOrganization(ctx context.Context, request SetDefaultOrganizationRequestObject) (SetDefaultOrganizationResponseObject, error)
+	// ListMyInvitations List the Account's pending Invitations
+	// (GET /api/v1/me/invitations)
+	ListMyInvitations(ctx context.Context, request ListMyInvitationsRequestObject) (ListMyInvitationsResponseObject, error)
+	// AcceptInvitation Accept an Invitation
+	// (POST /api/v1/me/invitations/{invitationId}/accept)
+	AcceptInvitation(ctx context.Context, request AcceptInvitationRequestObject) (AcceptInvitationResponseObject, error)
+	// DeclineInvitation Decline an Invitation
+	// (POST /api/v1/me/invitations/{invitationId}/decline)
+	DeclineInvitation(ctx context.Context, request DeclineInvitationRequestObject) (DeclineInvitationResponseObject, error)
 	// GetMeta Get deployment metadata
 	// (GET /api/v1/meta)
 	GetMeta(ctx context.Context, request GetMetaRequestObject) (GetMetaResponseObject, error)
+	// GetOrganization Get an Organization
+	// (GET /api/v1/orgs/{orgSlug})
+	GetOrganization(ctx context.Context, request GetOrganizationRequestObject) (GetOrganizationResponseObject, error)
+	// ListOrganizationAudit Read the Organization's audit log
+	// (GET /api/v1/orgs/{orgSlug}/audit)
+	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
+	// ListInvitations List the Organization's Invitations
+	// (GET /api/v1/orgs/{orgSlug}/invitations)
+	ListInvitations(ctx context.Context, request ListInvitationsRequestObject) (ListInvitationsResponseObject, error)
+	// CreateInvitation Invite someone by email
+	// (POST /api/v1/orgs/{orgSlug}/invitations)
+	CreateInvitation(ctx context.Context, request CreateInvitationRequestObject) (CreateInvitationResponseObject, error)
+	// ResendInvitation Resend an Invitation
+	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend)
+	ResendInvitation(ctx context.Context, request ResendInvitationRequestObject) (ResendInvitationResponseObject, error)
+	// RevokeInvitation Revoke an Invitation
+	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
+	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
+	// ListMembers List Organization members
+	// (GET /api/v1/orgs/{orgSlug}/members)
+	ListMembers(ctx context.Context, request ListMembersRequestObject) (ListMembersResponseObject, error)
+	// RemoveMember Remove an Organization member
+	// (DELETE /api/v1/orgs/{orgSlug}/members/{accountId})
+	RemoveMember(ctx context.Context, request RemoveMemberRequestObject) (RemoveMemberResponseObject, error)
+	// SetMemberRole Promote or demote an Organization member
+	// (PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role)
+	SetMemberRole(ctx context.Context, request SetMemberRoleRequestObject) (SetMemberRoleResponseObject, error)
+	// ListPlatformAudit Read the platform audit log
+	// (GET /api/v1/platform/audit)
+	ListPlatformAudit(ctx context.Context, request ListPlatformAuditRequestObject) (ListPlatformAuditResponseObject, error)
+	// ListPlatformOperators List Platform operators
+	// (GET /api/v1/platform/operators)
+	ListPlatformOperators(ctx context.Context, request ListPlatformOperatorsRequestObject) (ListPlatformOperatorsResponseObject, error)
+	// GrantPlatformOperator Grant the Platform operator role
+	// (POST /api/v1/platform/operators)
+	GrantPlatformOperator(ctx context.Context, request GrantPlatformOperatorRequestObject) (GrantPlatformOperatorResponseObject, error)
+	// RevokePlatformOperator Revoke the Platform operator role
+	// (DELETE /api/v1/platform/operators/{accountId})
+	RevokePlatformOperator(ctx context.Context, request RevokePlatformOperatorRequestObject) (RevokePlatformOperatorResponseObject, error)
+	// ListAllOrganizations List every Organization
+	// (GET /api/v1/platform/organizations)
+	ListAllOrganizations(ctx context.Context, request ListAllOrganizationsRequestObject) (ListAllOrganizationsResponseObject, error)
+	// CreateOrganization Create an Organization
+	// (POST /api/v1/platform/organizations)
+	CreateOrganization(ctx context.Context, request CreateOrganizationRequestObject) (CreateOrganizationResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -926,6 +3395,113 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// SetDefaultOrganization operation middleware
+func (sh *strictHandler) SetDefaultOrganization(w http.ResponseWriter, r *http.Request) {
+	var request SetDefaultOrganizationRequestObject
+
+	var body SetDefaultOrganizationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetDefaultOrganization(ctx, request.(SetDefaultOrganizationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetDefaultOrganization")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetDefaultOrganizationResponseObject); ok {
+		if err := validResponse.VisitSetDefaultOrganizationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMyInvitations operation middleware
+func (sh *strictHandler) ListMyInvitations(w http.ResponseWriter, r *http.Request) {
+	var request ListMyInvitationsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMyInvitations(ctx, request.(ListMyInvitationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMyInvitations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMyInvitationsResponseObject); ok {
+		if err := validResponse.VisitListMyInvitationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcceptInvitation operation middleware
+func (sh *strictHandler) AcceptInvitation(w http.ResponseWriter, r *http.Request, invitationId InvitationId) {
+	var request AcceptInvitationRequestObject
+
+	request.InvitationId = invitationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcceptInvitation(ctx, request.(AcceptInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcceptInvitation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcceptInvitationResponseObject); ok {
+		if err := validResponse.VisitAcceptInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeclineInvitation operation middleware
+func (sh *strictHandler) DeclineInvitation(w http.ResponseWriter, r *http.Request, invitationId InvitationId) {
+	var request DeclineInvitationRequestObject
+
+	request.InvitationId = invitationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeclineInvitation(ctx, request.(DeclineInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeclineInvitation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeclineInvitationResponseObject); ok {
+		if err := validResponse.VisitDeclineInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetMeta operation middleware
 func (sh *strictHandler) GetMeta(w http.ResponseWriter, r *http.Request) {
 	var request GetMetaRequestObject
@@ -950,58 +3526,534 @@ func (sh *strictHandler) GetMeta(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GetOrganization operation middleware
+func (sh *strictHandler) GetOrganization(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetOrganizationRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOrganization(ctx, request.(GetOrganizationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrganization")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrganizationResponseObject); ok {
+		if err := validResponse.VisitGetOrganizationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListOrganizationAudit operation middleware
+func (sh *strictHandler) ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams) {
+	var request ListOrganizationAuditRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListOrganizationAudit(ctx, request.(ListOrganizationAuditRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListOrganizationAudit")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListOrganizationAuditResponseObject); ok {
+		if err := validResponse.VisitListOrganizationAuditResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListInvitations operation middleware
+func (sh *strictHandler) ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListInvitationsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListInvitations(ctx, request.(ListInvitationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListInvitations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListInvitationsResponseObject); ok {
+		if err := validResponse.VisitListInvitationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateInvitation operation middleware
+func (sh *strictHandler) CreateInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request CreateInvitationRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body CreateInvitationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateInvitation(ctx, request.(CreateInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateInvitation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateInvitationResponseObject); ok {
+		if err := validResponse.VisitCreateInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResendInvitation operation middleware
+func (sh *strictHandler) ResendInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId) {
+	var request ResendInvitationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.InvitationId = invitationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResendInvitation(ctx, request.(ResendInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResendInvitation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResendInvitationResponseObject); ok {
+		if err := validResponse.VisitResendInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeInvitation operation middleware
+func (sh *strictHandler) RevokeInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId) {
+	var request RevokeInvitationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.InvitationId = invitationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeInvitation(ctx, request.(RevokeInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeInvitation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeInvitationResponseObject); ok {
+		if err := validResponse.VisitRevokeInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMembers operation middleware
+func (sh *strictHandler) ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListMembersRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMembers(ctx, request.(ListMembersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMembers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMembersResponseObject); ok {
+		if err := validResponse.VisitListMembersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveMember operation middleware
+func (sh *strictHandler) RemoveMember(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId) {
+	var request RemoveMemberRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveMember(ctx, request.(RemoveMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveMemberResponseObject); ok {
+		if err := validResponse.VisitRemoveMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMemberRole operation middleware
+func (sh *strictHandler) SetMemberRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, accountId AccountId) {
+	var request SetMemberRoleRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AccountId = accountId
+
+	var body SetMemberRoleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetMemberRole(ctx, request.(SetMemberRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMemberRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMemberRoleResponseObject); ok {
+		if err := validResponse.VisitSetMemberRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPlatformAudit operation middleware
+func (sh *strictHandler) ListPlatformAudit(w http.ResponseWriter, r *http.Request, params ListPlatformAuditParams) {
+	var request ListPlatformAuditRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListPlatformAudit(ctx, request.(ListPlatformAuditRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPlatformAudit")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPlatformAuditResponseObject); ok {
+		if err := validResponse.VisitListPlatformAuditResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPlatformOperators operation middleware
+func (sh *strictHandler) ListPlatformOperators(w http.ResponseWriter, r *http.Request) {
+	var request ListPlatformOperatorsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListPlatformOperators(ctx, request.(ListPlatformOperatorsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPlatformOperators")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPlatformOperatorsResponseObject); ok {
+		if err := validResponse.VisitListPlatformOperatorsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GrantPlatformOperator operation middleware
+func (sh *strictHandler) GrantPlatformOperator(w http.ResponseWriter, r *http.Request) {
+	var request GrantPlatformOperatorRequestObject
+
+	var body GrantPlatformOperatorJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GrantPlatformOperator(ctx, request.(GrantPlatformOperatorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GrantPlatformOperator")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GrantPlatformOperatorResponseObject); ok {
+		if err := validResponse.VisitGrantPlatformOperatorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokePlatformOperator operation middleware
+func (sh *strictHandler) RevokePlatformOperator(w http.ResponseWriter, r *http.Request, accountId AccountId) {
+	var request RevokePlatformOperatorRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokePlatformOperator(ctx, request.(RevokePlatformOperatorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokePlatformOperator")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokePlatformOperatorResponseObject); ok {
+		if err := validResponse.VisitRevokePlatformOperatorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAllOrganizations operation middleware
+func (sh *strictHandler) ListAllOrganizations(w http.ResponseWriter, r *http.Request) {
+	var request ListAllOrganizationsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAllOrganizations(ctx, request.(ListAllOrganizationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAllOrganizations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAllOrganizationsResponseObject); ok {
+		if err := validResponse.VisitListAllOrganizationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateOrganization operation middleware
+func (sh *strictHandler) CreateOrganization(w http.ResponseWriter, r *http.Request) {
+	var request CreateOrganizationRequestObject
+
+	var body CreateOrganizationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateOrganization(ctx, request.(CreateOrganizationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateOrganization")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateOrganizationResponseObject); ok {
+		if err := validResponse.VisitCreateOrganizationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
 // Stored as a slice of fixed-width chunks rather than one concatenated
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"jM+uA9cL+4DebGsgt7pa/XcA",
+	"7F17c9w2kv8qKN5WOclRM3Lsvatoa+tOsR1HF9tSSXLt3Xp8GohszWBFAgwASp649N2vugG+huC8LDm+",
+	"rP9xjWdIPBr9/KG79TFKVF4oCdKa6OBjNAeegqaPr1TCrVASP6dgEi0K99/ob3PQwOwc2KVWtwY0mykw",
+	"TMIHO4riSMOvpdCQRgdWlxBHJplDznEYuyggOoiM1ULOoru7uzgquOY5WD/nYZKoUtqjFP8jcK6C23kU",
+	"R5Ln+Cavf181zZXSObfRQVSWAp9cnjaODstU2GelNkr3t3c+BzbFzbgHpkxd0WYLDTdClYYVfAYj9gr4",
+	"DTBhmSotu1KanpFwC8YykFYLMEgN2sWvJehFs43Ezdxec8GtBY3P/u+7x3s/vH+3v/fD+4/78eN/v/vT",
+	"8BZeiVzY/g5+Vrcs53JRrYNZxTTYUsuhFWU0UHtBKVzxMrPRwZ/34yjnH0Re5tHB4338n5D+f/XChLQw",
+	"A00rO5I3whLrDJ6jaD/yaUd5rGdnWTkLH+OxnnEpfqOZHhlmsnJWU6C7IuWHWbWYP2m4ig6ifxk3MjN2",
+	"v5pxeyYaiLhbgymUNEDM/SNPT+HXEgydWKKkBUkfeVFkwgnb+B/GSdxms77QWmk3VX/z2k3GUgVGPrIs",
+	"5zaZMzsXhh2eHI2iuzh6puRVJpLPvKDEz2rYrbBzkpuk1BqkZcZyCzHjhr7NwRg+AwYfiowLaWjNPyl9",
+	"KdIU5OdZ9PS/914pda1Ku/fs7PSnKXMqkgnDcmGMkDOm8H9IYVyzAWMct+HjE2nVNciYef1gxExCuick",
+	"86qOZTy5drvVKgN3PBIgNaOJxO2+UfYnVcr04Xf7RqEeK2VKq5XKshthxCUuSoUXT+fxVvLSzpUWv8Fn",
+	"WqRbBxMtsjqiszk3yCwovvjTJYBkGm7UNaQj0hZ+/JatoXWmqcDxeXaiVQHaCpTYK54ZWJ7/WAIrQBs6",
+	"Yc8YTKQgrbCLmF3DAqeWuCqh2VzlwF5IqzmzILm07Og54zJl6vIfkOD/UB0VrUk/RqkwRcYXb0gvfURl",
+	"+wrkzM7b6rbSf3EEORdZWPnRT4ynqQZj2JVWOdHq6DnzPCmu/NpMiQdFCwdckCyzjF9mUKnA/qz42jHt",
+	"4SgNz+7J+8g0e2VCMmFNnyo45xpN7+c8p+eH5jx6XtnqZvbdJhPpBtYnjjJu7JmYySN5aDsvpNzCnhU5",
+	"hN4qC7mOZqUBzQotZCIKnjE0Ugdsit/ix2nMbueAxHxkGGdvT94gaflEpirnQ0Qm4bgBLa4EpCPWWGnD",
+	"uAZnHSCdSD5DVWuZsDGTcAOaVd9MiaNocpHMWT0wT3MhWcIlM2CZVROJvodnvBF7U2aZW2+b/dicp0wq",
+	"ZspkjjtAdbcB51UkGHDbCg1XoDWkFzWtQpxfmpJn2YK+DZCaffP25M23G0jCXdtdeBcRk3T5dFlW4o58",
+	"V/Lb2pdjjyXWel/P7IQJKeGZpdITK3XYp2iYjUQhRIj2NCs2cFbmOdeLB91DrSXX8teGgt9mwx14ZA0P",
+	"BKmF/v5hYpXeklK8sXOrLG4zfmUY76pVfIxAorv/rh4rjszCWMij9+u2S7/G9Yurd7abSW5pTmbn3DKe",
+	"WEiX9Y5bMEtFGpLrL1NAkDCowhdbH7kVcnaqsgE16T1NQEop7ejFBAWH1UkXGbe4pQscl1uKVlUrxrkg",
+	"pU+x1I2wAKtYIqYFhZEEjnapKEBCGjtbwA2btmcaJRq4hXSKHt20iRxHBqSd0po/8LzIunEl/RrF686O",
+	"VwK1mWjQK1tY+hQsF5kZPj7HfV2ivFYaGL9Ex9KfkVCyIQ6XzNE8bZlYstNzlaWGGUg0WDNq1tNwlGPV",
+	"NTRpEz/kaZFcIeBR8cheBjeQ+YWakH+1Vu1armewmY46d48GJYrbqDrTuC0FNQfWM/W22RzWoCie8Nm2",
+	"ptYDMPhRWMjNRjt0Il+r34hrzen/DSjVP5UTbgwTlsQn8cCVVWwG1gNTH2zMVIahq8Ov6BhdpMLQ2XBf",
+	"b+3zVDvsrG6QhOf1OW9BxI24tjZVAWWwTg+EbZZIg/t4RuqocZ9bmM42jDEct1URm1Ve0EcMv3afgeWl",
+	"cSEw+vwEoHDpHX1vZdntXBlwYYFxiIIfM2ZiJhVumiXcQFd5GpWDkvCfiZJWGTWqfiH4ryLe939+2iHm",
+	"k7X8QRsdJmQbONuNlJUf1uzkmdtBd+UVdLmKiYxHErdE+ro79m48jRXat8M2tttjotKALT9kxqKkxizn",
+	"yVxI2NPAU/yGAU7C8LXuIZdttGYtPTwAN2C4bwF5TSs5I0zjFr+ziqXKWy9hu3P/jyofaSBkqYZwRuzM",
+	"szIOYfXCRZujLUWW6NOsN0T2l5pLe+JN1rH3anbjuMEAHkWui0CQDsaZWxCfun8xXEsgXHKIKo0e25Yj",
+	"nVe2De5R67yV+iOOHIJnthl6w7DNO04/Ltba4VZwXeP4abXd3nWYRMt7i85ZkkBh0ZdNIcmEdDhkDUHG",
+	"4e2sdY8MSLtuarLh+KCbET8NTtifwHJbrvVOGmY5c8+HARAfzvox21SPW2xT76p94F1Sr2bYV2JrwW1c",
+	"gs1dsmbCvku2vP3W8KvXflbTe1mjFyBTVAzNs96cP37KUr4wbI7XjgU3BvWnYVOPd0870ZsbpCZt6kJw",
+	"Yk3ydB1vErmJNYNR22t4IKihARgSo6/OEZML69PuZYpD70bsDGSKXC+c8zpwQzORSjKMixb1xROhA+6q",
+	"5uWL85j9/OLwOUrL8cn50fGbsxH7BaBwI09kDrnSC6ZktnDY5Bpb6S9Me+5BeGNZOassRfuNjunIuEwN",
+	"mcYrC5psppCziRTygJ5Tku6fE2QPugqBzACBv1dCG9tGQISDf6WayPZ0ZkPUVZhlwxnURXYOurMDF5Hi",
+	"N9X7rMITyBbGDpxNocjUIgfp7gYFXalxbzf9KfOiaIW0l0plwOVyuGrW4eqdzbt4yFiWQ34J2sxF4SkX",
+	"xZvphteL9oBr9UMDnwUIuryTYY5qi01Izbym7Tyo7Fag7V0c/UOhKtnGWO92a6I9nLVqdRTsD1Odhmit",
+	"eAOU3dFyB1PjeWpjM+MPbR0LVcOG12r5lqu8AW2CyByKjf+x0lPVbacBfQOaFM40hZspYUGcZSrhGbss",
+	"RZZ2Hdr90ePR/pb+fLWu4DYXWzitG5hXHxtDuuKe+5/a+23rpW2iY/f+KhexM/Kwo9iQZB0/fCafsD3l",
+	"J3uFS0ZkS46Wff+hn2Qi8JrYqQ6mrmKKtYU19UWAhj6Lb8hUcrNLks219z2hMLRa48ylR2RoDaET2Ir+",
+	"n6wItiXs7wBhBYjXbHQdBXeQwZ4Pt5EUbuV7dadYt4cdbtU3FIR7OZ/20azbysbZkTgaettvT1+ZEXul",
+	"bkEn3ADLwFrQhpRGKmbCmpigZ6VTw5wvxS4XzAg5y4DNF8UcpOm6AEkIkH3aY+Z2Eizf+w1TYP/1m736",
+	"47ff/SkkKKHQ5HM4vhi6PKNwZTgYmr46Pv7l+O35xcmrw/Ofjk9fXxyfvDg9PD8+PZuyTBhr2vHSiB3L",
+	"bBEIhxIumeXX4O+3b/kiHAtRxLRuJ8v0ImB0V7980NfuDNYhVrXMEOOG17Z9PgDNUDmu4diT5TyFVnRJ",
+	"+XBkC9FcDmTCdVmHZtlO+ftXtvTBlqjczNsecBN67qKb/aub6+XlSdfr5nqK0B7CeQzLjo/zbh45n6aN",
+	"hbkfojhyGQshoOsM7PN+rL3b3cD96fcQLc7AukARibLbAneOowfcJ4Knk1ILuzjD190siFCsw/SmNYzh",
+	"k/RevjhnY16I8c3jcQ51pr7D85pc/S7e10gZL8QvsHB4uRkOa/2PLFHqWgDlLF4uOnPjFdk44Vl2yZPr",
+	"ehnu+WYZFxc/K2P3MreWi2rO3nLuKPS6UuHV/Hx+foL5+OwS5kKmnUj7Fi4J92LneId7JTJwF7rAjCp1",
+	"AqTgdGnnBxOJ375UPjhnQlrQVzwBZ7bxx/NFAWc0OUsygcaFa2AzkCh7kLoTEDbG7M2UWUDbdMMzgeps",
+	"CUfFB6rSBtbki44mciK/++7MEcKMvvuOLvcw3BaUG4qLYT9bW6CZi9kZsg3E7IzncCYs/PUV/1CdzkQ6",
+	"csdsGqbzdMSOKP1VMlXwX0tglPoJMqF8dc60uiUc90QZO9NgYmYUk8pnn2rgyRxMp4oJt+VBVirqcdi4",
+	"YcJOpKPrnhEp+G0i7+EWX2wDMfvbe3BnMpED2DWBK5TdqwGlDFJ30/90/8mI/Q0/8YpQsRvIveeGvwRm",
+	"txI0tyHKWU0WuKcOTEp8ggNa9wC7xCIBrhcjt3c7dyeMtEHQHVgmbsCwUuKKptU8Ss/M+KOvs7kbT10U",
+	"ivC6I1rXG51Ij3T5vGJgwh44pEkucA7CunvwOZfmFl96uv+UqkjE1UQKi1l/eCLwQSAs/iPggnnALyBj",
+	"apBL8LbE5WBw2cXMOwC3O+lWbD1ih9JnQrltUS1HfxCXM90s9wlOpchn9Bt30HwmEpAGmgAjen10HsVR",
+	"qTPUjNYW5mA8VgVIpxJGSs/G/iUzxmfR+ApLbnilVw5PjqK4wf48QncXRzgOL0R0ED0Z7Y+eROSSz0mh",
+	"B3Uj/uDzeULlPqnQkFj29vSocsVQvBCY4EXBNMyEsdql67EjlLcUIDeOoas0BUcuvN+Pa3VkltK5qc4E",
+	"TGeGGbcQT6QLWw3KU1k071bnRyJvuUbVVAkMicORZTy7xfu2ahvmoClX6puQGM9vOlbjSbm//yRBA06f",
+	"YDqRVXFgcw3hvY0O75LM0yBT9ETrGxsJf2FKYyERm4797v6D0jv+6uZC2vi5qC7ASyt+zQzu4Ha+qMly",
+	"xUUG6QFucY9NSaLthVT2wp0G4E2iu11yVS41h/eFhWRxIlnID4tRhgJYqzA9uFVoHOPtyZu4MlXBwhm3",
+	"jmaVlWiyZfyLW4xYDeFbpUHp8slSI9qy2xbPLnyoMj1gnFVfstci0cqoK1vlUlXFDl50cD5fFEHXqcYN",
+	"OkPd3xmRvmHf/Pj9j9+2GFUYU7poud4XyTwOa+dctghfla64x0YV8zht3C4zosdoAHqSzFzr/PrpYi0K",
+	"t0ERHMLvwG2qulg+6MiVVeoa/2GZkjPiWUw+IBmihB7GpVNjll+6cRIuE8iyZcaqv2bcJcdUVVSs0OpG",
+	"pKDd66XkN1xQFDY9qF2jRJVZ6jiCJ3PHKu55x+F4CNKbJjQVTps63vV5rdEzhfCEBRemRt1i5HfB1Lye",
+	"UmqqS/rLH6r+dblKw2XRcWhqqoxEDViCy/KolVF3Ud4RGZqchtludoy0Dks7b+WUxU1efW/blbElnmsr",
+	"ksHiYxp3e4r0Zn5kXKWodJRQV2xKQ09XTnzRHnmrRZyiw2nat0akYTN169RQL6TI1EzISlY2jivII125",
+	"svdLlcZP9r/vm+TTyhxb1UAeSlf/rZaPWcB1WikRCBc60BcgFEP6R8f1cy5s3XvmtrlJSKYkZrsnYMxf",
+	"KiucZMB118K7h0crKYOx19P9/aG11lQbt4qz2xFtdPDufRyZqkQp+klIYeZ1lCBcRvnMEPZV2nn0Ht/u",
+	"HPoVv4ZxJaMw6DER8kcG+hpYjprlmxo8PPz729MXf8Vfpt/+xVmMW0GpHm2Hd0Rei7FV1gi6HaQXMUqq",
+	"5mcg00IJaQ8oFjt//cqdeCaMxR2R72UAUkgrARMYO5GW5SwT8pqh54dsMxgyE/9gHMlCXpxRLpx0ytnl",
+	"tgQ1yUTqUroz18Azep2hQxpS5mdzdfsTv/bKnFL1ewp9lUIcLvtfc28dHlYqmXzisH0xOfnl2Qt29v2f",
+	"/82RIpnzLAM5g1WW5qJ+auVq2tD74d7fHeR+sff+49Mn4QYUHzeY8SIHO1erOzxUMB1uK1ROtqzbvnfS",
+	"3Koyt/DBjuc2z7rl5YFmI32KkrS1Vd8o2kVj4CtP179S1/KvUjHIyMyG1rZe15CBGVQxZy7QoaC5AHn0",
+	"nD1TUqJJ6IjpnvNr0IyRHSCu8yiPw5maC4pHZl1Il9A1Ee0nU7cY2PseDyQh5PLTBL4yWbMW0hJ70IiZ",
+	"udJ2D2GFdCIrAKmyFmRrddsW57GHqHzk1kF5sD7ZuYvsqK1uhW2/oMJHwJAIwFMXI1b18wlHh+cSPKqU",
+	"xr3BliO3tlMb1GZ4VLVfur1x7+nSL8fUN0fZh/bIrE43tOyrZAjJt5WVztRMlSQzhTIB2XkOGCmYTvTf",
+	"5VQVRAasKgxelV5T5ia3DLnesad3aYRtYgjPo0GOEDN5XNqopw6fBgTdVVeo0np19ni9buq08aCXnqx/",
+	"qenFsnQa1QUAHUsFxr97f9c9JYwQVGlXnk7edpm6JHmJlyHRWvuwexeS1zBkN8KtUHYg9F2bIC99sV5v",
+	"9DaF3DdmmUpjny26t5ytVZQhUwCVIdgu+Zgqdo5sjTMrCf2WG+0xzQp/tc/jwXs47z6AsT+qdHFvh7v6",
+	"0u/u7m7Za7nbRPSQOULoHhMGjdnu7sVnEOFP9GI2k3nP4iEabcLlS9l6QT/nxOGOMStl1Qyo0+1kbb4n",
+	"eikESOL+Ob7frddiTXudJOMi95CgW3JIeeO1eztn0Dyo1lrOhxzQYX14tsmI92nw96DTcAVL+iEw8ZZH",
+	"P/7Y7iB3N3Zg7LD1/i8lZEDf8SYt0p1ps6Jaw1WL5RJ742zAOg7K7jBMVwdOZFsJruYlvE3q83BLi/4w",
+	"YkfdgsOqziOohRZ0U4G3yZ2vLyFROd10hrj3kKh71C6nXgqsQ9zRPDLudAS8e/+gvN9NCgxzfnNWrcqP",
+	"UDWOsD7B7Y+lt/GFH9a/UHcH3EXRO6bByKLDOJ8i5b5sbVjM14swuxcJXu3FPHfLfEB5eRqKT5Lsj8eo",
+	"O/CdJ8TWjGf5oD9xSq1TDRPS5fiRBq77s+hSkmdc3Uw14EjTs0VYU1XT9PmFwhjLHzaQsTykDPH7lFte",
+	"b0eY1vpHK3EqDFaaZ1nuh2qRGr/qkrmbA7Iye6B7NV4lMYWklZI5qetdkLZLHuZ2klh1l/0CjFb7mc8s",
+	"5VvLbIdJuBzy8pdy8oc5ZczLVNhBfuln1hhXt8vewG3tzsYUrRLoxS1ewIsc+hyD/mp7PGpbszvfxGsf",
+	"bfei3vRx1/f5QZmy6XgU4MfjipDqitHRNB2v/2jmp2blU+Bpz0N8ZPz+MzXrwFjINKsYepM4dlO2xsYr",
+	"FDS4zA7XdyHM2d2Q6wvUhZuFrq1t/IE5rg6dlzguHDd3ygzv4gEXeZinlpxnX3Pp4T/ffGI0kW+lFVk/",
+	"UppTLP2awlh3qeTjJ5e3RQEupAfufrlqZXUlCGO0TcPkKoh1WnoJeazuKvz9zVC7q7qDVjDnZ6l71ydK",
+	"wf3DkkPtxTYCJB8/gBwOyaCE2xa/fA2Qtw1UiHbAfLsnzAmsqqLDEr2RLVkOmTUYcL3jt1UHTam80iEI",
+	"auZuZpELKuXQE7ZTmv0+hC3+gjCm9aLRPBE7nSWsIUoRHRdfZWVbWXGMNBjT34ugYK3HboLi3k07xx4Q",
+	"nku4UhpiKmiQLn8W8G8U1E3DQgKEI//zCVCfol9lZnuZQRp+ssy0+tgEL+Hpass/82WiK00HnwC3ueqt",
+	"qmihlR9PqBLCTq6vnkuZ+X+Du1DoEKjLMDuhL/7d8cf672/dOQ2ZgYWtdOVS0a5P7r0GKAyjwg0ktpLA",
+	"+mNQio2GXN34PFWWVQ+3r8MCOjRXN/C6qgJ+OBynos2GiL1b19ebpR0UGxJuGVZkdZ33vfD3uCqTDqbP",
+	"DHP4c8iV7TDoyrK/H4JJME2J9+dk2AdJselXq28UyN63+h9yNAKKH/1010Pgq2BuJ5gnWuXKAvq8KdCn",
+	"T5HR6q8LrMH+e3WJlSR2JqYyUPxA+cbhfiDJnMsZmJjJFroahlGrEXa7HPiK+H/OpNQ+gF9xVhC6r36M",
+	"4hCKXzNlpyvKdoz5AktpfGGu6xJUt2JzWTjhnqhxoCMqZXVfKjtfzabH9WIfkH2CrWYGPe4edUa/D1OQ",
+	"o9w/qhBDDIPqg0f90vUTaLV+76RqtYHriZyWhZzGoVTD6nlKaKH+z3X//LbXnASrXIN97x8op3Zlj/3P",
+	"jGD3trwCxx7ixq/Gf2Pj/7L+Iwdh8xqWqJWqddN4c1D8Tn0Dl0pxLnX8Quyuenci69VmwvhS9pXd21pF",
+	"Pw6smoOGifzm6f4P3x64QJUaMeRDPa59Fx0qVfHJQ6OJDGzGzeSmoRENZNhgBQRaj5DMu40HhH5LR2Xr",
+	"kLb6U6tfhWcXrO5epGe5leZ2zsmRbbUl7LYBajiv+sOgmHjwyHiJysM+yGGWHS/1NX8wF6TXhXTQ/Qgk",
+	"U/0ungf0VnNPnsd5kJWqPG//p+q7PYke+b8bEEYs0qo/4sJ5INToCdPJqcFSa2Chg8Udw5fxn6HWZ/hP",
+	"TX1mp2STRD90SH7HZL/t1elDa0d3eivyCNsqcXn85VGpZtNZP9dDa0zGzQ+1LF9HgZRfYQK5vqOmBp7S",
+	"XvsF/GdLeSw+h6Xbc641DJ5LNNALZjkLNqYQcqlrm+/x3cmVakZ3L5oo3O+lowH8QFVfMtektvVNq0Vb",
+	"a4auIepP01oXxkVYZ7F8xFXzpRDcakCmrdna11lhotFfGU33qOFcHfh36J0KO/BuX5MmShoECR0xwk4b",
+	"K80STWpGvXt/938DAA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

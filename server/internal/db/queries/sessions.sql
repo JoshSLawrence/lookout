@@ -4,8 +4,11 @@ VALUES ($1, $2, $3, now() + make_interval(secs => sqlc.arg(lifetime_seconds)::in
 
 -- name: GetActiveSession :one
 -- A session is active until its absolute expiry, and while it has been used
--- within the idle timeout.
-SELECT sqlc.embed(accounts), sessions.csrf_token, sessions.last_seen_at
+-- within the idle timeout. The Platform operator role is read afresh on
+-- every request, from config and from grants made in the app.
+SELECT sqlc.embed(accounts), sessions.csrf_token, sessions.last_seen_at,
+    (accounts.is_config_platform_operator
+        OR EXISTS (SELECT 1 FROM platform_operator_grants g WHERE g.account_id = accounts.id))::boolean AS is_platform_operator
 FROM sessions
 JOIN accounts ON accounts.id = sessions.account_id
 WHERE sessions.token_hash = $1

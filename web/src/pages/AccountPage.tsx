@@ -1,7 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
-import { meQuery } from "../api/queries";
+import type { Me } from "../api/client";
+import {
+  acceptInvitation,
+  declineInvitation,
+  meQuery,
+  myInvitationsQuery,
+  setDefaultOrganization,
+} from "../api/queries";
+import { Button, ErrorAlert, Loading, Section, Time } from "../components/ui";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -14,7 +23,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const none = <span className="text-stone-400">None</span>;
 
-/** Who you're signed in as. */
+/** Who you're signed in as, your Default Organization and your pending Invitations. */
 export function AccountPage() {
   const me = useQuery(meQuery);
   if (!me.data) return null;
@@ -27,6 +36,7 @@ export function AccountPage() {
         <Field label="Name">{account.displayName}</Field>
         <Field label="Email">{account.email ?? none}</Field>
         <Field label="Username">{account.username ?? none}</Field>
+        <Field label="UPN">{account.upn ?? none}</Field>
         <Field label="Entra tenant ID">
           <span className="font-mono">{account.entraTenantId}</span>
         </Field>
@@ -34,12 +44,110 @@ export function AccountPage() {
           <span className="font-mono">{account.entraObjectId}</span>
         </Field>
         <Field label="Last sign-in">
-          <time dateTime={account.lastSignInAt}>
-            {new Date(account.lastSignInAt).toLocaleString()}
-          </time>
+          <Time at={account.lastSignInAt} />
         </Field>
         <Field label="Roles">{isPlatformOperator ? "Platform operator" : none}</Field>
       </dl>
+      <PendingInvitations />
+      <DefaultOrganization me={me.data} />
     </main>
+  );
+}
+
+function PendingInvitations() {
+  const invitations = useQuery(myInvitationsQuery);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["me"] });
+
+  const accept = useMutation({
+    mutationFn: acceptInvitation,
+    onSuccess: async (org) => {
+      await refresh();
+      await navigate({ to: "/o/$orgSlug", params: { orgSlug: org.slug } });
+    },
+  });
+  const decline = useMutation({ mutationFn: declineInvitation, onSuccess: refresh });
+
+  return (
+    <Section
+      title="Pending Invitations"
+      description="Invitations addressed to your UPN, ignoring case. Your email address doesn’t count."
+    >
+      {invitations.isPending && <Loading />}
+      <ErrorAlert error={invitations.error ?? accept.error ?? decline.error} />
+      {invitations.data?.length === 0 && (
+        <p className="text-sm text-stone-500">You have no pending Invitations.</p>
+      )}
+      <ul className="divide-y divide-stone-200">
+        {invitations.data?.map((inv) => (
+          <li key={inv.id} className="flex flex-wrap items-center gap-4 py-3 text-sm">
+            <div className="grow">
+              <span className="font-medium text-stone-900">{inv.organization.name}</span>
+              <span className="block text-stone-600">
+                {inv.invitedBy.displayName} invited {inv.email}. Expires <Time at={inv.expiresAt} />
+                .
+              </span>
+            </div>
+            <Button
+              variant="primary"
+              disabled={accept.isPending || decline.isPending}
+              aria-label={`Accept the Invitation to ${inv.organization.name}`}
+              onClick={() => {
+                accept.mutate(inv.id);
+              }}
+            >
+              Accept
+            </Button>
+            <Button
+              disabled={accept.isPending || decline.isPending}
+              aria-label={`Decline the Invitation to ${inv.organization.name}`}
+              onClick={() => {
+                decline.mutate(inv.id);
+              }}
+            >
+              Decline
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function DefaultOrganization({ me }: { me: Me }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: setDefaultOrganization,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["me"] }),
+  });
+
+  return (
+    <Section title="Default Organization" description="Where you land after signing in.">
+      {me.organizations.length === 0 ? (
+        <p className="text-sm text-stone-500">
+          You aren’t a member of any Organization yet. Accept an Invitation to join one.
+        </p>
+      ) : (
+        <label className="flex flex-col gap-1 text-sm text-stone-700">
+          Default Organization
+          <select
+            value={me.defaultOrganizationSlug ?? ""}
+            disabled={save.isPending}
+            onChange={(e) => {
+              save.mutate(e.target.value);
+            }}
+            className="w-64 rounded-md border border-stone-300 bg-white px-2 py-1.5 text-sm text-stone-900"
+          >
+            {me.organizations.map((o) => (
+              <option key={o.slug} value={o.slug}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <ErrorAlert error={save.error} />
+    </Section>
   );
 }

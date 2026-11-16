@@ -1,0 +1,71 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { CSRF_HEADER } from "../api/client";
+import { contoso, handlers, testMe, testMeWithOrgs } from "../test/handlers";
+import { renderApp } from "../test/render";
+import { server } from "../test/server";
+
+describe("AccountPage", () => {
+  it("lists pending Invitations, and accepting one opens the Organization", async () => {
+    const accepted: { id: string | undefined; csrf: string | null }[] = [];
+    server.use(
+      handlers.getMe(),
+      handlers.myInvitations({
+        invitations: [
+          {
+            id: "e0e0e0e0-0000-4000-8000-000000000001",
+            email: "avery@contoso.example",
+            organization: { slug: "contoso", name: "Contoso" },
+            invitedBy: { id: "d0d0d0d0-0000-4000-8000-000000000001", displayName: "Dana Admin" },
+            createdAt: "2026-11-15T12:00:00Z",
+            expiresAt: "2026-11-29T12:00:00Z",
+          },
+        ],
+      }),
+      handlers.acceptInvitation(contoso, (request, params) => {
+        accepted.push({ id: params.invitationId, csrf: request.headers.get(CSRF_HEADER) });
+        // After accepting, the Account is a member.
+        server.use(
+          handlers.getMe(testMeWithOrgs),
+          handlers.myInvitations(),
+          handlers.getOrganization(contoso),
+        );
+      }),
+    );
+    renderApp("/account");
+    expect(
+      await screen.findByText("Dana Admin invited avery@contoso.example.", { exact: false }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/aren’t a member of any Organization yet/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Accept the Invitation to Contoso" }));
+    expect(await screen.findByRole("heading", { name: "Contoso" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/o/contoso");
+    expect(accepted).toEqual([
+      { id: "e0e0e0e0-0000-4000-8000-000000000001", csrf: testMe.csrfToken },
+    ]);
+  });
+
+  it("changes the Default Organization", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      handlers.setDefaultOrganization((request) => {
+        void request
+          .clone()
+          .json()
+          .then((body: unknown) => sent.push(body));
+      }),
+    );
+    renderApp("/account");
+    const select = await screen.findByRole("combobox", { name: "Default Organization" });
+    expect(select).toHaveValue("contoso");
+    await userEvent.selectOptions(select, "fabrikam");
+    await waitFor(() => {
+      expect(sent).toEqual([{ slug: "fabrikam" }]);
+    });
+  });
+});

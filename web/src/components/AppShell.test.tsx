@@ -16,7 +16,7 @@ describe("AppShell", () => {
   });
 
   it("shows the Account page to someone signed in", async () => {
-    server.use(handlers.getMe());
+    server.use(handlers.getMe(), handlers.myInvitations());
     renderApp("/account");
     expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
     expect(screen.getByText(testMe.account.entraObjectId)).toBeInTheDocument();
@@ -40,6 +40,7 @@ describe("AppShell", () => {
     server.use(
       handlers.getMe(),
       handlers.getMeta(),
+      handlers.myInvitations(),
       handlers.signOut((request) => sent.push(request.headers.get(CSRF_HEADER))),
     );
     renderApp("/account");

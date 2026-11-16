@@ -45,9 +45,13 @@ var ErrNotFound = errors.New("no active session")
 
 // Session is an active session and the Account it signs in.
 type Session struct {
-	Account   dbq.Account
-	CSRFToken string
-	tokenHash []byte
+	Account dbq.Account
+	// IsPlatformOperator says whether the Account holds the Platform
+	// operator role, from deployment config or a grant made in the app. It's
+	// read afresh for every request.
+	IsPlatformOperator bool
+	CSRFToken          string
+	tokenHash          []byte
 }
 
 // Store reads and writes sessions.
@@ -101,7 +105,7 @@ func (s *Store) Lookup(ctx context.Context, token string) (Session, error) {
 	if err := s.q.TouchSession(ctx, h); err != nil {
 		return Session{}, fmt.Errorf("record session use: %w", err)
 	}
-	return Session{Account: row.Account, CSRFToken: row.CsrfToken, tokenHash: h}, nil
+	return Session{Account: row.Account, IsPlatformOperator: row.IsPlatformOperator, CSRFToken: row.CsrfToken, tokenHash: h}, nil
 }
 
 // Delete ends sess.

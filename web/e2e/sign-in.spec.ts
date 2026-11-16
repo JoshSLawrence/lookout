@@ -14,8 +14,13 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
   await page.getByRole("link", { name: /Avery Operator/ }).click();
 
-  await expect(page.getByRole("heading", { name: "Lookout", exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Account" }).click();
+  // Sign-in lands on the home page, or in the Default Organization once the
+  // operator has one (other tests create them).
+  await expect(page).toHaveURL(/\/($|o\/[a-z0-9-]+$)/);
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Account" })
+    .click();
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
   const account = page.getByRole("main");
   await expect(account).toContainText("Avery Operator");
@@ -49,9 +54,7 @@ test("someone whose Entra tenant isn't registered is told what to do", async ({ 
   await page.getByRole("link", { name: /Blake Member/ }).click();
 
   await expect(page).toHaveURL(/\/sign-in\?error=tenant_not_registered$/);
-  await expect(page.getByRole("alert")).toContainText(
-    "Ask an Organization admin to register your Entra tenant",
-  );
+  await expect(page.getByRole("alert")).toContainText("Ask an Organization admin to invite you");
 });
 
 test("a personal Microsoft account is turned away", async ({ page }) => {

@@ -2,9 +2,34 @@ import createClient, { type Middleware } from "openapi-fetch";
 
 import type { components, paths } from "./schema.gen";
 
-export type Meta = components["schemas"]["Meta"];
-export type Me = components["schemas"]["Me"];
-export type Account = components["schemas"]["Account"];
+type Schemas = components["schemas"];
+export type Meta = Schemas["Meta"];
+export type Me = Schemas["Me"];
+export type Account = Schemas["Account"];
+export type Role = Schemas["Role"];
+export type Organization = Schemas["Organization"];
+export type MyOrganization = Schemas["MyOrganization"];
+export type Member = Schemas["Member"];
+export type Invitation = Schemas["Invitation"];
+export type MyInvitation = Schemas["MyInvitation"];
+export type PlatformOperator = Schemas["PlatformOperator"];
+export type AuditEntry = Schemas["AuditEntry"];
+export type AuditPage = Schemas["AuditPage"];
+
+/**
+ * Thrown when the API answers with an error. Its message is the API's,
+ * which says what went wrong and what to do about it.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
 
 /** The header that every state-changing request must carry. */
 export const CSRF_HEADER = "X-Lookout-CSRF";

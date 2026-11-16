@@ -12,6 +12,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // signInPagePath is the web app's sign-in page, which explains each
@@ -55,9 +56,18 @@ func (s *Server) CompleteSignIn(ctx context.Context, req api.CompleteSignInReque
 	s.Log.InfoContext(ctx, "signed in",
 		"account_id", done.Account.ID,
 		"entra_tenant_id", done.Account.EntraTenantID,
-		"platform_operator", done.Account.IsPlatformOperator)
+		"config_platform_operator", done.Account.IsConfigPlatformOperator)
+
+	// Land in the Default Organization, if there is one.
+	landing := "/"
+	memberships, err := s.Tenancy.Memberships(ctx, done.Account.ID)
+	if err != nil {
+		s.Log.WarnContext(ctx, "read the Default Organization to land in after sign-in", "error", err)
+	} else if slug := tenancy.DefaultSlug(done.Account, memberships); slug != "" {
+		landing = "/o/" + url.PathEscape(slug)
+	}
 	return redirect{
-		location: s.PublicBaseURL + "/",
+		location: s.PublicBaseURL + landing,
 		cookies:  []*http.Cookie{clearAttemptCookie()},
 		session:  &done.Session,
 	}, nil
@@ -72,7 +82,7 @@ func (s *Server) signInFailed(ctx context.Context, err error) redirect {
 		reason = se.Reason
 	}
 	level := s.Log.WarnContext
-	if reason == signin.ReasonTenantNotRegistered || reason == signin.ReasonPersonalAccount || reason == signin.ReasonCancelled {
+	if reason == signin.ReasonTenantNotRegistered || reason == signin.ReasonPersonalAccount || reason == signin.ReasonGuestAccount || reason == signin.ReasonCancelled {
 		level = s.Log.InfoContext
 	}
 	level(ctx, "sign-in failed", "reason", reason, "error", err)
@@ -103,28 +113,6 @@ func (s *Server) SignOut(ctx context.Context, _ api.SignOutRequestObject) (api.S
 var notSignedIn = api.UnauthorizedJSONResponse{
 	Code:    "unauthorized",
 	Message: "You're not signed in, or your session has ended. Sign in and try again.",
-}
-
-// GetMe implements GET /api/v1/me.
-func (s *Server) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetMeResponseObject, error) {
-	sess, ok := session.FromContext(ctx)
-	if !ok {
-		return api.GetMe401JSONResponse{UnauthorizedJSONResponse: notSignedIn}, nil
-	}
-	a := sess.Account
-	return api.GetMe200JSONResponse{
-		Account: api.Account{
-			Id:            a.ID,
-			EntraTenantId: a.EntraTenantID,
-			EntraObjectId: a.EntraObjectID,
-			DisplayName:   a.DisplayName,
-			Email:         a.Email,
-			Username:      a.Username,
-			LastSignInAt:  a.LastSignInAt,
-		},
-		IsPlatformOperator: a.IsPlatformOperator,
-		CsrfToken:          sess.CSRFToken,
-	}, nil
 }
 
 var codeChallengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/oauth2"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
@@ -39,6 +40,7 @@ type Reason string
 const (
 	ReasonTenantNotRegistered Reason = "tenant_not_registered"
 	ReasonPersonalAccount     Reason = "personal_account"
+	ReasonGuestAccount        Reason = "guest_account"
 	ReasonExpired             Reason = "expired"
 	ReasonCancelled           Reason = "cancelled"
 	ReasonUnavailable         Reason = "unavailable"
@@ -58,17 +60,17 @@ func fail(reason Reason, format string, args ...any) *Error {
 	return &Error{Reason: reason, Err: fmt.Errorf(format, args...)}
 }
 
-// TenantPolicy reports whether an Entra tenant's users may sign in. Lookout
-// admits a sign-in only from a Platform operator, or from someone whose home
-// Entra tenant is registered to an Organization with "users may sign in"
-// turned on.
+// TenantPolicy reports whether an Entra tenant's users may sign in: whether
+// it's registered to an Organization with "users may sign in" turned on.
+// It's the last rule of the sign-in gate (see Service.admit).
 type TenantPolicy interface {
 	AllowsSignIn(ctx context.Context, tenantID uuid.UUID) (bool, error)
 }
 
-// NoRegisteredTenants is the TenantPolicy until Organizations and Entra
-// tenants exist: no Entra tenant is registered, so only Platform operators
-// can sign in.
+// NoRegisteredTenants is the TenantPolicy until Entra tenants can be
+// registered to Organizations (#9): no Entra tenant is, so the gate admits
+// only Platform operators, Organization members and people with a pending
+// Invitation.
 type NoRegisteredTenants struct{}
 
 // AllowsSignIn implements TenantPolicy.
@@ -92,9 +94,10 @@ type Options struct {
 	Tenants  TenantPolicy
 	Sessions *session.Store
 	// PlatformOperators come from deployment config, and are authoritative
-	// for the Platform operator role: they're admitted whatever TenantPolicy
-	// says, get the role when they sign in, and lose it at their next sign-in
-	// once they're no longer listed.
+	// for the config-derived part of the Platform operator role: they're
+	// always admitted, get it when they sign in, and lose it at their next
+	// sign-in, or when the API next starts, once they're no longer listed.
+	// Grants made in the app are separate, and this never touches them.
 	PlatformOperators []config.EntraIdentity
 	Log               *slog.Logger
 }
@@ -116,11 +119,12 @@ func New(o Options) *Service {
 	}
 }
 
-// RevokeDelistedOperators takes the Platform operator role away from every
-// Account that holds it but isn't in LOOKOUT_PLATFORM_OPERATORS, and ends
-// their sessions, all in one transaction. Config only changes on restart, so
-// `lookout api` runs this at start-up; sign-in then keeps the role in step.
-// (#7 adds in-app grants, as a separate stored grant this mustn't touch.)
+// RevokeDelistedOperators takes the config-derived Platform operator role
+// away from every Account that holds it but isn't in
+// LOOKOUT_PLATFORM_OPERATORS, ends their sessions and audits it, all in one
+// transaction. Config only changes on restart, so `lookout api` runs this at
+// start-up; sign-in then keeps the role in step. Grants made in the app are
+// left alone, so an Account with one stays a Platform operator.
 func (s *Service) RevokeDelistedOperators(ctx context.Context) error {
 	listed := make([]string, 0, len(s.operators))
 	for op := range s.operators {
@@ -133,7 +137,8 @@ func (s *Service) RevokeDelistedOperators(ctx context.Context) error {
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
-	ids, err := s.q.WithTx(tx).RevokeDelistedPlatformOperators(ctx, listed)
+	q := s.q.WithTx(tx)
+	ids, err := q.RevokeDelistedPlatformOperators(ctx, listed)
 	if err != nil {
 		return fmt.Errorf("revoke delisted Platform operators: %w", err)
 	}
@@ -141,6 +146,9 @@ func (s *Service) RevokeDelistedOperators(ctx context.Context) error {
 	for _, id := range ids {
 		ended, err := sessions.RevokeAccount(ctx, id)
 		if err != nil {
+			return fmt.Errorf("revoke delisted Platform operators: %w", err)
+		}
+		if err := auditConfigRevoked(ctx, q, id, "start-up"); err != nil {
 			return fmt.Errorf("revoke delisted Platform operators: %w", err)
 		}
 		s.log.InfoContext(ctx, "revoked the Platform operator role of an Account no longer in "+config.EnvPlatformOperators,
@@ -226,6 +234,8 @@ func (s *Service) Complete(ctx context.Context, attemptToken, state, code string
 
 	id, err := s.idp.Exchange(ctx, code, attempt.CodeVerifier, attempt.Nonce)
 	switch {
+	case errors.Is(err, auth.ErrGuestAccount):
+		return Completed{}, &Error{Reason: ReasonGuestAccount, Err: err}
 	case errors.Is(err, auth.ErrPersonalAccount):
 		return Completed{}, &Error{Reason: ReasonPersonalAccount, Err: err}
 	case errors.Is(err, auth.ErrUnavailable):
@@ -243,12 +253,13 @@ func (s *Service) Complete(ctx context.Context, attemptToken, state, code string
 	}
 
 	acct, err := s.q.UpsertAccountOnSignIn(ctx, dbq.UpsertAccountOnSignInParams{
-		EntraTenantID:      id.TenantID,
-		EntraObjectID:      id.ObjectID,
-		DisplayName:        id.DisplayName,
-		Email:              optional(id.Email),
-		Username:           optional(id.Username),
-		IsPlatformOperator: isOperator,
+		EntraTenantID:            id.TenantID,
+		EntraObjectID:            id.ObjectID,
+		DisplayName:              id.DisplayName,
+		Email:                    optional(id.Email),
+		Username:                 optional(id.Username),
+		Upn:                      optional(id.UPN),
+		IsConfigPlatformOperator: isOperator,
 	})
 	if err != nil {
 		return Completed{}, &Error{Reason: ReasonFailed, Err: fmt.Errorf("save Account: %w", err)}
@@ -260,14 +271,12 @@ func (s *Service) Complete(ctx context.Context, attemptToken, state, code string
 	return Completed{Account: acct, Session: sess}, nil
 }
 
-// revokeDelistedOperator takes the Platform operator role away from an
-// Account that holds it but is no longer in LOOKOUT_PLATFORM_OPERATORS, and
-// ends the Account's sessions, which were started with the role. It runs
-// before the sign-in gate, so it happens even if the gate then rejects the
-// Account.
-//
-// Today the role comes from config alone. #7 adds granting and revoking it
-// in the app, as a separate stored grant that this mustn't touch.
+// revokeDelistedOperator takes the config-derived Platform operator role
+// away from an Account that holds it but is no longer in
+// LOOKOUT_PLATFORM_OPERATORS, ends the Account's sessions, which were
+// started with the role, and audits it. It runs before the sign-in gate, so
+// it happens even if the gate then rejects the Account. A grant made in the
+// app is separate, and stays.
 func (s *Service) revokeDelistedOperator(ctx context.Context, id auth.Identity, isOperator bool) error {
 	if isOperator {
 		return nil
@@ -281,25 +290,76 @@ func (s *Service) revokeDelistedOperator(ctx context.Context, id auth.Identity, 
 		return nil
 	case err != nil:
 		return &Error{Reason: ReasonFailed, Err: fmt.Errorf("read Account: %w", err)}
-	case !existing.IsPlatformOperator:
+	case !existing.IsConfigPlatformOperator:
 		return nil
 	}
-	if _, err := s.q.RevokePlatformOperator(ctx, existing.ID); err != nil {
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return &Error{Reason: ReasonFailed, Err: fmt.Errorf("revoke the Platform operator role: begin transaction: %w", err)}
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := s.q.WithTx(tx)
+	n, err := q.RevokePlatformOperator(ctx, existing.ID)
+	if err != nil {
 		return &Error{Reason: ReasonFailed, Err: fmt.Errorf("revoke the Platform operator role: %w", err)}
 	}
-	ended, err := s.sessions.RevokeAccount(ctx, existing.ID)
+	ended, err := s.sessions.WithTx(tx).RevokeAccount(ctx, existing.ID)
 	if err != nil {
 		return &Error{Reason: ReasonFailed, Err: err}
+	}
+	if n > 0 {
+		if err := auditConfigRevoked(ctx, q, existing.ID, "sign-in"); err != nil {
+			return &Error{Reason: ReasonFailed, Err: err}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return &Error{Reason: ReasonFailed, Err: fmt.Errorf("revoke the Platform operator role: commit: %w", err)}
 	}
 	s.log.InfoContext(ctx, "revoked the Platform operator role of an Account no longer in "+config.EnvPlatformOperators,
 		"account_id", existing.ID, "sessions_ended", ended)
 	return nil
 }
 
-// admit is the sign-in gate. A Platform operator always gets in; anyone
-// else needs a home Entra tenant that TenantPolicy allows.
+// auditConfigRevoked records the system taking away an Account's
+// config-derived Platform operator role. noticedAt says when: at start-up
+// or at sign-in.
+func auditConfigRevoked(ctx context.Context, q *dbq.Queries, accountID uuid.UUID, noticedAt string) error {
+	return audit.Record(ctx, q, audit.Entry{
+		Actor:      audit.System(),
+		Action:     audit.PlatformOperatorConfigRevoked,
+		TargetType: audit.TargetAccount,
+		TargetID:   accountID.String(),
+		Details: map[string]any{
+			"reason":    "no longer listed in " + config.EnvPlatformOperators,
+			"noticedAt": noticedAt,
+		},
+	})
+}
+
+// admit is the sign-in gate. It admits, in order:
+//
+//  1. a Platform operator listed in deployment config;
+//  2. an Account holding a Platform operator grant made in the app, or a
+//     member of any Organization;
+//  3. someone with a pending, unexpired Invitation addressed to their
+//     verified UPN (auth.VerifiedUPN), ignoring case. Never their email
+//     claim, which their tenant admin can set to anyone's address;
+//  4. someone whose home Entra tenant TenantPolicy allows. Registering
+//     Entra tenants to Organizations comes in #9; until then it allows none.
 func (s *Service) admit(ctx context.Context, id auth.Identity, isOperator bool) error {
 	if isOperator {
+		return nil
+	}
+	admitted, err := s.q.SignInGateAdmits(ctx, dbq.SignInGateAdmitsParams{
+		EntraTenantID: id.TenantID,
+		EntraObjectID: id.ObjectID,
+		Upn:           optional(id.UPN),
+	})
+	if err != nil {
+		return &Error{Reason: ReasonFailed, Err: fmt.Errorf("check memberships and Invitations: %w", err)}
+	}
+	if admitted {
 		return nil
 	}
 	allowed, err := s.tenants.AllowsSignIn(ctx, id.TenantID)
@@ -307,7 +367,7 @@ func (s *Service) admit(ctx context.Context, id auth.Identity, isOperator bool) 
 		return &Error{Reason: ReasonFailed, Err: fmt.Errorf("check the Entra tenant's sign-in setting: %w", err)}
 	}
 	if !allowed {
-		return fail(ReasonTenantNotRegistered, "Entra tenant %s isn't registered to an Organization that lets its users sign in", id.TenantID)
+		return fail(ReasonTenantNotRegistered, "not a Platform operator or Organization member, no pending Invitation, and Entra tenant %s isn't registered to an Organization that lets its users sign in", id.TenantID)
 	}
 	return nil
 }

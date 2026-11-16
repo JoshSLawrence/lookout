@@ -30,10 +30,16 @@ type Identity struct {
 	ObjectID uuid.UUID
 	// DisplayName is never empty.
 	DisplayName string
-	// Email is empty when Entra doesn't supply one.
+	// Email is empty when Entra doesn't supply one. It's for display only:
+	// the person's tenant admin can set it to any address, so Lookout never
+	// authorizes anything on it.
 	Email string
 	// Username is the preferred_username, usually the UPN. It may be empty.
 	Username string
+	// UPN is Username when it's a user principal name whose domain the
+	// issuing tenant has verified (see VerifiedUPN), and empty otherwise.
+	// It's the only address Invitations are matched against.
+	UPN string
 }
 
 // AuthRequest is what the authorization request sends to the identity
@@ -65,6 +71,11 @@ var (
 	// ErrPersonalAccount means a personal Microsoft account signed in.
 	// Lookout only accepts work and school accounts.
 	ErrPersonalAccount = errors.New("personal Microsoft accounts can't sign in to Lookout")
+	// ErrGuestAccount means the ID token is a guest's (B2B) token, issued by
+	// a tenant other than the one that authenticated the person, for
+	// example after they edited the authorize URL to name another tenant.
+	// Accounts are keyed on the home tenant, so Lookout refuses it.
+	ErrGuestAccount = errors.New("guest (B2B) ID tokens can't sign in to Lookout")
 )
 
 // New returns the IdentityProvider that cfg selects.

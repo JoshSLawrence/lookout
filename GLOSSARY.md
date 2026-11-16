@@ -16,7 +16,7 @@ _Avoid_: User (when you mean the identity itself)
 An Account that belongs to an Organization, having joined by accepting an Invitation.
 
 **Invitation**:
-An offer to an email address to join an Organization. It stays pending until it is accepted or declined.
+An offer to an email-style address to join an Organization. Only an Account whose UPN, from a home-tenant sign-in, is that address can accept it; its email never counts (ADR-0010). It stays pending until it is accepted or declined.
 _Avoid_: Invite link
 
 **Default Organization**:

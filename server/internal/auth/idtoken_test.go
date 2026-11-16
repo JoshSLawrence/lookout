@@ -84,6 +84,7 @@ func TestValidateIDTokenAcceptsAValidToken(t *testing.T) {
 		DisplayName: "Avery Example",
 		Email:       "avery.email@contoso.example",
 		Username:    "avery@contoso.example",
+		UPN:         "avery@contoso.example",
 	}
 	if id != want {
 		t.Errorf("identity = %+v, want %+v", id, want)
@@ -226,6 +227,26 @@ func TestValidateIDTokenRejects(t *testing.T) {
 			want: ErrPersonalAccount,
 		},
 		{
+			// A guest's token from tenant T, after the person rewrote the
+			// authorize URL to /T/: their home tenant authenticated them, and
+			// preferred_username is their home address, not an #EXT# UPN.
+			name: "a guest (B2B) token",
+			token: func() string {
+				return sign(t, key, jose.RS256, testKeyID, edit(func(c map[string]any) {
+					c["idp"] = "https://sts.windows.net/2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f/"
+					c["preferred_username"] = "dana@fabrikam.example"
+				}))
+			},
+			want: ErrGuestAccount,
+		},
+		{
+			name: "a guest token from a personal Microsoft account",
+			token: func() string {
+				return sign(t, key, jose.RS256, testKeyID, edit(func(c map[string]any) { c["idp"] = "live.com" }))
+			},
+			want: ErrGuestAccount,
+		},
+		{
 			name: "a tid that isn't a GUID",
 			token: func() string {
 				return sign(t, key, jose.RS256, testKeyID, edit(func(c map[string]any) {
@@ -288,5 +309,66 @@ func TestValidateIDTokenRejects(t *testing.T) {
 			}
 			t.Logf("rejected: %v", err)
 		})
+	}
+}
+
+func TestVerifiedUPN(t *testing.T) {
+	for in, want := range map[string]string{
+		"avery@contoso.example":                               "avery@contoso.example",
+		"  Avery.Example@Contoso.Example ":                    "Avery.Example@Contoso.Example",
+		"avery@contoso.onmicrosoft.com":                       "avery@contoso.onmicrosoft.com",
+		"avery_fabrikam.example#EXT#@contoso.onmicrosoft.com": "",
+		"avery_fabrikam.example#ext#@contoso.onmicrosoft.com": "",
+		"":                                       "",
+		"avery":                                  "",
+		"@contoso.example":                       "",
+		"avery@":                                 "",
+		"avery@localhost":                        "",
+		"avery@contoso..example":                 "",
+		"avery@-contoso.example":                 "",
+		"avery@contoso.example@fabrikam.example": "",
+		"Avery <avery@contoso.example>":          "",
+		"+15555550100":                           "",
+	} {
+		if got := VerifiedUPN(in); got != want {
+			t.Errorf("VerifiedUPN(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A member's token has no idp claim, or one naming the issuing tenant
+// itself, and is accepted.
+func TestValidateIDTokenAcceptsHomeTenantTokens(t *testing.T) {
+	key := newTestKey(t)
+	for name, idp := range map[string]any{
+		"no idp":                                nil,
+		"idp is the issuer":                     "https://login.microsoftonline.com/" + testTenantID + "/v2.0",
+		"idp is the issuing tenant's v1 issuer": "https://sts.windows.net/" + testTenantID + "/",
+	} {
+		claims := validClaims()
+		if idp != nil {
+			claims["idp"] = idp
+		}
+		id, err := validateIDToken(t.Context(), testVerifier(&key.PublicKey), sign(t, key, jose.RS256, testKeyID, claims), testNonce)
+		if err != nil {
+			t.Errorf("%s: validateIDToken: %v", name, err)
+			continue
+		}
+		if id.UPN != "avery@contoso.example" {
+			t.Errorf("%s: UPN = %q", name, id.UPN)
+		}
+	}
+}
+
+func TestValidateIDTokenDoesNotTrustAGuestUPN(t *testing.T) {
+	key := newTestKey(t)
+	claims := validClaims()
+	claims["preferred_username"] = "dana_fabrikam.example#EXT#@contoso.onmicrosoft.com"
+	id, err := validateIDToken(t.Context(), testVerifier(&key.PublicKey), sign(t, key, jose.RS256, testKeyID, claims), testNonce)
+	if err != nil {
+		t.Fatalf("validateIDToken: %v", err)
+	}
+	if id.UPN != "" || id.Username == "" {
+		t.Errorf("UPN = %q, Username = %q; want no UPN, and the username kept for display", id.UPN, id.Username)
 	}
 }

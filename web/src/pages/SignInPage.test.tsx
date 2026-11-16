@@ -25,7 +25,15 @@ describe("SignInPage", () => {
     server.use(handlers.getMeta());
     renderApp("/sign-in?error=tenant_not_registered");
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Ask an Organization admin to register your Entra tenant",
+      "Ask an Organization admin to invite you",
+    );
+  });
+
+  it("tells a guest to use their home organization account", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?error=guest_account");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sign in with your home organization’s work or school account",
     );
   });
 

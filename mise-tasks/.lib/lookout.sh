@@ -40,6 +40,21 @@ load_env() {
   export LOOKOUT_DATABASE_URL="${LOOKOUT_DATABASE_URL:-postgres://lookout:${POSTGRES_PASSWORD}@localhost:${LOOKOUT_POSTGRES_PORT}/lookout?sslmode=disable}"
 }
 
+# use_worktree_image_tag -> export LOOKOUT_IMAGE_TAG as dev-<checkout
+# directory>, unless it's already set, so tasks in parallel worktrees build
+# and run their own images instead of overwriting each other's :dev ones.
+# CI keeps :dev, which its build-images action builds before `--no-build`.
+use_worktree_image_tag() {
+  local name
+  if [[ -n "${LOOKOUT_IMAGE_TAG:-}" || -n "${CI:-}" ]]; then
+    return 0
+  fi
+  name="$(basename "$(project_root)")"
+  name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_.-' '-')"
+  export LOOKOUT_IMAGE_TAG="dev-${name:0:100}"
+  log_info "Using images tagged ${LOOKOUT_IMAGE_TAG}"
+}
+
 # wait_for_url URL [TIMEOUT_SECONDS] -> poll until URL answers 2xx.
 wait_for_url() {
   local url="$1" timeout="${2:-120}" waited=0

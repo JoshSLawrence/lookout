@@ -1,0 +1,367 @@
+package tenancy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+)
+
+// InvitationLifetime is how long an Invitation can be accepted after it's
+// sent or resent.
+const InvitationLifetime = 14 * 24 * time.Hour
+
+// Invitation statuses, as the API reports them. A pending Invitation whose
+// time is up is expired.
+const (
+	StatusPending  = "pending"
+	StatusExpired  = "expired"
+	StatusAccepted = "accepted"
+	StatusDeclined = "declined"
+	StatusRevoked  = "revoked"
+)
+
+// InvitationStatus is inv's status at now.
+func InvitationStatus(status string, expiresAt, now time.Time) string {
+	if status == StatusPending && !expiresAt.After(now) {
+		return StatusExpired
+	}
+	return status
+}
+
+// InvitationEmail is what an Invitation email says.
+type InvitationEmail struct {
+	InvitationID     uuid.UUID
+	OrganizationID   uuid.UUID
+	OrganizationName string
+	To               string
+	InvitedBy        string
+	ExpiresAt        time.Time
+}
+
+// InvitationMailer emails Invitations when they're sent or resent.
+//
+// The Mail connection slice (#8) implements it by sending through the
+// Organization's Mail connection. Until then NoInvitationMail is used, and
+// invitees find their Invitations on their Account page.
+type InvitationMailer interface {
+	SendInvitation(ctx context.Context, email InvitationEmail) error
+}
+
+// NoInvitationMail is the InvitationMailer until Organizations have Mail
+// connections: it sends nothing, and logs that it didn't.
+type NoInvitationMail struct{ Log *slog.Logger }
+
+// SendInvitation implements InvitationMailer.
+func (n NoInvitationMail) SendInvitation(ctx context.Context, e InvitationEmail) error {
+	n.Log.InfoContext(ctx, "not emailing the Invitation: Organizations can't send email until Mail connections exist; the invitee sees it on their Account page",
+		"invitation_id", e.InvitationID, "organization_id", e.OrganizationID)
+	return nil
+}
+
+// mail emails an Invitation after its transaction commits. A failure
+// doesn't undo the Invitation, which the invitee can still find in the app.
+func (s *Service) mail(ctx context.Context, m Membership, inv dbq.Invitation, invitedBy string) {
+	err := s.mailer.SendInvitation(ctx, InvitationEmail{
+		InvitationID:     inv.ID,
+		OrganizationID:   m.OrgID,
+		OrganizationName: m.Name,
+		To:               inv.Email,
+		InvitedBy:        invitedBy,
+		ExpiresAt:        inv.ExpiresAt,
+	})
+	if err != nil {
+		s.log.WarnContext(ctx, "couldn't email an Invitation; the invitee can still accept it from their Account page",
+			"invitation_id", inv.ID, "organization_id", m.OrgID, "error", err)
+	}
+}
+
+// Invitations lists the Organization's Invitations, newest first. Only
+// Organization admins can.
+func (s *Service) Invitations(ctx context.Context, m Membership) ([]dbq.ListInvitationsRow, error) {
+	if !m.IsAdmin() {
+		return nil, ErrForbidden
+	}
+	rows, err := s.q.ListInvitations(ctx, m.OrgID)
+	if err != nil {
+		return nil, fmt.Errorf("list Invitations: %w", err)
+	}
+	return rows, nil
+}
+
+// Invite sends an Invitation to an email address. Only Organization admins
+// can. inviterName is the admin's display name, for the email.
+func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email string) (dbq.GetInvitationRow, error) {
+	if !m.IsAdmin() {
+		return dbq.GetInvitationRow{}, ErrForbidden
+	}
+	email, err := cleanEmail(email)
+	if err != nil {
+		return dbq.GetInvitationRow{}, err
+	}
+	var inv dbq.Invitation
+	err = s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := lockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		member, err := q.IsMemberByUPN(ctx, dbq.IsMemberByUPNParams{OrganizationID: m.OrgID, Email: email})
+		if err != nil {
+			return fmt.Errorf("check membership: %w", err)
+		}
+		if member {
+			return ErrAlreadyMember
+		}
+		_, err = q.GetPendingInvitationForEmail(ctx, dbq.GetPendingInvitationForEmailParams{OrganizationID: m.OrgID, Email: email})
+		if err == nil {
+			return ErrInvitationExists
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("check for an existing Invitation: %w", err)
+		}
+		inv, err = q.CreateInvitation(ctx, dbq.CreateInvitationParams{
+			OrganizationID:  m.OrgID,
+			Email:           email,
+			InvitedBy:       m.AccountID,
+			LifetimeSeconds: int32(InvitationLifetime / time.Second),
+		})
+		if isUniqueViolation(err, "invitations_pending_email_key") {
+			return ErrInvitationExists
+		}
+		if err != nil {
+			return fmt.Errorf("create Invitation: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.actor(),
+			Action:       audit.InvitationSent,
+			TargetType:   audit.TargetInvitation,
+			TargetID:     inv.ID.String(),
+			Details:      map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt},
+		})
+	})
+	if err != nil {
+		return dbq.GetInvitationRow{}, err
+	}
+	s.mail(ctx, m, inv, inviterName)
+	return withInviter(inv, inviterName), nil
+}
+
+// ResendInvitation gives a pending or expired Invitation a new 14 days and
+// emails it again. Only Organization admins can.
+func (s *Service) ResendInvitation(ctx context.Context, m Membership, inviterName string, id uuid.UUID) (dbq.GetInvitationRow, error) {
+	if !m.IsAdmin() {
+		return dbq.GetInvitationRow{}, ErrForbidden
+	}
+	var inv dbq.Invitation
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := lockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		var err error
+		inv, err = q.ResendInvitation(ctx, dbq.ResendInvitationParams{
+			OrganizationID:  m.OrgID,
+			ID:              id,
+			LifetimeSeconds: int32(InvitationLifetime / time.Second),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return s.whyNotPending(ctx, q, m.OrgID, id)
+		}
+		if err != nil {
+			return fmt.Errorf("resend Invitation: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.actor(),
+			Action:       audit.InvitationResent,
+			TargetType:   audit.TargetInvitation,
+			TargetID:     inv.ID.String(),
+			Details:      map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt},
+		})
+	})
+	if err != nil {
+		return dbq.GetInvitationRow{}, err
+	}
+	s.mail(ctx, m, inv, inviterName)
+	return s.invitation(ctx, m.OrgID, inv.ID)
+}
+
+// RevokeInvitation stops a pending or expired Invitation from being
+// accepted. Only Organization admins can.
+func (s *Service) RevokeInvitation(ctx context.Context, m Membership, id uuid.UUID) (dbq.GetInvitationRow, error) {
+	if !m.IsAdmin() {
+		return dbq.GetInvitationRow{}, ErrForbidden
+	}
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := lockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		inv, err := q.RevokeInvitation(ctx, dbq.RevokeInvitationParams{OrganizationID: m.OrgID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return s.whyNotPending(ctx, q, m.OrgID, id)
+		}
+		if err != nil {
+			return fmt.Errorf("revoke Invitation: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.actor(),
+			Action:       audit.InvitationRevoked,
+			TargetType:   audit.TargetInvitation,
+			TargetID:     inv.ID.String(),
+			Details:      map[string]any{"email": inv.Email},
+		})
+	})
+	if err != nil {
+		return dbq.GetInvitationRow{}, err
+	}
+	return s.invitation(ctx, m.OrgID, id)
+}
+
+// whyNotPending explains why an Invitation the Organization admin named
+// isn't pending: it isn't the Organization's, or it was already answered.
+func (s *Service) whyNotPending(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) error {
+	_, err := q.GetInvitation(ctx, dbq.GetInvitationParams{OrganizationID: orgID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read Invitation: %w", err)
+	}
+	return ErrInvitationAnswered
+}
+
+func (s *Service) invitation(ctx context.Context, orgID, id uuid.UUID) (dbq.GetInvitationRow, error) {
+	row, err := s.q.GetInvitation(ctx, dbq.GetInvitationParams{OrganizationID: orgID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dbq.GetInvitationRow{}, ErrNotFound
+	}
+	if err != nil {
+		return dbq.GetInvitationRow{}, fmt.Errorf("read Invitation: %w", err)
+	}
+	return row, nil
+}
+
+func withInviter(inv dbq.Invitation, inviterName string) dbq.GetInvitationRow {
+	return dbq.GetInvitationRow{
+		ID:             inv.ID,
+		OrganizationID: inv.OrganizationID,
+		Email:          inv.Email,
+		Status:         inv.Status,
+		InvitedBy:      inv.InvitedBy,
+		CreatedAt:      inv.CreatedAt,
+		SentAt:         inv.SentAt,
+		ExpiresAt:      inv.ExpiresAt,
+		RespondedAt:    inv.RespondedAt,
+		RespondedBy:    inv.RespondedBy,
+		InvitedByName:  inviterName,
+	}
+}
+
+// MyInvitations lists the pending, unexpired Invitations addressed to the
+// Account's verified UPN, ignoring case.
+func (s *Service) MyInvitations(ctx context.Context, acct dbq.Account) ([]dbq.ListInvitationsForUPNRow, error) {
+	u := upn(acct)
+	if u == "" {
+		return nil, nil
+	}
+	rows, err := s.q.ListInvitationsForUPN(ctx, u)
+	if err != nil {
+		return nil, fmt.Errorf("list the Account's Invitations: %w", err)
+	}
+	return rows, nil
+}
+
+// AcceptInvitation makes the Account a member of the Invitation's
+// Organization. The Invitation must be pending and addressed to the
+// Account's verified UPN (ErrNotFound otherwise), and unexpired
+// (ErrInvitationExpired). If the Account has no Default Organization, this
+// one becomes it.
+func (s *Service) AcceptInvitation(ctx context.Context, acct dbq.Account, id uuid.UUID) (Membership, error) {
+	var m Membership
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		inv, err := s.myPendingInvitation(ctx, q, acct, id)
+		if err != nil {
+			return err
+		}
+		if inv.Expired {
+			return ErrInvitationExpired
+		}
+		if _, err := q.LockOrganization(ctx, inv.OrganizationID); err != nil {
+			return fmt.Errorf("lock Organization: %w", err)
+		}
+		added, err := q.AddMember(ctx, dbq.AddMemberParams{OrganizationID: inv.OrganizationID, AccountID: acct.ID, Role: string(RoleMember)})
+		if err != nil {
+			return fmt.Errorf("add member: %w", err)
+		}
+		if err := q.RespondToInvitation(ctx, dbq.RespondToInvitationParams{ID: inv.ID, Status: StatusAccepted, AccountID: acct.ID}); err != nil {
+			return fmt.Errorf("accept Invitation: %w", err)
+		}
+		if err := q.SetDefaultOrganizationIfUnset(ctx, dbq.SetDefaultOrganizationIfUnsetParams{ID: acct.ID, OrganizationID: inv.OrganizationID}); err != nil {
+			return fmt.Errorf("set the Default Organization: %w", err)
+		}
+		row, err := q.GetMembership(ctx, dbq.GetMembershipParams{ID: inv.OrganizationID, AccountID: acct.ID})
+		if err != nil {
+			return fmt.Errorf("read membership: %w", err)
+		}
+		m = Membership{AccountID: acct.ID, OrgID: row.ID, Slug: row.Slug, Name: row.Name, Role: Role(row.Role)}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &inv.OrganizationID,
+			Actor:        audit.Account(acct.ID, audit.RoleInvitee),
+			Action:       audit.InvitationAccepted,
+			TargetType:   audit.TargetInvitation,
+			TargetID:     inv.ID.String(),
+			Details:      map[string]any{"email": inv.Email, "displayName": acct.DisplayName, "alreadyMember": added == 0},
+		})
+	})
+	if err != nil {
+		return Membership{}, err
+	}
+	return m, nil
+}
+
+// DeclineInvitation declines a pending Invitation addressed to the
+// Account's verified UPN, expired or not.
+func (s *Service) DeclineInvitation(ctx context.Context, acct dbq.Account, id uuid.UUID) error {
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		inv, err := s.myPendingInvitation(ctx, q, acct, id)
+		if err != nil {
+			return err
+		}
+		if err := q.RespondToInvitation(ctx, dbq.RespondToInvitationParams{ID: inv.ID, Status: StatusDeclined, AccountID: acct.ID}); err != nil {
+			return fmt.Errorf("decline Invitation: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &inv.OrganizationID,
+			Actor:        audit.Account(acct.ID, audit.RoleInvitee),
+			Action:       audit.InvitationDeclined,
+			TargetType:   audit.TargetInvitation,
+			TargetID:     inv.ID.String(),
+			Details:      map[string]any{"email": inv.Email, "displayName": acct.DisplayName},
+		})
+	})
+}
+
+// myPendingInvitation locks and returns a pending Invitation addressed to
+// the Account. Anything else, including someone else's Invitation, is
+// ErrNotFound.
+func (s *Service) myPendingInvitation(ctx context.Context, q *dbq.Queries, acct dbq.Account, id uuid.UUID) (dbq.GetInvitationForUPNRow, error) {
+	u := upn(acct)
+	if u == "" {
+		return dbq.GetInvitationForUPNRow{}, ErrNotFound
+	}
+	inv, err := q.GetInvitationForUPN(ctx, dbq.GetInvitationForUPNParams{ID: id, Upn: u})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dbq.GetInvitationForUPNRow{}, ErrNotFound
+	}
+	if err != nil {
+		return dbq.GetInvitationForUPNRow{}, fmt.Errorf("read Invitation: %w", err)
+	}
+	return inv, nil
+}

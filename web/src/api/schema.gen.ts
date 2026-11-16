@@ -63,13 +63,20 @@ export interface paths {
          *     authorization code, validates the ID token, applies the sign-in gate,
          *     creates or updates the Account and starts a session.
          *
-         *     It always redirects: to `/` with the session cookie set, or
+         *     It always redirects: with the session cookie set, to `/o/<slug>`
+         *     for the Account's Default Organization, or to `/` if it has none; or
          *     to `/sign-in?error=<code>`, where the code says why sign-in failed:
          *
-         *     - `tenant_not_registered`: the home Entra tenant isn't registered to
-         *       an Organization that lets its users sign in.
+         *     - `tenant_not_registered`: the person isn't a Platform operator or an
+         *       Organization member, no pending Invitation is addressed to their
+         *       UPN, and their home Entra tenant isn't registered to an
+         *       Organization that lets its users sign in.
          *     - `personal_account`: a personal Microsoft account, which Lookout
          *       never accepts.
+         *     - `guest_account`: a guest (B2B) ID token, issued by a tenant other
+         *       than the person's home tenant. Accounts are keyed on the home
+         *       tenant, so the person must sign in with their home organization
+         *       account.
          *     - `expired`: the sign-in took too long, or was started in another tab.
          *     - `cancelled`: the person cancelled at the identity provider.
          *     - `unavailable`: Lookout couldn't reach Entra.
@@ -146,6 +153,348 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/default-organization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the Default Organization
+         * @description Sets the Organization the Account lands in after signing in. It must be one of the Account's Organizations; otherwise it answers 404.
+         */
+        put: operations["setDefaultOrganization"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Account's pending Invitations
+         * @description Pending, unexpired Invitations addressed to the signed-in Account's
+         *     UPN, compared ignoring case. The email claim never counts.
+         */
+        get: operations["listMyInvitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/invitations/{invitationId}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an Invitation
+         * @description Joins the Organization as a member. The Invitation must be pending and
+         *     addressed to the signed-in Account's UPN, ignoring case; otherwise it
+         *     answers 404. The email claim never counts. An expired Invitation answers 409. If the Account has no
+         *     Default Organization yet, this Organization becomes it.
+         */
+        post: operations["acceptInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/invitations/{invitationId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline an Invitation
+         * @description The Invitation must be pending and addressed to the signed-in Account's UPN, ignoring case; otherwise it answers 404.
+         */
+        post: operations["declineInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an Organization
+         * @description The Organization, and the signed-in Account's role in it.
+         */
+        get: operations["getOrganization"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Organization members */
+        get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/members/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an Organization member
+         * @description Organization admins only. An Organization always keeps at least one Organization admin, so removing the last one answers 409.
+         */
+        delete: operations["removeMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/members/{accountId}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Promote or demote an Organization member
+         * @description Organization admins only. Demoting the last Organization admin answers 409.
+         */
+        put: operations["setMemberRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Organization's Invitations
+         * @description Organization admins only. Newest first, whatever their status.
+         */
+        get: operations["listInvitations"];
+        put?: never;
+        /**
+         * Invite someone by email
+         * @description Organization admins only. The Invitation expires after 14 days.
+         *     Until the Organization has a Mail connection it isn't emailed: the
+         *     invitee finds it on their Account page after signing in with an
+         *     Entra account whose UPN is the address.
+         */
+        post: operations["createInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend an Invitation
+         * @description Organization admins only. A pending or expired Invitation gets a new 14 days.
+         */
+        post: operations["resendInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke an Invitation
+         * @description Organization admins only. A revoked Invitation, pending or expired before, can no longer be accepted.
+         */
+        post: operations["revokeInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the Organization's audit log
+         * @description Organization admins only. Newest first, one page at a time.
+         */
+        get: operations["listOrganizationAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List every Organization
+         * @description Platform operators only. It lists the Organizations themselves, never what's in them.
+         */
+        get: operations["listAllOrganizations"];
+        put?: never;
+        /**
+         * Create an Organization
+         * @description Platform operators only. The Platform operator becomes the new
+         *     Organization's first Organization admin and, if they have none yet,
+         *     it becomes their Default Organization.
+         */
+        post: operations["createOrganization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/operators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Platform operators
+         * @description Platform operators only. Each says whether its role comes from deployment config, a grant in the app, or both.
+         */
+        get: operations["listPlatformOperators"];
+        put?: never;
+        /**
+         * Grant the Platform operator role
+         * @description Platform operators only. Grants the role to the Account whose UPN is
+         *     `upn`, ignoring case. The Account must have signed in at least once.
+         */
+        post: operations["grantPlatformOperator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/operators/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke the Platform operator role
+         * @description Platform operators only. Revokes a grant made in the app. A Platform
+         *     operator listed in `LOOKOUT_PLATFORM_OPERATORS` can't be revoked here
+         *     (409): remove them from deployment config and restart Lookout.
+         *     Platform operators can't revoke themselves either.
+         */
+        delete: operations["revokePlatformOperator"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the platform audit log
+         * @description Platform operators only. Organization creation and Platform operator role changes, newest first.
+         */
+        get: operations["listPlatformAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -171,8 +520,16 @@ export interface components {
         };
         Me: {
             account: components["schemas"]["Account"];
-            /** @description Whether the Account holds the Platform operator role. */
+            /** @description Whether the Account holds the Platform operator role, from deployment config or a grant in the app. */
             isPlatformOperator: boolean;
+            /** @description The Account's Organizations, oldest membership first. */
+            organizations: components["schemas"]["MyOrganization"][];
+            /**
+             * @description The slug of the Organization the Account lands in after signing
+             *     in: the one it chose, or else its first. Null when it has no
+             *     Organizations.
+             */
+            defaultOrganizationSlug: string | null;
             /**
              * @description The session's CSRF token. Send it in the `X-Lookout-CSRF` header
              *     on every request that isn't GET, HEAD or OPTIONS. Keep it in
@@ -199,8 +556,204 @@ export interface components {
             email: string | null;
             /** @description The `preferred_username` from the ID token, usually the user principal name (UPN). */
             username: string | null;
+            /**
+             * @description The Account's user principal name: `username`, when it's a UPN in a
+             *     domain its home Entra tenant has verified. Invitations are matched
+             *     against it, never against `email`, which a tenant admin can set to
+             *     any address. Null when the ID token had no such UPN.
+             */
+            upn: string | null;
             /** Format: date-time */
             lastSignInAt: string;
+        };
+        AccountSummary: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+            email: string | null;
+            username: string | null;
+        };
+        AccountName: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+        };
+        /**
+         * @description The Organization's name in URLs. Lowercase letters and digits, in words joined by single hyphens.
+         * @example contoso
+         */
+        OrganizationSlug: string;
+        /**
+         * @description An Organization member's role.
+         * @enum {string}
+         */
+        Role: "member" | "admin";
+        Organization: {
+            /** Format: uuid */
+            id: string;
+            slug: components["schemas"]["OrganizationSlug"];
+            name: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        OrganizationList: {
+            organizations: components["schemas"]["Organization"][];
+        };
+        OrganizationName: {
+            slug: components["schemas"]["OrganizationSlug"];
+            name: string;
+        };
+        /** @description An Organization the signed-in Account is a member of, and its role there. */
+        MyOrganization: {
+            /** Format: uuid */
+            id: string;
+            slug: components["schemas"]["OrganizationSlug"];
+            name: string;
+            role: components["schemas"]["Role"];
+        };
+        CreateOrganizationRequest: {
+            /** @example Contoso */
+            name: string;
+            slug: components["schemas"]["OrganizationSlug"];
+        };
+        SetDefaultOrganizationRequest: {
+            slug: components["schemas"]["OrganizationSlug"];
+        };
+        Member: {
+            account: components["schemas"]["AccountSummary"];
+            role: components["schemas"]["Role"];
+            /** Format: date-time */
+            joinedAt: string;
+            /** Format: date-time */
+            lastSignInAt: string;
+        };
+        MemberList: {
+            members: components["schemas"]["Member"][];
+        };
+        SetMemberRoleRequest: {
+            role: components["schemas"]["Role"];
+        };
+        /**
+         * @description A pending Invitation whose 14 days have passed is `expired`.
+         * @enum {string}
+         */
+        InvitationStatus: "pending" | "expired" | "accepted" | "declined" | "revoked";
+        Invitation: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            status: components["schemas"]["InvitationStatus"];
+            invitedBy: components["schemas"]["AccountName"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was last sent or resent.
+             */
+            sentAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description When it was accepted, declined or revoked.
+             */
+            respondedAt: string | null;
+        };
+        InvitationList: {
+            invitations: components["schemas"]["Invitation"][];
+        };
+        CreateInvitationRequest: {
+            /**
+             * @description The address to invite. The invitee must sign in with an Entra account whose UPN is this address, ignoring case.
+             * @example someone@contoso.example
+             */
+            email: string;
+        };
+        /** @description A pending Invitation addressed to the signed-in Account. */
+        MyInvitation: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            organization: components["schemas"]["OrganizationName"];
+            invitedBy: components["schemas"]["AccountName"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        MyInvitationList: {
+            invitations: components["schemas"]["MyInvitation"][];
+        };
+        PlatformOperator: {
+            account: components["schemas"]["AccountSummary"];
+            /** Format: date-time */
+            lastSignInAt: string;
+            /** @description Whether `LOOKOUT_PLATFORM_OPERATORS` lists the Account. Only deployment config can take that away. */
+            fromConfig: boolean;
+            grant: components["schemas"]["PlatformOperatorGrant"];
+        };
+        /** @description The grant of the Platform operator role made in the app, if there is one. */
+        PlatformOperatorGrant: {
+            /** Format: date-time */
+            grantedAt: string;
+            grantedBy: components["schemas"]["AccountName"];
+        } | null;
+        PlatformOperatorList: {
+            operators: components["schemas"]["PlatformOperator"][];
+        };
+        GrantPlatformOperatorRequest: {
+            /**
+             * @description The UPN of the Account to grant the role to, ignoring case.
+             * @example someone@contoso.example
+             */
+            upn: string;
+        };
+        AuditActor: {
+            /** @enum {string} */
+            type: "account" | "system";
+            account: components["schemas"]["AuditActorAccount"];
+        };
+        /** @description The Account that acted. Null when the system did. */
+        AuditActorAccount: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+        } | null;
+        AuditTarget: {
+            /** @example invitation */
+            type: string;
+            id: string;
+        };
+        AuditEntry: {
+            id: string;
+            /** Format: date-time */
+            at: string;
+            actor: components["schemas"]["AuditActor"];
+            /**
+             * @description The role the actor acted in.
+             * @enum {string}
+             */
+            actingRole: "platform_operator" | "organization_admin" | "invitee" | "system";
+            /**
+             * @description What happened, such as `organization.created` or `invitation.sent`.
+             * @example invitation.sent
+             */
+            action: string;
+            target: components["schemas"]["AuditTarget"];
+            /**
+             * Format: uuid
+             * @description Null for platform-level actions.
+             */
+            organizationId: string | null;
+            /** @description More about the action, such as an invited address. Never holds secrets. */
+            details: {
+                [key: string]: unknown;
+            };
+        };
+        AuditPage: {
+            entries: components["schemas"]["AuditEntry"][];
+            /** @description Pass it as `cursor` to get the next, older page. Null on the last page. */
+            nextCursor: string | null;
         };
     };
     responses: {
@@ -222,7 +775,10 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The `X-Lookout-CSRF` header is missing or isn't the session's CSRF token. */
+        /**
+         * @description The `X-Lookout-CSRF` header is missing or isn't the session's CSRF
+         *     token, or the signed-in Account lacks the role this needs.
+         */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -231,7 +787,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Not found. */
+        /** @description Not found, or not visible to the signed-in Account. */
         NotFound: {
             headers: {
                 [name: string]: unknown;
@@ -240,8 +796,26 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description The request conflicts with the current state, as the message explains. */
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
-    parameters: never;
+    parameters: {
+        /** @description The Organization's slug. */
+        OrgSlug: components["schemas"]["OrganizationSlug"];
+        AccountId: string;
+        InvitationId: string;
+        /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
+        AuditCursor: string;
+        /** @description How many entries to return. */
+        AuditLimit: number;
+    };
     requestBodies: never;
     headers: {
         /** @description Where the browser goes next. */
@@ -393,6 +967,519 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    setDefaultOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDefaultOrganizationRequest"];
+            };
+        };
+        responses: {
+            /** @description The Default Organization is set. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending Invitations, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyInvitationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    acceptInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitationId: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Account's membership of the Organization it joined. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyOrganization"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    declineInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitationId: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Declined. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Organization. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyOrganization"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every member, with their role and last sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setMemberRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMemberRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description The member, with their new role. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Invitations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Invitation. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    resendInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                invitationId: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Invitation, with its new expiry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    revokeInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                invitationId: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revoked Invitation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listOrganizationAudit: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
+                cursor?: components["parameters"]["AuditCursor"];
+                /** @description How many entries to return. */
+                limit?: components["parameters"]["AuditLimit"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of audit entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAllOrganizations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every Organization. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrganizationRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Organization. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listPlatformOperators: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every Platform operator. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformOperatorList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    grantPlatformOperator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantPlatformOperatorRequest"];
+            };
+        };
+        responses: {
+            /** @description The new Platform operator. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformOperator"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    revokePlatformOperator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listPlatformAudit: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
+                cursor?: components["parameters"]["AuditCursor"];
+                /** @description How many entries to return. */
+                limit?: components["parameters"]["AuditLimit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of audit entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
 }
