@@ -2,6 +2,7 @@ package selfrotation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 )
 
 // ResealPendingSecrets seals every pending client secret, the new one a
@@ -17,6 +20,13 @@ import (
 // master key, if an older one sealed it, for package reseal, which the
 // worker runs at start. It returns how many it resealed. A value that
 // changed meanwhile is left for the next run.
+//
+// It fails on a pending client secret sealed with a master key version the
+// keyring doesn't have. One that still doesn't decrypt, such as one that
+// was tampered with, fails only its own self-rotation: it's logged and
+// skipped, and the others are still
+// resealed. The self-rotation records the failure, as its last error, when
+// it next tries to finish the rotation.
 func ResealPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) (int, error) {
 	current := keys.CurrentVersion()
 	if current < 1 || current > math.MaxInt32 {
@@ -33,7 +43,14 @@ func ResealPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretb
 		if err != nil {
 			return n, err
 		}
+		if err := keys.CheckVersion(int(*r.PendingKeyVersion)); err != nil {
+			return n, fmt.Errorf("open the pending client secret of self-rotation %s: %w", r.ID, err)
+		}
 		version, ciphertext, err := t.reseal(keys, *r.PendingKeyVersion, r.PendingCiphertext)
+		if errors.Is(err, secretbox.ErrOpen) {
+			logPendingUnreadable(ctx, keys, log, r, err)
+			continue
+		}
 		if err != nil {
 			return n, fmt.Errorf("reseal the pending client secret of self-rotation %s: %w", r.ID, err)
 		}
@@ -54,6 +71,47 @@ func ResealPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretb
 		log.InfoContext(ctx, "resealed pending connection client secrets under the current master key", "resealed", n, "key_version", current)
 	}
 	return n, nil
+}
+
+// logPendingUnreadable logs that a self-rotation's pending client secret
+// doesn't decrypt.
+func logPendingUnreadable(ctx context.Context, keys *secretbox.Keyring, log *slog.Logger, r dbq.ConnectionSelfRotation, openErr error) {
+	what := "the Mail connection"
+	if Connection(r.Connection) == ConnectionEntra {
+		what = "the Entra connection"
+	}
+	advice := fmt.Sprintf("Check that %s lists master key version %d, or enter %s's client secret again.", keys.Source(), *r.PendingKeyVersion, what)
+	attrs := []any{"organization_id", r.OrganizationID, "self_rotation_id", r.ID, "connection", r.Connection}
+	if r.EntraTenantID != nil {
+		attrs = append(attrs, "tenant_id", *r.EntraTenantID)
+	}
+	attrs = append(attrs, "key_version", *r.PendingKeyVersion, "error", openErr, "fix", advice)
+	log.ErrorContext(ctx, "can't decrypt the client secret an interrupted self-rotation stored: skipped it, and the rotation can't finish until it's fixed", attrs...)
+}
+
+// TallyPendingSecrets adds whether each pending client secret decrypts to
+// tally, by master key version, for package keycheck, which won't record a
+// key check value for a version none of whose stored values decrypts. It
+// changes nothing, and clears what it opens.
+func TallyPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, tally secretbox.Tally) error {
+	rows, err := dbq.New(pool).ListPendingConnectionClientSecrets(ctx)
+	if err != nil {
+		return fmt.Errorf("list pending connection client secrets to check: %w", err)
+	}
+	for _, r := range rows {
+		t, err := resealTarget(r)
+		if err != nil {
+			return err
+		}
+		var opens bool
+		if t.connection == ConnectionMail {
+			opens = mailconn.OpensClientSecret(keys, r.OrganizationID, *r.PendingKeyVersion, r.PendingCiphertext)
+		} else {
+			opens = entra.OpensClientSecret(keys, t.tenantID, *r.PendingKeyVersion, r.PendingCiphertext)
+		}
+		tally.Add(int(*r.PendingKeyVersion), opens)
+	}
+	return nil
 }
 
 // resealTarget is as much of a target as sealing for its connection needs.

@@ -2389,6 +2389,30 @@ export interface components {
              * @description When its client secret was last saved.
              */
             clientSecretSetAt: string;
+            /** @description Set while Lookout can't decrypt the stored client secret, so the connection doesn't work. */
+            clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
+        };
+        /**
+         * @description Lookout can't decrypt a connection's stored client secret with a
+         *     master key it has verified, so this connection doesn't work: the
+         *     client secret was tampered with or corrupted, for example. (A wrong
+         *     master key stops api and worker from starting instead.) The
+         *     worker checks as it starts. Lookout clears this once the client
+         *     secret decrypts again, at a later start, sync or email, or once an
+         *     Organization admin enters a new one. Like the rest of an Entra
+         *     tenant, every member of the Organization sees it there; only
+         *     Organization admins see the Mail connection.
+         */
+        ClientSecretUnreadable: {
+            /**
+             * Format: date-time
+             * @description When the worker first found it couldn't decrypt it.
+             */
+            since: string;
+            /** @description The master key version the client secret was saved under. */
+            keyVersion: number;
+            /** @description Why, and what to do. Never the client secret. */
+            message: string;
         };
         WriteModeStatus: {
             mode: components["schemas"]["WriteMode"];
@@ -3057,6 +3081,8 @@ export interface components {
              * @description When the client secret was last entered. The client secret itself is never returned.
              */
             clientSecretSetAt: string;
+            /** @description Set while Lookout can't decrypt the stored client secret, so it can't send email. */
+            clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
             /** Format: date-time */
             updatedAt: string;
             updatedBy: components["schemas"]["AccountName"];

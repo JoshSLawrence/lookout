@@ -1168,6 +1168,26 @@ type ClientSecretNote struct {
 	Note Note `json:"note"`
 }
 
+// ClientSecretUnreadable Lookout can't decrypt a connection's stored client secret with a
+// master key it has verified, so this connection doesn't work: the
+// client secret was tampered with or corrupted, for example. (A wrong
+// master key stops api and worker from starting instead.) The
+// worker checks as it starts. Lookout clears this once the client
+// secret decrypts again, at a later start, sync or email, or once an
+// Organization admin enters a new one. Like the rest of an Entra
+// tenant, every member of the Organization sees it there; only
+// Organization admins see the Mail connection.
+type ClientSecretUnreadable struct {
+	// KeyVersion The master key version the client secret was saved under.
+	KeyVersion int `json:"keyVersion"`
+
+	// Message Why, and what to do. Never the client secret.
+	Message string `json:"message"`
+
+	// Since When the worker first found it couldn't decrypt it.
+	Since time.Time `json:"since"`
+}
+
 // ClientSecretValue The value of a client secret of the connection's app registration.
 // Lookout stores it encrypted and never returns it.
 type ClientSecretValue = string
@@ -1322,6 +1342,9 @@ type EntraConnection struct {
 
 	// ClientSecretSetAt When its client secret was last saved.
 	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
+
+	// ClientSecretUnreadable Set while Lookout can't decrypt the stored client secret, so the connection doesn't work.
+	ClientSecretUnreadable *ClientSecretUnreadable `json:"clientSecretUnreadable"`
 }
 
 // EntraTenant defines model for EntraTenant.
@@ -1470,6 +1493,9 @@ type MailConnection struct {
 
 	// ClientSecretSetAt When the client secret was last entered. The client secret itself is never returned.
 	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
+
+	// ClientSecretUnreadable Set while Lookout can't decrypt the stored client secret, so it can't send email.
+	ClientSecretUnreadable *ClientSecretUnreadable `json:"clientSecretUnreadable"`
 
 	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
 	// an Entra connection's through the connection itself, and the Mail

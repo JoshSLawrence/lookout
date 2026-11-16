@@ -9,6 +9,7 @@ import {
   setMailConnection,
   setMailSelfRotation,
 } from "../../api/queries";
+import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
 import { SelfRotationStatus } from "../../components/SelfRotation";
 import { Button, ErrorAlert, Loading, Time, inputStyles, pageWidth } from "../../components/ui";
 import { useOrgSlug } from "./useOrgSlug";
@@ -50,6 +51,12 @@ export function MailConnectionPage() {
       </p>
       {connection.isPending && <Loading />}
       <ErrorAlert error={connection.error} />
+      {connection.data && (
+        <ClientSecretUnreadableAlert
+          unreadable={connection.data.clientSecretUnreadable}
+          label="the Mail connection"
+        />
+      )}
       {connection.isSuccess && (
         // Remount when the saved connection changes, so the form starts from it.
         <ConnectionForm key={connection.data?.updatedAt ?? "new"} current={connection.data} />

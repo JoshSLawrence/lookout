@@ -6,14 +6,13 @@ package reseal
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
@@ -23,16 +22,23 @@ import (
 // client secrets of self-rotations. A value that changed meanwhile is left
 // for the next run. A test seeds every sealed column it finds in the schema
 // and fails if a migration adds one that Secrets doesn't reseal.
+//
+// First it checks the keyring against the deployment's key check values
+// (package keycheck, ADR-0011), and fails, changing nothing, if it's wrong.
+// With every key verified, a value that doesn't decrypt was tampered with
+// or corrupted: it fails only its own connection, which is logged and
+// marked as unreadable, and the rest are still resealed, so the worker
+// starts.
 func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) error {
+	if err := keycheck.Verify(ctx, pool, keys, log); err != nil {
+		return err
+	}
 	for _, reseal := range []func(context.Context, *pgxpool.Pool, *secretbox.Keyring, *slog.Logger) (int, error){
 		entra.ResealSecrets,
 		mailconn.ResealSecrets,
 		selfrotation.ResealPendingSecrets,
 	} {
 		if _, err := reseal(ctx, pool, keys, log); err != nil {
-			if errors.Is(err, secretbox.ErrOpen) {
-				return fmt.Errorf("%w: check that %s still lists every master key version in use", err, keys.Source())
-			}
 			return err
 		}
 	}

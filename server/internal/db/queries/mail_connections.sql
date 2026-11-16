@@ -23,16 +23,38 @@ UPDATE mail_connections SET
     client_secret_ciphertext = COALESCE(sqlc.narg(ciphertext)::bytea, client_secret_ciphertext),
     client_secret_key_version = COALESCE(sqlc.narg(key_version)::integer, client_secret_key_version),
     client_secret_set_at = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN client_secret_set_at ELSE now() END,
+    client_secret_unreadable_at = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN client_secret_unreadable_at END,
+    client_secret_unreadable_reason = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN client_secret_unreadable_reason END,
     updated_at = now(),
     updated_by = sqlc.arg(updated_by)::uuid
 WHERE organization_id = $1;
 
--- name: ListMailConnectionsToReseal :many
--- Mail connection client secrets sealed with a master key version other
--- than the current one.
-SELECT organization_id, client_secret_key_version, client_secret_ciphertext
-FROM mail_connections
-WHERE client_secret_key_version <> sqlc.arg(current_version)::integer;
+-- name: ListMailConnectionSecrets :many
+-- Every Mail connection's sealed client secret, for the worker to check it
+-- decrypts, and reseal it under the current master key, as it starts.
+SELECT m.organization_id, o.slug AS organization_slug, m.client_secret_key_version, m.client_secret_ciphertext,
+    m.client_secret_unreadable_at
+FROM mail_connections m
+JOIN organizations o ON o.id = m.organization_id
+ORDER BY m.organization_id;
+
+-- name: MarkMailConnectionUnreadable :execrows
+-- Marks the Mail connection's client secret as one Lookout can't decrypt,
+-- with what to do, unless it has changed since it was read.
+UPDATE mail_connections
+SET client_secret_unreadable_at = coalesce(client_secret_unreadable_at, now()),
+    client_secret_unreadable_reason = sqlc.arg(reason)::text
+WHERE organization_id = sqlc.arg(organization_id)::uuid
+  AND client_secret_key_version = sqlc.arg(key_version)::integer
+  AND client_secret_ciphertext = sqlc.arg(ciphertext)::bytea;
+
+-- name: ClearMailConnectionUnreadable :execrows
+-- Clears the mark once the Mail connection's client secret decrypts again.
+UPDATE mail_connections
+SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE organization_id = sqlc.arg(organization_id)::uuid
+  AND client_secret_key_version = sqlc.arg(key_version)::integer
+  AND client_secret_ciphertext = sqlc.arg(ciphertext)::bytea;
 
 -- name: ResealMailConnectionSecret :execrows
 -- Replaces a sealed client secret with the same value sealed under the
@@ -56,3 +78,10 @@ JOIN claims c ON c.app_registration_id = a.id
 JOIN teams t ON t.id = c.team_id
 WHERE a.organization_id = @organization_id AND a.app_id = @client_id
 ORDER BY a.display_name;
+
+-- name: ClearMailConnectionUnreadableOf :exec
+-- Clears the mark once email was sent through the Mail connection, so its
+-- client secret decrypted.
+UPDATE mail_connections
+SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE organization_id = $1 AND client_secret_unreadable_at IS NOT NULL;

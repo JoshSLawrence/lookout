@@ -23,6 +23,7 @@ const tenant: EntraTenant = {
   connection: {
     clientId: "bbbbbbbb-2222-4222-8222-222222222222",
     clientSecretSetAt: "2026-11-01T00:00:00Z",
+    clientSecretUnreadable: null,
   },
   writeMode: {
     mode: "tenant_wide",

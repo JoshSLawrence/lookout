@@ -242,14 +242,16 @@ WHERE id = @id AND lease = @lease;
 -- the connection Lookout detected the write mode of, and the app
 -- registration and its permissions are unchanged.
 UPDATE entra_tenants
-SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext, updated_at = now()
+SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext,
+    client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL, updated_at = now()
 WHERE tenant_id = @tenant_id AND client_id = @client_id;
 
 -- name: SwitchMailConnectionSecret :execrows
 -- Replaces the Mail connection's sealed client secret with the one a
 -- self-rotation created.
 UPDATE mail_connections
-SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext
+SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext,
+    client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
 WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND client_id = @client_id;
 
 -- name: LockEntraConnection :one

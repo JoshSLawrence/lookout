@@ -4590,6 +4590,7 @@ components:
       required:
         - clientId
         - clientSecretSetAt
+        - clientSecretUnreadable
       properties:
         clientId:
           type: string
@@ -4599,6 +4600,41 @@ components:
           type: string
           format: date-time
           description: When its client secret was last saved.
+        clientSecretUnreadable:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ClientSecretUnreadable"
+          nullable: true
+          description: Set while Lookout can't decrypt the stored client secret, so the connection doesn't work.
+    ClientSecretUnreadable:
+      type: object
+      additionalProperties: false
+      description: |
+        Lookout can't decrypt a connection's stored client secret with a
+        master key it has verified, so this connection doesn't work: the
+        client secret was tampered with or corrupted, for example. (A wrong
+        master key stops api and worker from starting instead.) The
+        worker checks as it starts. Lookout clears this once the client
+        secret decrypts again, at a later start, sync or email, or once an
+        Organization admin enters a new one. Like the rest of an Entra
+        tenant, every member of the Organization sees it there; only
+        Organization admins see the Mail connection.
+      required:
+        - since
+        - keyVersion
+        - message
+      properties:
+        since:
+          type: string
+          format: date-time
+          description: When the worker first found it couldn't decrypt it.
+        keyVersion:
+          type: integer
+          minimum: 1
+          description: The master key version the client secret was saved under.
+        message:
+          type: string
+          description: Why, and what to do. Never the client secret.
     WriteModeStatus:
       type: object
       additionalProperties: false
@@ -5870,6 +5906,7 @@ components:
         - clientId
         - senderMailbox
         - clientSecretSetAt
+        - clientSecretUnreadable
         - updatedAt
         - updatedBy
         - selfRotation
@@ -5891,6 +5928,12 @@ components:
           type: string
           format: date-time
           description: When the client secret was last entered. The client secret itself is never returned.
+        clientSecretUnreadable:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ClientSecretUnreadable"
+          nullable: true
+          description: Set while Lookout can't decrypt the stored client secret, so it can't send email.
         updatedAt:
           type: string
           format: date-time

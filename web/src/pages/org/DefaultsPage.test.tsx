@@ -27,6 +27,7 @@ function entraTenant(displayName: string, days: number | null): EntraTenant {
     connection: {
       clientId: "bbbbbbbb-2222-4222-8222-222222222222",
       clientSecretSetAt: "2026-11-10T09:00:00Z",
+      clientSecretUnreadable: null,
     },
     writeMode: { mode: "tenant_wide", grantedPermissions: [], checkedAt: null },
     passwordLifetime:

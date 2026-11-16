@@ -166,3 +166,9 @@ A Digest that covers one Team's claimed app registrations. Team owners configure
 
 **Organization digest**:
 A Digest that covers the whole Organization. Each Organization member chooses whether to receive it.
+
+## Deployment
+
+**Key check value**:
+A known value that a deployment records, encrypted with each version of its master key, so that Lookout can tell whether it has been given the deployment's own key for that version. The first start with a version records it, and from then on Lookout won't start with any other key for that version.
+_Avoid_: Canary, key fingerprint

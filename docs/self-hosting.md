@@ -823,16 +823,33 @@ comma-separated `<version>:<base64 key>` entries, and the highest version
 encrypts new values while every listed version can still decrypt. Each
 stored client secret records the version that encrypted it.
 
+Lookout records a key check value for each version (ADR-0011): a known value
+encrypted with that version's key. The first `api` or `worker` to start with
+a version records it, and from then on `api` and `worker` refuse to start
+with any other key for that version. So once you've started either with a
+new key, its key is fixed: give the other the very same keyring. A version
+stays tied to its key even after you drop it from the keyring, so always
+give a new key a version higher than any you've used before.
+
 1. Generate a new key, `openssl rand -base64 32`, and list it with a higher
    version alongside the current one: `2:<new key>,1:<old key>`. A plain key
    with no version is version 1.
 2. Give `api` and `worker` the new value together, and restart both. Until
    both have it, one may encrypt with a key the other doesn't have yet, so
    expect a moment's errors if they restart minutes apart.
-3. As `worker` starts, it re-encrypts ("reseals") every Entra connection's
-   and Mail connection's client secret under the newest key, and logs how
-   many it resealed. If it can't open one, it refuses to start and says which
-   version is missing.
+3. As `worker` starts, it checks its keyring, then re-encrypts ("reseals")
+   every Entra connection's and Mail connection's client secret under the
+   newest key, and logs how many it resealed. If the keyring is wrong,
+   because a key doesn't open its version's key check value, or a stored
+   value was sealed with a version the keyring doesn't list, `worker`
+   refuses to start, changing nothing, and says which version. If a client
+   secret doesn't open with a verified key, it was tampered with or
+   corrupted: `worker` logs an error naming the Organization or Entra
+   tenant, skips it, and starts anyway, so only that connection stops
+   working. The Entra tenants page or the Mail connection page shows the
+   client secret as unreadable, with what to do. The mark clears once
+   Lookout uses the client secret successfully again, at a later start, sync
+   or email, or when an Organization admin enters it again.
 4. Before dropping the old key, check nothing still uses it. A self-rotation
    in progress keeps its pending value under the key it started with, and
    brings that key version back when it completes, so run this against
@@ -872,8 +889,17 @@ don't run an older release against a database a newer one has migrated. To go
 back, restore the backup from step 2.
 
 The old `api` and `worker` keep running while `migrate` runs, unless a
-release's notes say to stop them first. `worker` refuses to start until
-`migrate` has run. `GET /api/v1/meta` returns the running version.
+release's notes say to stop them first. `api` and `worker` refuse to start
+until `migrate` has run. `GET /api/v1/meta` returns the running version.
+
+### Upgrading to key check values
+
+The first `api` or `worker` to start on a release with key check values
+(ADR-0011) records one for each master key version in its keyring, and
+trusts the keyring it's given to do so, with one safeguard: if client
+secrets are already stored under a version, at least one of them must
+decrypt with that version's key. Start it with the keyring you've been
+running, unchanged.
 
 ### Upgrading to separate database roles
 
@@ -1087,15 +1113,49 @@ connects with no password. Check UID `65532` can read the file, and that its
 line matches the URL; `*` matches any value in a field. In the password, and
 any other field, escape `:` as `\:` and `\` as `\\`.
 
-**`relation "…" does not exist`, or `worker` exits saying to check that
-`lookout migrate` has run.** The schema is missing or behind: run `migrate`
-to completion first. (`worker` may report this while resealing, with a hint
-about the master key; the missing schema is the cause.)
+**`relation "…" does not exist`, or `api` or `worker` exits saying to run
+`lookout migrate`.** The schema is missing or behind: run `migrate` to
+completion first.
 
-**`worker` exits with `sealed with master key version N, which isn't
-configured`.** A connection client secret is encrypted under a key you've
-dropped. Put that version back in the keyring, alongside the current one, and
-see [Rotating the master key](#rotating-the-master-key).
+**`worker` logs `can't decrypt an Entra connection's client secret` or
+`can't decrypt a Mail connection's client secret`.** That connection's
+client secret doesn't open with a verified key, so only that connection
+stops working; the log line names its Organization or Entra tenant. It was
+likely tampered with, or restored from another deployment: an Organization
+admin enters the connection's client secret again.
+
+**`api` or `worker` exits with `isn't the key this deployment recorded`.**
+Its keyring holds a different key for master key version N than the one the
+deployment recorded a key check value for, at the time the message gives.
+That recorded key is the one that counts, even if you generated the other
+key: whichever `api` or `worker` started first with version N recorded it,
+and may already have encrypted client secrets with it. **Don't discard the
+keyring that opens it.** Find the `api` or `worker` that's running, or last
+ran, without this error, and copy its keyring, unchanged, to every other
+`api` and `worker`. Then restart them.
+
+Only if nothing has been encrypted with version N yet, and you'd rather use
+the other key, can you remove the recorded key check value instead. Stop
+every `api` and `worker` first, so nothing encrypts with version N while you
+check, then, connected as the owner role, confirm this returns 0:
+
+```sql
+SELECT (SELECT count(*) FROM entra_tenants WHERE client_secret_key_version = N)
+     + (SELECT count(*) FROM mail_connections WHERE client_secret_key_version = N)
+     + (SELECT count(*) FROM connection_self_rotations WHERE pending_key_version = N);
+```
+
+If it does, run `DELETE FROM master_key_checks WHERE version = N;`, and start
+everything with the same keyring. If it doesn't, keep the recorded key.
+
+**`api` or `worker` exits with `isn't the key this deployment used`,
+`master key version N, which LOOKOUT_MASTER_KEY doesn't list`, or `newer
+than version N`.** Its keyring is wrong: its key for a version doesn't open
+the client secrets already stored with that version, or it's missing a
+version they use. It won't start rather than mark connections as broken or
+encrypt values under the wrong key. Give `api` and `worker` the keyring that
+saved them, with the original key for every version, and see
+[Rotating the master key](#rotating-the-master-key).
 
 **`FAKE MODE` in the logs.** `LOOKOUT_AZURE` is `fake`. Unset it, or set it to
 `real`.

@@ -156,14 +156,75 @@ func (k *Keyring) Versions() []int {
 	return vs
 }
 
-// Seal encrypts plaintext under the current key, bound to aad.
-func (k *Keyring) Seal(plaintext, aad []byte) (Sealed, error) {
-	aead := k.aeads[k.current]
+// ErrKeyNotConfigured means a value was sealed with a master key version
+// that the keyring doesn't have, so nothing sealed with it opens.
+var ErrKeyNotConfigured = errors.New("secretbox: master key version isn't configured")
+
+// CheckVersion returns an error wrapping ErrKeyNotConfigured, saying what
+// to do, if the keyring has no key of version.
+func (k *Keyring) CheckVersion(version int) error {
+	if _, ok := k.aeads[version]; ok {
+		return nil
+	}
+	if version > k.current {
+		return fmt.Errorf("%w: values are sealed with master key version %d, newer than version %d, the newest in %s: give every Lookout component the same keyring",
+			ErrKeyNotConfigured, version, k.current, k.source)
+	}
+	return fmt.Errorf("%w: values are sealed with master key version %d, which %s doesn't list: add it back alongside the current key",
+		ErrKeyNotConfigured, version, k.source)
+}
+
+// Tally counts stored values, by the master key version that sealed them,
+// that open and that don't, so a caller can tell a keyring with a wrong
+// key from one value that was tampered with.
+type Tally map[int]*Counts
+
+// Counts is how many values sealed with one master key version open, and
+// how many don't.
+type Counts struct{ Open, Unopenable int }
+
+// Add counts one value sealed with version, which opened if opened.
+func (t Tally) Add(version int, opened bool) {
+	c := t[version]
+	if c == nil {
+		c = &Counts{}
+		t[version] = c
+	}
+	if opened {
+		c.Open++
+	} else {
+		c.Unopenable++
+	}
+}
+
+// Reason is why a value didn't open, from an error wrapping ErrOpen,
+// without what wraps it.
+func Reason(err error) string {
+	reason := err.Error()
+	if i := strings.Index(reason, ErrOpen.Error()); i >= 0 {
+		reason = reason[i:]
+	}
+	return reason
+}
+
+// SealVersion encrypts plaintext under the key of version, which needn't be
+// the current one, bound to aad. Only key check values (package keycheck)
+// need it: everything else is sealed with Seal.
+func (k *Keyring) SealVersion(version int, plaintext, aad []byte) (Sealed, error) {
+	aead, ok := k.aeads[version]
+	if !ok {
+		return Sealed{}, k.CheckVersion(version)
+	}
 	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
 	if _, err := rand.Read(nonce); err != nil {
 		return Sealed{}, fmt.Errorf("secretbox: read random nonce: %w", err)
 	}
-	return Sealed{KeyVersion: k.current, Ciphertext: aead.Seal(nonce, nonce, plaintext, aad)}, nil
+	return Sealed{KeyVersion: version, Ciphertext: aead.Seal(nonce, nonce, plaintext, aad)}, nil
+}
+
+// Seal encrypts plaintext under the current key, bound to aad.
+func (k *Keyring) Seal(plaintext, aad []byte) (Sealed, error) {
+	return k.SealVersion(k.current, plaintext, aad)
 }
 
 // Open decrypts s, which must have been sealed with the same aad.

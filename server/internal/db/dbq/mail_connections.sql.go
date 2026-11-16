@@ -12,6 +12,42 @@ import (
 	"github.com/google/uuid"
 )
 
+const clearMailConnectionUnreadable = `-- name: ClearMailConnectionUnreadable :execrows
+UPDATE mail_connections
+SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE organization_id = $1::uuid
+  AND client_secret_key_version = $2::integer
+  AND client_secret_ciphertext = $3::bytea
+`
+
+type ClearMailConnectionUnreadableParams struct {
+	OrganizationID uuid.UUID
+	KeyVersion     int32
+	Ciphertext     []byte
+}
+
+// Clears the mark once the Mail connection's client secret decrypts again.
+func (q *Queries) ClearMailConnectionUnreadable(ctx context.Context, arg ClearMailConnectionUnreadableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearMailConnectionUnreadable, arg.OrganizationID, arg.KeyVersion, arg.Ciphertext)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const clearMailConnectionUnreadableOf = `-- name: ClearMailConnectionUnreadableOf :exec
+UPDATE mail_connections
+SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE organization_id = $1 AND client_secret_unreadable_at IS NOT NULL
+`
+
+// Clears the mark once email was sent through the Mail connection, so its
+// client secret decrypted.
+func (q *Queries) ClearMailConnectionUnreadableOf(ctx context.Context, organizationID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearMailConnectionUnreadableOf, organizationID)
+	return err
+}
+
 const createMailConnection = `-- name: CreateMailConnection :exec
 INSERT INTO mail_connections (
     organization_id, tenant_id, client_id, sender_mailbox,
@@ -43,24 +79,26 @@ func (q *Queries) CreateMailConnection(ctx context.Context, arg CreateMailConnec
 }
 
 const getMailConnection = `-- name: GetMailConnection :one
-SELECT mail_connections.organization_id, mail_connections.tenant_id, mail_connections.client_id, mail_connections.sender_mailbox, mail_connections.client_secret_ciphertext, mail_connections.client_secret_key_version, mail_connections.client_secret_set_at, mail_connections.created_at, mail_connections.updated_at, mail_connections.updated_by, updater.display_name AS updated_by_name
+SELECT mail_connections.organization_id, mail_connections.tenant_id, mail_connections.client_id, mail_connections.sender_mailbox, mail_connections.client_secret_ciphertext, mail_connections.client_secret_key_version, mail_connections.client_secret_set_at, mail_connections.created_at, mail_connections.updated_at, mail_connections.updated_by, mail_connections.client_secret_unreadable_at, mail_connections.client_secret_unreadable_reason, updater.display_name AS updated_by_name
 FROM mail_connections
 JOIN accounts updater ON updater.id = mail_connections.updated_by
 WHERE mail_connections.organization_id = $1
 `
 
 type GetMailConnectionRow struct {
-	OrganizationID         uuid.UUID
-	TenantID               uuid.UUID
-	ClientID               uuid.UUID
-	SenderMailbox          string
-	ClientSecretCiphertext []byte
-	ClientSecretKeyVersion int32
-	ClientSecretSetAt      time.Time
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	UpdatedBy              uuid.UUID
-	UpdatedByName          string
+	OrganizationID               uuid.UUID
+	TenantID                     uuid.UUID
+	ClientID                     uuid.UUID
+	SenderMailbox                string
+	ClientSecretCiphertext       []byte
+	ClientSecretKeyVersion       int32
+	ClientSecretSetAt            time.Time
+	CreatedAt                    time.Time
+	UpdatedAt                    time.Time
+	UpdatedBy                    uuid.UUID
+	ClientSecretUnreadableAt     *time.Time
+	ClientSecretUnreadableReason *string
+	UpdatedByName                string
 }
 
 func (q *Queries) GetMailConnection(ctx context.Context, organizationID uuid.UUID) (GetMailConnectionRow, error) {
@@ -77,6 +115,8 @@ func (q *Queries) GetMailConnection(ctx context.Context, organizationID uuid.UUI
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.UpdatedBy,
+		&i.ClientSecretUnreadableAt,
+		&i.ClientSecretUnreadableReason,
 		&i.UpdatedByName,
 	)
 	return i, err
@@ -124,30 +164,40 @@ func (q *Queries) ListClaimedAppRegistrationsWithClientID(ctx context.Context, a
 	return items, nil
 }
 
-const listMailConnectionsToReseal = `-- name: ListMailConnectionsToReseal :many
-SELECT organization_id, client_secret_key_version, client_secret_ciphertext
-FROM mail_connections
-WHERE client_secret_key_version <> $1::integer
+const listMailConnectionSecrets = `-- name: ListMailConnectionSecrets :many
+SELECT m.organization_id, o.slug AS organization_slug, m.client_secret_key_version, m.client_secret_ciphertext,
+    m.client_secret_unreadable_at
+FROM mail_connections m
+JOIN organizations o ON o.id = m.organization_id
+ORDER BY m.organization_id
 `
 
-type ListMailConnectionsToResealRow struct {
-	OrganizationID         uuid.UUID
-	ClientSecretKeyVersion int32
-	ClientSecretCiphertext []byte
+type ListMailConnectionSecretsRow struct {
+	OrganizationID           uuid.UUID
+	OrganizationSlug         string
+	ClientSecretKeyVersion   int32
+	ClientSecretCiphertext   []byte
+	ClientSecretUnreadableAt *time.Time
 }
 
-// Mail connection client secrets sealed with a master key version other
-// than the current one.
-func (q *Queries) ListMailConnectionsToReseal(ctx context.Context, currentVersion int32) ([]ListMailConnectionsToResealRow, error) {
-	rows, err := q.db.Query(ctx, listMailConnectionsToReseal, currentVersion)
+// Every Mail connection's sealed client secret, for the worker to check it
+// decrypts, and reseal it under the current master key, as it starts.
+func (q *Queries) ListMailConnectionSecrets(ctx context.Context) ([]ListMailConnectionSecretsRow, error) {
+	rows, err := q.db.Query(ctx, listMailConnectionSecrets)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListMailConnectionsToResealRow
+	var items []ListMailConnectionSecretsRow
 	for rows.Next() {
-		var i ListMailConnectionsToResealRow
-		if err := rows.Scan(&i.OrganizationID, &i.ClientSecretKeyVersion, &i.ClientSecretCiphertext); err != nil {
+		var i ListMailConnectionSecretsRow
+		if err := rows.Scan(
+			&i.OrganizationID,
+			&i.OrganizationSlug,
+			&i.ClientSecretKeyVersion,
+			&i.ClientSecretCiphertext,
+			&i.ClientSecretUnreadableAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -159,7 +209,7 @@ func (q *Queries) ListMailConnectionsToReseal(ctx context.Context, currentVersio
 }
 
 const lockMailConnection = `-- name: LockMailConnection :one
-SELECT organization_id, tenant_id, client_id, sender_mailbox, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, created_at, updated_at, updated_by FROM mail_connections WHERE organization_id = $1 FOR UPDATE
+SELECT organization_id, tenant_id, client_id, sender_mailbox, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, created_at, updated_at, updated_by, client_secret_unreadable_at, client_secret_unreadable_reason FROM mail_connections WHERE organization_id = $1 FOR UPDATE
 `
 
 // The Organization's Mail connection, locked for a change.
@@ -177,8 +227,41 @@ func (q *Queries) LockMailConnection(ctx context.Context, organizationID uuid.UU
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.UpdatedBy,
+		&i.ClientSecretUnreadableAt,
+		&i.ClientSecretUnreadableReason,
 	)
 	return i, err
+}
+
+const markMailConnectionUnreadable = `-- name: MarkMailConnectionUnreadable :execrows
+UPDATE mail_connections
+SET client_secret_unreadable_at = coalesce(client_secret_unreadable_at, now()),
+    client_secret_unreadable_reason = $1::text
+WHERE organization_id = $2::uuid
+  AND client_secret_key_version = $3::integer
+  AND client_secret_ciphertext = $4::bytea
+`
+
+type MarkMailConnectionUnreadableParams struct {
+	Reason         string
+	OrganizationID uuid.UUID
+	KeyVersion     int32
+	Ciphertext     []byte
+}
+
+// Marks the Mail connection's client secret as one Lookout can't decrypt,
+// with what to do, unless it has changed since it was read.
+func (q *Queries) MarkMailConnectionUnreadable(ctx context.Context, arg MarkMailConnectionUnreadableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markMailConnectionUnreadable,
+		arg.Reason,
+		arg.OrganizationID,
+		arg.KeyVersion,
+		arg.Ciphertext,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resealMailConnectionSecret = `-- name: ResealMailConnectionSecret :execrows
@@ -224,6 +307,8 @@ UPDATE mail_connections SET
     client_secret_ciphertext = COALESCE($5::bytea, client_secret_ciphertext),
     client_secret_key_version = COALESCE($6::integer, client_secret_key_version),
     client_secret_set_at = CASE WHEN $5::bytea IS NULL THEN client_secret_set_at ELSE now() END,
+    client_secret_unreadable_at = CASE WHEN $5::bytea IS NULL THEN client_secret_unreadable_at END,
+    client_secret_unreadable_reason = CASE WHEN $5::bytea IS NULL THEN client_secret_unreadable_reason END,
     updated_at = now(),
     updated_by = $7::uuid
 WHERE organization_id = $1

@@ -32,6 +32,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -143,11 +144,19 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer pool.Close()
+
+	// Everything below needs the schema `lookout migrate` creates.
+	if err := db.CheckSchema(ctx, pool); err != nil {
+		return err
+	}
 	// Refuse a role that could alter the schema or the audit log.
 	if err := db.CheckAppRole(ctx, pool); err != nil {
 		return err
 	}
-
+	// Refuse master keys that aren't the deployment's (ADR-0011).
+	if err := keycheck.Verify(ctx, pool, cfg.MasterKey, log); err != nil {
+		return err
+	}
 	log.InfoContext(ctx, "sign-in", "public_base_url", cfg.PublicBaseURL, "redirect_uri", cfg.SignInRedirectURI(),
 		"platform_operators", len(cfg.PlatformOperators))
 	entraTenants := entra.New(pool, cfg.MasterKey, set.Azure.Graph, log)
@@ -219,7 +228,10 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := db.CheckAppRole(ctx, pool); err != nil {
 		return err
 	}
-	// Retire old master keys: reseal what they sealed under the current one.
+	// Refuse master keys that aren't the deployment's (ADR-0011), then
+	// retire old ones: reseal what they sealed under the current one. A
+	// value that doesn't decrypt with a verified key fails only its own
+	// connection.
 	if err := reseal.Secrets(ctx, pool, cfg.MasterKey, log); err != nil {
 		return err
 	}

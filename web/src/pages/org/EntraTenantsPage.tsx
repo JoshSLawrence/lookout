@@ -11,6 +11,7 @@ import {
   testEntraConnection,
   updateEntraTenant,
 } from "../../api/queries";
+import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
 import { SelfRotationStatus } from "../../components/SelfRotation";
 import {
   Badge,
@@ -254,6 +255,10 @@ function TenantCard({
           <SyncStatus tenant={tenant} />
         </Item>
       </dl>
+      <ClientSecretUnreadableAlert
+        unreadable={tenant.connection.clientSecretUnreadable}
+        label={`the Entra connection of ${tenant.displayName}`}
+      />
       {tenant.sync.lastError && (
         <p
           role="alert"

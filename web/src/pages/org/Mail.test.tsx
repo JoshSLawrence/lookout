@@ -12,6 +12,7 @@ const saved = {
   clientId: "22222222-2222-4222-8222-222222222222",
   senderMailbox: "lookout@contoso.example",
   clientSecretSetAt: "2026-11-15T12:00:00Z",
+  clientSecretUnreadable: null,
   updatedAt: "2026-11-15T12:00:00Z",
   updatedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
   selfRotation: selfRotation(),
@@ -72,6 +73,29 @@ describe("Mail connection", () => {
     expect(screen.getByLabelText(/^Client secret/)).toHaveValue("");
     expect(screen.getByLabelText(/^Client secret/)).not.toBeRequired();
     expect(screen.getByRole("button", { name: "Send test email" })).toBeInTheDocument();
+  });
+
+  it("says when Lookout can't decrypt the client secret", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.mailConnection({
+        ...saved,
+        clientSecretUnreadable: {
+          since: "2026-11-16T08:00:00Z",
+          keyVersion: 7,
+          message:
+            "Enter the Mail connection's client secret again, or check that LOOKOUT_MASTER_KEY lists master key version 7.",
+        },
+      }),
+    );
+    renderApp("/o/contoso/mail");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Lookout can’t decrypt the client secret of the Mail connection",
+    );
+    expect(alert).toHaveTextContent("lists master key version 7");
   });
 
   it("keeps the client secret when it's left empty", async () => {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
@@ -93,10 +94,21 @@ func mailConnectionJSON(r dbq.GetMailConnectionRow, v selfrotation.View) api.Mai
 		ClientId:          r.ClientID,
 		SenderMailbox:     r.SenderMailbox,
 		ClientSecretSetAt: r.ClientSecretSetAt,
-		UpdatedAt:         r.UpdatedAt,
-		UpdatedBy:         api.AccountName{Id: r.UpdatedBy, DisplayName: r.UpdatedByName},
-		SelfRotation:      selfRotationJSON(v),
+		ClientSecretUnreadable: clientSecretUnreadableJSON(r.ClientSecretUnreadableAt, r.ClientSecretUnreadableReason,
+			r.ClientSecretKeyVersion),
+		UpdatedAt:    r.UpdatedAt,
+		UpdatedBy:    api.AccountName{Id: r.UpdatedBy, DisplayName: r.UpdatedByName},
+		SelfRotation: selfRotationJSON(v),
 	}
+}
+
+// clientSecretUnreadableJSON is a connection's unreadable mark, or nil if
+// Lookout can decrypt its client secret.
+func clientSecretUnreadableJSON(since *time.Time, reason *string, keyVersion int32) *api.ClientSecretUnreadable {
+	if since == nil || reason == nil {
+		return nil
+	}
+	return &api.ClientSecretUnreadable{Since: *since, KeyVersion: int(keyVersion), Message: *reason}
 }
 
 func deliveryJSON(r dbq.ListRecentDeliveriesRow) api.NotificationDelivery {
