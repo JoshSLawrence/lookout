@@ -376,6 +376,24 @@ func (e NotificationDeliveryStatus) Valid() bool {
 	}
 }
 
+// Defines values for OrphanHandlingHandling.
+const (
+	Delete     OrphanHandlingHandling = "delete"
+	ReportOnly OrphanHandlingHandling = "report_only"
+)
+
+// Valid indicates whether the value is a known member of the OrphanHandlingHandling enum.
+func (e OrphanHandlingHandling) Valid() bool {
+	switch e {
+	case Delete:
+		return true
+	case ReportOnly:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OwnerCheckSource.
 const (
 	Live      OwnerCheckSource = "live"
@@ -472,6 +490,48 @@ func (e Role) Valid() bool {
 	case RoleAdmin:
 		return true
 	case RoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RotationOverrideField.
+const (
+	OverrideFieldDeletionWarningOffset RotationOverrideField = "deletionWarningOffsetDays"
+	OverrideFieldHeadsUpOffset         RotationOverrideField = "headsUpOffsetDays"
+	OverrideFieldLifetime              RotationOverrideField = "lifetimeDays"
+	OverrideFieldRotationThreshold     RotationOverrideField = "rotationThresholdDays"
+)
+
+// Valid indicates whether the value is a known member of the RotationOverrideField enum.
+func (e RotationOverrideField) Valid() bool {
+	switch e {
+	case OverrideFieldDeletionWarningOffset:
+		return true
+	case OverrideFieldHeadsUpOffset:
+		return true
+	case OverrideFieldLifetime:
+		return true
+	case OverrideFieldRotationThreshold:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RotationOverrideKind.
+const (
+	OverrideOfAppRegistrationDefault RotationOverrideKind = "app_registration_default"
+	OverrideOfRotationBinding        RotationOverrideKind = "rotation_binding"
+)
+
+// Valid indicates whether the value is a known member of the RotationOverrideKind enum.
+func (e RotationOverrideKind) Valid() bool {
+	switch e {
+	case OverrideOfAppRegistrationDefault:
+		return true
+	case OverrideOfRotationBinding:
 		return true
 	default:
 		return false
@@ -939,8 +999,10 @@ type AppRegistrationDefault struct {
 	ExtraRecipients []string `json:"extraRecipients"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides BindingOverrides `json:"overrides"`
 
 	// UpdatedAt Null if nobody has set it.
@@ -1081,8 +1143,10 @@ type AuditTarget struct {
 }
 
 // BindingOverrides The values a Rotation binding, or an app registration default, sets
-// for itself, in days. Null or missing takes the Organization default;
-// a Locked default can't be overridden.
+// for itself, in days. Null or missing takes the Organization default.
+// A Locked default can't be overridden: a value that differs from it
+// answers 422 `locked`, and one equal to it is accepted but not kept,
+// so a Locked value never comes back here.
 type BindingOverrides struct {
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
 	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
@@ -1208,8 +1272,14 @@ type ClientSecret struct {
 	KeyId openapi_types.UUID `json:"keyId"`
 
 	// Managed Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded.
-	Managed bool       `json:"managed"`
-	StartAt *time.Time `json:"startAt"`
+	Managed bool `json:"managed"`
+
+	// Orphaned Whether it's an orphaned client secret that Lookout found and
+	// left in Entra: one Lookout created but never received the value
+	// of, so nothing holds it. Lookout leaves one under Orphan
+	// handling `report_only`, or while Entra won't delete it.
+	Orphaned bool       `json:"orphaned"`
+	StartAt  *time.Time `json:"startAt"`
 
 	// Superseded Whether it's a superseded client secret: one a Rotation binding,
 	// or a connection's Self-rotation, has replaced. It stays valid
@@ -1341,8 +1411,10 @@ type CreateRotationBindingRequest struct {
 	Note *NoteBody `json:"note,omitempty"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides *BindingOverrides `json:"overrides,omitempty"`
 
 	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
@@ -1945,6 +2017,25 @@ type OrganizationTimeZone struct {
 	TimeZone TimeZoneName `json:"timeZone"`
 }
 
+// OrphanHandling What Lookout does with an orphaned client secret it finds.
+type OrphanHandling struct {
+	// Handling `delete` deletes it from Entra, audits it and lists it in the
+	// next digests, emailing no one at the time. `report_only` leaves
+	// it in Entra, shows it as orphaned, audits it, emails its app
+	// registration's Recipients once (Organization admins, for a
+	// connection's app registration) and lists it in the next
+	// digests.
+	Handling OrphanHandlingHandling `json:"handling"`
+}
+
+// OrphanHandlingHandling `delete` deletes it from Entra, audits it and lists it in the
+// next digests, emailing no one at the time. `report_only` leaves
+// it in Entra, shows it as orphaned, audits it, emails its app
+// registration's Recipients once (Organization admins, for a
+// connection's app registration) and lists it in the next
+// digests.
+type OrphanHandlingHandling string
+
 // OverwriteExisting Confirms that a Key Vault secret that already exists, and that
 // Lookout didn't write, may be overwritten by this binding's rotations.
 // Needed only when the request otherwise answers 409
@@ -2124,8 +2215,10 @@ type RotationBinding struct {
 	Note Note `json:"note"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides BindingOverrides `json:"overrides"`
 
 	// PausedAt When it was paused because its app registration was deleted in Entra, while it's paused.
@@ -2155,6 +2248,35 @@ type RotationBinding struct {
 	// and Key Vault secret name: the pre-check proves Lookout can reach
 	// and read the vault, but only a write proves it may write.
 	Warning *string `json:"warning"`
+}
+
+// RotationOverride One value a Rotation binding or an app registration default sets for itself.
+type RotationOverride struct {
+	// AppRegistration The app registration's display name.
+	AppRegistration   string             `json:"appRegistration"`
+	AppRegistrationId openapi_types.UUID `json:"appRegistrationId"`
+	Days              int                `json:"days"`
+
+	// Field The value's field in `BindingOverrides`.
+	Field RotationOverrideField `json:"field"`
+
+	// Id The Rotation binding's ID, or for an app registration default, its app registration's.
+	Id openapi_types.UUID `json:"id"`
+
+	// KeyVaultSecretName A Rotation binding's Key Vault secret name. Null for an app registration default.
+	KeyVaultSecretName *string              `json:"keyVaultSecretName"`
+	Kind               RotationOverrideKind `json:"kind"`
+}
+
+// RotationOverrideField The value's field in `BindingOverrides`.
+type RotationOverrideField string
+
+// RotationOverrideKind defines model for RotationOverride.Kind.
+type RotationOverrideKind string
+
+// RotationOverrides defines model for RotationOverrides.
+type RotationOverrides struct {
+	Overrides []RotationOverride `json:"overrides"`
 }
 
 // SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
@@ -2250,8 +2372,10 @@ type SetAppRegistrationDefaultRequest struct {
 	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides *BindingOverrides `json:"overrides,omitempty"`
 
 	// VaultUri Empty or null for none.
@@ -2595,8 +2719,10 @@ type UpdateRotationBindingRequest struct {
 	KeyVaultSecretName KeyVaultSecretName `json:"keyVaultSecretName"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides *BindingOverrides `json:"overrides,omitempty"`
 
 	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
@@ -2869,6 +2995,9 @@ type ListAppRegistrationsParams struct {
 
 	// HasExpiredClientSecrets Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one.
 	HasExpiredClientSecrets *bool `form:"hasExpiredClientSecrets,omitempty" json:"hasExpiredClientSecrets,omitempty"`
+
+	// HasOrphanedClientSecrets Only app registrations with (true), or without (false), an orphaned client secret that Lookout found and left in Entra (`orphaned` on the client secret).
+	HasOrphanedClientSecrets *bool `form:"hasOrphanedClientSecrets,omitempty" json:"hasOrphanedClientSecrets,omitempty"`
 
 	// WriteAccess Only app registrations whose client secrets Lookout can (true),
 	// or can't (false), rotate: see `writeAccess` on each. In an
@@ -3150,6 +3279,9 @@ type DenyMembershipRequestJSONRequestBody = DecideMembershipRequestRequest
 // SetOrganizationDigestJSONRequestBody defines body for SetOrganizationDigest for application/json ContentType.
 type SetOrganizationDigestJSONRequestBody = SetOrganizationDigestRequest
 
+// SetOrphanHandlingJSONRequestBody defines body for SetOrphanHandling for application/json ContentType.
+type SetOrphanHandlingJSONRequestBody = OrphanHandling
+
 // PreviewSubscriptionJSONRequestBody defines body for PreviewSubscription for application/json ContentType.
 type PreviewSubscriptionJSONRequestBody = SubscriptionRule
 
@@ -3302,6 +3434,9 @@ type ServerInterface interface {
 	// SetOrganizationDefaults Change the Organization defaults
 	// (PUT /api/v1/orgs/{orgSlug}/defaults)
 	SetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ListRotationOverrides List the overrides of the Organization defaults
+	// (GET /api/v1/orgs/{orgSlug}/defaults/overrides)
+	ListRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListEntraTenants List the Organization's Entra tenants
 	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
 	ListEntraTenants(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -3389,6 +3524,12 @@ type ServerInterface interface {
 	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
 	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
 	SetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// GetOrphanHandling Get the Organization's Orphan handling
+	// (GET /api/v1/orgs/{orgSlug}/orphan-handling)
+	GetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetOrphanHandling Change the Organization's Orphan handling
+	// (PUT /api/v1/orgs/{orgSlug}/orphan-handling)
+	SetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// PreviewSubscription Count what a rule would match
 	// (POST /api/v1/orgs/{orgSlug}/subscription-preview)
 	PreviewSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -3998,6 +4139,19 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasExpiredClientSecrets"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasExpiredClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasOrphanedClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasOrphanedClientSecrets", r.URL.Query(), &params.HasOrphanedClientSecrets, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasOrphanedClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasOrphanedClientSecrets", Err: err})
 		}
 		return
 	}
@@ -5183,6 +5337,32 @@ func (siw *ServerInterfaceWrapper) SetOrganizationDefaults(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// ListRotationOverrides operation middleware
+func (siw *ServerInterfaceWrapper) ListRotationOverrides(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRotationOverrides(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListEntraTenants operation middleware
 func (siw *ServerInterfaceWrapper) ListEntraTenants(w http.ResponseWriter, r *http.Request) {
 
@@ -6195,6 +6375,58 @@ func (siw *ServerInterfaceWrapper) SetOrganizationDigest(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetOrganizationDigest(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrphanHandling operation middleware
+func (siw *ServerInterfaceWrapper) GetOrphanHandling(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrphanHandling(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrphanHandling operation middleware
+func (siw *ServerInterfaceWrapper) SetOrphanHandling(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrphanHandling(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7405,8 +7637,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit/actions", wrapper.ListOrganizationAuditActions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.GetOrganizationDefaults)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.SetOrganizationDefaults)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults/overrides", wrapper.ListRotationOverrides)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.GetOrganizationTimeZone)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.SetOrganizationTimeZone)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/orphan-handling", wrapper.GetOrphanHandling)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/orphan-handling", wrapper.SetOrphanHandling)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.GetOrganizationDigest)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.SetOrganizationDigest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.ListEntraTenants)
@@ -10296,6 +10531,84 @@ func (response SetOrganizationDefaults422JSONResponse) VisitSetOrganizationDefau
 	return err
 }
 
+type ListRotationOverridesRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListRotationOverridesResponseObject interface {
+	VisitListRotationOverridesResponse(w http.ResponseWriter) error
+}
+
+type ListRotationOverrides200JSONResponse RotationOverrides
+
+func (response ListRotationOverrides200JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverrides400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListRotationOverrides400JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverrides401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListRotationOverrides401JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverrides403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListRotationOverrides403JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverrides404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListRotationOverrides404JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListEntraTenantsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -12746,6 +13059,149 @@ func (response SetOrganizationDigest404JSONResponse) VisitSetOrganizationDigestR
 	return err
 }
 
+type GetOrphanHandlingRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetOrphanHandlingResponseObject interface {
+	VisitGetOrphanHandlingResponse(w http.ResponseWriter) error
+}
+
+type GetOrphanHandling200JSONResponse OrphanHandling
+
+func (response GetOrphanHandling200JSONResponse) VisitGetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrphanHandling400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOrphanHandling400JSONResponse) VisitGetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrphanHandling401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOrphanHandling401JSONResponse) VisitGetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrphanHandling404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetOrphanHandling404JSONResponse) VisitGetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandlingRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetOrphanHandlingJSONRequestBody
+}
+
+type SetOrphanHandlingResponseObject interface {
+	VisitSetOrphanHandlingResponse(w http.ResponseWriter) error
+}
+
+type SetOrphanHandling200JSONResponse OrphanHandling
+
+func (response SetOrphanHandling200JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandling400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetOrphanHandling400JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandling401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetOrphanHandling401JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandling403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetOrphanHandling403JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandling404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetOrphanHandling404JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewSubscriptionRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Body    *PreviewSubscriptionJSONRequestBody
@@ -15123,6 +15579,9 @@ type StrictServerInterface interface {
 	// SetOrganizationDefaults Change the Organization defaults
 	// (PUT /api/v1/orgs/{orgSlug}/defaults)
 	SetOrganizationDefaults(ctx context.Context, request SetOrganizationDefaultsRequestObject) (SetOrganizationDefaultsResponseObject, error)
+	// ListRotationOverrides List the overrides of the Organization defaults
+	// (GET /api/v1/orgs/{orgSlug}/defaults/overrides)
+	ListRotationOverrides(ctx context.Context, request ListRotationOverridesRequestObject) (ListRotationOverridesResponseObject, error)
 	// ListEntraTenants List the Organization's Entra tenants
 	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
 	ListEntraTenants(ctx context.Context, request ListEntraTenantsRequestObject) (ListEntraTenantsResponseObject, error)
@@ -15210,6 +15669,12 @@ type StrictServerInterface interface {
 	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
 	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
 	SetOrganizationDigest(ctx context.Context, request SetOrganizationDigestRequestObject) (SetOrganizationDigestResponseObject, error)
+	// GetOrphanHandling Get the Organization's Orphan handling
+	// (GET /api/v1/orgs/{orgSlug}/orphan-handling)
+	GetOrphanHandling(ctx context.Context, request GetOrphanHandlingRequestObject) (GetOrphanHandlingResponseObject, error)
+	// SetOrphanHandling Change the Organization's Orphan handling
+	// (PUT /api/v1/orgs/{orgSlug}/orphan-handling)
+	SetOrphanHandling(ctx context.Context, request SetOrphanHandlingRequestObject) (SetOrphanHandlingResponseObject, error)
 	// PreviewSubscription Count what a rule would match
 	// (POST /api/v1/orgs/{orgSlug}/subscription-preview)
 	PreviewSubscription(ctx context.Context, request PreviewSubscriptionRequestObject) (PreviewSubscriptionResponseObject, error)
@@ -16389,6 +16854,32 @@ func (sh *strictHandler) SetOrganizationDefaults(w http.ResponseWriter, r *http.
 	}
 }
 
+// ListRotationOverrides operation middleware
+func (sh *strictHandler) ListRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListRotationOverridesRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRotationOverrides(ctx, request.(ListRotationOverridesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRotationOverrides")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRotationOverridesResponseObject); ok {
+		if err := validResponse.VisitListRotationOverridesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListEntraTenants operation middleware
 func (sh *strictHandler) ListEntraTenants(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
 	var request ListEntraTenantsRequestObject
@@ -17240,6 +17731,65 @@ func (sh *strictHandler) SetOrganizationDigest(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrganizationDigestResponseObject); ok {
 		if err := validResponse.VisitSetOrganizationDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOrphanHandling operation middleware
+func (sh *strictHandler) GetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetOrphanHandlingRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOrphanHandling(ctx, request.(GetOrphanHandlingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrphanHandling")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrphanHandlingResponseObject); ok {
+		if err := validResponse.VisitGetOrphanHandlingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetOrphanHandling operation middleware
+func (sh *strictHandler) SetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetOrphanHandlingRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetOrphanHandlingJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetOrphanHandling(ctx, request.(SetOrphanHandlingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetOrphanHandling")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetOrphanHandlingResponseObject); ok {
+		if err := validResponse.VisitSetOrphanHandlingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
