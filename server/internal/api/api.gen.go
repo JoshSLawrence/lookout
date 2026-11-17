@@ -939,8 +939,10 @@ type AppRegistrationDefault struct {
 	ExtraRecipients []string `json:"extraRecipients"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides BindingOverrides `json:"overrides"`
 
 	// UpdatedAt Null if nobody has set it.
@@ -1081,8 +1083,10 @@ type AuditTarget struct {
 }
 
 // BindingOverrides The values a Rotation binding, or an app registration default, sets
-// for itself, in days. Null or missing takes the Organization default;
-// a Locked default can't be overridden.
+// for itself, in days. Null or missing takes the Organization default.
+// A Locked default can't be overridden: a value that differs from it
+// answers 422 `locked`, and one equal to it is accepted but not kept,
+// so a Locked value never comes back here.
 type BindingOverrides struct {
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
 	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
@@ -1341,8 +1345,10 @@ type CreateRotationBindingRequest struct {
 	Note *NoteBody `json:"note,omitempty"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides *BindingOverrides `json:"overrides,omitempty"`
 
 	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
@@ -2118,8 +2124,10 @@ type RotationBinding struct {
 	Note Note `json:"note"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides BindingOverrides `json:"overrides"`
 
 	// PausedAt When it was paused because its app registration was deleted in Entra, while it's paused.
@@ -2244,8 +2252,10 @@ type SetAppRegistrationDefaultRequest struct {
 	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides *BindingOverrides `json:"overrides,omitempty"`
 
 	// VaultUri Empty or null for none.
@@ -2583,8 +2593,10 @@ type UpdateRotationBindingRequest struct {
 	KeyVaultSecretName KeyVaultSecretName `json:"keyVaultSecretName"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
-	// for itself, in days. Null or missing takes the Organization default;
-	// a Locked default can't be overridden.
+	// for itself, in days. Null or missing takes the Organization default.
+	// A Locked default can't be overridden: a value that differs from it
+	// answers 422 `locked`, and one equal to it is accepted but not kept,
+	// so a Locked value never comes back here.
 	Overrides *BindingOverrides `json:"overrides,omitempty"`
 
 	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that

@@ -132,28 +132,6 @@ func tenantPolicy(name, status string, days *int32) rotationpolicy.TenantPolicy 
 	return p
 }
 
-// Effective resolves a binding's overrides against the Organization
-// defaults as they are now. An override of a default that has been Locked
-// since is ignored: a Locked default is what every binding uses. It fails
-// with rotationpolicy.Violations when the result breaks a rule, as when
-// the defaults or the Entra tenant's policy changed after the binding was
-// saved.
-func Effective(d rotationpolicy.Defaults, o rotationpolicy.Overrides, p rotationpolicy.TenantPolicy) (rotationpolicy.Effective, error) {
-	if d.Lifetime.Locked {
-		o.LifetimeDays = nil
-	}
-	if d.RotationThreshold.Locked {
-		o.RotationThresholdDays = nil
-	}
-	if d.HeadsUpOffset.Locked {
-		o.HeadsUpOffsetDays = nil
-	}
-	if d.DeletionWarningOffset.Locked {
-		o.DeletionWarningOffsetDays = nil
-	}
-	return rotationpolicy.Resolve(d, o, p)
-}
-
 // WriteModeError means the Entra tenant's write mode doesn't let Lookout
 // create client secrets on the app registration.
 type WriteModeError struct {

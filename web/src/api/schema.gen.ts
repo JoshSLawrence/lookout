@@ -805,8 +805,15 @@ export interface paths {
          *     A sync interval outside 30 to 3600 seconds answers 400
          *     `invalid_sync_interval`.
          *
-         *     Every change is audited, with the old and new defaults. Saving the
-         *     same defaults again records nothing.
+         *     Lookout keeps no override of a Locked default, so locking one
+         *     clears every Rotation binding's and app registration default's
+         *     override of it, and deletes any app registration default left
+         *     setting nothing. Their effective values don't change: a Locked
+         *     default is what they used already.
+         *
+         *     Every change is audited, with the old and new defaults and how many
+         *     overrides it cleared. Saving the same defaults again records
+         *     nothing.
          */
         put: operations["setOrganizationDefaults"];
         post?: never;
@@ -3065,8 +3072,10 @@ export interface components {
         ExtraRecipients: string[];
         /**
          * @description The values a Rotation binding, or an app registration default, sets
-         *     for itself, in days. Null or missing takes the Organization default;
-         *     a Locked default can't be overridden.
+         *     for itself, in days. Null or missing takes the Organization default.
+         *     A Locked default can't be overridden: a value that differs from it
+         *     answers 422 `locked`, and one equal to it is accepted but not kept,
+         *     so a Locked value never comes back here.
          */
         BindingOverrides: {
             /** @description The Lifetime, one of the Organization's allowed Lifetimes. */

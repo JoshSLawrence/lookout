@@ -870,6 +870,173 @@ func TestAppRegistrationDefault(t *testing.T) {
 	}
 }
 
+// TestLockingClearsOverrides covers an Organization admin locking a
+// default that Rotation bindings and app registration defaults override:
+// Lookout keeps no override of a Locked default, so the overrides go, an
+// app registration default left setting nothing goes, everything else
+// stays, and unlocking it again restores nothing.
+func TestLockingClearsOverrides(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21), HeadsUpOffsetDays: new(45)}, AdoptCurrentValue: new(true),
+	})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	hrDefault := api.SetAppRegistrationDefaultRequest{
+		VaultUri:        new(testVault),
+		Overrides:       &api.BindingOverrides{RotationThresholdDays: new(21), DeletionWarningOffsetDays: new(10)},
+		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
+	}
+	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/rotation-default", hrDefault), http.StatusOK)
+	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
+	}), http.StatusOK)
+
+	d := builtinDefaults()
+	d.RotationThreshold = api.DaysDefault{Days: 30, Locked: true}
+	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
+
+	detail := o.detail(o.hr.Id)
+	got := detail.Bindings[0]
+	if got.Id != b.Id || got.Overrides.RotationThresholdDays != nil || got.Overrides.HeadsUpOffsetDays == nil || *got.Overrides.HeadsUpOffsetDays != 45 {
+		t.Errorf("binding overrides = %+v", got.Overrides)
+	}
+	if got.Effective == nil || got.Effective.RotationThresholdDays != 30 || got.Effective.HeadsUpOffsetDays != 45 || got.InvalidReason != nil {
+		t.Errorf("binding effective = %+v, invalid = %v", got.Effective, got.InvalidReason)
+	}
+	ad := detail.AppRegistrationDefault
+	if ad.Overrides.RotationThresholdDays != nil || ad.Overrides.DeletionWarningOffsetDays == nil || *ad.Overrides.DeletionWarningOffsetDays != 10 ||
+		ad.VaultUri == nil || *ad.VaultUri != testVault || len(ad.ExtraRecipients) != 1 {
+		t.Errorf("HR Portal's app registration default = %+v", ad)
+	}
+	if ad := o.detail(o.build.Id).AppRegistrationDefault; ad.UpdatedAt != nil || ad.Overrides.RotationThresholdDays != nil {
+		t.Errorf("Build Pipeline's app registration default, which set only the threshold, = %+v", ad)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.changed'
+		AND details->'clearedOverrides' = '{"rotationBindings": 1, "appRegistrationDefaults": 2}'::jsonb`); n != 1 {
+		t.Errorf("%d audit entries record the cleared overrides", n)
+	}
+
+	// Unlocking it again restores nothing: they take the default.
+	d.RotationThreshold.Locked = false
+	d.RotationThreshold.Days = 25
+	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
+	if got := o.detail(o.hr.Id).Bindings[0]; got.Overrides.RotationThresholdDays != nil || got.Effective == nil || got.Effective.RotationThresholdDays != 25 {
+		t.Errorf("after unlocking, binding = %+v, effective %+v", got.Overrides, got.Effective)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.changed' AND details ? 'clearedOverrides'`); n != 1 {
+		t.Errorf("%d audit entries record cleared overrides, want only the locking one", n)
+	}
+}
+
+// TestMigrationClearsLockedOverrides plants the overrides of a Locked
+// default that Lookout kept before locking cleared them, and applies
+// migration 00028 again: it clears them, and deletes an app registration
+// default left setting nothing, but keeps the rest.
+func TestMigrationClearsLockedOverrides(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	wantStatus(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+		Overrides: &api.BindingOverrides{HeadsUpOffsetDays: new(45)}, AdoptCurrentValue: new(true),
+	}), http.StatusCreated)
+	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
+		VaultUri: new(testVault),
+	}), http.StatusOK)
+	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.build.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
+		Overrides: &api.BindingOverrides{DeletionWarningOffsetDays: new(10)},
+	}), http.StatusOK)
+	d := builtinDefaults()
+	d.RotationThreshold = api.DaysDefault{Days: 30, Locked: true}
+	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
+
+	h.migrateTo(27)
+	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 21`)
+	h.exec(`UPDATE app_registration_rotation_defaults SET rotation_threshold_days = 21`)
+	h.exec(`INSERT INTO app_registration_rotation_defaults (app_registration_id, organization_id, rotation_threshold_days)
+		SELECT id, organization_id, 21 FROM app_registrations WHERE id = $1`, o.export.Id)
+	h.migrateToLatest()
+
+	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_threshold_days IS NULL AND heads_up_offset_days = 45`); n != 1 {
+		t.Errorf("%d bindings had only the Locked override cleared", n)
+	}
+	if n := h.count(`SELECT count(*) FROM app_registration_rotation_defaults WHERE rotation_threshold_days IS NOT NULL`); n != 0 {
+		t.Errorf("%d app registration defaults still override the Locked default", n)
+	}
+	if n := h.count(`SELECT count(*) FROM app_registration_rotation_defaults WHERE app_registration_id = ANY($1)`,
+		[]uuid.UUID{o.hr.Id, o.build.Id}); n != 2 {
+		t.Errorf("%d of the app registration defaults that set something else are left, want 2", n)
+	}
+	if n := h.count(`SELECT count(*) FROM app_registration_rotation_defaults WHERE app_registration_id = $1`, o.export.Id); n != 0 {
+		t.Error("the app registration default that set only the Locked value is left")
+	}
+}
+
+// TestSavingWhileLocked covers saving a Rotation binding or app
+// registration default while a default it once overrode is Locked: the
+// other values save, restating the Locked value is accepted but not kept,
+// and only a different value is refused.
+func TestSavingWhileLocked(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	path := appPath(o.hr.Id) + "/rotation-default"
+	wantStatus(t, h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
+	}), http.StatusOK)
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)}, AdoptCurrentValue: new(true),
+	})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	d := builtinDefaults()
+	d.RotationThreshold = api.DaysDefault{Days: 30, Locked: true}
+	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
+
+	// The vault URI and extra recipients save, without the Locked value...
+	res = h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
+		VaultUri: new(testVault), ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
+	})
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.AppRegistrationDefault](t, res); got.VaultUri == nil || len(got.ExtraRecipients) != 1 {
+		t.Errorf("default = %+v", got)
+	}
+	// ...or restating it, which isn't kept.
+	res = h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
+		VaultUri: new(testVault), Overrides: &api.BindingOverrides{RotationThresholdDays: new(30), HeadsUpOffsetDays: new(45)},
+	})
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.AppRegistrationDefault](t, res); got.Overrides.RotationThresholdDays != nil || got.Overrides.HeadsUpOffsetDays == nil {
+		t.Errorf("default overrides = %+v", got.Overrides)
+	}
+	// Restating only the Locked value leaves nothing to keep.
+	wantStatus(t, h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(30)},
+	}), http.StatusOK)
+	if n := h.count(`SELECT count(*) FROM app_registration_rotation_defaults`); n != 0 {
+		t.Errorf("%d app registration defaults left", n)
+	}
+	// A different value is refused.
+	res = h.call(o.blake, http.MethodPut, path, api.SetAppRegistrationDefaultRequest{
+		VaultUri: new(testVault), Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
+	})
+	wantStatus(t, res, http.StatusUnprocessableEntity)
+	if v := decode[api.ValidationError](t, res); len(v.Violations) != 1 || v.Violations[0].Rule != api.Locked {
+		t.Errorf("violations = %+v", v.Violations)
+	}
+
+	// The binding's extra recipients save too, restating the Locked value.
+	res = h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+		VaultUri: b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName,
+		Overrides:       &api.BindingOverrides{RotationThresholdDays: new(30)},
+		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
+	})
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.RotationBinding](t, res); got.Overrides.RotationThresholdDays != nil || len(got.ExtraRecipients) != 1 ||
+		got.Effective == nil || got.Effective.RotationThresholdDays != 30 {
+		t.Errorf("binding = %+v", got)
+	}
+}
+
 // TestReleaseDeletesBindings covers releasing an app registration: its
 // bindings, the client secrets they tracked, their Notes and its default
 // go, and nothing changes in Entra or Key Vault.

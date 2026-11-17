@@ -15,12 +15,10 @@ const fakeContoso = {
 
 /**
  * Signs Avery in, creates an Organization with a fake Contoso Entra tenant
- * and a Team, claims HR Portal for it, and binds its one client secret,
- * hr-portal, to a Key Vault secret. It waits until the worker has rotated
- * it, so hr-portal is superseded, and returns the binding's card and its
- * list of superseded client secrets.
+ * and a Team, and claims HR Portal for it, leaving its page open. It
+ * returns the Organization.
  */
-async function bindHrPortal(page: Page, prefix: string) {
+async function claimHrPortal(page: Page, prefix: string) {
   const org = unique(prefix);
   const team = `Payroll ${org.suffix.slice(-6)}`;
   await signIn(page, /Avery Operator/);
@@ -55,6 +53,17 @@ async function bindHrPortal(page: Page, prefix: string) {
   // The Claim dialog has closed, and given focus back to the page, so it
   // can't take it from the next dialog.
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  return org;
+}
+
+/**
+ * Claims HR Portal, as claimHrPortal does, and binds its one client
+ * secret, hr-portal, to a Key Vault secret. It waits until the worker has
+ * rotated it, so hr-portal is superseded, and returns the binding's card
+ * and its list of superseded client secrets.
+ */
+async function bindHrPortal(page: Page, prefix: string) {
+  const org = await claimHrPortal(page, prefix);
 
   // She binds its one client secret, hr-portal, to a Key Vault secret, and
   // Lookout rotates it at once.
@@ -83,6 +92,45 @@ async function bindHrPortal(page: Page, prefix: string) {
   }).toPass({ timeout: 45_000 });
   return { card, superseded };
 }
+
+test("a Locked default never leaves the app registration default unsaveable", async ({ page }) => {
+  test.setTimeout(90_000);
+  await claimHrPortal(page, "E2E Locked default");
+  const row = page.getByText("App registration default:").locator("..");
+  const editDefault = async () => {
+    await page.getByRole("button", { name: "Edit the app registration default" }).click();
+    return page.getByRole("form", { name: "App registration default" });
+  };
+
+  // Avery saves a rotation threshold of 21 days as the app registration
+  // default...
+  let form = await editDefault();
+  await form.getByLabel("Default rotation threshold (days)").fill("21");
+  await form.getByRole("button", { name: "Save the app registration default" }).click();
+  await expect(row).toContainText("rotation threshold 21 days");
+
+  // ...then Locks the Organization's at 30, which clears it.
+  await orgTab(page, "Defaults").click();
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
+  await defaults.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+  await defaults.getByRole("button", { name: "Save defaults" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await orgTab(page, "App registrations").click();
+  await page.getByRole("link", { name: "Contoso HR Portal" }).click();
+  await expect(row).toContainText(
+    "none. New Rotation bindings start from the Organization defaults.",
+  );
+
+  // The dialog shows the Locked value, and the vault URI still saves.
+  form = await editDefault();
+  const threshold = form.getByLabel("Default rotation threshold (days)");
+  await expect(threshold).toBeDisabled();
+  await expect(threshold).toHaveValue("30");
+  await form.getByLabel("Default vault URI").fill("https://contoso-payroll.vault.azure.net/");
+  await form.getByRole("button", { name: "Save the app registration default" }).click();
+  await expect(row).toContainText("vault https://contoso-payroll.vault.azure.net/.");
+  await expect(row).not.toContainText("rotation threshold");
+});
 
 test("bind a client secret to Key Vault, see it rotated, and force a rotation", async ({
   page,

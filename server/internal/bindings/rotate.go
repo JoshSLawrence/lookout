@@ -235,7 +235,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			interrupted = &attemptKey{name: *row.RotationAttemptName, end: *row.RotationAttemptEnd}
 		}
 		policy := tenantPolicy(row.EntraTenantName, row.PasswordLifetimeStatus, row.PasswordLifetimeDays)
-		eff, effErr = Effective(d.Defaults, overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays), policy)
+		eff, effErr = rotationpolicy.Resolve(d.Defaults, overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays), policy)
 		params := dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease}
 		if effErr == nil {
 			attempt = &attemptKey{
