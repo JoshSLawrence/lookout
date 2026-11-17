@@ -213,6 +213,13 @@ test("names, Notes and reasons with script in them render as text everywhere", a
   for (const [path, texts] of pages) {
     await page.goto(path);
     await expect(page.getByRole("main")).toBeVisible();
+    if (path.endsWith("/requests")) {
+      // Requests shows a justification once its row is expanded (#132).
+      const show = page.getByRole("button", { name: /^Show the justification of / });
+      await expect(show.first()).toBeVisible();
+      // Each turns into Hide once clicked, so the first left is the next.
+      while ((await show.count()) > 0) await show.first().click();
+    }
     for (const text of texts) {
       const shown = page.getByText(text).filter({ visible: true }).first();
       await expect(shown, `${path} shows ${text}`).toBeVisible();
