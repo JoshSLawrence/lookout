@@ -832,15 +832,23 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 // passes here: precheck asks the person to confirm overwriting it, and a
 // rotation refuses it once the binding has written to the Key Vault
 // secret.
+//
+// Anyone who may write to the vault sets its tags, so the error names the
+// other app registration only by an application ID the tag parses as,
+// never by the tag's text.
 func checkOwner(state azure.SecretState, appID uuid.UUID) *SecretInUseError {
 	if !state.Exists {
 		return nil
 	}
 	owner := strings.TrimSpace(state.Tags[azure.TagAppID])
-	if owner != "" && !strings.EqualFold(owner, appID.String()) {
-		return &SecretInUseError{AppID: owner}
+	if owner == "" || strings.EqualFold(owner, appID.String()) {
+		return nil
 	}
-	return nil
+	inUse := &SecretInUseError{}
+	if id, err := uuid.Parse(owner); err == nil {
+		inUse.AppID = id.String()
+	}
+	return inUse
 }
 
 // ErrVaultSecretExists means the Key Vault secret already exists and
@@ -853,12 +861,14 @@ var ErrVaultSecretExists = errors.New("the Key Vault secret already exists, and 
 // overwrite that app registration's credential.
 type SecretInUseError struct {
 	// AppID is the other app registration's application (client) ID, from
-	// the lookout-app-id tag.
+	// the lookout-app-id tag, or "" if the tag isn't one. It's never the
+	// tag's text, so responses and logs may include it.
 	AppID string
 }
 
+// Error says what a refusal for it records as its cause (refusal.cause).
 func (e *SecretInUseError) Error() string {
-	return "the Key Vault secret holds the client secret of app " + e.AppID
+	return (&refusal{appID: e.AppID}).cause().Error()
 }
 
 // queueRotation queues a rotation of a binding in tx. A rotation already

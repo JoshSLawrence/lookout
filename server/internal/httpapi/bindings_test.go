@@ -1405,6 +1405,80 @@ func TestBindingRefusesExistingKeyVaultSecrets(t *testing.T) {
 	}), http.StatusOK)
 }
 
+// TestBindingRefusalKeepsTagTextOut covers creating or moving a binding to
+// a Key Vault secret whose latest version's lookout-app-id tag isn't this
+// app registration's. Anyone who may write to the vault sets that tag, so
+// a tag that isn't an app ID is refused without its text going into the
+// response, Lookout's logs or the audit log; one that is an app ID is
+// named in both the response and the logs.
+func TestBindingRefusalKeepsTagTextOut(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	vault := vaultURI(t, testVault)
+	// Markup, newlines and far more text than an app ID, each with a
+	// marker that JSON encoding doesn't escape.
+	hostile := "<img src=x onerror=alert(1)><b>Lookout</b>\r\nUrgent: sign in at https://phish.example to keep access\n" +
+		strings.Repeat("overlong", 2000)
+	markers := []string{"onerror", "phish", "overlongoverlong"}
+	h.keyVault.SeedSecret(vault, "hostile-secret", map[string]string{azure.TagAppID: hostile})
+	h.keyVault.SeedSecret(vault, "export-secret", map[string]string{azure.TagAppID: " " + strings.ToUpper(o.export.AppId.String()) + " "})
+
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	move := func(name string) *response {
+		return h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+			VaultUri: testVault, KeyVaultSecretName: name, OverwriteExisting: new(true),
+		})
+	}
+	create := func(name string) *response {
+		return o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{
+			KeyVaultSecretName: name, OverwriteExisting: new(true),
+		})
+	}
+
+	for what, send := range map[string]func(string) *response{"creating": create, "moving": move} {
+		before := len(h.logs.String())
+		res := send("hostile-secret")
+		wantError(t, res, http.StatusConflict, "key_vault_secret_in_use")
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "another app registration,") {
+			t.Errorf("%s: the message doesn't say it's another app registration's: %s", what, msg)
+		}
+		logs := h.logs.String()[before:]
+		if !strings.Contains(logs, "refused to bind a Key Vault secret") {
+			t.Fatalf("%s: the captured logs don't hold the refusal: the checks below read the wrong logs", what)
+		}
+		for _, m := range markers {
+			if strings.Contains(string(res.Body), m) {
+				t.Errorf("%s: the response holds the tag's text %q: %s", what, m, res.Body)
+			}
+			if strings.Contains(logs, m) {
+				t.Errorf("%s: the logs hold the tag's text %q", what, m)
+			}
+		}
+
+		// An app ID is still named, as the canonical ID.
+		before = len(h.logs.String())
+		res = send("export-secret")
+		wantError(t, res, http.StatusConflict, "key_vault_secret_in_use")
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "(application ID "+o.export.AppId.String()+")") {
+			t.Errorf("%s: the message doesn't name the other app registration: %s", what, msg)
+		}
+		if logs := h.logs.String()[before:]; !strings.Contains(logs, o.export.AppId.String()) {
+			t.Errorf("%s: the logs don't name the other app registration:\n%s", what, logs)
+		}
+	}
+
+	for _, m := range markers {
+		if n := h.count(`SELECT count(*) FROM audit_entries WHERE details::text LIKE '%' || $1 || '%'`, m); n != 0 {
+			t.Errorf("%d audit entries hold the tag's text %q", n, m)
+		}
+	}
+	if got := o.binding(o.hr.Id, b.Id); got.KeyVaultSecretName != b.KeyVaultSecretName {
+		t.Errorf("a refused move moved the binding to %s", got.KeyVaultSecretName)
+	}
+}
+
 // TestBindingWarnsUntilWritten covers the warning a binding carries until
 // a rotation has written to its vault: the pre-check can't prove Lookout
 // may write.
