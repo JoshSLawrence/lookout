@@ -116,7 +116,7 @@ func Register(mux *http.ServeMux, s *Server) {
 		// values.
 		Middlewares: []api.MiddlewareFunc{s.authorize},
 	})
-	mux.Handle("/api/", s.sessions(routes))
+	mux.Handle("/api/", s.limitBody(s.validText(routes, s.sessions(routes))))
 }
 
 // NewHandler returns a handler serving only the API routes.
@@ -127,6 +127,10 @@ func NewHandler(s *Server) http.Handler {
 }
 
 func (s *Server) badRequest(w http.ResponseWriter, r *http.Request, err error) {
+	if tooLarge(err) {
+		s.payloadTooLarge(w, r)
+		return
+	}
 	s.Log.InfoContext(r.Context(), "bad request", "method", r.Method, "path", r.URL.Path, "error", err)
 	writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("The request doesn't match the Lookout API: %v. Check it against openapi.yaml.", err))
 }
