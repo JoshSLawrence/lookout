@@ -182,11 +182,8 @@ func (s *Server) ListOrganizationAudit(ctx context.Context, req api.ListOrganiza
 		return *bad, nil
 	}
 	p := req.Params
-	f, bad := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action,
+	f := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action,
 		Team: p.TeamId, AppRegistration: p.AppRegistrationId, EntraTenant: p.EntraTenantId})
-	if bad != nil {
-		return *bad, nil
-	}
 	page, err := s.Tenancy.OrganizationAudit(ctx, m, f, before, size)
 	if errors.Is(err, audit.ErrInvalidFilter) {
 		return badRequest(err.Error() + "."), nil
@@ -210,20 +207,14 @@ type auditParams struct {
 	Team, AppRegistration, EntraTenant *uuid.UUID
 }
 
-// auditFilter is the audit log filter that p asks for.
-func auditFilter(p auditParams) (audit.Filter, *apiError) {
+// auditFilter is the audit log filter that p asks for. A filter that can't
+// be applied, such as a malformed actor, fails with audit.ErrInvalidFilter
+// when it's read, after the checks of who may read it, so a member who may
+// not gets 403 or 404 rather than 400.
+func auditFilter(p auditParams) audit.Filter {
 	f := audit.Filter{From: p.From, To: p.To, Team: p.Team, AppRegistration: p.AppRegistration, EntraTenant: p.EntraTenant}
 	if p.Actor != nil {
-		if *p.Actor == string(audit.RoleSystem) {
-			f.System = true
-		} else {
-			id, err := uuid.Parse(*p.Actor)
-			if err != nil {
-				e := badRequest("actor must be an Account's ID, or system for entries the system wrote.")
-				return audit.Filter{}, &e
-			}
-			f.Actor = &id
-		}
+		f.SetActor(*p.Actor)
 	}
 	if p.Group != nil {
 		f.Group = audit.Group(*p.Group)
@@ -231,7 +222,7 @@ func auditFilter(p auditParams) (audit.Filter, *apiError) {
 	if p.Action != nil {
 		f.Action = audit.Action(*p.Action)
 	}
-	return f, nil
+	return f
 }
 
 // ListOrganizationAuditActions implements GET
