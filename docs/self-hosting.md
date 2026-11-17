@@ -904,7 +904,7 @@ don't run an older release against a database a newer one has migrated. To go
 back, restore the backup from step 2.
 
 The old `api` and `worker` keep running while `migrate` runs, unless a
-release's notes say to stop them first. `api` and `worker` refuse to start
+release's notes, or a section below, say to stop them first. `api` and `worker` refuse to start
 until `migrate` has run. `GET /api/v1/meta` returns the running version.
 
 ### Upgrading to key check values
@@ -915,6 +915,30 @@ trusts the keyring it's given to do so, with one safeguard: if client
 secrets are already stored under a version, at least one of them must
 decrypt with that version's key. Start it with the keyring you've been
 running, unchanged.
+
+### Upgrading to the filterable audit log
+
+Migration 00024 records, for each audit log entry, the app registration,
+Team and Entra tenant it relates to, so the audit log can be filtered by
+them, and fills them in for the entries already there. Upgrade to it with
+`api` and `worker` stopped:
+
+1. [Back up](#backups) Postgres.
+2. Stop `api` and `worker`.
+3. Run the new release's `migrate` to completion.
+4. Start the new `api`, `worker` and `web`.
+
+An old `api` or `worker` that's still running doesn't know the new columns,
+so every entry it writes between `migrate` finishing and its own restart
+keeps no related objects for good: the backfill has already run, and the
+audit log is append-only. Those entries are still in the audit log, but
+filtering by app registration, Team or Entra tenant leaves them out.
+
+00024 fills in the existing entries and builds 8 indexes in one
+transaction, holding an ACCESS EXCLUSIVE lock on the audit log until it
+commits. Nothing can read or write the audit log meanwhile, so every change
+that writes an audit entry waits for it. It takes longer the more entries the
+audit log has; plan the downtime accordingly.
 
 ### Upgrading to separate database roles
 

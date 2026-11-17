@@ -229,6 +229,33 @@ type Filter struct {
 	// ClaimRequestsSeenBy, if set, leaves out the entries of claim
 	// requests that this member may not see. Other entries stay.
 	ClaimRequestsSeenBy *Viewer
+
+	// badActor is an actor SetActor couldn't read.
+	badActor bool
+}
+
+// SystemActor is how the actor filter names the system, as SetActor reads
+// it.
+const SystemActor = string(RoleSystem)
+
+// SetActor sets f's actor from the form the API takes it in: an Account's
+// ID, or SystemActor for the entries the system wrote. Anything else makes
+// f invalid, which ListOrganization reports as ErrInvalidFilter. Reading the
+// filter doesn't fail on its own, so callers check who may read the audit
+// log first, and a member who may not learns that, not that the actor is
+// malformed.
+func (f *Filter) SetActor(actor string) {
+	f.Actor, f.System, f.badActor = nil, false, false
+	if actor == SystemActor {
+		f.System = true
+		return
+	}
+	id, err := uuid.Parse(actor)
+	if err != nil {
+		f.badActor = true
+		return
+	}
+	f.Actor = &id
 }
 
 // Viewer is a member who isn't an Organization admin, as the claim
@@ -258,6 +285,8 @@ func (f Filter) ForAppRegistrationActivity(app uuid.UUID) Filter {
 
 func (f Filter) validate() error {
 	switch {
+	case f.badActor:
+		return fmt.Errorf("%w: actor must be an Account's ID, or %s for entries the system wrote", ErrInvalidFilter, SystemActor)
 	case f.From != nil && f.To != nil && !f.From.Before(*f.To):
 		return fmt.Errorf("%w: from must be before to", ErrInvalidFilter)
 	case f.Actor != nil && f.System:
@@ -399,7 +428,7 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 	if err != nil {
 		return Page{}, fmt.Errorf("read the audit log: %w", err)
 	}
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Row])
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByName[Row])
 	if err != nil {
 		return Page{}, fmt.Errorf("read the audit log: %w", err)
 	}
