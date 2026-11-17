@@ -1,4 +1,4 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 // Helpers shared by the end-to-end tests. They run against the Compose
 // stack in fake mode, whose database outlives each run, so every test
@@ -55,14 +55,39 @@ export async function createOrganization(page: Page, org: { name: string; slug: 
 }
 
 /**
- * A page of the open Organization in the sidebar, such as Members or, in
- * its Administration group, Invitations.
+ * A page of the open Organization in the sidebar, such as Teams or, in its
+ * Administration group, Members.
  */
 export function orgTab(page: Page, name: string) {
   return page
     .getByRole("navigation", { name: "Main" })
     .getByRole("navigation", { name: "Organization" })
     .getByRole("link", { name });
+}
+
+/** Opens the Members page's Invitations tab from the sidebar. */
+export async function openInvitations(page: Page) {
+  await orgTab(page, "Members").click();
+  await page.getByRole("tab", { name: /^Invitations/ }).click();
+  await expect(page).toHaveURL(/\/members\?tab=invitations$/);
+}
+
+/**
+ * Picks a member with the member search labelled label, in scope: types
+ * query, then picks the result whose name starts with name.
+ */
+export async function pickMember(
+  scope: Page | Locator,
+  label: string,
+  query: string,
+  name: string,
+) {
+  await scope.getByRole("combobox", { name: label }).fill(query);
+  const option = scope
+    .getByRole("listbox", { name: label })
+    .getByRole("option", { name: new RegExp(`^${name}`) });
+  await option.click();
+  await expect(option).toHaveAttribute("aria-selected", "true");
 }
 
 /** Opens the signed-in Account's menu, at the foot of the sidebar, and returns it. */
@@ -92,7 +117,7 @@ export async function inviteDana(
   browser: Browser,
   org: { name: string; slug: string },
 ) {
-  await orgTab(page, "Invitations").click();
+  await openInvitations(page);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
   await page.getByRole("button", { name: "Send Invitation" }).click();
@@ -105,4 +130,30 @@ export async function inviteDana(
   await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
   await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
   await danaContext.close();
+}
+
+/**
+ * Invites Mallory to the Organization open in page, and has her accept in
+ * a browser context of her own, whose page it returns. (Mallory, not
+ * Blake: other tests rely on Blake belonging to no Organization.
+ * Invitations match only the UPN, so hers is mallory@tailspin.example.)
+ */
+export async function inviteMallory(
+  page: Page,
+  browser: Browser,
+  org: { name: string; slug: string },
+) {
+  await openInvitations(page);
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await page.getByRole("textbox", { name: "Email address" }).fill("mallory@tailspin.example");
+  await page.getByRole("button", { name: "Send Invitation" }).click();
+  await expect(page.getByRole("row", { name: /mallory@tailspin\.example/ })).toContainText(
+    "Pending",
+  );
+  const mallory = await (await browser.newContext()).newPage();
+  await signIn(mallory, /Mallory Spoofer/);
+  await openAccountPage(mallory);
+  await mallory.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
+  await expect(mallory).toHaveURL(new RegExp(`/o/${org.slug}$`));
+  return mallory;
 }

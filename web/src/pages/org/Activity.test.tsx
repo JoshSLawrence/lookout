@@ -111,6 +111,7 @@ function filterOptions() {
       ],
     }),
     handlers.teams({ teams: [payments] }),
+    handlers.teamsById([payments]),
     handlers.entraTenants({ entraTenants: [] }),
     handlers.auditActions({
       groups: [
@@ -167,9 +168,12 @@ describe("a Team's Activity", () => {
     await screen.findByRole("row", { name: /Released Payroll API/ });
     expect(asked[1]?.get("cursor")).toBe("1");
 
-    // The Team is fixed, so there's no Team filter.
+    // The Team is fixed, so there's no Team filter. Nor is there an Actor
+    // filter for a member who isn't an Organization admin: it lists every
+    // member (ADR-0012).
     const filters = screen.getByRole("search", { name: "Filter the Activity of Payments" });
     expect(within(filters).queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
+    expect(within(filters).queryByRole("combobox", { name: "Actor" })).not.toBeInTheDocument();
     await userEvent.selectOptions(
       within(filters).getByRole("combobox", { name: "Action" }),
       "group:claims",
@@ -189,6 +193,37 @@ describe("a Team's Activity", () => {
       expect(searched.some((q) => q.get("name") === "Pay")).toBe(true);
     });
     expect(searched.find((q) => q.get("name") === "Pay")?.get("teamId")).toBe(payments.id);
+  });
+
+  it("opens first from a link with ?tab=activity, as a Team digest's", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage(payments),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    const table = await screen.findByRole("table", { name: "Activity of Payments" });
+    // The table shows skeleton rows until its entries load.
+    expect(
+      await within(table).findByRole("row", { name: /Claimed Payroll API/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens Members instead for a link to Activity someone can't see", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage({ ...payments, myRole: null }),
+      handlers.teamActivity([]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    expect(await screen.findByRole("tab", { name: /^Members/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("isn't offered to a member who isn't on the Team", async () => {
@@ -213,10 +248,15 @@ describe("a Team's Activity", () => {
       handlers.getOrganization(contoso),
       ...teamPage({ ...payments, myRole: null, canManage: true }),
       handlers.teamSubscriptions({ subscriptions: [] }),
-      handlers.members({ members: [] }),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    expect(await screen.findByRole("tab", { name: "Activity" })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    // Organization admins can filter by who did it.
+    const filters = await screen.findByRole("search", { name: "Filter the Activity of Payments" });
+    const actor = await within(filters).findByRole("combobox", { name: "Actor" });
+    expect(within(actor).getByRole("option", { name: "Blake Member" })).toBeInTheDocument();
   });
 });
 
@@ -261,10 +301,8 @@ describe("an app registration's Activity", () => {
     expect(
       within(filters).queryByRole("combobox", { name: "App registration" }),
     ).not.toBeInTheDocument();
-    await userEvent.selectOptions(
-      within(filters).getByRole("combobox", { name: "Team" }),
-      payments.id,
-    );
+    await userEvent.type(within(filters).getByRole("combobox", { name: "Team" }), "pay");
+    await userEvent.click(await within(filters).findByRole("option", { name: "Payments" }));
     await waitFor(() => {
       expect(asked.at(-1)?.get("teamId")).toBe(payments.id);
     });
@@ -275,9 +313,7 @@ describe("an app registration's Activity", () => {
     await userEvent.click(hide);
     expect(panel).not.toBeVisible();
     await userEvent.click(within(activity).getByRole("button", { name: "Show Activity" }));
-    expect(within(panel ?? activity).getByRole("combobox", { name: "Team" })).toHaveValue(
-      payments.id,
-    );
+    expect(within(panel ?? activity).getByText("Team: Payments")).toBeInTheDocument();
     expect(asked).toHaveLength(requests);
   });
 

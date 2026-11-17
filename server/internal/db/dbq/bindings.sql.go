@@ -887,8 +887,11 @@ WHERE a.entra_tenant_id = $1::uuid
   AND NOT EXISTS (
       SELECT 1 FROM client_secrets s WHERE s.app_registration_id = b.app_registration_id AND s.key_id = c.key_id
   )
-  AND t.last_sync_started_at IS NOT NULL AND t.last_sync_succeeded_at >= t.last_sync_started_at
-  AND t.last_sync_started_at > c.added_at + make_interval(secs => $2::integer)
+  AND (
+      (t.last_sync_started_at IS NOT NULL AND t.last_sync_succeeded_at >= t.last_sync_started_at
+          AND t.last_sync_started_at > c.added_at + make_interval(secs => $2::integer))
+      OR a.client_secrets_reread_at > c.added_at + make_interval(secs => $2::integer)
+  )
   AND NOT (b.rotation_started_at IS NOT NULL
       AND b.rotation_started_at > now() - make_interval(secs => $3::integer))
 ORDER BY b.id
@@ -912,10 +915,13 @@ type ListBrokenCandidatesRow struct {
 // worker to confirm with Graph before marking them broken. A sync can
 // briefly miss a client secret a rotation has just created: one that read
 // Entra before the rotation and wrote after it, or one that a lagging
-// Graph read answered. So one counts only once the Entra tenant's latest
-// sync, which succeeded, started more than grace_secs after the binding
-// began to manage it; and never while a rotation or cleanup holds the
-// binding's lease, younger than lease_secs.
+// Graph read answered. So one counts only once Lookout looked at the app
+// registration's client secrets more than grace_secs after the binding
+// began to manage it: the Entra tenant's latest sync, which succeeded,
+// started then, or a re-read that read the app registration did, so a
+// tenant whose syncs keep failing still gets Broken detection. And never
+// while a rotation or cleanup holds the binding's lease, younger than
+// lease_secs.
 func (q *Queries) ListBrokenCandidates(ctx context.Context, arg ListBrokenCandidatesParams) ([]ListBrokenCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listBrokenCandidates, arg.EntraTenantID, arg.GraceSecs, arg.LeaseSecs)
 	if err != nil {
@@ -1025,9 +1031,10 @@ func (q *Queries) ListSupersededClientSecrets(ctx context.Context, bindingID uui
 }
 
 const listTeamMemberRecipients = `-- name: ListTeamMemberRecipients :many
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, teams.name AS team_name
 FROM team_members
 JOIN accounts ON accounts.id = team_members.account_id
+JOIN teams ON teams.id = team_members.team_id
 WHERE team_members.organization_id = $1 AND team_members.team_id = $2
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
 ORDER BY accounts.id
@@ -1039,13 +1046,14 @@ type ListTeamMemberRecipientsParams struct {
 }
 
 type ListTeamMemberRecipientsRow struct {
-	ID      uuid.UUID
-	Address string
+	ID       uuid.UUID
+	Address  string
+	TeamName string
 }
 
 // One of the Organization's Teams' members, Team owners included, as
 // notification recipients: each Account's email, or its UPN if it has
-// none. Accounts with neither are left out.
+// none, and the Team's name. Accounts with neither are left out.
 func (q *Queries) ListTeamMemberRecipients(ctx context.Context, arg ListTeamMemberRecipientsParams) ([]ListTeamMemberRecipientsRow, error) {
 	rows, err := q.db.Query(ctx, listTeamMemberRecipients, arg.OrganizationID, arg.TeamID)
 	if err != nil {
@@ -1055,7 +1063,7 @@ func (q *Queries) ListTeamMemberRecipients(ctx context.Context, arg ListTeamMemb
 	var items []ListTeamMemberRecipientsRow
 	for rows.Next() {
 		var i ListTeamMemberRecipientsRow
-		if err := rows.Scan(&i.ID, &i.Address); err != nil {
+		if err := rows.Scan(&i.ID, &i.Address, &i.TeamName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

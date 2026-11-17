@@ -58,7 +58,17 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run test`         | Go tests (with Postgres from Compose), web unit tests and shell helper tests |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
+| `mise run test:emails`  | Axe-check every email sample and screenshot a representative set, in the pinned Playwright container |
+| `mise run email:samples`| Render every email sample, and a gallery page of them all, into `email-samples/` |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |
+
+`mise run test:emails` renders the email samples, runs axe on every one,
+and compares a representative set, at 600 and 375 px in light and dark,
+with the baselines in `web/e2e/__screenshots__/emails.spec.ts`, in the same
+pinned Playwright container (linux/amd64) that renders them.
+`mise run test:e2e` runs it last, so CI's e2e job does too. After a
+deliberate template change, run `mise run test:emails --update-snapshots`
+and review the changed images before committing them.
 
 `LOOKOUT_TEST_LIVE_ENTRA=1 mise run test:go ./internal/auth` also checks the
 real Entra authority's discovery document and signing keys; it needs network
@@ -123,6 +133,15 @@ sign-in page instead after **Sign out**, when there's a sign-in error to
 explain, and when it already tried in that browser tab within the last
 minute, so it can't loop.
 
+Sign-in returns to the page it started from, such as a link to a Team, and
+otherwise lands in the Default Organization. The API keeps that page with the
+sign-in attempt in Postgres, and accepts only a path of the web app: one
+leading `/`, no `//`, backslash, scheme or control character, even
+percent-encoded, and nothing under `/api/`. It checks the path again when sign-in
+finishes. If sign-in fails, the sign-in page keeps it, so trying again
+still returns there. A page in an Organization the person isn't a member of
+says it wasn't found, as it would if they'd opened it signed in.
+
 In fake mode, sign-in opens a fake sign-in page that lists
 seeded identities instead: a Platform operator, someone whose Entra tenant
 isn't registered, someone from another Entra tenant to invite
@@ -136,7 +155,12 @@ Organizations are the tenancy boundary
 operator creates each one in the operator console and becomes its first
 Organization admin; being a Platform operator gives no access to any other
 Organization. Organization admins invite people by email, promote, demote and
-remove members, and read the Organization's audit log. Invitations expire
+remove members, and read the Organization's audit log. The member directory,
+with each member's role, last sign-in and Teams, is theirs too; other members
+search members by name, email or username, at most 20 at a time and about
+30 searches a minute
+([ADR-0012](docs/adr/0012-member-directory-for-organization-admins.md)).
+Invitations expire
 after 14 days and can be resent or revoked. Lookout emails each one, with a
 link to the Account page, where invitees accept it.
 
@@ -216,7 +240,14 @@ shows up under its app registration and Team. Organization admins filter the
 audit log by date range, actor (an Account or the system), action or action
 group, Team, app registration and Entra tenant, in any combination; the
 action groups are defined once, in `server/internal/audit/actions.go`, and
-listed at `GET /api/v1/orgs/{orgSlug}/audit/actions`.
+listed at `GET /api/v1/orgs/{orgSlug}/audit/actions`. They can download what
+the filters keep as CSV or JSON, such as for a compliance review: up to
+10,000 entries a download, streamed from Postgres over one connection, with
+CSV cells that a spreadsheet would run as formulas neutralised. Each API
+process streams a quarter of its database pool's connections' worth of
+downloads at once, and answers 429 past that, so downloads can't starve
+other requests. Each download is itself audited, with its filters and how
+many entries it held.
 
 The whole audit log stays with Organization admins, but Team members read
 the parts that concern them, as **Activity**, with the same filters less the
@@ -233,7 +264,9 @@ anyone else in the Organization both answer 404.
 
 Any Organization member can create a Team and becomes its first Team owner.
 Team owners add other Organization members as Team members or Team owners,
-and Organization admins can act as a Team owner of any Team. Every Team keeps
+and Organization admins can act as a Team owner of any Team. Every member
+sees every Team and its Team owners, but a Team's full member list is only
+for its own Team members and Organization admins. Every Team keeps
 at least one Team owner: demoting, removing or leaving as the last one, or
 removing them from the Organization, needs a replacement named in the same
 action. Organization admins can also transfer all of a member's Team

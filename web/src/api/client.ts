@@ -10,6 +10,7 @@ export type Role = Schemas["Role"];
 export type Organization = Schemas["Organization"];
 export type MyOrganization = Schemas["MyOrganization"];
 export type Member = Schemas["Member"];
+export type AccountSummary = Schemas["AccountSummary"];
 export type Invitation = Schemas["Invitation"];
 export type MyInvitation = Schemas["MyInvitation"];
 export type MyTeam = Schemas["MyTeam"];
@@ -27,6 +28,7 @@ export type RegisterEntraTenantRequest = Schemas["RegisterEntraTenantRequest"];
 export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
 export type ConnectionTest = Schemas["ConnectionTest"];
 export type SelfRotation = Schemas["SelfRotation"];
+export type SignInApproval = Schemas["SignInApproval"];
 export type WriteMode = NonNullable<Schemas["WriteMode"]>;
 export type AppRegistration = Schemas["AppRegistration"];
 export type AppRegistrationPage = Schemas["AppRegistrationPage"];
@@ -45,12 +47,16 @@ export type TeamRole = Schemas["TeamRole"];
 export type TeamMember = Schemas["TeamMember"];
 export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
+/** What Lookout does with an orphaned client secret it finds. */
+export type OrphanHandling = Schemas["OrphanHandling"]["handling"];
+export type RotationOverride = Schemas["RotationOverride"];
 export type Violation = Schemas["Violation"];
 export type MailConnection = Schemas["MailConnection"];
 export type ClientSecretUnreadable = Schemas["ClientSecretUnreadable"];
 export type SetMailConnectionRequest = Schemas["SetMailConnectionRequest"];
 export type NotificationDelivery = Schemas["NotificationDelivery"];
 export type ClaimRequest = Schemas["ClaimRequest"];
+export type MembershipRequest = Schemas["MembershipRequest"];
 export type ClaimResult = Schemas["ClaimResult"];
 export type ReleaseResult = Schemas["ReleaseResult"];
 export type RotationBinding = Schemas["RotationBinding"];
@@ -79,11 +85,14 @@ export type SubscriptionPreview = Schemas["SubscriptionPreview"];
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** For a 429, the seconds its Retry-After header says to wait, if it had one. */
+  readonly retryAfter: number | undefined;
+  constructor(status: number, code: string, message: string, retryAfter?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 

@@ -664,6 +664,21 @@ func (t *graphTenant) Permissions(ctx context.Context) (Permissions, error) {
 	}, nil
 }
 
+// HasServicePrincipal implements TenantGraph.
+func (t *graphTenant) HasServicePrincipal(ctx context.Context, appID uuid.UUID) (bool, error) {
+	var sp struct {
+		ID uuid.UUID `json:"id"`
+	}
+	err := t.get(ctx, "/servicePrincipals(appId='"+appID.String()+"')?$select=id", &sp)
+	if isStatus(err, http.StatusNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return sp.ID != uuid.Nil, nil
+}
+
 // microsoftGraphSP reads, once, the tenant's Microsoft Graph service
 // principal and the app roles it defines.
 func (t *graphTenant) microsoftGraphSP(ctx context.Context) (*graphServicePrincipal, error) {

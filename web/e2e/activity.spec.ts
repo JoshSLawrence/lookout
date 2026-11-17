@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, inviteDana, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
 // copy of the fake Contoso tenant, so each run registers an Entra tenant of
@@ -68,10 +68,9 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
   const teamURL = page.url();
+  // Avery finds Dana by name: the picker searches members (ADR-0012).
   await page.getByRole("button", { name: "Add a member" }).click();
-  await page.getByRole("combobox", { name: "Organization member" }).selectOption({
-    label: "Dana Invitee",
-  });
+  await pickMember(page, "Organization member", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(page.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
 
@@ -115,7 +114,13 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await expect(show).toHaveAttribute("aria-expanded", "false");
   await show.click();
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
-  await appActivity.getByRole("combobox", { name: "Team" }).selectOption({ label: team });
+  // The Team is found by name, under More filters.
+  await appActivity.getByRole("button", { name: "More filters" }).click();
+  await appActivity.getByRole("combobox", { name: "Team" }).fill(team);
+  await appActivity.getByRole("option", { name: team }).click();
+  await expect(
+    appActivity.getByRole("listitem").filter({ hasText: `Team: ${team}` }),
+  ).toBeVisible();
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
   // Marked, so axe checks only the Activity Section.
   await appActivity.evaluate((el) => {

@@ -39,6 +39,31 @@ func (s *Server) SetOrganizationDefaults(ctx context.Context, req api.SetOrganiz
 	return api.SetOrganizationDefaults200JSONResponse(defaultsJSON(d)), nil
 }
 
+// ListRotationOverrides implements GET /api/v1/orgs/{orgSlug}/defaults/overrides.
+func (s *Server) ListRotationOverrides(ctx context.Context, _ api.ListRotationOverridesRequestObject) (api.ListRotationOverridesResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	os, err := s.Tenancy.Overrides(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out := api.RotationOverrides{Overrides: make([]api.RotationOverride, len(os))}
+	for i, o := range os {
+		var name *string
+		if o.KeyVaultSecretName != "" {
+			name = &o.KeyVaultSecretName
+		}
+		out.Overrides[i] = api.RotationOverride{
+			Kind: api.RotationOverrideKind(o.Kind), Id: o.ID, AppRegistrationId: o.AppRegistrationID,
+			AppRegistration: o.AppRegistration, KeyVaultSecretName: name,
+			Field: api.RotationOverrideField(o.Field), Days: o.Days,
+		}
+	}
+	return api.ListRotationOverrides200JSONResponse(out), nil
+}
+
 // validationFailed is the 422 body for broken rules.
 func validationFailed(code string, v rotationpolicy.Violations) api.ValidationFailedJSONResponse {
 	out := api.ValidationFailedJSONResponse{Code: code, Message: v.Error(), Violations: make([]api.Violation, len(v))}

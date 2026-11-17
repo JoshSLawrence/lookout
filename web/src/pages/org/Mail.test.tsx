@@ -22,6 +22,7 @@ const sentDelivery = {
   id: "d1d1d1d1-0000-4000-8000-000000000001",
   eventKind: "mail_connection_test" as const,
   recipient: "avery@contoso.example",
+  reason: "test" as const,
   subject: "Lookout test email for Contoso",
   status: "sent" as const,
   attempts: 1,
@@ -165,7 +166,7 @@ describe("Mail connection", () => {
 });
 
 describe("Email deliveries", () => {
-  it("lists sent and failed emails with the reason", async () => {
+  it("lists sent and failed emails with why they failed, and why each went to its recipient", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
@@ -176,12 +177,21 @@ describe("Email deliveries", () => {
             id: "d1d1d1d1-0000-4000-8000-000000000002",
             eventKind: "invitation",
             recipient: "dana@fabrikam.example",
+            reason: "invitee",
             subject: "You're invited to join Contoso on Lookout",
             status: "failed",
             sentAt: null,
             lastError: "This Organization has no Mail connection.",
           },
           sentDelivery,
+          {
+            ...sentDelivery,
+            id: "d1d1d1d1-0000-4000-8000-000000000003",
+            eventKind: "rotated",
+            recipient: "erin@contoso.example",
+            reason: null,
+            subject: "Rotated: Payroll API → payroll-client-secret",
+          },
         ],
       }),
     );
@@ -197,7 +207,14 @@ describe("Email deliveries", () => {
     const sent = within(screen.getByRole("main")).getByText("avery@contoso.example").closest("tr");
     if (!sent) throw new Error("no row for Avery");
     expect(within(sent).getByText("Sent")).toBeInTheDocument();
+    // The kind, and the reason in a neutral pill.
     expect(within(sent).getByText("Test email")).toBeInTheDocument();
+    expect(within(sent).getByText("Test recipient")).toBeInTheDocument();
+    expect(within(failed).getByText("Invitee")).toBeInTheDocument();
+    // An email recorded before Lookout kept reasons has none.
+    const old = within(screen.getByRole("main")).getByText("erin@contoso.example").closest("td");
+    if (!old) throw new Error("no cell for Erin");
+    expect(old.textContent).toBe("erin@contoso.example");
   });
 
   it("is an Organization admin tab", async () => {

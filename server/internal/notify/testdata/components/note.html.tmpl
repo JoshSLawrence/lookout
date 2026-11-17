@@ -1,0 +1,6 @@
+{{define "content" -}}
+{{template "lede" "A paragraph, then a button, then the note under it."}}
+{{template "button" (button "Open your Account page" .URL)}}
+{{template "note" "If you weren’t expecting it, you can ignore this email or decline the Invitation on your Account page."}}
+{{template "note" .Hostile}}
+{{- end}}

@@ -1,0 +1,6 @@
+{{define "preheader"}}The inbox preview line, hidden in the body: {{.Hostile}}{{end}}
+
+{{- define "content" -}}
+{{template "lede" "This email defines a preheader: the line an inbox shows beside the subject. It is hidden at the top of the body, followed by invisible characters so the preview doesn’t run on into these lines."}}
+{{template "lede" .Hostile}}
+{{- end}}
