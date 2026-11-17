@@ -388,10 +388,9 @@ type PlatformOperatorGrant struct {
 }
 
 type RefreshBudget struct {
-	Scope           string
-	SubjectID       uuid.UUID
-	WindowStartedAt time.Time
-	Used            int32
+	Scope     string
+	SubjectID uuid.UUID
+	FullAt    time.Time
 }
 
 type RotationBinding struct {
