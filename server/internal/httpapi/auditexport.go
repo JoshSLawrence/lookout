@@ -35,6 +35,11 @@ func (s *Server) ExportOrganizationAudit(ctx context.Context, req api.ExportOrga
 	if err != nil {
 		return nil, err
 	}
+	// Before the export cap, so someone who may not download learns that,
+	// not that downloads are busy. Package tenancy checks again.
+	if !m.IsAdmin() {
+		return failure(tenancy.ErrForbidden, orgNotFoundMessage)
+	}
 	p := req.Params
 	if !p.Format.Valid() {
 		return badRequest("format must be csv or json."), nil

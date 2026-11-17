@@ -159,6 +159,7 @@ func TestAuditExportBusy(t *testing.T) {
 	h := newHarness(t, harnessOptions{auditExports: limiter})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
+	blake := h.join(avery, "contoso", "member")
 	path := exportPath("contoso", url.Values{"format": {"json"}})
 
 	release := limiter.Hold()
@@ -170,6 +171,8 @@ func TestAuditExportBusy(t *testing.T) {
 	if n := exportsRecorded(t, h, "contoso"); n != 0 {
 		t.Errorf("%d downloads turned away were audited", n)
 	}
+	// Someone who may not download learns that, not that it's busy.
+	wantError(t, h.get(blake.Client, path), http.StatusForbidden, "organization_admin_required")
 
 	release()
 	wantStatus(t, h.get(avery.Client, path), http.StatusOK)
