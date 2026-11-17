@@ -12,7 +12,6 @@ import {
   Table,
   Time,
   inputStyles,
-  pageWidth,
 } from "../../components/ui";
 import { slugify } from "../../labels";
 
@@ -40,7 +39,7 @@ export function PlatformOrganizationsPage() {
   const mine = new Set(me.data?.organizations.map((o) => o.slug));
 
   return (
-    <main className={`${pageWidth} pb-8`}>
+    <div>
       <Section
         title="Create an Organization"
         description="You become its first Organization admin. The slug names it in URLs, such as /o/contoso."
@@ -123,6 +122,6 @@ export function PlatformOrganizationsPage() {
           </Table>
         )}
       </Section>
-    </main>
+    </div>
   );
 }

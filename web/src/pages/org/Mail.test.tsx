@@ -193,7 +193,8 @@ describe("Email deliveries", () => {
     expect(
       within(failed).getByText("This Organization has no Mail connection."),
     ).toBeInTheDocument();
-    const sent = screen.getByText("avery@contoso.example").closest("tr");
+    // The page's, not the sidebar's, which shows the signed-in Account's.
+    const sent = within(screen.getByRole("main")).getByText("avery@contoso.example").closest("tr");
     if (!sent) throw new Error("no row for Avery");
     expect(within(sent).getByText("Sent")).toBeInTheDocument();
     expect(within(sent).getByText("Test email")).toBeInTheDocument();

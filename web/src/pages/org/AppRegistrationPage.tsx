@@ -94,7 +94,7 @@ export function AppRegistrationPage() {
     <main className={`${pageWidth} py-8`}>
       {back}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <h2 className="text-xl font-semibold text-stone-900">{app.displayName}</h2>
+        <h1 className="text-title">{app.displayName}</h1>
         <AppRegistrationBadges app={app} />
         <Link
           to="/o/$orgSlug/subscriptions"

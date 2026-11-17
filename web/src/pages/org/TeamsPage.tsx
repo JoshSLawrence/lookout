@@ -34,7 +34,8 @@ export function TeamsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">Create a Team</h2>
+      <h1 className="text-title">Teams</h1>
+      <h2 className="mt-6 text-lg font-semibold text-stone-900">Create a Team</h2>
       <p className="mt-1 text-sm text-stone-600">
         You become its first Team owner, and can then add other members of this Organization.
       </p>
@@ -64,7 +65,7 @@ export function TeamsPage() {
       </form>
       <ErrorAlert error={create.error} />
 
-      <h2 className="mt-8 text-lg font-semibold text-stone-900">Teams</h2>
+      <h2 className="mt-8 text-lg font-semibold text-stone-900">All Teams</h2>
       {teams.isPending && <Loading />}
       <ErrorAlert error={teams.error} />
       {teams.data?.length === 0 && <p className="mt-2 text-sm text-stone-500">No Teams yet.</p>}

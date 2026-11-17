@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { actAsNewClient } from "./helpers";
+import { actAsNewClient, openAccountMenu, openAccountPage } from "./helpers";
 
 // These run against the Compose stack in fake mode, whose fake sign-in page
 // stands in for Entra. Everything after it is the real code path.
@@ -18,10 +18,7 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
   // Sign-in lands on the home page, or in the Default Organization once the
   // operator has one (other tests create them).
   await expect(page).toHaveURL(/\/($|o\/[a-z0-9-]+$)/);
-  await page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: "Account" })
-    .click();
+  await openAccountPage(page);
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
   const account = page.getByRole("main");
   await expect(account).toContainText("Avery Operator");
@@ -43,7 +40,7 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
 
   // Signing out lands on the signed-out page, which doesn't sign straight
   // back in, even when reloaded.
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await (await openAccountMenu(page)).getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/sign-in\?signedOut=true$/);
   await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   expect(await context.cookies()).toEqual([]);

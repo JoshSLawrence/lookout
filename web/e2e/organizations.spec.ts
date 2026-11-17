@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 
-import { createOrganization, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, openAccountPage, orgTab, signIn, unique } from "./helpers";
 
 test("a Platform operator creates an Organization and becomes its admin", async ({ page }) => {
   const org = unique("E2E Create");
   await signIn(page, /Avery Operator/);
   await page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: "Operator console" })
+    .getByRole("navigation", { name: "Platform" })
+    .getByRole("link", { name: "Organizations" })
     .click();
   await expect(page.getByRole("heading", { name: "Operator console" })).toBeVisible();
   await createOrganization(page, org);
@@ -35,10 +35,7 @@ test("an invitee signs in, accepts the Invitation and sees the Organization", as
   const danaContext = await browser.newContext();
   const dana = await danaContext.newPage();
   await signIn(dana, /Dana Invitee/);
-  await dana
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: "Account" })
-    .click();
+  await openAccountPage(dana);
   await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
   await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
   await expect(dana.getByRole("heading", { name: org.name })).toBeVisible();
@@ -58,14 +55,18 @@ test("the Organization switcher moves between Organizations", async ({ page }) =
   await createOrganization(page, first);
   await createOrganization(page, second);
 
-  const switcher = page.getByRole("combobox", { name: "Organization" });
-  await expect(switcher).toHaveValue(second.slug);
-  await switcher.selectOption({ label: first.name });
+  const switcher = page.getByRole("button", { name: /^Organization: / });
+  const organizations = page.getByRole("menu", { name: "Organizations" });
+  await expect(switcher).toHaveAccessibleName(`Organization: ${second.name}, Organization admin`);
+  await switcher.click();
+  await organizations.getByRole("menuitem", { name: first.name }).click();
   await expect(page).toHaveURL(new RegExp(`/o/${first.slug}$`));
   await expect(page.getByRole("heading", { name: first.name })).toBeVisible();
+  await expect(switcher).toHaveAccessibleName(`Organization: ${first.name}, Organization admin`);
 
   await orgTab(page, "Members").click();
-  await switcher.selectOption({ label: second.name });
+  await switcher.click();
+  await organizations.getByRole("menuitem", { name: second.name }).click();
   await expect(page).toHaveURL(new RegExp(`/o/${second.slug}$`));
   await expect(page.getByRole("heading", { name: second.name })).toBeVisible();
 });

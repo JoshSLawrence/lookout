@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { signIn } from "./helpers";
+import { openAccountMenu, signIn } from "./helpers";
 
 // The page background, --bg, in each theme.
 const lightBg = "rgb(247, 245, 242)";
@@ -45,18 +45,20 @@ test.describe("with a browser that prefers light", () => {
     await signIn(page, /Avery Operator/);
     expect(await page.evaluate(bodyBackground)).toBe(lightBg);
 
-    const theme = page.getByRole("group", { name: "Theme" });
-    await theme.getByRole("button", { name: "Dark" }).click();
+    // The theme is in the Account menu.
+    let theme = (await openAccountMenu(page)).getByRole("group", { name: "Theme" });
+    await theme.getByRole("menuitemradio", { name: "Dark" }).click();
     expect(await page.evaluate(bodyBackground)).toBe(darkBg);
 
     await page.reload();
     expect(await page.evaluate(bodyBackground)).toBe(darkBg);
-    await expect(theme.getByRole("button", { name: "Dark" })).toHaveAttribute(
-      "aria-pressed",
+    theme = (await openAccountMenu(page)).getByRole("group", { name: "Theme" });
+    await expect(theme.getByRole("menuitemradio", { name: "Dark" })).toHaveAttribute(
+      "aria-checked",
       "true",
     );
 
-    await theme.getByRole("button", { name: "System" }).click();
+    await theme.getByRole("menuitemradio", { name: "System" }).click();
     expect(await page.evaluate(bodyBackground)).toBe(lightBg);
   });
 });
