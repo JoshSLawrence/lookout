@@ -30,6 +30,7 @@ import type { Role } from "../api/client";
 import { claimRequestsQuery, meQuery, orgQuery } from "../api/queries";
 import { roleLabel } from "../labels";
 import { themeChoices, useTheme, type ThemeChoice } from "../theme";
+import { BrandMark } from "./BrandMark";
 import {
   Button,
   DropdownMenu,
@@ -112,7 +113,7 @@ export function Sidebar({ onSignOut, signingOut }: { onSignOut: () => void; sign
         to="/"
         className="flex items-center gap-2.5 rounded-sm px-2 pt-1.5 pb-3.5 text-[15px] font-semibold tracking-[-0.01em] text-fg"
       >
-        <img src="/favicon.svg" alt="" width={26} height={26} className="rounded-[7px] shadow-sm" />
+        <BrandMark />
         Lookout
       </Link>
 

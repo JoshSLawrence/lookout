@@ -14,14 +14,14 @@ export function HomePage() {
 
   return (
     <main className="mx-auto flex min-h-[70vh] max-w-2xl flex-col justify-center gap-4 px-6">
-      <h1 className="text-4xl font-semibold tracking-tight text-stone-900">Lookout</h1>
-      <p className="text-stone-600">
+      <h1 className="text-4xl font-semibold tracking-tight text-fg">Lookout</h1>
+      <p className="text-fg-2">
         Tracks the client secrets on Entra app registrations and rotates them into Key Vault before
         they expire.
       </p>
       {me.data &&
         (me.data.isPlatformOperator ? (
-          <p className="text-stone-600">
+          <p className="text-fg-2">
             You aren’t a member of any Organization yet. Create one in the{" "}
             <Link to="/platform" className={linkStyles}>
               operator console
@@ -29,7 +29,7 @@ export function HomePage() {
             .
           </p>
         ) : (
-          <p className="text-stone-600">
+          <p className="text-fg-2">
             You aren’t a member of any Organization yet. Accept an Invitation from your{" "}
             <Link to="/account" className={linkStyles}>
               Account page
@@ -37,15 +37,15 @@ export function HomePage() {
             .
           </p>
         ))}
-      {meta.isPending && <p className="text-sm text-stone-500">Connecting to the API…</p>}
+      {meta.isPending && <p className="text-sm text-fg-3">Connecting to the API…</p>}
       {meta.isError && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-danger">
           Can’t reach the Lookout API. Check that the api service is running and try again.
         </p>
       )}
       {meta.isSuccess && (
-        <p className="text-sm text-stone-500">
-          Server version <span className="font-mono text-stone-900">{meta.data.version}</span>
+        <p className="text-sm text-fg-3">
+          Server version <span className="font-mono text-fg">{meta.data.version}</span>
         </p>
       )}
     </main>
