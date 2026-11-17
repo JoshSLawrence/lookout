@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -214,6 +215,91 @@ func TestAppRegistrationActivity(t *testing.T) {
 	// applied.
 	wantError(t, f.h.get(f.dana.Client, "/api/v1/orgs/contoso/app-registrations/"+uuid.NewString()+"/activity"), http.StatusNotFound, "not_found")
 	wantError(t, f.h.get(f.dana.Client, path+"?action=nothing.happened"), http.StatusBadRequest, "bad_request")
+}
+
+// A member sees in an app registration's Activity only the claim requests
+// they'd see anywhere else: their own Teams' and their own, not another
+// Team's request for the same app registration, with its justification and
+// denial. Organization admins see every one.
+func TestAppRegistrationActivityHidesOtherTeamsClaimRequests(t *testing.T) {
+	f := newActivityFixture(t)
+	h := f.h
+	portal := findApp(h.appRegistrations(f.avery, "contoso", ""), "Contoso HR Portal")
+	if portal == nil {
+		t.Fatal("the Entra tenant didn't sync Contoso HR Portal")
+	}
+	path := appPath(portal.Id) + "/activity"
+
+	// Mallory, a Team owner of Billing, and Avery, for Payments, both ask
+	// for it. Billing's is denied, and Payments' approved.
+	wantStatus(t, h.call(f.avery, http.MethodPut, teamPath("contoso", f.billing)+"/members/"+f.mallory.accountID.String()+"/role",
+		api.SetTeamMemberRoleRequest{Role: api.TeamRoleOwner}), http.StatusOK)
+	const billingWhy, denial = "Billing reconciles HR Portal exports.", "Payroll owns the HR Portal."
+	res := h.requestClaim(f.mallory, portal.Id, f.billing, billingWhy)
+	wantStatus(t, res, http.StatusCreated)
+	billingRequest := decode[api.ClaimRequest](t, res).Id
+	res = h.requestClaim(f.avery, portal.Id, f.payments, "Payments runs the payroll exports.")
+	wantStatus(t, res, http.StatusCreated)
+	paymentsRequest := decode[api.ClaimRequest](t, res).Id
+	wantStatus(t, h.decideClaimRequest(f.avery, billingRequest, "deny", denial), http.StatusOK)
+	wantStatus(t, h.decideClaimRequest(f.avery, paymentsRequest, "approve", ""), http.StatusOK)
+
+	// Organization admins see both requests.
+	all := f.activity(t, f.dana, path, nil, audit.MaxPageSize)
+	ofRequest := func(e api.AuditEntry, id uuid.UUID) bool {
+		return e.Target.Type == audit.TargetClaimRequest && e.Target.Id == id.String()
+	}
+	wantActions := func(t *testing.T, entries []api.AuditEntry, id uuid.UUID, want ...string) {
+		t.Helper()
+		var got []string
+		for _, e := range entries {
+			if ofRequest(e, id) {
+				got = append(got, e.Action)
+			}
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("claim request %s: %v, want %v", id, got, want)
+		}
+	}
+	wantActions(t, all, billingRequest, "claim_request.submitted", "claim_request.denied")
+	wantActions(t, all, paymentsRequest, "claim_request.submitted", "claim_request.approved")
+
+	// Blake, on Payments, sees everything else, a page at a time, but
+	// nothing of Billing's request.
+	var others []string
+	for _, e := range all {
+		if !ofRequest(e, billingRequest) {
+			others = append(others, e.Id)
+		}
+	}
+	for _, limit := range []int{audit.MaxPageSize, 1} {
+		if got := idsOf(f.activity(t, f.blake, path, nil, limit)); !slices.Equal(got, others) {
+			t.Errorf("limit %d: Blake reads %v, want %v", limit, got, others)
+		}
+	}
+	for _, q := range []string{"", "?group=claims", "?action=claim_request.denied", "?teamId=" + f.billing.String()} {
+		body := string(h.get(f.blake.Client, path+q).Body)
+		for _, secret := range []string{billingRequest.String(), billingWhy, denial} {
+			if strings.Contains(body, secret) {
+				t.Errorf("%s%s shows Blake %q of Billing's claim request", path, q, secret)
+			}
+		}
+	}
+
+	// Mallory leaves Billing for Payments: she still sees her own request,
+	// which she submitted, but not its denial, which she didn't write, now
+	// that Billing isn't her Team.
+	wantStatus(t, h.addTeamMember(f.avery, "contoso", f.payments, f.mallory.accountID, api.TeamRoleMember), http.StatusCreated)
+	wantStatus(t, h.call(f.avery, http.MethodDelete, teamPath("contoso", f.billing)+"/members/"+f.mallory.accountID.String(), nil),
+		http.StatusNoContent)
+	wantActions(t, f.activity(t, f.mallory, path, nil, audit.MaxPageSize), billingRequest, "claim_request.submitted")
+
+	// The Team's own Activity shows each Team its own requests.
+	billingActivity := f.activity(t, f.dana, teamPath("contoso", f.billing)+"/activity", nil, audit.MaxPageSize)
+	wantActions(t, billingActivity, billingRequest, "claim_request.submitted", "claim_request.denied")
+	wantActions(t, billingActivity, paymentsRequest)
 }
 
 // flatten turns query into key, value pairs for with. Each key has one

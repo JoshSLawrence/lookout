@@ -151,12 +151,20 @@ func TestAuditLogPerformance(t *testing.T) {
 			{"audit log", tc.f},
 			{"Team's Activity", tc.f.ForTeamActivity(o.teams[7])},
 			{"app registration's Activity", tc.f.ForAppRegistrationActivity(o.apps[1234])},
+			{"app registration's Activity for a member", memberView(tc.f.ForAppRegistrationActivity(o.apps[1234]), o)},
 		} {
 			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
 				checkPagePerformance(t, pool, org, scope.f)
 			})
 		}
 	}
+}
+
+// memberView is f as a member on two of the Teams sees it, who isn't an
+// Organization admin.
+func memberView(f audit.Filter, o perfObjects) audit.Filter {
+	f.ClaimRequestsSeenBy = &audit.Viewer{Account: o.accounts[1], Teams: o.teams[:2]}
+	return f
 }
 
 // checkPagePerformance checks that a page of org's audit log that f keeps,

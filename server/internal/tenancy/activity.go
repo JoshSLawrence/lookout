@@ -29,7 +29,8 @@ var ErrNoActivityAccess = errors.New("may not read this Activity")
 // ErrNoActivityAccess if the acting Account isn't on it and isn't an
 // Organization admin.
 func (s *Service) TeamActivity(ctx context.Context, m Membership, teamID uuid.UUID, f audit.Filter, before int64, size int32) (audit.Page, error) {
-	return s.activity(ctx, m, f.ForTeamActivity(teamID), before, size, func(q *dbq.Queries) error {
+	// Every claim request of the Team's is one its Team members may see.
+	return s.activity(ctx, m, f.ForTeamActivity(teamID), before, size, func(q *dbq.Queries, _ *audit.Filter) error {
 		team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrTeamNotFound
@@ -49,13 +50,27 @@ func (s *Service) TeamActivity(ctx context.Context, m Membership, teamID uuid.UU
 // including those from before the Team that claims it now claimed it.
 // Team members of that Team and Organization admins can read it, so access
 // follows the claim. f applies as audit.ForAppRegistrationActivity says.
+// A member who isn't an Organization admin sees only the claim requests
+// they would see elsewhere: those of their own Teams and their own, not
+// another Team's request for the same app registration.
 //
 // It fails with ErrNotFound if the Organization has no such app
 // registration, and ErrNoActivityAccess if the acting Account isn't on the
 // Team that claims it now and isn't an Organization admin.
 func (s *Service) AppRegistrationActivity(ctx context.Context, m Membership, appRegistrationID uuid.UUID, f audit.Filter, before int64, size int32) (audit.Page, error) {
-	return s.activity(ctx, m, f.ForAppRegistrationActivity(appRegistrationID), before, size, func(q *dbq.Queries) error {
-		return canSeeAppRegistrationActivity(ctx, q, m, appRegistrationID)
+	return s.activity(ctx, m, f.ForAppRegistrationActivity(appRegistrationID), before, size, func(q *dbq.Queries, f *audit.Filter) error {
+		if err := canSeeAppRegistrationActivity(ctx, q, m, appRegistrationID); err != nil {
+			return err
+		}
+		if m.IsAdmin() {
+			return nil
+		}
+		teams, err := q.ListAccountTeamIDs(ctx, dbq.ListAccountTeamIDsParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
+		if err != nil {
+			return fmt.Errorf("list your Teams: %w", err)
+		}
+		f.ClaimRequestsSeenBy = &audit.Viewer{Account: m.AccountID, Teams: teams}
+		return nil
 	})
 }
 
@@ -86,13 +101,16 @@ func canSeeAppRegistrationActivity(ctx context.Context, q *dbq.Queries, m Member
 	return nil
 }
 
-// activity checks access, then reads the page, in one read-only snapshot,
-// so the page is one the Account could read at that moment: a claim
-// released or a Team member removed meanwhile doesn't let a page through.
-func (s *Service) activity(ctx context.Context, m Membership, f audit.Filter, before int64, size int32, check func(q *dbq.Queries) error) (audit.Page, error) {
+// activity checks access, and narrows f to what the Account may see, then
+// reads the page, in one read-only snapshot, so the page is one the
+// Account could read at that moment: a claim released or a Team member
+// removed meanwhile doesn't let a page through.
+func (s *Service) activity(ctx context.Context, m Membership, f audit.Filter, before int64, size int32,
+	check func(q *dbq.Queries, f *audit.Filter) error,
+) (audit.Page, error) {
 	var page audit.Page
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := check(s.q.WithTx(tx)); err != nil {
+		if err := check(s.q.WithTx(tx), &f); err != nil {
 			return err
 		}
 		var err error

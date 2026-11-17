@@ -1876,6 +1876,9 @@ paths:
         claimed it. Newest first, one page at a time. Team members of the
         Team that claims it now, and Organization admins, can read it, so
         access follows the claim; to any other member, it answers 404.
+        Organization admins see every claim request's entries; a Team
+        member, only those of their own Teams' claim requests and their
+        own, as `GET /api/v1/orgs/{orgSlug}/claim-requests` lists them.
 
         The filters are the Organization audit log's, less the app
         registration and its Entra tenant, and combine in the same way. Ask

@@ -224,7 +224,9 @@ one each fixes. A Team's Activity, on its Team page, holds the entries
 related to the Team, and every Team member can read it. An app
 registration's Activity, on its page, holds every entry related to it over
 its whole history, including from before the current claim; Team members of
-the Team that claims it now can read it, so access follows the claim. To
+the Team that claims it now can read it, so access follows the claim. Like
+the Requests page, it shows them only their own Teams' claim requests and
+their own, not another Team's request for the same app registration. To
 anyone else in the Organization both answer 404.
 
 ### Teams
