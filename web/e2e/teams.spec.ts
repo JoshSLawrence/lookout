@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { createOrganization, inviteDana, orgTab, signIn, unique } from "./helpers";
@@ -82,4 +83,89 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   await expect(
     page.getByRole("row", { name: /Transferred Team ownership of/ }).first(),
   ).toContainText(`Transferred Team ownership of ${team} from Avery Operator to Dana Invitee`);
+});
+
+const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+/** The axe violations on the page, leaving out the sidebar, which has tests of its own. */
+async function axeViolations(page: Page) {
+  // The spinners and skeletons loop for good, so they're left out.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
+  );
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(wcag)
+    .exclude('nav[aria-label="Main"]')
+    .analyze();
+  return violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
+}
+
+test("search the Teams, and switch between Your Teams and All Teams", async ({ page, browser }) => {
+  const org = unique("E2E Find Teams");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await inviteDana(page, browser, org);
+
+  // Dana creates a Team that Avery isn't on.
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+  await dana.goto(`/o/${org.slug}/teams`);
+  await dana.getByRole("button", { name: "Create a Team" }).click();
+  await dana.getByRole("textbox", { name: "Team name" }).fill("Identity");
+  await dana.getByRole("button", { name: "Create Team" }).click();
+  await expect(dana.getByRole("heading", { name: "Identity" })).toBeVisible();
+  await danaContext.close();
+
+  // Avery is on no Team yet, so the list starts on All Teams.
+  await orgTab(page, "Teams").click();
+  const main = page.getByRole("main");
+  const status = main.getByRole("status");
+  const toggle = main.getByRole("group", { name: "Which Teams" });
+  await expect(status).toHaveText("1 Team · All Teams");
+  await page.getByRole("button", { name: "Create a Team" }).click();
+  await page.getByRole("textbox", { name: "Team name" }).fill("Payments");
+  await page.getByRole("button", { name: "Create Team" }).click();
+  await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
+
+  // Now she's on one, it starts on Your Teams.
+  await orgTab(page, "Teams").click();
+  await expect(status).toHaveText("1 Team · Your Teams");
+  await expect(toggle.getByRole("button", { name: /^Your Teams/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(toggle.getByRole("button", { name: /^All Teams/ })).toContainText("2");
+  await expect(main.getByRole("link", { name: "Identity" })).toBeHidden();
+
+  await toggle.getByRole("button", { name: /^All Teams/ }).click();
+  await expect(status).toHaveText("2 Teams · All Teams");
+  const search = page.getByRole("searchbox", { name: "Team name contains" });
+  await search.fill("IDEN");
+  await expect(status).toHaveText("1 Team · All Teams · “IDEN”");
+  await expect(main.getByRole("link", { name: "Identity" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Payments" })).toBeHidden();
+  await expect(page).toHaveURL(/[?&]q=IDEN/);
+
+  // A reload keeps the search and the toggle.
+  await page.reload();
+  await expect(status).toHaveText("1 Team · All Teams · “IDEN”");
+  await expect(search).toHaveValue("IDEN");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    expect(await axeViolations(page)).toEqual([]);
+  }
+
+  // Nothing matches; Clear filters clears the search and stays on All Teams.
+  await search.fill("nothing-like-this");
+  await expect(main.getByText("Nothing matches")).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    expect(await axeViolations(page)).toEqual([]);
+  }
+  await main.getByRole("button", { name: "Clear filters" }).click();
+  await expect(status).toHaveText("2 Teams · All Teams");
+  await expect(search).toHaveValue("");
 });
