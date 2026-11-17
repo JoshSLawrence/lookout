@@ -22,6 +22,7 @@ const migratedToTokens = [
   "src/components/AppShell.test.tsx",
   "src/components/AuditFilterBar.tsx",
   "src/components/AuditTable.tsx",
+  "src/components/Bindings.tsx",
   "src/components/Breadcrumbs.tsx",
   "src/components/Claims.tsx",
   "src/components/Sidebar.tsx",
@@ -31,9 +32,13 @@ const migratedToTokens = [
   "src/pages/org/AppRegistrationsPage.tsx",
   "src/components/ClientSecretUnreadable.tsx",
   "src/components/Digests.tsx",
+  "src/components/NoteEditor.tsx",
   "src/components/SelfRotation.tsx",
   "src/components/Subscriptions.tsx",
   "src/pages/AccountPage.tsx",
+  "src/pages/org/AppRegistrationPage.tsx",
+  "src/pages/org/AppRegistrations.test.tsx",
+  "src/pages/org/Bindings.test.tsx",
   "src/pages/org/DefaultsPage.tsx",
   "src/pages/org/DeliveriesPage.tsx",
   "src/pages/org/EntraTenantsPage.tsx",
@@ -45,6 +50,7 @@ const migratedToTokens = [
   "src/pages/org/OrgHomePage.tsx",
   "src/pages/org/OrgLayout.tsx",
   "src/pages/org/RequestsPage.tsx",
+  "src/pages/org/SelfRotation.test.tsx",
   "src/pages/org/SubscriptionsPage.tsx",
   "src/pages/org/TeamPage.tsx",
   "src/pages/org/TeamsPage.tsx",
@@ -57,6 +63,7 @@ const migratedToTokens = [
   "src/theme.test.ts",
   "src/timeZones.ts",
   "src/tokens.test.ts",
+  "src/useWidth.ts",
 ];
 
 export default defineConfig([

@@ -586,7 +586,7 @@ describe("an app registration", () => {
     );
     renderApp(`/o/contoso/app-registrations/${payroll.id}`);
     const secrets = await screen.findByRole("heading", { name: "Client secrets" });
-    const list = secrets.parentElement;
+    const list = secrets.closest("section");
     if (!list) throw new Error("no Client secrets section");
     const cleanup = within(list).getByText("Cleanup in 12 days");
     expect(cleanup).not.toHaveClass("bg-danger-soft");
@@ -615,9 +615,9 @@ describe("an app registration", () => {
     );
     renderApp(`/o/contoso/app-registrations/${payroll.id}`);
     const secrets = await screen.findByRole("heading", { name: "Client secrets" });
-    const list = secrets.parentElement;
+    const list = secrets.closest("section");
     if (!list) throw new Error("no Client secrets section");
-    const rows = within(list).getAllByRole("listitem");
+    const rows = within(list).getAllByRole("row");
     const orphan = rows.find((r) => r.textContent.includes("Lookout: payroll 2026-11-01"));
     const other = rows.find((r) => r.textContent.includes("payroll-prod"));
     if (!orphan || !other) throw new Error("missing a client secret row");
@@ -706,6 +706,30 @@ describe("an app registration", () => {
     ]);
     expect(within(form).getByRole("button", { name: "Save Note" })).toBeDisabled();
     expect(box).toHaveValue("New text");
+  });
+
+  it("opens a client secret's Note in a row of its own, and gives focus back on Cancel", async () => {
+    useOrg();
+    server.use(handlers.appRegistration(detail()));
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    const add = await screen.findByRole("button", {
+      name: "Add a Note on the client secret payroll-prod",
+    });
+    expect(add).toHaveTextContent("Add a Note");
+    await userEvent.click(add);
+    const form = screen.getByRole("form", {
+      name: "Edit the Note on the client secret payroll-prod",
+    });
+    const row = form.closest("tr");
+    // The editor spans the table, under the client secret's own row.
+    expect(row?.cells).toHaveLength(1);
+    expect(row?.previousElementSibling).toHaveTextContent("payroll-prod");
+    expect(within(form).getByRole("textbox")).toHaveFocus();
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(form).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add a Note on the client secret payroll-prod" }),
+    ).toHaveFocus();
   });
 
   it("drops Markdown images from Notes, so reading one loads nothing", async () => {

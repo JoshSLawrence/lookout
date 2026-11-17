@@ -80,7 +80,7 @@ test("filter the master list, open an app registration, edit its Note and refres
   // Open it and write its Note.
   await row.getByRole("link", { name: "Contoso Payroll API" }).click();
   await expect(page.getByRole("heading", { name: "Contoso Payroll API" })).toBeVisible();
-  await page.getByRole("button", { name: "Edit the Note on Contoso Payroll API" }).click();
+  await page.getByRole("button", { name: "Add a Note on Contoso Payroll API" }).click();
   const editor = page.getByRole("form", { name: "Edit the Note on Contoso Payroll API" });
   await editor.getByRole("textbox").fill("Ask **the payroll team** first. <b>not bold</b>");
   await editor.getByRole("button", { name: "Save Note" }).click();

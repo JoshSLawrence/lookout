@@ -339,7 +339,14 @@ describe("a Rotation binding", () => {
         name: "Force rotation of contoso-payroll-api-client-secret",
       }),
     );
+    // It asks first.
+    const confirm = screen.getByRole("dialog", {
+      name: "Force a rotation of contoso-payroll-api-client-secret?",
+    });
+    expect(forced).toEqual([]);
+    await userEvent.click(within(confirm).getByRole("button", { name: "Force rotation" }));
     expect(await within(card).findByRole("status")).toHaveTextContent("Rotation queued.");
+    expect(confirm).not.toBeInTheDocument();
     expect(forced).toEqual([binding.id]);
   });
 
@@ -402,7 +409,7 @@ describe("forced cleanup", () => {
     // Never the current client secret: only superseded ones offer it.
     expect(within(card).getAllByRole("button", { name: /^Clean up/ })).toHaveLength(1);
     await userEvent.click(within(card).getByRole("button", { name: "Clean up payroll-prod" }));
-    const form = within(card).getByRole("form", {
+    const form = screen.getByRole("form", {
       name: "Delete the superseded client secret payroll-prod",
     });
     expect(form).toHaveTextContent("payroll-prod");
@@ -514,7 +521,7 @@ describe("a Broken binding", () => {
     await userEvent.click(
       within(card).getByRole("button", { name: "Repair contoso-payroll-api-client-secret" }),
     );
-    const form = within(card).getByRole("form", {
+    const form = screen.getByRole("form", {
       name: "Repair contoso-payroll-api-client-secret",
     });
     const select = within(form).getByLabelText("Or adopt an existing client secret");
@@ -548,7 +555,8 @@ describe("a Broken binding", () => {
     await userEvent.click(
       within(card).getByRole("button", { name: "Repair contoso-payroll-api-client-secret" }),
     );
-    await userEvent.click(within(card).getByRole("button", { name: "Rotate now" }));
+    const form = screen.getByRole("form", { name: "Repair contoso-payroll-api-client-secret" });
+    await userEvent.click(within(form).getByRole("button", { name: "Rotate now" }));
     expect(await within(card).findByRole("status")).toHaveTextContent(
       "the binding is no longer broken",
     );

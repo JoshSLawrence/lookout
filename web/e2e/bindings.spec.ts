@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
@@ -51,6 +52,9 @@ async function bindHrPortal(page: Page, prefix: string) {
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();
   await expect(page.getByRole("link", { name: team })).toBeVisible();
+  // The Claim dialog has closed, and given focus back to the page, so it
+  // can't take it from the next dialog.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   // She binds its one client secret, hr-portal, to a Key Vault secret, and
   // Lookout rotates it at once.
@@ -97,6 +101,10 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation", 
   await card
     .getByRole("button", { name: "Force rotation of contoso-hr-portal-client-secret" })
     .click();
+  await page
+    .getByRole("dialog", { name: "Force a rotation of contoso-hr-portal-client-secret?" })
+    .getByRole("button", { name: "Force rotation" })
+    .click();
   await expect(card.getByRole("status")).toContainText("Rotation queued.");
   await expect(async () => {
     await page.reload();
@@ -125,7 +133,7 @@ test("force the cleanup of a superseded client secret, typing the app registrati
   // Only the superseded client secret offers it, never the current one.
   await expect(card.getByRole("button", { name: /^Clean up/ })).toHaveCount(1);
   await card.getByRole("button", { name: "Clean up hr-portal" }).click();
-  const dialog = card.getByRole("form", {
+  const dialog = page.getByRole("form", {
     name: "Delete the superseded client secret hr-portal",
   });
   // It shows what it deletes: display name, key ID, hint and expiry.
@@ -163,5 +171,125 @@ test("force the cleanup of a superseded client secret, typing the app registrati
     /Deleted the superseded client secret hr-portal of Contoso HR Portal from Entra, as forced/,
   ]) {
     await expect(page.getByRole("row", { name: entry })).toBeVisible();
+  }
+});
+
+const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+/** The page's WCAG 2.1 AA violations, once nothing on it is mid-animation. */
+async function axeViolations(page: Page) {
+  // Mid-animation, a fading-in dialog's text has too little contrast. The
+  // spinners and skeletons loop for good, so they're left out.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
+  );
+  // The page, not the shell's sidebar around it, which has tests of its own.
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(wcag)
+    .exclude('nav[aria-label="Main"]')
+    .analyze();
+  return violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
+}
+
+/** How wide and tall the page is, including anything that overflows it. */
+function pageSize(page: Page) {
+  return page.evaluate(() => ({
+    width: document.documentElement.scrollWidth,
+    height: document.documentElement.scrollHeight,
+  }));
+}
+
+/**
+ * The pills on the page cut short, or, outside a table, which scrolls
+ * sideways on its own, cut off by the edge of the page.
+ */
+function cutPills(page: Page) {
+  return page
+    .getByRole("main")
+    .locator(".rounded-pill")
+    .evaluateAll((els) =>
+      els
+        .filter((p) => {
+          if (p.getClientRects().length === 0) return false;
+          if (p.scrollWidth > p.clientWidth + 1) return true;
+          if (p.closest("table")) return false;
+          return p.getBoundingClientRect().right > document.documentElement.clientWidth + 1;
+        })
+        .map((p) => p.textContent),
+    );
+}
+
+test("the app registration page has its rail beside it, fits a phone, and has no accessibility violations", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { card } = await bindHrPortal(page, "E2E App page");
+  // The fixture: one Rotation binding and two client secrets, hr-portal,
+  // superseded, and the one Lookout rotated it to.
+  const secrets = page.getByRole("table", { name: "Client secrets of Contoso HR Portal" });
+  await expect(secrets.locator("tbody > tr")).toHaveCount(2);
+  const rail = page.getByRole("complementary", { name: "About Contoso HR Portal" });
+  const bindings = page.getByRole("heading", { name: "Rotation bindings" });
+
+  await test.step("at 1280px the rail is beside the main column, and the page is short", async () => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const railBox = await rail.boundingBox();
+    const bindingsBox = await bindings.boundingBox();
+    expect(railBox && bindingsBox && railBox.x > bindingsBox.x + bindingsBox.width).toBe(true);
+    const size = await pageSize(page);
+    expect(size.width).toBe(1280);
+    expect(size.height).toBeLessThan(1400);
+    expect(await cutPills(page)).toEqual([]);
+    // The rail stays in view as the main column scrolls.
+    await page.mouse.wheel(0, 400);
+    await expect(rail.getByRole("heading", { name: "Details" })).toBeInViewport();
+  });
+
+  await test.step("below 1024px the rail stacks above the main column", async () => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    expect((await pageSize(page)).width).toBe(1024);
+    await page.setViewportSize({ width: 1023, height: 900 });
+    const railBox = await rail.boundingBox();
+    const bindingsBox = await bindings.boundingBox();
+    expect(railBox && bindingsBox && railBox.y + railBox.height < bindingsBox.y).toBe(true);
+    expect((await pageSize(page)).width).toBe(1023);
+  });
+
+  await test.step("on a phone nothing scrolls sideways, even with Notes open", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(async () => (await pageSize(page)).width).toBe(390);
+    expect(await cutPills(page)).toEqual([]);
+    await secrets
+      .getByRole("button", { name: "Add a Note on the client secret hr-portal" })
+      .click();
+    await card.getByRole("button", { name: /^Add a Note on the Rotation binding/ }).click();
+    const editors = page.getByRole("form", { name: /^Edit the Note on/ });
+    await expect(editors).toHaveCount(2);
+    await expect.poll(async () => (await pageSize(page)).width).toBe(390);
+    for (let i = 0; i < 2; i++) {
+      await editors.first().getByRole("button", { name: "Cancel" }).click();
+    }
+    await expect(editors).toHaveCount(0);
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    await test.step(`no accessibility violations in the ${theme} theme`, async () => {
+      await page.emulateMedia({ colorScheme: theme });
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await axeViolations(page)).toEqual([]);
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const editButton = card.getByRole("button", { name: "Edit contoso-hr-portal-client-secret" });
+      await editButton.click();
+      await expect(
+        page.getByRole("form", { name: "Edit contoso-hr-portal-client-secret" }),
+      ).toBeVisible();
+      expect(await axeViolations(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(editButton).toBeFocused();
+    });
   }
 });
