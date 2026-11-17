@@ -79,6 +79,8 @@ var classifiedColumns = map[string]string{
 	"sign_in_attempts.code_verifier":        transient + "PKCE verifier, useless without the authorization code, which is never stored; deleted with the row",
 	"river_job.unique_key":                  hashed + "River's hash of a job's unique arguments, which never hold a value",
 	"notification_deliveries.recipient_key": identifier + "a recipient's lowercased address",
+	"notification_deliveries.reason":        notSecret + "why the recipient got the email: one of a fixed set of reasons, which a CHECK lists",
+	"notification_deliveries.reason_team":   identifier + "the name of the Team that reason names",
 
 	// Key IDs and names of client secrets in Entra and Key Vault.
 	"client_secrets.key_id":                           identifier + "a client secret's key ID in Entra",
@@ -93,6 +95,9 @@ var classifiedColumns = map[string]string{
 	"notes.client_secret_id":                          identifier + "the client secret a Note is on",
 	"subscriptions.client_secret_app_registration_id": identifier + "the app registration of a subscribed client secret",
 	"subscriptions.client_secret_key_id":              identifier + "a subscribed client secret's key ID",
+	"client_secret_attempts.key_id":                   identifier + "the key ID of the client secret a rotation attempt created; never its value",
+	"orphaned_client_secrets.key_id":                  identifier + "an orphaned client secret's key ID in Entra; Lookout never had its value",
+	"app_registrations.client_secrets_reread_at":      notSecret + "when Lookout last re-read the app registration's client secrets from Entra",
 	"rotation_bindings.key_vault_secret_name":         identifier + "the Key Vault secret's name, never its value",
 	"entra_tenants.password_lifetime_days":            notSecret + "the tenant's passwordLifetime policy",
 	"entra_tenants.password_lifetime_status":          notSecret + "whether the passwordLifetime policy could be read",
@@ -113,6 +118,8 @@ var classifiedColumns = map[string]string{
 	"river_queue.metadata":                         swept + "River's own queue metadata",
 	"river_notification.payload":                   swept + "River's LISTEN/NOTIFY payloads: queue names",
 	"claim_requests.reason":                        swept + "why a claim request was decided, as a person wrote it",
+	"membership_requests.message":                  swept + "what the requester told the Team owners, as a person wrote it",
+	"membership_requests.reason":                   swept + "why a Membership request was decided, as a person wrote it",
 	"notes.body":                                   swept + "a Note, as a person wrote it",
 	"rotation_bindings.vault_uri":                  identifier + "the vault's URI",
 	"app_registration_rotation_defaults.vault_uri": identifier + "the default vault's URI",
