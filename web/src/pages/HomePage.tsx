@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { meQuery, metaQuery } from "../api/queries";
+import { linkStyles } from "../components/ui";
 
 /**
  * The landing page for an Account with no Organizations. Anyone with one
@@ -22,7 +23,7 @@ export function HomePage() {
         (me.data.isPlatformOperator ? (
           <p className="text-stone-600">
             You aren’t a member of any Organization yet. Create one in the{" "}
-            <Link to="/platform" className="text-orange-700 hover:underline">
+            <Link to="/platform" className={linkStyles}>
               operator console
             </Link>
             .
@@ -30,7 +31,7 @@ export function HomePage() {
         ) : (
           <p className="text-stone-600">
             You aren’t a member of any Organization yet. Accept an Invitation from your{" "}
-            <Link to="/account" className="text-orange-700 hover:underline">
+            <Link to="/account" className={linkStyles}>
               Account page
             </Link>
             .

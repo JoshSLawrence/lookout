@@ -29,7 +29,7 @@ import {
   unmappedFilterReason,
   type UnmappedFilter,
 } from "../subscriptions";
-import { Badge, Button, ConfirmButton, ErrorAlert, Loading, Notice, inputStyles } from "./ui";
+import { Badge, Button, ConfirmDialog, ErrorAlert, Loading, Notice, inputStyles } from "./ui";
 
 /** How long the match count waits for typing to pause. */
 const PREVIEW_DEBOUNCE_MS = 300;
@@ -230,9 +230,10 @@ function SubscriptionCard({
         <Button disabled={busy} onClick={onEdit} aria-label={`Edit ${label}`}>
           Edit
         </Button>
-        <ConfirmButton
+        <ConfirmDialog
           label="Delete"
           confirmLabel={`Delete ${label}`}
+          description="No one gets emails from it any more. You can’t undo this."
           disabled={busy}
           onConfirm={onDelete}
         />

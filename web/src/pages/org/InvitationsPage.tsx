@@ -10,7 +10,7 @@ import {
 import {
   Button,
   Cell,
-  ConfirmButton,
+  ConfirmDialog,
   ErrorAlert,
   Loading,
   Notice,
@@ -113,9 +113,10 @@ export function InvitationsPage() {
                         >
                           Resend
                         </Button>
-                        <ConfirmButton
+                        <ConfirmDialog
                           label="Revoke"
                           confirmLabel={`Revoke the Invitation to ${inv.email}`}
+                          description={`Its link stops working, so ${inv.email} can’t use it to join. You can send a new Invitation later.`}
                           disabled={revoke.isPending}
                           onConfirm={() => {
                             revoke.mutate(inv.id);

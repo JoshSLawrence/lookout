@@ -13,7 +13,15 @@ import {
 } from "../api/queries";
 import { OrganizationDigestSection } from "../components/Digests";
 import { teamRoleLabel } from "../labels";
-import { Button, ErrorAlert, Loading, Section, Time, pageWidth } from "../components/ui";
+import {
+  Button,
+  ErrorAlert,
+  Loading,
+  Section,
+  Time,
+  linkStyles,
+  pageWidth,
+} from "../components/ui";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -100,11 +108,7 @@ function RoleList({
         return (
           <li key={o.slug}>
             {o.role === "admin" ? "Organization admin" : "Organization member"} of{" "}
-            <Link
-              to="/o/$orgSlug"
-              params={{ orgSlug: o.slug }}
-              className="text-orange-700 hover:underline"
-            >
+            <Link to="/o/$orgSlug" params={{ orgSlug: o.slug }} className={linkStyles}>
               {o.name}
             </Link>
             {teams.length > 0 && (
@@ -115,7 +119,7 @@ function RoleList({
                     <Link
                       to="/o/$orgSlug/teams/$teamId"
                       params={{ orgSlug: o.slug, teamId: t.team.id }}
-                      className="text-orange-700 hover:underline"
+                      className={linkStyles}
                     >
                       {t.team.name}
                     </Link>
@@ -207,7 +211,7 @@ function Subscriptions({ me }: { me: Me }) {
               <Link
                 to="/o/$orgSlug/subscriptions"
                 params={{ orgSlug: o.slug }}
-                className="text-orange-700 hover:underline"
+                className={linkStyles}
               >
                 Your Subscriptions in {o.name}
               </Link>

@@ -193,13 +193,57 @@
   --text-body: 14px;
   --text-body--line-height: 21px;
 
+  /* Secondary and help text. Tailwind's text-xs is already 12 / 16. */
+  --text-sm: 13px;
+  --text-sm--line-height: 19px;
+
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Motion, direction.md §4: 180ms for disclosures, 260ms for dialogs and toasts. */
+  --animate-fade-in: fade-in 180ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-fade-down: fade-down 180ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-pop-in: pop-in 260ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-toast-in: toast-in 260ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-toast-out: toast-out 180ms cubic-bezier(0.2, 0, 0, 1) forwards;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes fade-down {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.98);
+    }
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  @keyframes toast-out {
+    to {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
 }
 
 @layer base {
+  /* The body text, direction.md §2.2: 14 / 21. */
   body {
     background-color: var(--bg);
     color: var(--fg);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
     font-feature-settings: "cv11", "ss01";
   }
 

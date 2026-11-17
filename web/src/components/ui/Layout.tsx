@@ -1,0 +1,133 @@
+import { Fragment, type ReactNode } from "react";
+
+import { cx, pageWidth } from "./styles";
+
+/**
+ * The top of a page: its title and pills, a description beneath, and the
+ * page's one action group on the right. On a phone the actions wrap under
+ * the title, with the primary stretched.
+ */
+export function PageHeader({
+  title,
+  pills,
+  description,
+  actions,
+  className,
+}: {
+  title: ReactNode;
+  pills?: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <header className={cx("mb-5 flex flex-wrap items-start gap-x-6 gap-y-3", className)}>
+      <div className="min-w-0 flex-[1_1_320px]">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-title">{title}</h1>
+          {pills}
+        </div>
+        {description !== undefined && (
+          <p className="mt-1.5 max-w-[70ch] text-fg-2">{description}</p>
+        )}
+      </div>
+      {actions !== undefined && (
+        <div className="flex flex-wrap items-center gap-2 max-[860px]:w-full max-[860px]:[&_[data-variant=primary]]:flex-1">
+          {actions}
+        </div>
+      )}
+    </header>
+  );
+}
+
+/** A titled part of a page, with an optional description and actions. */
+export function Section({
+  title,
+  description,
+  actions,
+  className,
+  children,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={cx("mt-7", className)}>
+      <div className="mb-2.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h2 className="text-heading">{title}</h2>
+          {actions !== undefined && <div className="ml-auto flex gap-2">{actions}</div>}
+        </div>
+        {description !== undefined && (
+          <p className="mt-1 max-w-[72ch] text-sm text-fg-2">{description}</p>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** The main column of a page, with its title. */
+export function Page({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <main className={`${pageWidth} py-8`}>
+      <h1 className="text-title">{title}</h1>
+      {children}
+    </main>
+  );
+}
+
+export interface Definition {
+  term: ReactNode;
+  detail: ReactNode;
+}
+
+/**
+ * Terms and their details, such as an object's properties. grid puts each
+ * term beside its detail; stack, for a narrow rail, puts it above.
+ */
+export function DefinitionList({
+  items,
+  layout = "grid",
+  className,
+}: {
+  items: Definition[];
+  layout?: "grid" | "stack";
+  className?: string;
+}) {
+  return (
+    <dl
+      className={cx(
+        "m-0 grid text-[13.5px]",
+        layout === "grid"
+          ? "grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-2"
+          : "grid-cols-1 gap-2.5",
+        className,
+      )}
+    >
+      {items.map((item, i) => (
+        <Fragment key={i}>
+          <dt
+            className={cx(
+              "text-fg-3",
+              layout === "grid"
+                ? "whitespace-nowrap"
+                : "-mb-1.5 text-[11.5px] tracking-[0.05em] uppercase",
+            )}
+          >
+            {item.term}
+          </dt>
+          <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{item.detail}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
+/** A moment, in the browser's locale, with the ISO value for machines. */
+export function Time({ at }: { at: string }) {
+  return <time dateTime={at}>{new Date(at).toLocaleString()}</time>;
+}

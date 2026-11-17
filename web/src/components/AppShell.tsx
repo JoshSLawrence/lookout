@@ -47,7 +47,7 @@ export function AppShell() {
             Account
           </Link>
           <div className="ml-auto flex items-center gap-x-6">
-            {/* For now; it moves to the Account menu with the sidebar (#64). */}
+            {/* For now; it moves to the Account menu with the sidebar (#65). */}
             <ThemeToggle />
             {/* The Account page shows it too, so it makes way on narrow screens. */}
             <span className="hidden whitespace-nowrap lg:inline">
