@@ -58,6 +58,10 @@ const (
 	EnvMasterKey         = secretbox.EnvKey
 	EnvMasterKeyFile     = secretbox.EnvKeyFile
 	EnvFakeMailSMTPAddr  = "LOOKOUT_FAKE_MAIL_SMTP_ADDR"
+	// EnvAllowFakeOnPublicHost lets fake mode run with a public base URL
+	// other than localhost, for a throwaway demo. Without it, fake mode
+	// refuses one, since anyone who reaches it can sign in.
+	EnvAllowFakeOnPublicHost = "LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST"
 	// EnvKeyVaultSuffixes lists DNS suffixes, besides vault.azure.net,
 	// that Rotation bindings' vault URIs may use, for sovereign clouds.
 	EnvKeyVaultSuffixes  = "LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"
@@ -263,6 +267,9 @@ func load(getenv func(string) string, n needs) (Config, error) {
 	if n.mail {
 		errs = append(errs, loadMail(&cfg, get)...)
 	}
+	if err := checkFakeHost(cfg, get); err != nil {
+		errs = append(errs, err)
+	}
 
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration:\n%w", errors.Join(errs...))
@@ -387,6 +394,34 @@ func loadMail(cfg *Config, get func(name, fallback string) string) []error {
 		return []error{fmt.Errorf("%s is %q, which is not a host:port: set it to the SMTP address of Mailpit, such as %q", EnvFakeMailSMTPAddr, cfg.FakeMailSMTPAddr, "mailpit:1025")}
 	}
 	return nil
+}
+
+// checkFakeHost refuses fake mode on a public base URL other than
+// localhost, unless EnvAllowFakeOnPublicHost is true: the fake sign-in
+// page lets anyone sign in, as the seeded Platform operator too, and the
+// fake master key is public. A deployment that left LOOKOUT_AZURE at fake
+// by mistake then fails at start-up rather than opening itself to anyone.
+func checkFakeHost(cfg Config, get func(name, fallback string) string) error {
+	if cfg.Azure != AzureFake || cfg.PublicBaseURL == "" {
+		return nil
+	}
+	u, err := url.Parse(cfg.PublicBaseURL)
+	if err != nil {
+		return fmt.Errorf("%s is %q: %w", EnvPublicBaseURL, cfg.PublicBaseURL, err)
+	}
+	if isLoopback(u.Hostname()) {
+		return nil
+	}
+	switch allow := strings.ToLower(get(EnvAllowFakeOnPublicHost, "")); allow {
+	case "true":
+		return nil
+	case "", "false":
+	default:
+		return fmt.Errorf("%s is %q: set it to true or false", EnvAllowFakeOnPublicHost, allow)
+	}
+	return fmt.Errorf("%s is fake, which lets anyone sign in, but %s is %q, which isn't localhost: for a real deployment set %s to real; "+
+		"to run fake mode there anyway, as a throwaway demo with no real data, set %s to true",
+		EnvAzure, EnvPublicBaseURL, cfg.PublicBaseURL, EnvAzure, EnvAllowFakeOnPublicHost)
 }
 
 func parsePublicBaseURL(raw string) (string, error) {
