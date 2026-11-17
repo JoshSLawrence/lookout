@@ -763,7 +763,7 @@ LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
 WHERE (
         b.rotation_requested_at IS NOT NULL
-        OR (c.end_at IS NOT NULL AND c.end_at <= now() + make_interval(days => CASE
+        OR (c.end_at IS NOT NULL AND c.end_at <= now() + make_interval(hours => 24 * CASE
             WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
             ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, $1::integer)
         END))
@@ -788,7 +788,9 @@ type ListBindingsDueForRotationParams struct {
 // never saved theirs. A failing binding is tried again at most once per
 // retry_failing_secs, unless someone asked for a rotation since its last
 // attempt. A paused binding never is due; a broken one only once someone
-// has asked for a rotation since it broke, which repairs it.
+// has asked for a rotation since it broke, which repairs it. The threshold
+// is in 24-hour days: interval days follow summer time in the session's
+// time zone.
 func (q *Queries) ListBindingsDueForRotation(ctx context.Context, arg ListBindingsDueForRotationParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listBindingsDueForRotation, arg.BuiltinThresholdDays, arg.RetryFailingSecs)
 	if err != nil {
