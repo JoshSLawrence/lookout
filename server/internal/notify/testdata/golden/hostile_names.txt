@@ -9,6 +9,8 @@ it.
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso <R&D>
-"Labs"’s Mail connection.
-Manage your notifications: https://lookout.contoso.example/account
+"Labs"’s Mail connection because an Organization admin sent a test email
+to this address.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
 Open Lookout: https://lookout.contoso.example

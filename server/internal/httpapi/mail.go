@@ -116,6 +116,8 @@ func deliveryJSON(r dbq.ListRecentDeliveriesRow) api.NotificationDelivery {
 		Id:        r.ID,
 		EventKind: api.NotificationDeliveryEventKind(r.EventKind),
 		Recipient: r.Recipient,
+		// Only the reason's kind: its Team is for the recipient's footer.
+		Reason:    (*api.NotificationDeliveryReason)(r.Reason),
 		Subject:   r.Subject,
 		Status:    api.NotificationDeliveryStatus(r.Status),
 		Attempts:  int(r.Attempts),

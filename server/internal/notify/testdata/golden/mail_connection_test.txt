@@ -11,6 +11,8 @@ https://lookout.contoso.example/o/contoso/mail
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
-connection.
-Manage your notifications: https://lookout.contoso.example/account
+connection because an Organization admin sent a test email to this
+address.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
 Open Lookout: https://lookout.contoso.example

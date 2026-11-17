@@ -359,6 +359,10 @@ func textFuncs() map[string]any {
 }
 
 var funcs = map[string]any{
+	// manageNotificationsPath is where the footer's "Manage your
+	// notifications" goes, under LOOKOUT_PUBLIC_BASE_URL: the Account
+	// page's Subscriptions.
+	"manageNotificationsPath": func() string { return ManageNotificationsPath },
 	// date is a moment: 2 Dec 2026, 09:30 UTC.
 	"date": func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
 	// day is a day, for subjects and deadlines: 2 Dec 2026.
@@ -369,6 +373,10 @@ var funcs = map[string]any{
 	// rule made the binding failing.
 	"failingAfter": func() int { return FailingAfter },
 }
+
+// ManageNotificationsPath is the Account page's Subscriptions section,
+// which every email's footer links to as "Manage your notifications".
+const ManageNotificationsPath = "/account#subscriptions"
 
 // FailingAfter is how many rotations of a Rotation binding may fail in a
 // row before it's failing, as bindings.MaxFailures is. A binding is also
@@ -486,12 +494,13 @@ func fitItems(l itemLimiter, body func(data any) (text, html string, err error))
 	return text, html, nil
 }
 
-// render renders an event of kind k, whose data is raw, for one recipient.
-// baseURL is LOOKOUT_PUBLIC_BASE_URL, which the footer links to; without
-// it, the footer has no links. now is the clock the templates read, such
+// render renders an event of kind k, whose data is raw, for one recipient,
+// to, whose footer says why they got it (reason). baseURL is
+// LOOKOUT_PUBLIC_BASE_URL, which the footer links to; without it, the
+// footer has no links. now is the clock the templates read, such
 // as an expiry pill's "Expires in 12 days". Every email carries the brand
 // mark as an inline part, which the layout's header shows.
-func render(k Kind, raw []byte, to, baseURL string, now time.Time) (mail.Message, error) {
+func render(k Kind, raw []byte, to string, reason Reason, baseURL string, now time.Time) (mail.Message, error) {
 	spec, ok := kinds[k]
 	if !ok {
 		return mail.Message{}, fmt.Errorf("notification kind %q has no templates", k)
@@ -512,13 +521,17 @@ func render(k Kind, raw []byte, to, baseURL string, now time.Time) (mail.Message
 		return mail.Message{}, fmt.Errorf("render the %s subject: %w", k, err)
 	}
 	subj := strings.Join(strings.Fields(subject), " ")
+	why := reason.view(org.OrganizationName)
 	body := func(data any) (text, html string, err error) {
-		view := emailView{Subject: subj, To: to, OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data}
+		view := emailView{
+			Subject: subj, To: to, Reason: why,
+			OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data,
+		}
 		if f, ok := data.(footerLinker); ok {
 			view.FooterLink = f.footerLink()
 		}
 		if text, err = executeTextEmail(spec.text, now, textView{
-			To: to, OrganizationName: org.OrganizationName, BaseURL: baseURL, FooterLink: view.FooterLink,
+			To: to, Reason: why, OrganizationName: org.OrganizationName, BaseURL: baseURL, FooterLink: view.FooterLink,
 		}, data); err != nil {
 			return "", "", fmt.Errorf("render the %s text: %w", k, err)
 		}
