@@ -96,6 +96,10 @@ type harness struct {
 	// hooks run in the middle of the rotator's calls to Entra and Key
 	// Vault.
 	hooks *hooks
+	// writes records every call Lookout makes to Entra's addPassword and
+	// removePassword, and to Key Vault, from the API, the rotator and the
+	// self-rotator alike.
+	writes *writeRecorder
 	// recorder records notification events, as the api and worker do, and
 	// lifecycle fires the scheduled ones, as the worker does.
 	recorder  *notify.Recorder
@@ -189,6 +193,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if opts.liveGraph != nil {
 		reach = opts.liveGraph
 	}
+	writes := &writeRecorder{}
+	reach = scopeGraph{Graph: reach, r: writes}
 	entraTenants := entra.New(pool, keys, reach, log)
 	if opts.tenants == nil {
 		opts.tenants = entraTenants
@@ -215,6 +221,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if opts.liveKeyVault != nil {
 		vault = opts.liveKeyVault
 	}
+	vault = scopeKeyVault{KeyVault: vault, r: writes}
 	hk := &hooks{}
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
 		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: hookKeyVault{KeyVault: vault, h: hk},
@@ -276,7 +283,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		graph: graph, syncer: syncer,
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
 		selfRotator: selfRotator,
-		keyVault:    fakeVault, rotator: rotator, hooks: hk,
+		keyVault:    fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
 		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
 	}
