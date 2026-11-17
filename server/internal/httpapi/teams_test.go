@@ -707,11 +707,15 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 	wantStatus(t, h.removeTeamMember(mallory, "contoso", teamB, mallory.accountID, nil), http.StatusNoContent)
 }
 
-// teamRoutesOpenToEveryMember are the TeamRoutes that any Organization
-// member may use on purpose, so TestTeamIsolationWithinAnOrganization
-// doesn't attack them. Each says why. Think twice before adding to it.
+// teamRoutesOpenToEveryMember are the routes under a Team, in TeamRoutes or
+// MembershipRequestRoutes, that any Organization member may use on
+// purpose, so TestTeamIsolationWithinAnOrganization doesn't attack them.
+// Each says why. Think twice before adding to it.
 var teamRoutesOpenToEveryMember = map[string]string{
 	"POST " + httpapi.OrgPrefix + "{orgSlug}/teams": "creating a Team needs only Organization membership, and touches no existing Team",
+	// In MembershipRequestRoutes, not TeamRoutes; membership_requests_test.go
+	// covers who may decide.
+	"POST " + httpapi.OrgPrefix + "{orgSlug}/teams/{teamId}/membership-requests": "asking to join a Team is for members who aren't on it, and changes nothing until one of its Team owners or an Organization admin approves",
 }
 
 // TestTeamIsolationCoversEveryTeamChange fails when a route in
@@ -738,8 +742,8 @@ func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
 		}
 	}
 	for route := range teamRoutesOpenToEveryMember {
-		if !httpapi.TeamRoutes[route] {
-			t.Errorf("teamRoutesOpenToEveryMember lists %s, which isn't in TeamRoutes", route)
+		if !httpapi.TeamRoutes[route] && !httpapi.MembershipRequestRoutes[route] {
+			t.Errorf("teamRoutesOpenToEveryMember lists %s, which isn't in TeamRoutes or MembershipRequestRoutes", route)
 		}
 	}
 	for route := range attacked {
@@ -752,7 +756,8 @@ func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
 			continue
 		}
 		for method := range item.Operations() {
-			if op := method + " " + path; method != http.MethodGet && !attacked[op] {
+			_, open := teamRoutesOpenToEveryMember[method+" "+path]
+			if op := method + " " + path; method != http.MethodGet && !attacked[op] && !open {
 				t.Errorf("%s changes a Team, but TestTeamIsolationWithinAnOrganization doesn't attack it: add it to teamManagementAttacks", op)
 			}
 		}

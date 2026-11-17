@@ -295,6 +295,21 @@ type MasterKeyCheck struct {
 	CreatedAt  time.Time
 }
 
+type MembershipRequest struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	TeamID         *uuid.UUID
+	TeamName       string
+	RequestedBy    *uuid.UUID
+	Message        *string
+	Status         string
+	CreatedAt      time.Time
+	DecidedAt      *time.Time
+	DecidedBy      *uuid.UUID
+	Reason         *string
+	Automatic      bool
+}
+
 type Note struct {
 	ID                uuid.UUID
 	OrganizationID    uuid.UUID

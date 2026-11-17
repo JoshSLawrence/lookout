@@ -22,6 +22,7 @@ const payments: Team = {
   owners: [{ id: blake.id, displayName: blake.displayName }],
   myRole: null,
   canManage: true,
+  myMembershipRequest: null,
 };
 
 function entry(overrides: Partial<AuditEntry> & Pick<AuditEntry, "id" | "action">): AuditEntry {

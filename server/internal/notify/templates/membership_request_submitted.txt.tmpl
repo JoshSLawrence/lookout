@@ -1,0 +1,10 @@
+{{.RequestedBy}} asked to join the {{.TeamName}} Team in {{.OrganizationName}}
+as a Team member. One of its Team owners, or an Organization admin, must
+approve or deny the request.
+{{if .Message}}
+Message:
+{{.Message}}
+{{end}}
+Approve or deny it on the Requests page:
+
+{{.RequestsURL}}
