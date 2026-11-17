@@ -1,0 +1,12 @@
+{{define "content" -}}
+{{template "lede" "A digest's list: when, then what happened to which app registration, and a sentence of detail. On a phone, When stacks above the event."}}
+{{template "item-table" (itemTable "Events since the last digest"
+  (item "Tue 10 Nov, 09:46" "Rotated" "Payroll API" .URL "" "Rotated into the Key Vault secret payroll-client-secret in https://contoso-payments.vault.azure.net/.")
+  (danger (item "Sun 15 Nov, 07:46" "Rotation failed" "Ledger Export" .URL "" "Key Vault answered 403 Forbidden: the Entra connection can't set secrets in this vault."))
+  (item "Fri 13 Nov, 09:46" "Cleaned up" "Payroll API" .URL "Payments Team" "Deleted the superseded client secret payroll-prod (key ID 9a8b0000-0000-4000-8000-000000000002) once it expired.")
+  (item "Thu 12 Nov, 09:46" "Expired" "Legacy Reporting" "" "" "Without a URL, the app registration isn't a link."))}}
+{{template "lede" "Names and details people or Entra chose are escaped."}}
+{{template "item-table" (itemTable .HostileShort
+  (danger (item .HostileShort .Hostile .Hostile .URL .HostileShort .Hostile))
+  (item "Wed 1 Jan 2027, 00:00" "Rotation" "No detail" .URL "" ""))}}
+{{- end}}

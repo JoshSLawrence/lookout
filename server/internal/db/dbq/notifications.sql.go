@@ -15,7 +15,7 @@ import (
 const claimDelivery = `-- name: ClaimDelivery :one
 UPDATE notification_deliveries SET status = 'sending', claimed_at = now(), updated_at = now()
 WHERE id = $1 AND status = 'pending'
-RETURNING id, event_id, organization_id, recipient, recipient_key, status, claimed_at, subject, attempts, last_error, created_at, updated_at, sent_at
+RETURNING id, event_id, organization_id, recipient, recipient_key, status, claimed_at, subject, attempts, last_error, created_at, updated_at, sent_at, reason, reason_team
 `
 
 // Claims a pending delivery for one send. No row means it isn't pending.
@@ -36,6 +36,8 @@ func (q *Queries) ClaimDelivery(ctx context.Context, id uuid.UUID) (Notification
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SentAt,
+		&i.Reason,
+		&i.ReasonTeam,
 	)
 	return i, err
 }
@@ -86,7 +88,7 @@ func (q *Queries) DeleteOldNotificationEvents(ctx context.Context, before time.T
 }
 
 const getEventDelivery = `-- name: GetEventDelivery :one
-SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_events.kind AS event_kind
+SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_deliveries.reason, notification_deliveries.reason_team, notification_events.kind AS event_kind
 FROM notification_deliveries
 JOIN notification_events ON notification_events.id = notification_deliveries.event_id
 WHERE notification_deliveries.organization_id = $1 AND notification_deliveries.event_id = $2
@@ -113,6 +115,8 @@ type GetEventDeliveryRow struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	SentAt         *time.Time
+	Reason         *string
+	ReasonTeam     *string
 	EventKind      string
 }
 
@@ -134,6 +138,8 @@ func (q *Queries) GetEventDelivery(ctx context.Context, arg GetEventDeliveryPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SentAt,
+		&i.Reason,
+		&i.ReasonTeam,
 		&i.EventKind,
 	)
 	return i, err
@@ -166,8 +172,8 @@ func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (Notif
 }
 
 const insertNotificationDelivery = `-- name: InsertNotificationDelivery :exec
-INSERT INTO notification_deliveries (event_id, organization_id, recipient, recipient_key)
-VALUES ($1, $2, $3, $4)
+INSERT INTO notification_deliveries (event_id, organization_id, recipient, recipient_key, reason, reason_team)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT ON CONSTRAINT notification_deliveries_event_recipient_key DO NOTHING
 `
 
@@ -176,16 +182,20 @@ type InsertNotificationDeliveryParams struct {
 	OrganizationID uuid.UUID
 	Recipient      string
 	RecipientKey   string
+	Reason         *string
+	ReasonTeam     *string
 }
 
-// Records that the event goes to a person. A second path to the same person
-// changes nothing.
+// Records that the event goes to a person, and why. A second path to the
+// same person changes nothing.
 func (q *Queries) InsertNotificationDelivery(ctx context.Context, arg InsertNotificationDeliveryParams) error {
 	_, err := q.db.Exec(ctx, insertNotificationDelivery,
 		arg.EventID,
 		arg.OrganizationID,
 		arg.Recipient,
 		arg.RecipientKey,
+		arg.Reason,
+		arg.ReasonTeam,
 	)
 	return err
 }
@@ -286,7 +296,7 @@ func (q *Queries) ListOrganizationAdminRecipients(ctx context.Context, organizat
 }
 
 const listPendingDeliveries = `-- name: ListPendingDeliveries :many
-SELECT id, event_id, organization_id, recipient, recipient_key, status, claimed_at, subject, attempts, last_error, created_at, updated_at, sent_at FROM notification_deliveries
+SELECT id, event_id, organization_id, recipient, recipient_key, status, claimed_at, subject, attempts, last_error, created_at, updated_at, sent_at, reason, reason_team FROM notification_deliveries
 WHERE event_id = $1 AND status = 'pending'
 ORDER BY created_at, id
 `
@@ -314,6 +324,8 @@ func (q *Queries) ListPendingDeliveries(ctx context.Context, eventID uuid.UUID) 
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.SentAt,
+			&i.Reason,
+			&i.ReasonTeam,
 		); err != nil {
 			return nil, err
 		}
@@ -326,7 +338,7 @@ func (q *Queries) ListPendingDeliveries(ctx context.Context, eventID uuid.UUID) 
 }
 
 const listRecentDeliveries = `-- name: ListRecentDeliveries :many
-SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_events.kind AS event_kind
+SELECT notification_deliveries.id, notification_deliveries.event_id, notification_deliveries.organization_id, notification_deliveries.recipient, notification_deliveries.recipient_key, notification_deliveries.status, notification_deliveries.claimed_at, notification_deliveries.subject, notification_deliveries.attempts, notification_deliveries.last_error, notification_deliveries.created_at, notification_deliveries.updated_at, notification_deliveries.sent_at, notification_deliveries.reason, notification_deliveries.reason_team, notification_events.kind AS event_kind
 FROM notification_deliveries
 JOIN notification_events ON notification_events.id = notification_deliveries.event_id
 WHERE notification_deliveries.organization_id = $1
@@ -353,6 +365,8 @@ type ListRecentDeliveriesRow struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	SentAt         *time.Time
+	Reason         *string
+	ReasonTeam     *string
 	EventKind      string
 }
 
@@ -380,6 +394,8 @@ func (q *Queries) ListRecentDeliveries(ctx context.Context, arg ListRecentDelive
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.SentAt,
+			&i.Reason,
+			&i.ReasonTeam,
 			&i.EventKind,
 		); err != nil {
 			return nil, err
@@ -393,9 +409,10 @@ func (q *Queries) ListRecentDeliveries(ctx context.Context, arg ListRecentDelive
 }
 
 const listTeamOwnerRecipients = `-- name: ListTeamOwnerRecipients :many
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, teams.name AS team_name
 FROM team_members
 JOIN accounts ON accounts.id = team_members.account_id
+JOIN teams ON teams.id = team_members.team_id
 WHERE team_members.organization_id = $1 AND team_members.team_id = $2 AND team_members.role = 'owner'
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
 ORDER BY accounts.id
@@ -407,12 +424,13 @@ type ListTeamOwnerRecipientsParams struct {
 }
 
 type ListTeamOwnerRecipientsRow struct {
-	ID      uuid.UUID
-	Address string
+	ID       uuid.UUID
+	Address  string
+	TeamName string
 }
 
 // One of the Organization's Teams' Team owners, as notification
-// recipients, as for ListOrganizationAdminRecipients.
+// recipients, as for ListOrganizationAdminRecipients, and the Team's name.
 func (q *Queries) ListTeamOwnerRecipients(ctx context.Context, arg ListTeamOwnerRecipientsParams) ([]ListTeamOwnerRecipientsRow, error) {
 	rows, err := q.db.Query(ctx, listTeamOwnerRecipients, arg.OrganizationID, arg.TeamID)
 	if err != nil {
@@ -422,7 +440,7 @@ func (q *Queries) ListTeamOwnerRecipients(ctx context.Context, arg ListTeamOwner
 	var items []ListTeamOwnerRecipientsRow
 	for rows.Next() {
 		var i ListTeamOwnerRecipientsRow
-		if err := rows.Scan(&i.ID, &i.Address); err != nil {
+		if err := rows.Scan(&i.ID, &i.Address, &i.TeamName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

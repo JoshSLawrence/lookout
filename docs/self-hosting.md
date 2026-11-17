@@ -25,6 +25,7 @@ Replace them with your own.
   9. [Rotate your first client secret](#9-rotate-your-first-client-secret)
 - [Running with Docker Compose](#running-with-docker-compose)
 - [Running on Kubernetes](#running-on-kubernetes)
+- [Rotating the sign-in client secret](#rotating-the-sign-in-client-secret)
 - [Rotating the master key](#rotating-the-master-key)
 - [Upgrading](#upgrading)
 - [Backups](#backups)
@@ -83,7 +84,17 @@ how to fix it, so a misconfigured deployment fails at once rather than later.
 Microsoft Graph and Key Vault. `fake` swaps them, and sign-in and mail, for
 seeded in-memory fakes for development: anyone can sign in, and nothing
 reaches Azure. Never run a real deployment in fake mode; Lookout logs a
-loud warning at start-up when it's on.
+loud warning at start-up when it's on. `api` and `worker` also refuse to
+start in fake mode when `LOOKOUT_PUBLIC_BASE_URL` is anything but
+`localhost` or a loopback address, since anyone who reaches the fake
+sign-in page can sign in as the seeded Platform operator. Only for a
+throwaway demo with no real data, set `LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST`
+to `true` to run it there anyway. The check only reads
+`LOOKOUT_PUBLIC_BASE_URL`: it catches a misconfiguration, but it can't see
+how the stack is actually reached. A fake-mode stack left at
+`http://localhost:8080` behind a reverse proxy or a tunnel is still open
+to anyone who reaches it, so never put one behind either, and never expose
+`/api/v1/auth/fake/*` anywhere else.
 
 ### Server settings
 
@@ -104,12 +115,13 @@ and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 | `LOOKOUT_WORKER_LISTEN_ADDR`       | `worker`               | No                                               | `:8082`                                              | No      | The `host:port` the worker's health checks and metrics listen on. |
 | `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | `api`, `worker`        | No                                               | none                                                 | No      | Comma-separated Key Vault DNS suffixes, besides `vault.azure.net`, that Rotation bindings may use, for sovereign clouds, such as `vault.azure.cn,vault.usgovcloudapi.net`. Lookout calls no other Key Vault hosts. |
 | `LOOKOUT_PUBLIC_BASE_URL`          | `api`, `worker`        | `api`, in real mode                              | none; `http://localhost:8080` in fake mode           | No      | The URL people open Lookout on, with no path, such as `https://lookout.contoso.example`. It must be `https`, except for `localhost`, because Lookout's cookies are Secure. `api` builds the sign-in redirect URI from it, and sign-in only works there: opened at any other address, the web app moves to this URL. `worker` uses it, if set, to link its emails back to Lookout: set it for both. |
-| `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`                  | In real mode                                     | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). |
+| `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`, `worker`        | `api`, in real mode                              | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). `worker` uses it, if set, to check which Entra tenants have [approved Lookout's sign-in](#sign-in-from-other-entra-tenants): set it for both. |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
 | `LOOKOUT_PLATFORM_OPERATORS`       | `api`                  | No, but without one nobody can create an Organization | none; the fake sign-in page's seeded Platform operator in fake mode | No | Comma-separated `<tenant ID>:<object ID>` pairs: each [Platform operator](#3-name-the-first-platform-operator)'s home Entra tenant ID and object ID. |
 | `LOOKOUT_TRUSTED_PROXIES`          | `api`                  | No                                               | none; the Compose network's subnet in Compose        | No      | Comma-separated CIDRs, such as `172.16.123.0/24`, of the proxies in front of `api`: the `web` container's nginx, and any reverse proxy in front of `web`. `api` takes a request's client IP from `X-Forwarded-For` only when the request comes from one of them; see [Client IPs](#client-ips). |
 | `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections and Mail connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR`      | `api`, `worker`        | No; fake mode only                               | `localhost:1025` (`mailpit:1025` in Compose)         | No      | The SMTP server, normally Mailpit, that fake mode delivers notification email to instead of Graph. Real mode ignores it: each Organization's Mail connection sends through Graph. |
+| `LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST` | `api`, `worker`       | No; fake mode only                               | `false`                                              | No      | `true` lets fake mode run with a `LOOKOUT_PUBLIC_BASE_URL` other than `localhost` or a loopback address, where anyone who reaches it can sign in. Only for a throwaway demo with no real data. |
 
 **`_FILE` variants.** For the four settings that hold secrets, set either the
 variable or its `_FILE` variant, never both. A `_FILE` variant names a file
@@ -180,9 +192,10 @@ private range such as `192.168.0.0/16`. Lookout refuses `0.0.0.0/0` and
   trusts only that, so the two can't disagree. It also covers a proxy on the
   host, which reaches `web`'s published port from the network's gateway;
   Compose publishes that port on `127.0.0.1` only, so nothing else can. On
-  Kubernetes, use the cluster's pod CIDR, and keep `api` unreachable from
-  outside the cluster. Left unset, every client looks like `web`, and they
-  all share one budget.
+  Kubernetes, use the cluster's pod CIDR (the Helm chart's
+  `config.trustedProxies`), and keep `api` unreachable from outside the
+  cluster, as the chart's NetworkPolicies do. Left unset, every client
+  looks like `web`, and they all share one budget.
 - **Behind another reverse proxy, add its address.** Caddy, `tailscale
   serve`, a load balancer or an ingress controller in front of `web` passes
   the client's address on in `X-Forwarded-For`, and `api` believes it only
@@ -243,7 +256,10 @@ audit log.
 River, the job queue, reindexes its jobs table every night from `worker`.
 `migrate` grants the app role the `MAINTAIN` privilege (Postgres 17 and
 later) on that table alone for it, which allows reindexing, vacuuming and
-locking it, but not altering it.
+locking it, but not altering it. If `worker` stops mid-reindex, it leaves
+behind an invalid index ending `_ccnew` or `_ccold` that only the owner role
+may drop, and River skips reindexing while it's there. Each `migrate` run
+drops it.
 
 **With Docker Compose**, `compose.yaml`'s Postgres creates both roles itself,
 with the passwords in `POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD`,
@@ -275,6 +291,10 @@ so it could drop the audit log, and `api` and `worker` refuse to start as it.
 
 Then give `migrate` the owner role's URL and `api` and `worker` the app
 role's, and run `migrate` before starting them.
+
+**With the Helm chart**, its optional role setup Job can run this SQL for
+you on the first install: see
+[Running on Kubernetes](#running-on-kubernetes).
 
 ## Setting up from scratch
 
@@ -343,15 +363,13 @@ printf '%s' "$secret" > secrets/signin_client_secret; unset secret
 
 People from other tenants consent to these permissions for themselves the
 first time they sign in, unless their tenant blocks user consent; then one of
-their admins grants it once, at
-`https://login.microsoftonline.com/<their tenant ID>/adminconsent?client_id=<client-id>`.
+their admins approves it once. See
+[Sign-in from other Entra tenants](#sign-in-from-other-entra-tenants).
 
 Lookout doesn't rotate the sign-in app registration's client secret, because
-it reads it only from deployment config. Note its expiry. Once the app
-registration's Entra tenant is registered in an Organization (step 6), you
-can claim it with a Team, or subscribe to it, so Lookout emails an Expiry
-warning before it expires. Then create a new client secret, update the file,
-and restart `api`.
+it reads it only from deployment config. Note its expiry, and replace it
+before then: see
+[Rotating the sign-in client secret](#rotating-the-sign-in-client-secret).
 
 ### 2. Generate the master key
 
@@ -412,9 +430,9 @@ Entra tenants, settings, notifications and audit log.
 3. Optionally, adjust the **Organization defaults**, such as the rotation
    threshold, Lifetime and notification offsets.
 
-To let other people in, invite them by their UPN (user principal name) on
-the **Invitations** page; they accept on their Account page after signing
-in. Invitations match the UPN only, never the email claim
+To let other people in, invite them by their UPN (user principal name) with
+**Invite** on the **Members** page; they accept on their Account page after
+signing in. Invitations match the UPN only, never the email claim
 ([ADR-0010](adr/0010-invitations-match-upn-only.md)). Alternatively, step 6's
 **Users may sign in** lets anyone from a registered Entra tenant sign in,
 though joining an Organization still takes an Invitation.
@@ -452,6 +470,56 @@ creating it and registering the tenant. In short:
 - As an Organization admin, open **Entra tenants → Register an Entra tenant**,
   enter the tenant ID, client ID and client secret, and choose **Test
   connection**. The worker then syncs the tenant every 60 seconds.
+
+#### Sign-in from other Entra tenants
+
+The sign-in app registration lives in your tenant, but it's multi-tenant, so
+people from any Entra tenant can sign in with it
+([ADR-0009](adr/0009-entra-only-sign-in.md)). The first time someone from a
+tenant signs in, Entra asks them to consent to its `openid`, `profile` and
+`email` permissions. Many tenants let people consent only to apps from a
+[verified publisher](https://learn.microsoft.com/entra/identity-platform/publisher-verification-overview),
+and a self-hosted Lookout's sign-in app registration isn't one. Then people
+see **Need admin approval** ("needs permission to access resources in your
+organization that only an admin can grant") and can't sign in until one of
+that tenant's admins approves Lookout once, for everyone there.
+
+Each Entra tenant's card on the **Entra tenants** page shows Organization
+admins what they need:
+
+- The note "People from this tenant may need an admin to approve Lookout's
+  sign-in first."
+- A **Sign-in approval** status: **Sign-in approved** when the tenant has a
+  service principal (enterprise app) for the sign-in app registration,
+  **Not yet approved** when it has none, and **Unknown** when Lookout hasn't
+  checked yet or Graph refused the check, such as when the Entra connection
+  has lost `Application.Read.All` or its client secret no longer works. A
+  check that may pass on its own, such as throttling, keeps the last status. The
+  worker checks through the tenant's Entra connection, with the
+  `Application.Read.All` it already has, every few minutes as it syncs. It
+  needs `LOOKOUT_SIGNIN_CLIENT_ID` for that: without it, every tenant shows
+  **Unknown**.
+- The tenant's **admin-consent link**, to send to one of its admins, such as
+  a Cloud Application Administrator or Global Administrator:
+
+  ```text
+  https://login.microsoftonline.com/<tenant ID>/v2.0/adminconsent?client_id=<sign-in client ID>&redirect_uri=<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback&scope=openid%20profile%20email
+  ```
+
+The link uses Entra's v2.0 admin-consent endpoint, which needs a redirect URI
+registered on the sign-in app registration. It uses the sign-in redirect URI,
+`<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback`, which
+[step 1](#1-create-the-sign-in-app-registration) already registered, so
+there's nothing to add. After approving, Entra returns the admin to Lookout's
+sign-in page, which says the approval went through; it doesn't sign them in.
+If they decline, the page says sign-in was cancelled.
+
+A tenant can also have a service principal because someone there consented
+for themselves, before the tenant restricted user consent. It then shows as
+**Sign-in approved**, though other people there may still be asked; the
+admin-consent link fixes that for everyone. Approving Lookout's sign-in
+doesn't let anyone in by itself: people still need an Invitation, or their
+Entra tenant registered with **Users may sign in**.
 
 ### 7. Set up the Mail connection
 
@@ -611,44 +679,40 @@ Notes:
 
 ## Running on Kubernetes
 
-Lookout needs no operator or chart. Run:
+The Helm chart in [`charts/lookout`](../charts/lookout) runs Lookout on
+Kubernetes 1.29 or later:
 
-- `migrate` as a **Job** that must finish before `api` and `worker` roll out:
-  with Helm, a `pre-install,pre-upgrade` hook; with Argo CD, a `PreSync` hook;
-  with plain `kubectl`, apply it, wait for it, then apply the rest. A Job's
-  pod template can't change, so give each release's Job its own name or
-  delete the old one first.
-- **A hook runs before the release's other resources exist**, so the Job's
-  ConfigMap and Secret must exist first: create them beforehand, as below, or
-  make them hooks too, with a lower `helm.sh/hook-weight` than the Job's (and
-  `helm.sh/hook-delete-policy: before-hook-creation`, so upgrades replace
-  them), or with Argo CD, an earlier `argocd.argoproj.io/sync-wave` in the
-  same `PreSync` phase.
-- `api` and `worker` as **Deployments**. Both are stateless; one replica of
-  each is enough, and more are safe.
-- `web` as a Deployment behind your ingress, which terminates TLS. Route
-  everything to `web`: it proxies `/api/` to `api`. Don't expose `api`'s or
-  `worker`'s ports outside the cluster, since they also serve `/metrics`.
-- **Secrets as mounted files**, through the `_FILE` variables. Keep the
-  owner role's database URL in a Secret of its own, mounted only into the
-  `migrate` Job.
+- `migrate` as a **Job** that Helm runs before each install and upgrade (a
+  `pre-install,pre-upgrade` hook), as the owner role. The new `api` and
+  `worker` roll out only once it succeeds.
+- `api`, `worker` and `web` as **Deployments**, with Services for `api` and
+  `web`. All three are stateless; one replica each is enough, and more are
+  safe.
+- Optionally, a **role setup Job** that creates the
+  [database roles](#database-roles) before `migrate`, and an **Ingress**.
+- **NetworkPolicies**, so only `web` reaches `api`, and only Lookout's
+  database clients reach Postgres.
 
-**nginx needs fully qualified names.** nginx resolves `LOOKOUT_API_UPSTREAM`
-with its own resolver, which doesn't apply the pod's DNS search domains. Set
-`LOOKOUT_API_UPSTREAM` to the Service's FQDN, such as
-`http://lookout-api.lookout.svc.cluster.local:8081`, and `LOOKOUT_DNS_RESOLVER`
-to the cluster DNS Service's IP:
+Every pod runs as a non-root user with a read-only root filesystem, no
+capabilities, the `RuntimeDefault` seccomp profile and no service account
+token, which meets the `restricted` Pod Security Standard. Probes use
+`/readyz` and `/healthz`.
 
-```sh
-kubectl -n kube-system get service kube-dns -o jsonpath='{.spec.clusterIP}'
-```
+**The chart never holds a secret.** You create the Secrets; the chart mounts
+each key as a file that a `_FILE` variable names, into only the pods that
+use it: `api` gets the app role's database URL, the master key and the
+sign-in client secret; `worker` the app role's database URL and the master
+key; `migrate` the owner role's database URL alone.
 
-A minimal example, in the `lookout` namespace, with Postgres outside the
-cluster and its [database roles](#database-roles) created. Create the Secrets
-from the files of steps 1 and 2 and the two roles' database URLs, so no
-secret is in a manifest or your shell history:
+### 1. Create the Secrets
+
+In the `lookout` namespace, with Postgres outside the cluster and its
+[database roles](#database-roles) created, create the Secrets from the files
+of steps 1 and 2 and the two roles' database URLs, so no secret is in a
+manifest or your shell history:
 
 ```sh
+kubectl create namespace lookout
 db='db.contoso.example:5432/lookout?sslmode=verify-full'
 printf 'App role password: '; read -rs pw; echo
 (umask 077 && printf 'postgres://lookout_app:%s@%s\n' "$pw" "$db" > secrets/database_url)
@@ -658,177 +722,297 @@ kubectl -n lookout create secret generic lookout \
   --from-file=master-key=secrets/master_key \
   --from-file=signin-client-secret=secrets/signin_client_secret \
   --from-file=database-url=secrets/database_url
+# The owner role's URL, in a Secret of its own: only migrate mounts it.
 kubectl -n lookout create secret generic lookout-migrate \
   --from-file=database-url=secrets/migrate_database_url
 ```
 
-Then apply the rest. Replace the image tags, names and the resolver IP with
-your own.
+In practice, keep the Secrets' values out of your cluster's manifests too,
+for example with External Secrets or the Key Vault provider for the Secrets
+Store CSI driver syncing them into Kubernetes Secrets. The chart only needs
+each Secret's name and key.
+
+### 2. Write your values
+
+`values.yaml` in the chart describes every value. A real deployment needs
+these, in `lookout-values.yaml`:
 
 ```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: lookout
-  namespace: lookout
-data:
-  LOOKOUT_AZURE: real
-  # api and worker read it; migrate reads its own, set on the Job.
-  LOOKOUT_DATABASE_URL_FILE: /etc/lookout/database-url
-  LOOKOUT_PUBLIC_BASE_URL: https://lookout.contoso.example
-  LOOKOUT_SIGNIN_CLIENT_ID: 00000000-0000-0000-0000-000000000000
-  LOOKOUT_SIGNIN_CLIENT_SECRET_FILE: /etc/lookout/signin-client-secret
-  LOOKOUT_MASTER_KEY_FILE: /etc/lookout/master-key
-  LOOKOUT_PLATFORM_OPERATORS: 00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000
-  # The cluster's pod CIDR, which web reaches api from.
-  LOOKOUT_TRUSTED_PROXIES: 10.244.0.0/16
----
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: lookout-migrate-1-0-0
-  namespace: lookout
-  annotations:
-    # With Helm, run it before each install and upgrade.
-    helm.sh/hook: pre-install,pre-upgrade
-spec:
-  backoffLimit: 3
-  ttlSecondsAfterFinished: 86400
-  template:
-    spec:
-      restartPolicy: Never
-      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532 }
-      containers:
-        - name: migrate
-          image: ghcr.io/joshslawrence/lookout-server:1.0.0
-          args: [migrate]
-          envFrom: [{ configMapRef: { name: lookout } }]
-          # The owner role's URL, which only this Job mounts.
-          env: [{ name: LOOKOUT_MIGRATE_DATABASE_URL_FILE, value: /etc/lookout-migrate/database-url }]
-          volumeMounts: [{ name: migrate-secrets, mountPath: /etc/lookout-migrate, readOnly: true }]
-          securityContext:
-            readOnlyRootFilesystem: true
-            allowPrivilegeEscalation: false
-            capabilities: { drop: [ALL] }
-      volumes:
-        - { name: migrate-secrets, secret: { secretName: lookout-migrate, defaultMode: 0440 } }
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: lookout-api
-  namespace: lookout
-spec:
-  replicas: 2
-  selector: { matchLabels: { app: lookout-api } }
-  template:
-    metadata: { labels: { app: lookout-api } }
-    spec:
-      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532 }
-      containers:
-        - name: api
-          image: ghcr.io/joshslawrence/lookout-server:1.0.0
-          args: [api]
-          envFrom: [{ configMapRef: { name: lookout } }]
-          ports: [{ name: http, containerPort: 8081 }]
-          readinessProbe: { httpGet: { path: /readyz, port: http } }
-          livenessProbe: { httpGet: { path: /healthz, port: http } }
-          volumeMounts: [{ name: secrets, mountPath: /etc/lookout, readOnly: true }]
-          securityContext:
-            readOnlyRootFilesystem: true
-            allowPrivilegeEscalation: false
-            capabilities: { drop: [ALL] }
-      volumes:
-        - { name: secrets, secret: { secretName: lookout, defaultMode: 0440 } }
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: lookout-api
-  namespace: lookout
-spec:
-  selector: { app: lookout-api }
-  ports: [{ name: http, port: 8081, targetPort: http }]
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: lookout-worker
-  namespace: lookout
-spec:
-  replicas: 1
-  selector: { matchLabels: { app: lookout-worker } }
-  template:
-    metadata: { labels: { app: lookout-worker } }
-    spec:
-      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532 }
-      containers:
-        - name: worker
-          image: ghcr.io/joshslawrence/lookout-server:1.0.0
-          args: [worker]
-          envFrom: [{ configMapRef: { name: lookout } }]
-          ports: [{ name: http, containerPort: 8082 }]
-          readinessProbe: { httpGet: { path: /readyz, port: http } }
-          livenessProbe: { httpGet: { path: /healthz, port: http } }
-          volumeMounts: [{ name: secrets, mountPath: /etc/lookout, readOnly: true }]
-          securityContext:
-            readOnlyRootFilesystem: true
-            allowPrivilegeEscalation: false
-            capabilities: { drop: [ALL] }
-      volumes:
-        - { name: secrets, secret: { secretName: lookout, defaultMode: 0440 } }
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: lookout-web
-  namespace: lookout
-spec:
-  replicas: 2
-  selector: { matchLabels: { app: lookout-web } }
-  template:
-    metadata: { labels: { app: lookout-web } }
-    spec:
-      securityContext: { runAsNonRoot: true }
-      containers:
-        - name: web
-          image: ghcr.io/joshslawrence/lookout-web:1.0.0
-          env:
-            - { name: LOOKOUT_API_UPSTREAM, value: "http://lookout-api.lookout.svc.cluster.local:8081" }
-            - { name: LOOKOUT_DNS_RESOLVER, value: "10.96.0.10" }  # the kube-dns Service's IP
-          ports: [{ name: http, containerPort: 8080 }]
-          readinessProbe: { httpGet: { path: /, port: http } }
-          securityContext:
-            readOnlyRootFilesystem: true
-            allowPrivilegeEscalation: false
-            capabilities: { drop: [ALL] }
-          # nginx writes only its pid, temp files and the rendered config.
-          volumeMounts:
-            - { name: tmp, mountPath: /tmp }
-            - { name: cache, mountPath: /var/cache/nginx }
-            - { name: conf, mountPath: /etc/nginx/conf.d }
-      volumes:
-        - { name: tmp, emptyDir: {} }
-        - { name: cache, emptyDir: {} }
-        - { name: conf, emptyDir: {} }
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: lookout-web
-  namespace: lookout
-spec:
-  selector: { app: lookout-web }
-  ports: [{ name: http, port: 8080, targetPort: http }]
+config:
+  publicBaseUrl: https://lookout.contoso.example
+  signinClientId: 00000000-0000-0000-0000-000000000000
+  platformOperators: 00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000
+  # The cluster's pod CIDR, which web reaches api from, plus any proxy in
+  # front of web that isn't in it. See "Client IPs".
+  trustedProxies: 10.244.0.0/16
+secrets:
+  databaseUrl: { name: lookout, key: database-url }
+  migrateDatabaseUrl: { name: lookout-migrate, key: database-url }
+  masterKey: { name: lookout, key: master-key }
+  signinClientSecret: { name: lookout, key: signin-client-secret }
+image:
+  # Pin the images you deploy. The tag defaults to the chart's appVersion.
+  server: { tag: 1.0.0 }
+  web: { tag: 1.0.0 }
+ingress:
+  enabled: true
+  className: nginx
+  # The host defaults to config.publicBaseUrl's.
+  tlsSecretName: lookout-tls
+networkPolicy:
+  postgres:
+    # Where Postgres is. Empty allows port 5432 to any address.
+    to:
+      - ipBlock: { cidr: 10.20.0.4/32 }
 ```
 
-Point your Ingress, or Gateway API route, for `lookout.contoso.example` at
-the `lookout-web` Service on port 8080, with TLS, keeping the browser's
-`Host` header (ingress controllers do by default). In practice, keep the
-Secret out of your manifests, for example with the Key Vault provider for the
-Secrets Store CSI driver or External Secrets, and add resource requests,
-NetworkPolicies allowing egress only to cluster DNS, Postgres, Entra, Graph
-and your vaults, and a PodDisruptionBudget to suit your cluster.
+The chart refuses to render, saying what to set, if a value it needs is
+missing, and `values.schema.json` rejects values of the wrong shape.
+
+### 3. Install
+
+From a checkout of the release you deploy:
+
+```sh
+helm install lookout ./charts/lookout --namespace lookout --values lookout-values.yaml --wait --timeout 15m
+```
+
+Helm runs `migrate` first, then rolls out the rest. To upgrade, check out
+the new release, update the image tags, and run `helm upgrade` with the same
+arguments: `migrate` runs again first, and if it fails, the upgrade stops
+before `api` and `worker` change. Its Job stays for a day
+(`migrate.ttlSecondsAfterFinished`), so you can read its logs with
+`kubectl -n lookout logs job/lookout-migrate`.
+
+Notes:
+
+- **Creating the database roles with the chart.** Instead of running the
+  [database roles](#database-roles) SQL yourself, set
+  `database.roleSetup.enabled: true` for the first install. A Job then runs
+  that SQL before `migrate`, with the `postgres` image, as a Postgres
+  administrator. It connects to Lookout's database, which must exist, with
+  a [libpq service file](https://www.postgresql.org/docs/current/libpq-pgservice.html)
+  rather than a URL, so the administrator's password is never on a command
+  line. It also needs the two roles' passwords, the same ones as in the
+  database URLs:
+
+  ```sh
+  printf 'Administrator password: '; read -rs pw; echo
+  (umask 077 && printf '[lookout-admin]\nhost=db.contoso.example\nport=5432\ndbname=lookout\nuser=postgres\npassword=%s\nsslmode=verify-full\n' "$pw" > secrets/pg_service.conf); unset pw
+  kubectl -n lookout create secret generic lookout-postgres-admin \
+    --from-file=pg_service.conf=secrets/pg_service.conf
+  printf 'Owner role password: '; read -rs owner; echo
+  printf 'App role password: '; read -rs app; echo
+  (umask 077 && printf '%s' "$owner" > secrets/owner_password && printf '%s' "$app" > secrets/app_password); unset owner app
+  kubectl -n lookout create secret generic lookout-role-passwords \
+    --from-file=owner-password=secrets/owner_password \
+    --from-file=app-password=secrets/app_password
+  ```
+
+  ```yaml
+  database:
+    roleSetup:
+      enabled: true
+      # The service file, and the [section] in it to use.
+      adminServiceFile: { name: lookout-postgres-admin, key: pg_service.conf }
+      adminService: lookout-admin
+      ownerPassword: { name: lookout-role-passwords, key: owner-password }
+      appPassword: { name: lookout-role-passwords, key: app-password }
+  ```
+
+  It creates only the roles that don't exist yet, and sets both roles'
+  passwords; psql hashes them first, so Postgres never receives or logs them
+  in plain text. Once the install succeeds, turn it off, and delete both
+  Secrets and their files, so nothing in the cluster holds administrator
+  credentials. It can't upgrade a deployment from before the
+  roles existed: see
+  [Upgrading to separate database roles](#upgrading-to-separate-database-roles).
+- **nginx needs fully qualified names.** nginx resolves
+  `LOOKOUT_API_UPSTREAM` with its own resolver, which doesn't apply the pod's
+  DNS search domains. The chart sets it to the `api` Service's fully
+  qualified name, `http://<release>-api.<namespace>.svc.cluster.local:8081`,
+  and `LOOKOUT_DNS_RESOLVER` to the cluster DNS Service,
+  `kube-dns.kube-system.svc.cluster.local`, which nginx looks up once as it
+  starts. If your cluster's DNS domain isn't `cluster.local`, set
+  `clusterDomain`; if its DNS Service isn't `kube-dns` in `kube-system`, set
+  `web.dnsResolver` to its name or IP. To proxy elsewhere, set
+  `web.apiUpstream`.
+- **TLS and the Ingress.** Whatever terminates TLS must serve the name in
+  `config.publicBaseUrl` and pass the browser's `Host` header through
+  unchanged, as ingress controllers do by default. `web` already sends the
+  Content Security Policy and other security headers; consider adding an
+  HSTS header at the ingress controller. Without `ingress.enabled`, point
+  your own Ingress or Gateway API route at the `<release>-web` Service, port
+  8080.
+- **NetworkPolicies** need a CNI that enforces them, such as Calico or
+  Cilium. With `networkPolicy.enabled` (the default), the chart allows:
+
+  | Pods                          | May be reached by                    | May reach |
+  | ----------------------------- | ------------------------------------ | --------- |
+  | `web`                         | anyone on 8080, or `webFrom`         | `api` on 8081, and cluster DNS |
+  | `api`                         | `web`, and `apiMetricsFrom`, on 8081 | cluster DNS, Postgres, and HTTPS (443) |
+  | `worker`                      | `metricsFrom` on 8082 only           | cluster DNS, Postgres, and HTTPS (443) |
+  | `migrate`, role setup         | nothing                              | cluster DNS and Postgres |
+
+  Narrow them for your cluster: `networkPolicy.postgres.to` to where
+  Postgres is, `azureTo` to the addresses of Entra, Graph and your vaults
+  (or an egress proxy), and `webFrom` to your ingress controller's
+  namespace. If cluster DNS isn't the `k8s-app: kube-dns` pods in
+  `kube-system`, as with NodeLocal DNSCache, set `networkPolicy.dns.to`. If
+  Postgres runs in Lookout's namespace, set `networkPolicy.postgres.podSelector`
+  to its pods' labels, and the chart admits only `api`, `worker`, `migrate`
+  and the role setup Job to them. NetworkPolicies add up, so another policy
+  selecting the same pods can still allow more.
+
+  The policies the Jobs need are also Helm hooks, created before them, so
+  the Jobs can reach DNS and Postgres even in a namespace whose other
+  policies deny everything by default. In fake mode with
+  `config.fakeMailSmtpAddr` set, `api` and `worker` may also reach that
+  address's port, for Mailpit or another SMTP server.
+- **Changing a Secret doesn't restart anything.** Lookout reads its files
+  once at start-up, so after changing one, restart what uses it:
+  `kubectl -n lookout rollout restart deployment/lookout-api deployment/lookout-worker`.
+  `api` and `worker` mount the same master key Secret, so they always get
+  the same keyring, as [Rotating the master key](#rotating-the-master-key)
+  needs.
+- **Resources.** The chart requests a little CPU and memory for each pod and
+  sets no limits; set `api.resources`, `worker.resources`, `web.resources`
+  and `migrate.resources` to suit your cluster. For more replicas, set
+  `api.replicas`, `worker.replicas` and `web.replicas`, and consider a
+  PodDisruptionBudget.
+- **Don't expose `api`'s or `worker`'s ports outside the cluster**, since
+  they also serve `/metrics`. To scrape `worker`, list your Prometheus in
+  `networkPolicy.metricsFrom`, which opens only `worker`'s health and
+  metrics port. Scraping `api` needs `networkPolicy.apiMetricsFrom`, which
+  opens all of port 8081, the whole API, and NetworkPolicy can't narrow it
+  to `/metrics`. Anything listed there whose address is in
+  `config.trustedProxies`, as every pod is when it holds the pod CIDR, can
+  also set `X-Forwarded-For` and so pick the client IP that `api`
+  rate-limits sign-in by (see [Client IPs](#client-ips)). List only your
+  Prometheus pods, as narrowly as you can.
+- **Argo CD** runs the chart's hooks as `PreSync` hooks, so `migrate` still
+  runs first. **Without Helm**, `helm template` renders plain manifests;
+  `kubectl apply` ignores the hook annotations, so apply the Jobs first, wait
+  for them to complete, then apply the rest. A Job's pod template can't
+  change, so delete the last release's Job first.
+
+## Rotating the sign-in client secret
+
+Lookout doesn't rotate the
+[sign-in app registration](#1-create-the-sign-in-app-registration)'s client
+secret. It belongs to the whole deployment rather than to any one
+Organization, it's needed before anyone can sign in, and Lookout can't write
+to Docker or Kubernetes secrets. Replace it by hand before it expires.
+
+An app registration can have several client secrets at once, so sign-in
+never stops: add the new one, switch `api` to it, check sign-in, and only
+then delete the old one. Only `api` reads the sign-in client secret, and only
+as it starts, so `worker`, `web` and `migrate` need nothing. Sessions live in
+Postgres, so restarting `api` signs nobody out.
+
+> **Tip:** if the sign-in app registration lives in an Entra tenant that an
+> Organization has registered ([step 6](#6-register-an-entra-tenant)), let
+> Lookout remind you. Create a Subscription that chooses the sign-in app
+> registration, or claim it with a Team, and Lookout emails Expiry warnings
+> before its client secret expires, at the Organization's Expiry warning
+> offsets: 30, 14 and 7 days before, unless an Organization admin changes
+> them.
+
+### 1. Add a new client secret
+
+Keep the old client secret. `--append` adds the new one beside it; without
+it, `az ad app credential reset` deletes every other client secret, and
+sign-in stops until `api` has the new one. This writes the new value
+straight to a file, so it isn't on your screen:
+
+```sh
+(umask 077 && az ad app credential reset --id <client-id> \
+  --display-name "Lookout sign-in $(date +%F)" --years 1 --append \
+  --query password -o tsv > secrets/signin_client_secret.new)
+```
+
+In the Entra admin center: the app registration's **Certificates & secrets →
+New client secret**. Copy its **Value**, not its Secret ID, and write it to
+the file:
+
+```sh
+printf 'New sign-in client secret: '; read -rs secret; echo
+(umask 077 && printf '%s' "$secret" > secrets/signin_client_secret.new); unset secret
+```
+
+### 2. Give `api` the new client secret
+
+**Docker Compose.** Replace the secret file, keeping it readable by UID
+`65532`, then recreate `api` alone, so it mounts the new file:
+
+```sh
+sudo chown 65532:65532 secrets/signin_client_secret.new
+sudo chmod 400 secrets/signin_client_secret.new
+mv secrets/signin_client_secret.new secrets/signin_client_secret
+docker compose -f compose.yaml -f compose.production.yaml up -d --no-deps --force-recreate api
+```
+
+Compose runs one `api` container, so API requests fail for the few seconds
+it takes to start. Rotations and emails carry on, since `worker` keeps
+running.
+
+**Kubernetes.** Put the new value under the Secret key that `api` mounts
+as `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE`, `signin-client-secret` in the
+`lookout` Secret of [the example](#running-on-kubernetes). How depends on
+how you manage the Secret:
+
+- **Created with `kubectl`**, as in the example: patch that one key from
+  a file, so the value isn't in your shell history or the process list:
+
+  ```sh
+  (umask 077 && printf '{"data":{"signin-client-secret":"%s"}}' \
+    "$(base64 < secrets/signin_client_secret.new | tr -d '\n')" > secrets/signin_patch.json)
+  kubectl -n lookout patch secret lookout --type merge --patch-file secrets/signin_patch.json
+  rm secrets/signin_patch.json
+  mv secrets/signin_client_secret.new secrets/signin_client_secret
+  ```
+
+- **Synced from a vault**, for example by External Secrets or the Secrets
+  Store CSI driver: store the new value in the vault, and wait for the next
+  sync before you restart `api`; External Secrets shows it on the
+  `ExternalSecret`'s status.
+- **Rendered by Helm, Kustomize or another tool**: change the value at its
+  source and apply it as usual.
+
+Kubernetes updates the mounted file in running pods after a while, but `api`
+reads it only as it starts, so restart it:
+
+```sh
+kubectl -n lookout rollout restart deployment/lookout-api
+kubectl -n lookout rollout status deployment/lookout-api
+```
+
+A rolling restart starts each new pod, and waits for it to be ready, before
+it stops an old one, so sign-in keeps working throughout. Old pods keep
+using the old client secret until they stop, which is why it stays valid
+until step 4.
+
+### 3. Check sign-in works
+
+Your current session doesn't prove anything: `api` uses the client secret
+only when someone signs in. Sign in to Lookout in a private browser window.
+If sign-in fails with `AADSTS7000215` in `api`'s `sign-in failed` log line,
+`api` doesn't have the new value: check the file, or the Secret key, holds
+the client secret's **Value**, then restart `api` again.
+
+### 4. Delete the old client secret
+
+Once every `api` runs with the new client secret, and sign-in works, delete
+the old one. List the client secrets to find its key ID, then delete it:
+
+```sh
+az ad app credential list --id <client-id> \
+  --query "[].{name:displayName, keyId:keyId, expires:endDateTime}" -o table
+az ad app credential delete --id <client-id> --key-id <old key ID>
+```
+
+In the Entra admin center: the app registration's **Certificates & secrets**,
+then delete the old client secret. Note the new one's expiry for next time.
 
 ## Rotating the master key
 
@@ -893,6 +1077,8 @@ the old key.
 3. Run the new release's `migrate` to completion.
 4. Roll out the new `api`, `worker` and `web`.
 
+With the Helm chart, `helm upgrade` does steps 3 and 4, in order.
+
 Migrations are strictly ordered and only move forward. Each release's
 `migrate` holds every migration up to that release, numbered, and applies the
 ones the database hasn't had, in order, under a Postgres advisory lock, so
@@ -904,7 +1090,7 @@ don't run an older release against a database a newer one has migrated. To go
 back, restore the backup from step 2.
 
 The old `api` and `worker` keep running while `migrate` runs, unless a
-release's notes say to stop them first. `api` and `worker` refuse to start
+release's notes, or a section below, say to stop them first. `api` and `worker` refuse to start
 until `migrate` has run. `GET /api/v1/meta` returns the running version.
 
 ### Upgrading to key check values
@@ -915,6 +1101,30 @@ trusts the keyring it's given to do so, with one safeguard: if client
 secrets are already stored under a version, at least one of them must
 decrypt with that version's key. Start it with the keyring you've been
 running, unchanged.
+
+### Upgrading to the filterable audit log
+
+Migration 00024 records, for each audit log entry, the app registration,
+Team and Entra tenant it relates to, so the audit log can be filtered by
+them, and fills them in for the entries already there. Upgrade to it with
+`api` and `worker` stopped:
+
+1. [Back up](#backups) Postgres.
+2. Stop `api` and `worker`.
+3. Run the new release's `migrate` to completion.
+4. Start the new `api`, `worker` and `web`.
+
+An old `api` or `worker` that's still running doesn't know the new columns,
+so every entry it writes between `migrate` finishing and its own restart
+keeps no related objects for good: the backfill has already run, and the
+audit log is append-only. Those entries are still in the audit log, but
+filtering by app registration, Team or Entra tenant leaves them out.
+
+00024 fills in the existing entries and builds 8 indexes in one
+transaction, holding an ACCESS EXCLUSIVE lock on the audit log until it
+commits. Nothing can read or write the audit log meanwhile, so every change
+that writes an audit entry waits for it. It takes longer the more entries the
+audit log has; plan the downtime accordingly.
 
 ### Upgrading to separate database roles
 
@@ -1055,7 +1265,7 @@ Back up three things, separately:
   they open the connection client secrets. Without it, a restored database
   works, but every Entra connection's and Mail connection's client secret has
   to be entered again.
-- **The deployment config**: your `.env` and override file, or manifests, and
+- **The deployment config**: your `.env` and override file, or Helm values, and
   the sign-in client secret, or a way to create a new one.
 
 The client secrets Lookout rotates live only in your Key Vaults
@@ -1065,6 +1275,23 @@ tenant is rebuilt by sync, so it needs no backup of its own. Restoring an
 older backup does lose what Lookout did since: a rotation it made after the
 backup looks like a change made outside Lookout, so its binding may show as
 broken, to be repaired from the app registration's page.
+
+A backup, or a snapshot you clone, taken in the middle of a rotation can hold
+that rotation's attempt to create a client secret without the record that it
+succeeded. The restored database then sees an attempt that never resolved,
+and its first cleanup run's sweep would take the client secret that rotation
+created, which the original deployment may be using, for an orphaned client
+secret. So when you restore, or clone, set every Organization's **Orphan
+handling** to **Report only** in the restored database before you start the
+worker:
+
+```sql
+UPDATE organizations SET orphan_handling = 'report_only';
+```
+
+After the first cleanup run, ten minutes after the worker starts, check what
+it reported, and set Orphan handling back to Delete, on each Organization's
+defaults page, where you want it.
 
 ## Troubleshooting
 
@@ -1175,10 +1402,16 @@ saved them, with the original key for every version, and see
 **`FAKE MODE` in the logs.** `LOOKOUT_AZURE` is `fake`. Unset it, or set it to
 `real`.
 
+**`LOOKOUT_AZURE is fake, which lets anyone sign in`.** Fake mode is on, and
+`LOOKOUT_PUBLIC_BASE_URL` isn't `localhost`. For a real deployment, set
+`LOOKOUT_AZURE` to `real`. Compose defaults it to `fake`, so set it in
+`.env`.
+
 **The browser gets 502 or 504 on `/api/`.** `web` can't reach `api`. Check
 `api` is running and ready, and that `LOOKOUT_API_UPSTREAM` and
 `LOOKOUT_DNS_RESOLVER` are right; on Kubernetes, that the upstream is a fully
-qualified name.
+qualified name, and that your NetworkPolicies let `web` reach `api` on port
+8081.
 
 **Sign-in problems.** Entra reports some on its own page; Lookout's sign-in
 page explains the rest, and `api` logs each as `sign-in failed`, with the
@@ -1188,8 +1421,8 @@ reason and Entra's error code.
 | ---------------------------------------------------------------- | --- |
 | Entra: `AADSTS50011`, the redirect URI doesn't match             | Register exactly `<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback` as a **Web** redirect URI. `api` logs the one it uses at start-up. |
 | Entra: `AADSTS50194` (not configured as multi-tenant) or `AADSTS700016` (application not found) | The sign-in app registration must accept accounts in any organizational directory, and `LOOKOUT_SIGNIN_CLIENT_ID` must be its client ID. |
-| Entra: "Need admin approval"                                     | The person's tenant blocks user consent. One of its admins grants it at `https://login.microsoftonline.com/<tenant ID>/adminconsent?client_id=<client-id>`. |
-| Lookout: sign-in failed, with `AADSTS7000215` in the log         | The sign-in client secret is wrong or expired. Use its **Value**, not its Secret ID. |
+| Entra: "Need admin approval"                                     | The person's tenant lets people consent only to apps from verified publishers, or not at all. Send one of its admins the tenant's admin-consent link from its card on the **Entra tenants** page, or, for a tenant no Organization registers, build it with the tenant's ID; see [Sign-in from other Entra tenants](#sign-in-from-other-entra-tenants). |
+| Lookout: sign-in failed, with `AADSTS7000215` in the log         | The sign-in client secret is wrong or expired. Use its **Value**, not its Secret ID. To replace it, see [Rotating the sign-in client secret](#rotating-the-sign-in-client-secret). |
 | Lookout: couldn't reach Microsoft Entra                          | `api` can't reach `login.microsoftonline.com`. Check its egress and DNS. |
 | Lookout: doesn't know you yet                                    | The person isn't a Platform operator or Organization member, has no pending Invitation to their UPN, and their Entra tenant isn't registered with **Users may sign in**. For the first operator, check `LOOKOUT_PLATFORM_OPERATORS` against [step 3](#3-name-the-first-platform-operator). |
 | Lookout: signed in as a guest                                    | Sign in with a home-tenant account. Guest (B2B) accounts can't sign in. |

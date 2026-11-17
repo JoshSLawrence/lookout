@@ -151,6 +151,28 @@ type Overrides struct {
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
 }
 
+// WithoutLocked returns o without its overrides of the defaults d Locks.
+// A Locked default is what every Rotation binding uses, so Lookout keeps
+// no override of one: Resolve refuses an override that differs from it,
+// and one that equals it changes nothing. Locking a default clears the
+// overrides of it that Lookout already keeps, so Resolve never meets a
+// stale one.
+func (o Overrides) WithoutLocked(d Defaults) Overrides {
+	if d.Lifetime.Locked {
+		o.LifetimeDays = nil
+	}
+	if d.RotationThreshold.Locked {
+		o.RotationThresholdDays = nil
+	}
+	if d.HeadsUpOffset.Locked {
+		o.HeadsUpOffsetDays = nil
+	}
+	if d.DeletionWarningOffset.Locked {
+		o.DeletionWarningOffsetDays = nil
+	}
+	return o
+}
+
 // Effective are a Rotation binding's values once its overrides are
 // resolved against the Organization defaults.
 type Effective struct {

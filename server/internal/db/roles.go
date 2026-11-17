@@ -61,6 +61,16 @@ func GrantAppRole(ctx context.Context, pool *pgxpool.Pool, role string) error {
 		return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, the role migrate connects as: migrate must connect as the owner role, through LOOKOUT_MIGRATE_DATABASE_URL, and api and worker as a separate app role; %s", role, rolesDoc)
 	}
 
+	// Check first for what the grants can't fix, such as the app role
+	// owning a table, which also makes them fail.
+	problems, _, moveOwnership, err := roleProblems(ctx, pool, role)
+	if err != nil {
+		return err
+	}
+	if len(problems) > 0 {
+		return refuseAppRole(role, problems, moveOwnership)
+	}
+
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		// Concurrent GRANTs on one table can fail with "tuple concurrently
 		// updated", so concurrent migrate runs take turns.
@@ -123,20 +133,26 @@ func GrantAppRole(ctx context.Context, pool *pgxpool.Pool, role string) error {
 		return fmt.Errorf("grant the app role %q its privileges: check that migrate connects as the role that owns Lookout's tables; %s: %w", role, rolesDoc, err)
 	}
 
-	problems, ownsContainer, err := roleProblems(ctx, pool, role)
+	// Then check that the grants left nothing behind.
+	problems, revocable, moveOwnership, err := roleProblems(ctx, pool, role)
 	if err != nil {
 		return err
 	}
-	switch {
-	case len(problems) == 0:
-		return nil
-	case ownsContainer:
+	if problems = append(problems, revocable...); len(problems) > 0 {
+		return refuseAppRole(role, problems, moveOwnership)
+	}
+	return nil
+}
+
+// refuseAppRole says why migrate refuses role as the app role, and what to
+// do about it.
+func refuseAppRole(role string, problems []string, moveOwnership bool) error {
+	if moveOwnership {
 		return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, which %s: as an administrator, move the database's and the schema's ownership off it (ALTER DATABASE ... OWNER TO, ALTER SCHEMA ... OWNER TO), for example to the administrator; %s",
 			role, strings.Join(problems, ", and "), rolesDoc)
-	default:
-		return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, which %s: name a new role, created as the guide describes, that owns nothing, may create nothing, and is neither a superuser nor a member of the owner role; %s",
-			role, strings.Join(problems, ", and "), rolesDoc)
 	}
+	return fmt.Errorf("LOOKOUT_DATABASE_APP_ROLE is %q, which %s: name a new role, created as the guide describes, that owns nothing, may create nothing, and is neither a superuser nor a member of the owner role; %s",
+		role, strings.Join(problems, ", and "), rolesDoc)
 }
 
 // CheckAppRole checks that the role pool connects as can't change the
@@ -150,11 +166,11 @@ func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&role); err != nil {
 		return fmt.Errorf("check the database role: %w", err)
 	}
-	problems, _, err := roleProblems(ctx, pool, role)
+	problems, revocable, _, err := roleProblems(ctx, pool, role)
 	if err != nil {
 		return err
 	}
-	if len(problems) == 0 {
+	if problems = append(problems, revocable...); len(problems) == 0 {
 		return nil
 	}
 	return fmt.Errorf("%w: LOOKOUT_DATABASE_URL connects as %q, which %s. Connect api and worker as the app role, which owns nothing and holds only what `lookout migrate` grants it; %s",
@@ -169,9 +185,13 @@ func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 // the owner of public (through pg_database_owner, in Postgres 15 and later),
 // so both count too, as does being able to create objects in the schema.
 // Owning a function counts as much as owning a table: dropping the audit
-// log's trigger function drops its triggers. ownsContainer reports owning
-// the database or the schema, which only an administrator can undo.
-func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) (problems []string, ownsContainer bool, err error) {
+// log's trigger function drops its triggers.
+//
+// revocable lists the problems that are table privileges, which
+// GrantAppRole revokes, and problems the rest. moveOwnership reports that
+// the role owns the database or the schema, which only an administrator can
+// undo, and is no superuser, so moving their ownership off it is enough.
+func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) (problems, revocable []string, moveOwnership bool, err error) {
 	var (
 		super, ownsAudit, writesAudit, ownsSchema, ownsDB, createsInSchema bool
 		schema                                                             string
@@ -218,7 +238,7 @@ func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) (problem
 		) o
 		WHERE r.rolname = $1`, role).Scan(&super, &ownsAudit, &writesAudit, &schema, &ownsSchema, &ownsDB, &createsInSchema, &owned, &example)
 	if err != nil {
-		return nil, false, fmt.Errorf("check the privileges of database role %q: %w", role, err)
+		return nil, nil, false, fmt.Errorf("check the privileges of database role %q: %w", role, err)
 	}
 	if super {
 		problems = append(problems, "is a superuser")
@@ -227,7 +247,7 @@ func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) (problem
 		problems = append(problems, "can alter audit_entries, and so disable the audit log's append-only trigger, because it owns the table or is a member of its owner")
 	}
 	if writesAudit {
-		problems = append(problems, "holds UPDATE, DELETE, TRUNCATE, TRIGGER or MAINTAIN on audit_entries")
+		revocable = append(revocable, "holds UPDATE, DELETE, TRUNCATE, TRIGGER or MAINTAIN on audit_entries")
 	}
 	if ownsSchema {
 		problems = append(problems, fmt.Sprintf("owns schema %q, or is a member of its owner, and so could drop the audit log", schema))
@@ -238,8 +258,12 @@ func roleProblems(ctx context.Context, pool *pgxpool.Pool, role string) (problem
 	if createsInSchema {
 		problems = append(problems, fmt.Sprintf("may create objects in schema %q", schema))
 	}
-	if owned > 0 && example != nil {
+	switch {
+	case example == nil:
+	case owned == 1:
+		problems = append(problems, fmt.Sprintf("owns 1 database object, %s, or is a member of its owner", *example))
+	case owned > 1:
 		problems = append(problems, fmt.Sprintf("owns %d database objects, such as %s, or is a member of their owner", owned, *example))
 	}
-	return problems, ownsSchema || ownsDB, nil
+	return problems, revocable, (ownsSchema || ownsDB) && !super, nil
 }
