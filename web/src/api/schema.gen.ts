@@ -820,7 +820,8 @@ export interface paths {
          *     again.
          *
          *     Each download is itself audited, as `audit_log.exported`, recording
-         *     its format, filters and number of entries.
+         *     its format, filters and number of entries. A filter's ID that isn't
+         *     one of the Organization's objects is recorded as `unknown`.
          *
          *     Each API process prepares only a few downloads at once, so that
          *     downloads can't hold every database connection. When it's busy, it

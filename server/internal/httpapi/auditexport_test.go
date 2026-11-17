@@ -171,6 +171,10 @@ func TestAuditExport(t *testing.T) {
 			for k := range tc.query {
 				wantFilters[k] = tc.query.Get(k)
 			}
+			// A Team that isn't the Organization's is recorded as unknown.
+			if tc.name == "nothing matches" {
+				wantFilters["teamId"] = audit.UnknownID
+			}
 			wantDetails := map[string]any{"format": "csv", "filters": wantFilters, "entries": float64(len(rows))}
 			if !reflect.DeepEqual(last.Details, wantDetails) {
 				t.Errorf("the download's record has details %v, want %v", last.Details, wantDetails)
@@ -402,5 +406,88 @@ func TestAuditExportEscaping(t *testing.T) {
 	}
 	if !slices.Contains(jsonNames, formulaName) {
 		t.Errorf("the JSON download doesn't hold the display name as written: %q", jsonNames)
+	}
+}
+
+// TestAuditExportFilteredByAnotherOrganization checks that a download
+// filtered by another Organization's Team, app registration, Entra tenant
+// and member holds nothing of them, and that its audit entry names none of
+// them anywhere: it relates to nothing but its Organization, and records
+// each such filter as unknown.
+func TestAuditExportFilteredByAnotherOrganization(t *testing.T) {
+	f := newAuditFixture(t)
+	h := f.h
+	h.createOrg(f.avery, "Northwind", "northwind")
+	ops := h.createTeam(f.avery, "northwind", "Northwind Ops").Id
+	// Blake is in Contoso alone.
+	foreignIDs := []string{f.payments.String(), f.appID.String(), f.tenantID.String(), f.blake.accountID.String()}
+
+	for _, q := range []url.Values{
+		{"format": {"csv"}, "teamId": {f.payments.String()}},
+		{
+			"format": {"json"}, "teamId": {f.payments.String()}, "appRegistrationId": {f.appID.String()},
+			"entraTenantId": {f.tenantID.String()}, "actor": {f.blake.accountID.String()},
+		},
+	} {
+		res := h.get(f.avery.Client, exportPath("northwind", q))
+		wantStatus(t, res, http.StatusOK)
+		for _, id := range foreignIDs {
+			if strings.Contains(string(res.Body), id) {
+				t.Errorf("Northwind's download holds Contoso's %s:\n%s", id, res.Body)
+			}
+		}
+	}
+	// Its own Team, and Avery, a member of both, are Northwind's, so
+	// they're recorded as given.
+	q := url.Values{"format": {"csv"}, "teamId": {ops.String()}, "actor": {f.avery.accountID.String()}}
+	wantStatus(t, h.get(f.avery.Client, exportPath("northwind", q)), http.StatusOK)
+
+	rows, err := h.pool.Query(t.Context(), `SELECT o.slug, row_to_json(e)::text, e.details
+		FROM audit_entries e JOIN organizations o ON o.id = e.organization_id
+		WHERE e.action = $1 ORDER BY e.id`, string(audit.AuditLogExported))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var filters []map[string]any
+	for rows.Next() {
+		var slug, entry string
+		var details map[string]any
+		if err := rows.Scan(&slug, &entry, &details); err != nil {
+			t.Fatal(err)
+		}
+		if slug != "northwind" {
+			t.Errorf("a download's entry is in %s's audit log", slug)
+		}
+		// Anywhere in the entry: its related objects, its details, any
+		// column.
+		for _, id := range foreignIDs {
+			if strings.Contains(entry, id) {
+				t.Errorf("a download's entry names Contoso's %s: %s", id, entry)
+			}
+		}
+		got, _ := details["filters"].(map[string]any)
+		filters = append(filters, got)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{"teamId": audit.UnknownID},
+		{"teamId": audit.UnknownID, "appRegistrationId": audit.UnknownID, "entraTenantId": audit.UnknownID, "actor": audit.UnknownID},
+		{"teamId": ops.String(), "actor": f.avery.accountID.String()},
+	}
+	if !reflect.DeepEqual(filters, want) {
+		t.Errorf("the downloads recorded the filters %v, want %v", filters, want)
+	}
+
+	// So nothing of them reaches Contoso: not its audit log, nor its
+	// Team's Activity.
+	if got := f.list(t, url.Values{"action": {string(audit.AuditLogExported)}}, audit.MaxPageSize); len(got) != 0 {
+		t.Errorf("Contoso's audit log shows Northwind's downloads: %v", idsOf(got))
+	}
+	activity := decode[api.AuditPage](t, h.get(f.avery.Client, "/api/v1/orgs/contoso/teams/"+f.payments.String()+"/activity?limit=100"))
+	if slices.Contains(actionsOf(activity.Entries), string(audit.AuditLogExported)) {
+		t.Error("Payments' Activity shows Northwind's download")
 	}
 }

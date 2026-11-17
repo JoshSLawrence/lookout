@@ -336,13 +336,21 @@ func (s *Service) ExportOrganizationAudit(ctx context.Context, m Membership, f a
 		if err != nil {
 			return fmt.Errorf("read your role: %w", err)
 		}
+		// The audit log takes any ID, and finds nothing for another
+		// Organization's, so a filter may name one. The entry never does:
+		// it relates to nothing but the Organization, and its details
+		// record such an ID as unknown.
+		filters, err := f.RecordedParams(dbCtx, tx, m.OrgID)
+		if err != nil {
+			return err
+		}
 		err = audit.Record(dbCtx, q, audit.Entry{
 			Organization: &m.OrgID,
 			Actor:        m.Actor(),
 			Action:       audit.AuditLogExported,
 			TargetType:   audit.TargetOrganization,
 			TargetID:     m.OrgID.String(),
-			Details:      map[string]any{"format": format, "filters": f.Params(), "entries": entries},
+			Details:      map[string]any{"format": format, "filters": filters, "entries": entries},
 		})
 		if err != nil {
 			return err
