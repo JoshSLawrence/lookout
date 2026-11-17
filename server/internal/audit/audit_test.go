@@ -80,14 +80,14 @@ func TestPagination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, err := audit.ListOrganization(ctx, q, org, 0, 3)
+	first, err := audit.ListOrganization(ctx, pool, org, audit.Filter{}, 0, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(first.Entries) != 3 || first.Next == 0 {
 		t.Fatalf("first page: %d entries, next %d", len(first.Entries), first.Next)
 	}
-	second, err := audit.ListOrganization(ctx, q, org, first.Next, 3)
+	second, err := audit.ListOrganization(ctx, pool, org, audit.Filter{}, first.Next, 3)
 	if err != nil {
 		t.Fatal(err)
 	}

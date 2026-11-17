@@ -110,6 +110,7 @@ func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
 			if err := audit.Record(ctx, q, audit.Entry{
 				Organization: &row.OrganizationID, Actor: audit.System(), Action: audit.BindingResumed,
 				TargetType: audit.TargetRotationBinding, TargetID: row.ID.String(), Details: rowDetails(row),
+				Related: rowRelated(row),
 			}); err != nil {
 				return err
 			}
@@ -130,6 +131,7 @@ func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
 			if err := audit.Record(ctx, q, audit.Entry{
 				Organization: &row.OrganizationID, Actor: audit.System(), Action: audit.BindingRecovered,
 				TargetType: audit.TargetRotationBinding, TargetID: row.ID.String(), Details: d,
+				Related: rowRelated(row),
 			}); err != nil {
 				return err
 			}
@@ -272,6 +274,7 @@ func (r *Rotator) recordPaused(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &row.OrganizationID, Actor: audit.System(), Action: audit.BindingPaused,
 			TargetType: audit.TargetRotationBinding, TargetID: row.ID.String(), Details: d,
+			Related: rowRelated(row),
 		}); err != nil {
 			return err
 		}
@@ -303,6 +306,7 @@ func (r *Rotator) recordBroken(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &row.OrganizationID, Actor: audit.System(), Action: audit.BindingBroken,
 		TargetType: audit.TargetRotationBinding, TargetID: row.ID.String(), Details: d,
+		Related: rowRelated(row),
 	}); err != nil {
 		return err
 	}
@@ -328,6 +332,13 @@ func rowDetails(row dbq.LockBindingForRotationRow) map[string]any {
 		d["team"] = *row.TeamName
 	}
 	return d
+}
+
+// rowRelated is what an audit entry about a binding relates to: its app
+// registration, that app registration's Entra tenant, and the Team that
+// claims it.
+func rowRelated(row dbq.LockBindingForRotationRow) audit.Related {
+	return audit.ForAppRegistration(row.AppRegistrationID, row.EntraTenantID, row.TeamID)
 }
 
 // keyIDs are the key IDs that are set, for an event's KeyIDs.

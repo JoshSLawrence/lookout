@@ -423,7 +423,7 @@ func (s *Service) SetEntraEnabled(ctx context.Context, m tenancy.Membership, ten
 		if err != nil {
 			return fmt.Errorf("create the Entra connection's self-rotation: %w", err)
 		}
-		if err := s.setEnabled(ctx, q, m, id, enabled, audit.TargetEntraTenant, tenantID.String(), map[string]any{
+		if err := s.setEnabled(ctx, q, m, id, enabled, tenantID, audit.TargetEntraTenant, tenantID.String(), map[string]any{
 			"connection": string(ConnectionEntra), "displayName": t.DisplayName,
 		}); err != nil {
 			return err
@@ -457,7 +457,7 @@ func (s *Service) SetMailEnabled(ctx context.Context, m tenancy.Membership, enab
 		if err != nil {
 			return fmt.Errorf("create the Mail connection's self-rotation: %w", err)
 		}
-		if err := s.setEnabled(ctx, q, m, id, enabled, audit.TargetMailConnection, m.OrgID.String(), map[string]any{
+		if err := s.setEnabled(ctx, q, m, id, enabled, mail.TenantID, audit.TargetMailConnection, m.OrgID.String(), map[string]any{
 			"connection": string(ConnectionMail), "senderMailbox": mail.SenderMailbox,
 		}); err != nil {
 			return err
@@ -468,7 +468,7 @@ func (s *Service) SetMailEnabled(ctx context.Context, m tenancy.Membership, enab
 	return view, err
 }
 
-func (s *Service) setEnabled(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id uuid.UUID, enabled bool,
+func (s *Service) setEnabled(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id uuid.UUID, enabled bool, tenantID uuid.UUID,
 	target, targetID string, details map[string]any,
 ) error {
 	before, err := q.GetSelfRotation(ctx, id)
@@ -484,7 +484,7 @@ func (s *Service) setEnabled(ctx context.Context, q *dbq.Queries, m tenancy.Memb
 	details["enabled"] = enabled
 	return audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID, Actor: m.Actor(), Action: audit.SelfRotationChanged,
-		TargetType: target, TargetID: targetID, Details: details,
+		TargetType: target, TargetID: targetID, Related: audit.ForEntraTenant(tenantID), Details: details,
 	})
 }
 

@@ -681,6 +681,7 @@ func recordTeam(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor audi
 		Action:       action,
 		TargetType:   audit.TargetTeam,
 		TargetID:     teamID.String(),
+		Related:      audit.ForTeam(teamID),
 		Details:      details,
 	})
 }

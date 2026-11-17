@@ -3,9 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
@@ -154,7 +157,14 @@ func (s *Server) ListOrganizationAudit(ctx context.Context, req api.ListOrganiza
 	if bad != nil {
 		return *bad, nil
 	}
-	page, err := s.Tenancy.OrganizationAudit(ctx, m, before, size)
+	f, bad := auditFilter(req.Params)
+	if bad != nil {
+		return *bad, nil
+	}
+	page, err := s.Tenancy.OrganizationAudit(ctx, m, f, before, size)
+	if errors.Is(err, audit.ErrInvalidFilter) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
@@ -163,6 +173,45 @@ func (s *Server) ListOrganizationAudit(ctx context.Context, req api.ListOrganiza
 		return nil, err
 	}
 	return api.ListOrganizationAudit200JSONResponse(out), nil
+}
+
+// auditFilter is the audit log filter that p asks for.
+func auditFilter(p api.ListOrganizationAuditParams) (audit.Filter, *apiError) {
+	f := audit.Filter{From: p.From, To: p.To, Team: p.TeamId, AppRegistration: p.AppRegistrationId, EntraTenant: p.EntraTenantId}
+	if p.Actor != nil {
+		if *p.Actor == string(audit.RoleSystem) {
+			f.System = true
+		} else {
+			id, err := uuid.Parse(*p.Actor)
+			if err != nil {
+				e := badRequest("actor must be an Account's ID, or system for entries the system wrote.")
+				return audit.Filter{}, &e
+			}
+			f.Actor = &id
+		}
+	}
+	if p.Group != nil {
+		f.Group = audit.Group(*p.Group)
+	}
+	if p.Action != nil {
+		f.Action = audit.Action(*p.Action)
+	}
+	return f, nil
+}
+
+// ListOrganizationAuditActions implements GET
+// /api/v1/orgs/{orgSlug}/audit/actions.
+func (s *Server) ListOrganizationAuditActions(_ context.Context, _ api.ListOrganizationAuditActionsRequestObject) (api.ListOrganizationAuditActionsResponseObject, error) {
+	groups := audit.Groups(false)
+	out := api.AuditActions{Groups: make([]api.AuditActionGroup, len(groups))}
+	for i, g := range groups {
+		actions := make([]string, len(g.Actions))
+		for j, a := range g.Actions {
+			actions[j] = string(a)
+		}
+		out.Groups[i] = api.AuditActionGroup{Group: string(g.Group), Actions: actions}
+	}
+	return api.ListOrganizationAuditActions200JSONResponse(out), nil
 }
 
 // accountName is the signed-in Account's display name.
@@ -236,14 +285,17 @@ func auditPageJSON(p audit.Page) (api.AuditPage, error) {
 			actor = api.AuditActor{Type: api.AuditActorTypeAccount, Account: &api.AuditActorAccount{Id: *e.ActorAccountID, DisplayName: name}}
 		}
 		out.Entries[i] = api.AuditEntry{
-			Id:             strconv.FormatInt(e.ID, 10),
-			At:             e.CreatedAt,
-			Actor:          actor,
-			ActingRole:     api.AuditEntryActingRole(e.ActingRole),
-			Action:         e.Action,
-			Target:         api.AuditTarget{Type: e.TargetType, Id: e.TargetID},
-			OrganizationId: e.OrganizationID,
-			Details:        details,
+			Id:                strconv.FormatInt(e.ID, 10),
+			At:                e.CreatedAt,
+			Actor:             actor,
+			ActingRole:        api.AuditEntryActingRole(e.ActingRole),
+			Action:            e.Action,
+			Target:            api.AuditTarget{Type: e.TargetType, Id: e.TargetID},
+			OrganizationId:    e.OrganizationID,
+			AppRegistrationId: e.AppRegistrationID,
+			TeamId:            e.TeamID,
+			EntraTenantId:     e.EntraTenantID,
+			Details:           details,
 		}
 	}
 	if p.Next > 0 {

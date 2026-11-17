@@ -256,6 +256,7 @@ func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamI
 				Action:       audit.TeamDigestChanged,
 				TargetType:   audit.TargetTeam,
 				TargetID:     teamID.String(),
+				Related:      audit.ForTeam(teamID),
 				Details:      map[string]any{"team": access.TeamName(), "from": old, "to": st},
 			}); err != nil {
 				return err

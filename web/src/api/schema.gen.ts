@@ -662,8 +662,34 @@ export interface paths {
         /**
          * Read the Organization's audit log
          * @description Organization admins only. Newest first, one page at a time.
+         *
+         *     Filters combine: an entry is listed only if it matches every filter
+         *     given. Ask for the next page with the same filters and the previous
+         *     page's `nextCursor`. There's no search inside `details`.
          */
         get: operations["listOrganizationAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/audit/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the audit log's action groups and actions
+         * @description Every action an Organization's audit log records, in its action
+         *     group, for filtering the audit log by `group` or `action`. Any
+         *     Organization member can list them.
+         */
+        get: operations["listOrganizationAuditActions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2174,6 +2200,23 @@ export interface components {
              * @description Null for platform-level actions.
              */
             organizationId: string | null;
+            /**
+             * Format: uuid
+             * @description The app registration the entry relates to, by Lookout's ID for it,
+             *     if any: the one claimed, or the one a rotation's Rotation binding
+             *     is on, say. It may since have been dropped.
+             */
+            appRegistrationId: string | null;
+            /**
+             * Format: uuid
+             * @description The Team the entry relates to, if any, such as the Team that claims a rotated app registration. It may since have been deleted.
+             */
+            teamId: string | null;
+            /**
+             * Format: uuid
+             * @description The tenant ID of the Entra tenant the entry relates to, if any. It may since have been removed.
+             */
+            entraTenantId: string | null;
             /** @description More about the action, such as an invited address. Never holds secrets. */
             details: {
                 [key: string]: unknown;
@@ -2183,6 +2226,18 @@ export interface components {
             entries: components["schemas"]["AuditEntry"][];
             /** @description Pass it as `cursor` to get the next, older page. Null on the last page. */
             nextCursor: string | null;
+        };
+        AuditActions: {
+            groups: components["schemas"]["AuditActionGroup"][];
+        };
+        AuditActionGroup: {
+            /**
+             * @description The action group, to pass as `group`.
+             * @example claims
+             */
+            group: string;
+            /** @description Its actions, each to pass as `action`. */
+            actions: string[];
         };
         ValidationError: {
             /** @example invalid_organization_defaults */
@@ -4301,6 +4356,22 @@ export interface operations {
     listOrganizationAudit: {
         parameters: {
             query?: {
+                /** @description Only entries written at or after this time. */
+                from?: string;
+                /** @description Only entries written before this time. It must be after `from`. */
+                to?: string;
+                /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+                actor?: string;
+                /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                group?: string;
+                /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                action?: string;
+                /** @description Only entries related to this Team. */
+                teamId?: string;
+                /** @description Only entries related to this app registration, by Lookout's ID for it. */
+                appRegistrationId?: string;
+                /** @description Only entries related to this Entra tenant, by its tenant ID. */
+                entraTenantId?: string;
                 /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
                 cursor?: components["parameters"]["AuditCursor"];
                 /** @description How many entries to return. */
@@ -4327,6 +4398,31 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listOrganizationAuditActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The action groups, in order, each with its actions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditActions"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };
     };

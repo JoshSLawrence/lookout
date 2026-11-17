@@ -67,6 +67,10 @@ var OrgMemberRoutes = map[string]bool{
 	// Organization admins change the time zone.
 	"GET " + OrgPrefix + "{orgSlug}/time-zone":             true,
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest": true,
+	// The audit log's action groups are the same for everyone, and Team
+	// activity filters by them too. Only Organization admins read the
+	// Organization's audit log.
+	"GET " + OrgPrefix + "{orgSlug}/audit/actions": true,
 }
 
 // TeamRoutes are the Organization-scoped routes, as ServeMux patterns, that

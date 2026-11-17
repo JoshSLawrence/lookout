@@ -539,6 +539,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &cur.OrganizationID, Actor: audit.System(), Action: audit.BindingRotated,
 			TargetType: audit.TargetRotationBinding, TargetID: cur.ID.String(), Details: d,
+			Related: rowRelated(cur),
 		}); err != nil {
 			return err
 		}
@@ -600,6 +601,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &cur.OrganizationID, Actor: audit.System(), Action: audit.RotationFailed,
 			TargetType: audit.TargetRotationBinding, TargetID: cur.ID.String(), Details: d,
+			Related: rowRelated(cur),
 		}); err != nil {
 			return err
 		}
