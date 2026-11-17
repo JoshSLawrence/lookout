@@ -6,10 +6,24 @@ import { Button } from "./Button";
 import { cx, type ButtonSize, type ButtonVariant } from "./styles";
 
 /**
+ * Whether Escape, pressed in target, is for a combobox rather than the
+ * dialog around it: its list is open, or it has text to clear (the ARIA
+ * combobox pattern).
+ */
+function escapeIsForCombobox(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement &&
+    target.getAttribute("role") === "combobox" &&
+    (target.getAttribute("aria-expanded") === "true" || target.value !== "")
+  );
+}
+
+/**
  * A modal dialog: a title, a paragraph of consequence, its fields, and a
  * footer with Cancel and the verb. Focus moves to its first field (or
  * button), stays inside it, and goes back to what opened it when it closes.
- * Escape and the backdrop close it.
+ * Escape and the backdrop close it, though Escape in a combobox first
+ * closes its list and clears it.
  */
 export function Dialog({
   open,
@@ -56,6 +70,11 @@ export function Dialog({
           // Without a description, there's nothing to point aria-describedby at.
           {...(description === undefined ? { "aria-describedby": undefined } : {})}
           onCloseAutoFocus={onCloseAutoFocus}
+          onEscapeKeyDown={(event) => {
+            // A combobox with its list open, or with text in it, uses Escape
+            // first: to close the list, then to clear the text.
+            if (escapeIsForCombobox(event.target)) event.preventDefault();
+          }}
           className={cx(
             "fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-surface text-fg shadow-lg data-[state=open]:animate-pop-in",
             className,

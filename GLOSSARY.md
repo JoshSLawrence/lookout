@@ -20,7 +20,7 @@ An offer to an email-style address to join an Organization. Only an Account whos
 _Avoid_: Invite link
 
 **Default Organization**:
-The Organization an Account lands in after signing in. It starts as the Account's first Organization and the Account can change it.
+The Organization an Account lands in after signing in, unless sign-in started from another page of Lookout, which it returns to. It starts as the Account's first Organization and the Account can change it.
 
 **Entra tenant**:
 A Microsoft Entra directory registered to an Organization so that Lookout can see its app registrations. It belongs to exactly one Organization.

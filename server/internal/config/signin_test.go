@@ -169,6 +169,32 @@ func TestLoadSignInAllowsPlainHTTPOnLoopback(t *testing.T) {
 	}
 }
 
+// The worker reads the sign-in client ID if it's set, to check which Entra
+// tenants have approved the sign-in app registration, and never needs it.
+func TestLoadWorkerSignInClientID(t *testing.T) {
+	base := map[string]string{config.EnvDatabaseURL: validDB, config.EnvMasterKey: testMasterKey()}
+	cfg, err := config.LoadWorker(env(base))
+	if err != nil || cfg.SignInClientID != "" {
+		t.Errorf("LoadWorker without it: %q, %v; want none and no error", cfg.SignInClientID, err)
+	}
+	id := "11111111-2222-3333-4444-555555555555"
+	cfg, err = config.LoadWorker(env(with(base, config.EnvSignInClientID, id)))
+	if err != nil || cfg.SignInClientID != id {
+		t.Errorf("LoadWorker with it: %q, %v; want %s", cfg.SignInClientID, err, id)
+	}
+	if cfg.SignInClientSecret.Reveal() != "" || cfg.PlatformOperators != nil {
+		t.Error("LoadWorker read the other sign-in settings")
+	}
+	_, err = config.LoadWorker(env(with(base, config.EnvSignInClientID, "not-a-guid")))
+	if err == nil || !strings.Contains(err.Error(), config.EnvSignInClientID) {
+		t.Errorf("LoadWorker with a bad one: err = %v, want one naming %s", err, config.EnvSignInClientID)
+	}
+	cfg, err = config.LoadWorker(env(map[string]string{config.EnvDatabaseURL: validDB, config.EnvAzure: "fake"}))
+	if err != nil || cfg.SignInClientID != config.FakeSignInClientID {
+		t.Errorf("LoadWorker in fake mode: %q, %v; want the fake sign-in client ID", cfg.SignInClientID, err)
+	}
+}
+
 func TestLoadMasterKey(t *testing.T) {
 	// The worker needs the master key in real mode, and says so.
 	_, err := config.LoadWorker(env(map[string]string{config.EnvDatabaseURL: validDB}))

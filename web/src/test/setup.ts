@@ -9,6 +9,8 @@ import { server } from "./server";
 // jsdom doesn't implement scrolling, which the router's scroll restoration
 // calls on navigation.
 window.scrollTo = () => {};
+// Nor this, which keeps member search's highlighted result in view.
+Element.prototype.scrollIntoView = () => {};
 
 // Any request without a handler fails the test.
 beforeAll(() => {

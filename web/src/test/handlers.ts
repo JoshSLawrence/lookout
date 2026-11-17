@@ -297,6 +297,18 @@ export const handlers = {
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) => json("post", "/api/v1/orgs/{orgSlug}/invitations", 201, body, onRequest),
 
+  resendInvitation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", 200, body, onRequest),
+
+  revokeInvitation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", 200, body, onRequest),
+
   entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
 
@@ -382,6 +394,10 @@ export const handlers = {
   orgDefaults: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/defaults", 200, body),
 
+  rotationOverrides: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults/overrides", "get", 200> = { overrides: [] },
+  ) => json("get", "/api/v1/orgs/{orgSlug}/defaults/overrides", 200, body),
+
   /** Answers each PUT with the defaults it was sent. */
   setOrgDefaults: (onRequest: (body: unknown, request: Request) => void = () => undefined) =>
     http.put(apiPath("/api/v1/orgs/{orgSlug}/defaults"), async ({ request }) => {
@@ -399,6 +415,17 @@ export const handlers = {
   /** Answers each PUT with the time zone it was sent. */
   setOrgTimeZone: (onRequest: (body: unknown) => void = () => undefined) =>
     http.put(apiPath("/api/v1/orgs/{orgSlug}/time-zone"), async ({ request }) => {
+      const body: unknown = await request.clone().json();
+      onRequest(body);
+      return HttpResponse.json(body as object, { status: 200 });
+    }),
+
+  orphanHandling: (handling: "delete" | "report_only") =>
+    json("get", "/api/v1/orgs/{orgSlug}/orphan-handling", 200, { handling }),
+
+  /** Answers each PUT with the Orphan handling it was sent. */
+  setOrphanHandling: (onRequest: (body: unknown) => void = () => undefined) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/orphan-handling"), async ({ request }) => {
       const body: unknown = await request.clone().json();
       onRequest(body);
       return HttpResponse.json(body as object, { status: 200 });
@@ -536,6 +563,91 @@ export const handlers = {
         { code, message },
         { status, headers: status === 429 ? { "Retry-After": "1800" } : {} },
       ),
+    ),
+
+  denyClaimRequest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
+      200,
+      body,
+      onRequest,
+    ),
+
+  cancelClaimRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel",
+      200,
+      body,
+      onRequest,
+    ),
+
+  /** Answers GET membership-requests with pending for status=pending, and decided otherwise. */
+  membershipRequests: (
+    pending: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests",
+      "get",
+      200
+    >["membershipRequests"],
+    decided: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests",
+      "get",
+      200
+    >["membershipRequests"] = [],
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/membership-requests"), ({ request }) => {
+      const status = new URL(request.url).searchParams.get("status") ?? "pending";
+      return HttpResponse.json({ membershipRequests: status === "pending" ? pending : decided });
+    }),
+
+  approveMembershipRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve",
+      200,
+      body,
+      onRequest,
+    ),
+
+  /** Answers approving a Membership request with an error, such as 409 request_decided. */
+  approveMembershipRequestFails: (status: 403 | 404 | 409, code: string, message: string) =>
+    http.post(
+      apiPath("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve"),
+      () => HttpResponse.json({ code, message }, { status }),
+    ),
+
+  denyMembershipRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny",
+      200,
+      body,
+      onRequest,
     ),
 
   cancelMembershipRequest: (
@@ -684,6 +796,12 @@ export const handlers = {
       const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
       return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
     }),
+
+  /** Answers a download of the audit log as respond says, given its URL. */
+  orgAuditExport: (respond: (url: URL) => Response | Promise<Response>) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/audit/export"), ({ request }) =>
+      respond(new URL(request.url)),
+    ),
 
   /** Answers a Team's Activity a page at a time, as orgAudit does. */
   teamActivity: (
