@@ -630,6 +630,37 @@ export const handlers = {
       return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
     }),
 
+  /** Answers a Team's Activity a page at a time, as orgAudit does. */
+  teamActivity: (
+    pages: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/activity", "get", 200>[],
+    onRequest: (url: URL) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/activity"), ({ request }) => {
+      const url = new URL(request.url);
+      onRequest(url);
+      const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
+      return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
+    }),
+
+  /** Answers an app registration's Activity a page at a time, as orgAudit does. */
+  appRegistrationActivity: (
+    pages: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity",
+      "get",
+      200
+    >[],
+    onRequest: (url: URL) => void = () => undefined,
+  ) =>
+    http.get(
+      apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity"),
+      ({ request }) => {
+        const url = new URL(request.url);
+        onRequest(url);
+        const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
+        return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
+      },
+    ),
+
   auditActions: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/audit/actions", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/audit/actions", 200, body),
 

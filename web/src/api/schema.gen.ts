@@ -457,6 +457,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a Team's Activity
+         * @description The Team's own audit entries: those related to it, such as changes
+         *     to its membership and settings, its claims and releases, and what
+         *     happened to app registrations while it claimed them. Newest first,
+         *     one page at a time. Its Team members and Organization admins can
+         *     read it; to any other member, it answers 404.
+         *
+         *     The filters are the Organization audit log's, less the Team, and
+         *     combine in the same way. Ask for the next page with the same
+         *     filters and the previous page's `nextCursor`.
+         */
+        get: operations["listTeamActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete": {
         parameters: {
             query?: never;
@@ -1024,6 +1052,38 @@ export interface paths {
          *     client secrets, certificates and Notes. Any member can read it.
          */
         get: operations["getAppRegistration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an app registration's Activity
+         * @description Every audit entry related to the app registration, over its whole
+         *     history, including those from before the Team that claims it now
+         *     claimed it. Newest first, one page at a time. Team members of the
+         *     Team that claims it now, and Organization admins, can read it, so
+         *     access follows the claim; to any other member, it answers 404.
+         *     Organization admins see every claim request's entries; a Team
+         *     member, only those of their own Teams' claim requests and their
+         *     own, as `GET /api/v1/orgs/{orgSlug}/claim-requests` lists them.
+         *
+         *     The filters are the Organization audit log's, less the app
+         *     registration and its Entra tenant, and combine in the same way. Ask
+         *     for the next page with the same filters and the previous page's
+         *     `nextCursor`.
+         */
+        get: operations["listAppRegistrationActivity"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2829,6 +2889,11 @@ export interface components {
              *     Team owner of the claiming Team, or an Organization admin.
              */
             canManageBindings: boolean;
+            /**
+             * @description Whether the signed-in Account may read its Activity: a Team
+             *     member of the Team that claims it now, or an Organization admin.
+             */
+            canSeeActivity: boolean;
         };
         ClientSecretNote: {
             /** Format: uuid */
@@ -3478,6 +3543,22 @@ export interface components {
          *     Team would otherwise lose its last Team owner.
          */
         ReplacementOwnerId: string;
+        /** @description Only entries written at or after this time. */
+        AuditFilterFrom: string;
+        /** @description Only entries written before this time. It must be after `from`. */
+        AuditFilterTo: string;
+        /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+        AuditFilterActor: string;
+        /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+        AuditFilterGroup: string;
+        /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+        AuditFilterAction: string;
+        /** @description Only entries related to this Team. */
+        AuditFilterTeam: string;
+        /** @description Only entries related to this app registration, by Lookout's ID for it. */
+        AuditFilterAppRegistration: string;
+        /** @description Only entries related to this Entra tenant, by its tenant ID. */
+        AuditFilterEntraTenant: string;
         /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
         AuditCursor: string;
         /** @description How many entries to return. */
@@ -4072,6 +4153,52 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listTeamActivity: {
+        parameters: {
+            query?: {
+                /** @description Only entries written at or after this time. */
+                from?: components["parameters"]["AuditFilterFrom"];
+                /** @description Only entries written before this time. It must be after `from`. */
+                to?: components["parameters"]["AuditFilterTo"];
+                /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+                actor?: components["parameters"]["AuditFilterActor"];
+                /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                group?: components["parameters"]["AuditFilterGroup"];
+                /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                action?: components["parameters"]["AuditFilterAction"];
+                /** @description Only entries related to this app registration, by Lookout's ID for it. */
+                appRegistrationId?: components["parameters"]["AuditFilterAppRegistration"];
+                /** @description Only entries related to this Entra tenant, by its tenant ID. */
+                entraTenantId?: components["parameters"]["AuditFilterEntraTenant"];
+                /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
+                cursor?: components["parameters"]["AuditCursor"];
+                /** @description How many entries to return. */
+                limit?: components["parameters"]["AuditLimit"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the Team's audit entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     deleteTeam: {
         parameters: {
             query?: never;
@@ -4413,21 +4540,21 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only entries written at or after this time. */
-                from?: string;
+                from?: components["parameters"]["AuditFilterFrom"];
                 /** @description Only entries written before this time. It must be after `from`. */
-                to?: string;
+                to?: components["parameters"]["AuditFilterTo"];
                 /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
-                actor?: string;
+                actor?: components["parameters"]["AuditFilterActor"];
                 /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
-                group?: string;
+                group?: components["parameters"]["AuditFilterGroup"];
                 /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
-                action?: string;
+                action?: components["parameters"]["AuditFilterAction"];
                 /** @description Only entries related to this Team. */
-                teamId?: string;
+                teamId?: components["parameters"]["AuditFilterTeam"];
                 /** @description Only entries related to this app registration, by Lookout's ID for it. */
-                appRegistrationId?: string;
+                appRegistrationId?: components["parameters"]["AuditFilterAppRegistration"];
                 /** @description Only entries related to this Entra tenant, by its tenant ID. */
-                entraTenantId?: string;
+                entraTenantId?: components["parameters"]["AuditFilterEntraTenant"];
                 /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
                 cursor?: components["parameters"]["AuditCursor"];
                 /** @description How many entries to return. */
@@ -5017,6 +5144,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppRegistrationDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAppRegistrationActivity: {
+        parameters: {
+            query?: {
+                /** @description Only entries written at or after this time. */
+                from?: components["parameters"]["AuditFilterFrom"];
+                /** @description Only entries written before this time. It must be after `from`. */
+                to?: components["parameters"]["AuditFilterTo"];
+                /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+                actor?: components["parameters"]["AuditFilterActor"];
+                /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                group?: components["parameters"]["AuditFilterGroup"];
+                /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                action?: components["parameters"]["AuditFilterAction"];
+                /** @description Only entries related to this Team. */
+                teamId?: components["parameters"]["AuditFilterTeam"];
+                /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
+                cursor?: components["parameters"]["AuditCursor"];
+                /** @description How many entries to return. */
+                limit?: components["parameters"]["AuditLimit"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the app registration's audit entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
                 };
             };
             400: components["responses"]["BadRequest"];

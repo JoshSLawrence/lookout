@@ -19,6 +19,7 @@ import {
   ExpiryPill,
   OrphanedPill,
 } from "../../components/AppRegistrationParts";
+import { AppRegistrationActivity } from "../../components/AppRegistrationActivity";
 import { RotationBindings } from "../../components/Bindings";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import { NoteCard, NoteEditor } from "../../components/NoteEditor";
@@ -188,6 +189,7 @@ export function AppRegistrationPage() {
           <ClientSecretsSection orgSlug={orgSlug} detail={d} />
           <CertificatesSection app={app} />
           <EntraOwnersSection app={app} tenant={tenant} />
+          {d.canSeeActivity && <AppRegistrationActivity orgSlug={orgSlug} app={app} />}
         </div>
 
         <aside

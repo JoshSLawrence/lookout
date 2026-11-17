@@ -123,6 +123,18 @@ JOIN team_members ON team_members.team_id = claims.team_id AND team_members.acco
 WHERE claims.organization_id = @organization_id AND claims.app_registration_id = @app_registration_id
 FOR SHARE OF claims, team_members;
 
+-- name: GetAppRegistrationActivityAccess :one
+-- Whether the Account is on the Team that claims the app registration now,
+-- which lets it read the app registration's Activity. No row means the
+-- Organization has no such app registration.
+SELECT EXISTS (
+    SELECT 1 FROM claims
+    JOIN team_members ON team_members.team_id = claims.team_id AND team_members.account_id = @account_id
+    WHERE claims.organization_id = @organization_id AND claims.app_registration_id = app_registrations.id
+)::boolean AS on_claiming_team
+FROM app_registrations
+WHERE app_registrations.organization_id = @organization_id AND app_registrations.id = @app_registration_id;
+
 -- name: GetRecentClaimRequestsBy :one
 -- How many claim requests an Account submitted in the Organization in the
 -- last window_secs seconds, and how many whole seconds until the oldest of

@@ -105,6 +105,24 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "entraTenantId={tenantId}", nil),
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "actor={adminId}", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/actions", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/activity", nil).with(func(from, to *orgFixture) []attack {
+		// Filtering your own Team's Activity by another Organization's app
+		// registration, Entra tenant or admin finds nothing of it.
+		own := "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/activity?"
+		return []attack{
+			{path: own + "appRegistrationId=" + to.appRegistrationID.String(), want: []int{http.StatusOK}},
+			{path: own + "entraTenantId=" + to.tenantID.String(), want: []int{http.StatusOK}},
+			{path: own + "actor=" + to.admin.accountID.String(), want: []int{http.StatusOK}},
+		}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity", nil).with(func(from, to *orgFixture) []attack {
+		// Nor your own app registration's by another Organization's Team.
+		own := "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/activity?"
+		return []attack{
+			{path: own + "teamId=" + to.teamID.String(), want: []int{http.StatusOK}},
+			{path: own + "actor=" + to.admin.accountID.String(), want: []int{http.StatusOK}},
+		}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants", nil),
 	{
 		// Registering another Organization's Entra tenant is refused, even
@@ -804,7 +822,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 	for name, routes := range map[string]map[string]bool{
 		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
 		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
-		"DigestRoutes": httpapi.DigestRoutes,
+		"DigestRoutes": httpapi.DigestRoutes, "ActivityRoutes": httpapi.ActivityRoutes,
 	} {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
