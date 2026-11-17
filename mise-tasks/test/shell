@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+#MISE description="Test the shell helpers in mise-tasks/.lib, with a fake docker"
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+install_traps
+
+work="" # pre-declare: shellcheck can't see assignments made by name
+make_tmpdir work
+mkdir -p "$work/bin" "$work/other-checkout"
+ln -s "$(project_root)" "$work/link-to-this-checkout"
+
+# The fake answers `docker compose ps` with FAKE_PS_OUTPUT and exits with
+# FAKE_PS_STATUS, and fails on anything else.
+cat >"$work/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-}" != "compose ps" ]]; then
+  echo "fake docker: unexpected command: docker $*" >&2
+  exit 64
+fi
+[[ "${FAKE_PS_STATUS:-0}" == "0" ]] || echo "fake docker: compose ps failed" >&2
+printf '%s' "${FAKE_PS_OUTPUT:-}"
+exit "${FAKE_PS_STATUS:-0}"
+EOF
+chmod +x "$work/bin/docker"
+export PATH="$work/bin:$PATH"
+
+failures=0
+
+# check NAME WANT_STATUS PS_OUTPUT PS_STATUS PATTERN -> run
+# require_own_compose_project against the fake and check its exit status and
+# that its output matches PATTERN (an extended regex; empty matches anything).
+check() {
+  local name="$1" want="$2" ps_output="$3" ps_status="$4" pattern="$5" output got=0
+  output="$(
+    export FAKE_PS_OUTPUT="$ps_output" FAKE_PS_STATUS="$ps_status"
+    require_own_compose_project 2>&1
+  )" || got=$?
+  if [[ "$got" != "$want" ]]; then
+    log_error "$name: exited $got, want $want. Output: $output"
+    failures=$((failures + 1))
+  elif [[ -n "$pattern" ]] && ! grep -Eq "$pattern" <<<"$output"; then
+    log_error "$name: output doesn't match /$pattern/. Output: $output"
+    failures=$((failures + 1))
+  else
+    log_ok "$name"
+  fi
+}
+
+root="$(project_root)"
+tab=$'\t'
+
+log_step "require_own_compose_project"
+check "no containers" 0 "" 0 ""
+check "containers from this checkout" 0 "p${tab}${root}"$'\n'"p${tab}${root}" 0 ""
+check "this checkout through a symlink" 0 "p${tab}${work}/link-to-this-checkout" 0 ""
+check "containers from another checkout" 1 "p${tab}${work}/other-checkout" 0 \
+  "belongs to another checkout.*docker compose down"
+check "this and another checkout" 1 "p${tab}${root}"$'\n'"p${tab}${work}/other-checkout" 0 \
+  "belongs to another checkout"
+check "a checkout that no longer exists" 0 "p${tab}${work}/moved-away" 0 "no longer exists"
+check "docker compose ps fails" 1 "" 1 "Couldn't list"
+
+[[ "$failures" -eq 0 ]] || die "$failures shell helper test(s) failed. See the errors above."
+log_ok "Shell helper tests passed"

@@ -116,8 +116,8 @@ run = "gitleaks git --redact --verbose --no-banner ."
 # --- Tests ------------------------------------------------------------------
 
 [tasks.test]
-description = "Run the Go and web tests"
-depends = ["test:go", "test:web"]
+description = "Run the Go, web and shell helper tests"
+depends = ["test:go", "test:web", "test:shell"]
 
 [tasks."test:web"]
 description = "Run the web unit tests (Vitest)"

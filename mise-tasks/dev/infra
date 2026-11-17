@@ -11,10 +11,9 @@ install_traps
 
 cd "$(project_root)"
 load_env
-require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
 
 log_step "Starting Postgres and Mailpit"
-run docker compose up --detach --wait postgres mailpit
+compose_up postgres mailpit
 
 log_step "Applying migrations"
 cd server
