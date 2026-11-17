@@ -1,0 +1,28 @@
+{{- /*
+The frame of every plain-text part: docs/design/email.md §3.9.
+
+render executes "layout" with a textView: .Title and .Body, the kind's
+"title" and "body", and .Sent, .BaseURL and .FooterLink for the frame,
+which says what the HTML's does, in the same order: who it went to, why,
+and the links. The body is wrapped here, so a kind writes each paragraph
+on one line. "-- " is the
+signature separator mail clients recognise, written as a string so that an
+editor trimming trailing spaces can't break it.
+*/ -}}
+{{define "layout" -}}
+{{wrap (printf "Lookout · %s" .OrganizationName)}}
+
+{{underline .Title "="}}
+
+{{wrap .Body}}
+
+{{"-- "}}
+{{wrap .Sent}}
+{{- with .FooterLink.URL}}
+{{wrap (printf "%s: %s" $.FooterLink.Label .)}}
+{{- end}}
+{{- with .BaseURL}}
+{{wrap (printf "Manage your notifications: %s%s" . manageNotificationsPath)}}
+{{wrap (printf "Open Lookout: %s" .)}}
+{{- end}}
+{{end}}

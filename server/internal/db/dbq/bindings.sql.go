@@ -1031,9 +1031,10 @@ func (q *Queries) ListSupersededClientSecrets(ctx context.Context, bindingID uui
 }
 
 const listTeamMemberRecipients = `-- name: ListTeamMemberRecipients :many
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, teams.name AS team_name
 FROM team_members
 JOIN accounts ON accounts.id = team_members.account_id
+JOIN teams ON teams.id = team_members.team_id
 WHERE team_members.organization_id = $1 AND team_members.team_id = $2
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
 ORDER BY accounts.id
@@ -1045,13 +1046,14 @@ type ListTeamMemberRecipientsParams struct {
 }
 
 type ListTeamMemberRecipientsRow struct {
-	ID      uuid.UUID
-	Address string
+	ID       uuid.UUID
+	Address  string
+	TeamName string
 }
 
 // One of the Organization's Teams' members, Team owners included, as
 // notification recipients: each Account's email, or its UPN if it has
-// none. Accounts with neither are left out.
+// none, and the Team's name. Accounts with neither are left out.
 func (q *Queries) ListTeamMemberRecipients(ctx context.Context, arg ListTeamMemberRecipientsParams) ([]ListTeamMemberRecipientsRow, error) {
 	rows, err := q.db.Query(ctx, listTeamMemberRecipients, arg.OrganizationID, arg.TeamID)
 	if err != nil {
@@ -1061,7 +1063,7 @@ func (q *Queries) ListTeamMemberRecipients(ctx context.Context, arg ListTeamMemb
 	var items []ListTeamMemberRecipientsRow
 	for rows.Next() {
 		var i ListTeamMemberRecipientsRow
-		if err := rows.Scan(&i.ID, &i.Address); err != nil {
+		if err := rows.Scan(&i.ID, &i.Address, &i.TeamName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -796,7 +796,7 @@ func TestDigestSectionsListUpTo25(t *testing.T) {
 	if len(msgs) == 0 {
 		t.Fatal("no digest email")
 	}
-	wantMentions(t, msgs[0], "and 6 more", "and 5 more", "teamId="+payments.String(), "expiringWithinDays=")
+	wantMentions(t, msgs[0], "6 more aren’t listed here.", "5 more aren’t listed here.", "Open the master list", "teamId="+payments.String(), "expiringWithinDays=")
 }
 
 // TestTeamDigestFollowsClaims releases an app registration from one Team
@@ -893,5 +893,74 @@ func TestDigestCatchesUpAfterMissedSendTimes(t *testing.T) {
 	}
 	if !strings.Contains(h.logs.String(), "a digest leaves out a notification event it can't read") {
 		t.Error("the unreadable event wasn't logged")
+	}
+}
+
+// TestDigestOfOnlyUnreadableEvents: a period whose only event Lookout
+// can't read still sends its digests, so the count isn't lost. Each points
+// to where its recipient can see what happened: a Team digest to the
+// Team's Activity, which all its Team members can open, and an
+// Organization admin's Organization digest to the audit log. A member who
+// isn't an Organization admin can open neither, so theirs points nowhere.
+func TestDigestOfOnlyUnreadableEvents(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	// The first period has the scene's rotation; the second only the
+	// unreadable event.
+	sc.clock.Set(sc.sendAt.Add(3 * time.Minute))
+	if n := h.sendDigests(h.digests); n != 1 {
+		t.Fatalf("sent %d digests, want the first Team digest", n)
+	}
+	for _, who := range []*browser{o.avery, o.dana} {
+		wantStatus(t, h.call(who, http.MethodPut, "/api/v1/orgs/contoso/organization-digest", api.SetOrganizationDigestRequest{
+			Cadence: api.Daily, Time: sc.sendAt.UTC().Format("15:04"), Weekday: api.Monday, TimeZone: "UTC",
+		}), http.StatusOK)
+	}
+	h.exec(`INSERT INTO notification_events (organization_id, kind, data, app_registration_id, team_id, created_at)
+		VALUES ($1, 'rotated', '{"newKeyId": 42}', $2, $3, $4)`, o.orgID, o.hr.Id, o.payments.Id, sc.sendAt.Add(time.Hour))
+	before := len(h.mailSince(0, ""))
+
+	sc.clock.Set(sc.sendAt.Add(day + 3*time.Minute))
+	if n := h.sendDigests(h.digests); n != 3 {
+		t.Fatalf("sent %d digests, want 3: the Team digest and two Organization digests", n)
+	}
+	team := h.digestData(notify.KindTeamDigest)
+	if len(team) != 2 || team[1].Since.Skipped != 1 || team[1].Since.Total != 0 {
+		t.Fatalf("Team digests %+v, want a second with only the unreadable event", team)
+	}
+	activity := h.base + "/o/contoso/teams/" + o.payments.Id.String() + "?tab=activity"
+	if got := team[1].Since.SkippedURL; got != activity {
+		t.Errorf("the Team digest points to %q, want the Team's Activity, %q", got, activity)
+	}
+	var urls []string
+	for _, d := range h.digestData(notify.KindOrganizationDigest) {
+		urls = append(urls, d.Since.SkippedURL)
+	}
+	slices.Sort(urls)
+	if want := []string{"", h.base + "/o/contoso/audit"}; !slices.Equal(urls, want) {
+		t.Errorf("the Organization digests point to %q, want the audit log for the admin only, %q", urls, want)
+	}
+
+	msgs := h.mailSince(before, "Daily Team digest")
+	if len(msgs) == 0 {
+		t.Fatal("no Team digest email")
+	}
+	wantMentions(t, msgs[0], "Nothing to report.", "Lookout couldn’t read 1 more event, so it’s left out.", "Check the Payments Team’s Activity")
+	if !strings.Contains(flatText(msgs[0].Text), activity) {
+		t.Errorf("the Team digest doesn't link to the Team's Activity:\n%s", msgs[0].Text)
+	}
+	var averys string
+	if err := h.pool.QueryRow(t.Context(), `SELECT coalesce(email, upn) FROM accounts WHERE id = $1`, o.avery.accountID).Scan(&averys); err != nil {
+		t.Fatal(err)
+	}
+	orgDigests := h.mailSince(before, "Daily Organization digest")
+	if len(orgDigests) != 2 {
+		t.Fatalf("%d Organization digest emails, want 2", len(orgDigests))
+	}
+	for _, m := range orgDigests {
+		admin := strings.EqualFold(m.To, averys)
+		if got := strings.Contains(flatText(m.Text), "Check the audit log"); got != admin {
+			t.Errorf("the Organization digest to %s points to the audit log: %t, want %t", m.To, got, admin)
+		}
 	}
 }
