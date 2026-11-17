@@ -169,14 +169,16 @@ RETURNING app_registrations.id, app_registrations.organization_id, app_registrat
     app_registrations.deleted_in_entra_at, coalesce(doomed_bindings.bindings, '[]'::jsonb)::jsonb AS bindings,
     array_remove(ARRAY[doomed_claims.team_id], NULL)::uuid[] AS team_ids;
 
--- name: ListEntraTenantsWithBindings :many
--- The Entra tenants with at least one Rotation binding on an app
--- registration that isn't deleted in Entra: those a cleanup run re-reads
--- the client secrets of.
+-- name: ListEntraTenantsToReread :many
+-- The Entra tenants with at least one app registration, not deleted in
+-- Entra, that has a Rotation binding or an addPassword attempt that never
+-- resolved: those a cleanup run re-reads the client secrets of, and sweeps
+-- for orphaned client secrets.
 SELECT DISTINCT a.entra_tenant_id
-FROM rotation_bindings b
-JOIN app_registrations a ON a.id = b.app_registration_id
+FROM app_registrations a
 WHERE a.deleted_in_entra_at IS NULL
+  AND (EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id)
+    OR EXISTS (SELECT 1 FROM client_secret_attempts x WHERE x.app_registration_id = a.id AND x.resolved_at IS NULL))
 ORDER BY a.entra_tenant_id;
 
 -- name: ListAppRegistrationsWithBindings :many

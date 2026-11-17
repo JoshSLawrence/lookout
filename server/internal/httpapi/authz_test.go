@@ -43,13 +43,14 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		t.Error("members may change the Organization defaults")
 	}
 	// Only Organization admins decide claim requests, change the
-	// Organization's time zone, read its whole audit log, and browse the
-	// member directory (ADR-0012).
+	// Organization's time zone and Orphan handling, read its whole audit
+	// log, and browse the member directory (ADR-0012).
 	for _, route := range []string{
 		"GET /api/v1/orgs/{orgSlug}/audit",
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
 		"PUT /api/v1/orgs/{orgSlug}/time-zone",
+		"PUT /api/v1/orgs/{orgSlug}/orphan-handling",
 		"GET /api/v1/orgs/{orgSlug}/members",
 		"GET /api/v1/orgs/{orgSlug}/members/{accountId}",
 	} {
