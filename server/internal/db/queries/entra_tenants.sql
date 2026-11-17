@@ -79,14 +79,15 @@ SELECT EXISTS (
 );
 
 -- name: RecordWriteMode :exec
--- Stores the write mode detected through the connection whose client
--- secret was set at connection_set_at. If the connection has changed since,
--- the result is stale and nothing changes.
+-- Stores the write mode detected at checked_at through the connection whose
+-- client secret was set at connection_set_at. If the connection has changed
+-- since, the result is stale and nothing changes. checked_at comes from the
+-- caller's clock, which also decides when to check again.
 UPDATE entra_tenants
 SET write_mode = @write_mode,
     granted_permissions = @granted_permissions,
     service_principal_id = @service_principal_id,
-    write_mode_checked_at = now()
+    write_mode_checked_at = sqlc.arg(checked_at)::timestamptz
 WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
 
 -- name: RecordPasswordLifetime :exec
@@ -123,12 +124,14 @@ UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_
 -- Records a sync through the connection whose client secret was set at
 -- connection_set_at. If the connection changed while it ran, nothing
 -- changes, so the next sync starts afresh with the new connection.
+-- started_at, when the sync started by the syncer's clock, dates the full
+-- sync and the owners refresh, since that clock decides when each is due.
 UPDATE entra_tenants
 SET delta_link = @delta_link,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
-    last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN now() ELSE last_full_sync_at END,
-    owners_refreshed_at = CASE WHEN sqlc.arg(owners_refreshed)::boolean THEN now() ELSE owners_refreshed_at END,
+    last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE last_full_sync_at END,
+    owners_refreshed_at = CASE WHEN sqlc.arg(owners_refreshed)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE owners_refreshed_at END,
     last_sync_error = NULL,
     last_sync_error_at = NULL,
     -- The sync reached Entra, so its client secret decrypted.

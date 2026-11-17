@@ -185,7 +185,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if row.DeltaLink == nil || row.LastFullSyncAt == nil || row.LastFullSyncAt.Before(LastNightly(start)) {
 		kind = KindFull
 	}
-	res, syncErr := s.sync(ctx, row, kind)
+	res, syncErr := s.sync(ctx, row, kind, start)
 	if res.Kind == "" {
 		res.Kind = kind
 	}
@@ -240,7 +240,10 @@ func describe(err error, keys *secretbox.Keyring, keyVersion int32) string {
 	return msg
 }
 
-func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind) (SyncResult, error) {
+// sync runs one sync of kind, which started at start by s.Now. The times
+// it records, which later syncs compare with s.Now, come from s.Now too, so
+// the schedule follows one clock.
+func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind, start time.Time) (SyncResult, error) {
 	creds, err := credentials(s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		return SyncResult{}, err
@@ -256,7 +259,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		if err != nil {
 			return SyncResult{}, fmt.Errorf("read the connection's permissions: %w", err)
 		}
-		if err := recordWriteMode(ctx, s.q, row.TenantID, row.ClientSecretSetAt, perms); err != nil {
+		if err := recordWriteMode(ctx, s.q, row.TenantID, row.ClientSecretSetAt, s.Now(), perms); err != nil {
 			return SyncResult{}, err
 		}
 		if perms.WriteMode == azure.WriteModeInsufficient {
@@ -346,7 +349,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			res.OwnersChanged = int(n)
 		}
 		_, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
-			TenantID: row.TenantID, DeltaLink: &delta.DeltaLink, FullSync: kind == KindFull,
+			TenantID: row.TenantID, DeltaLink: &delta.DeltaLink, FullSync: kind == KindFull, StartedAt: start,
 			OwnersRefreshed: refreshOwners, ConnectionSetAt: row.ClientSecretSetAt,
 		})
 		if err != nil {

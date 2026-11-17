@@ -692,12 +692,13 @@ func failed(err error) TestResult {
 }
 
 func (s *Service) recordWriteMode(ctx context.Context, tenantID uuid.UUID, connectionSetAt time.Time, p azure.Permissions) {
-	if err := recordWriteMode(ctx, s.q, tenantID, connectionSetAt, p); err != nil {
+	if err := recordWriteMode(ctx, s.q, tenantID, connectionSetAt, s.Now(), p); err != nil {
 		s.log.WarnContext(ctx, "couldn't store the write mode", "tenant_id", tenantID, "error", err)
 	}
 }
 
-func recordWriteMode(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, connectionSetAt time.Time, p azure.Permissions) error {
+// recordWriteMode stores p, detected at checkedAt by the caller's clock.
+func recordWriteMode(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, connectionSetAt, checkedAt time.Time, p azure.Permissions) error {
 	mode := string(p.WriteMode)
 	var sp *uuid.UUID
 	if p.ServicePrincipalID != uuid.Nil {
@@ -708,7 +709,8 @@ func recordWriteMode(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, co
 		granted = []string{}
 	}
 	if err := q.RecordWriteMode(ctx, dbq.RecordWriteModeParams{
-		TenantID: tenantID, ConnectionSetAt: connectionSetAt, WriteMode: &mode, GrantedPermissions: granted, ServicePrincipalID: sp,
+		TenantID: tenantID, ConnectionSetAt: connectionSetAt, CheckedAt: checkedAt,
+		WriteMode: &mode, GrantedPermissions: granted, ServicePrincipalID: sp,
 	}); err != nil {
 		return fmt.Errorf("store the write mode: %w", err)
 	}
