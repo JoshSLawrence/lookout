@@ -18,6 +18,14 @@ import (
 // something derived from one.
 var credentialLike = regexp.MustCompile(`secret|token|password|passwd|credential|cipher|key|verifier|nonce|csrf|cookie|hash|signature|bearer|auth`)
 
+// freeFormLike matches names of text and jsonb columns that hold free-form
+// content a credential could end up in by mistake: a payload, a request
+// or webhook, a job's arguments, an error.
+var freeFormLike = regexp.MustCompile(`payload|webhook|body|args|metadata|details|data|header|url|uri|dsn|connection|config|blob|raw|value|error|reason|message`)
+
+// freeFormTypes are the column types freeFormLike applies to.
+var freeFormTypes = []string{"text", "jsonb", "json", "character varying", "ARRAY"}
+
 // Column classes. Each classified column's description starts with one.
 const (
 	// sealed: the value is sealed with package secretbox under the AAD
@@ -33,11 +41,15 @@ const (
 	transient = "transient: "
 	// notSecret: named like a credential, but holds none.
 	notSecret = "not secret: "
+	// swept: free-form content Lookout writes, which must never hold a
+	// value; the leak sweeps in package httpapi search it.
+	swept = "swept: "
 )
 
 // classifiedColumns says what every credential-like column holds. A
-// migration that adds a column whose name looks like a credential, or any
-// bytea column, fails TestCredentialColumnsAreClassified until it's added
+// migration that adds a column whose name looks like a credential, any
+// bytea column, or a text or jsonb column whose name says it holds
+// free-form content, fails TestCredentialColumnsAreClassified until it's added
 // here, saying why it's safe. A credential belongs in a sealed column,
 // with an AAD that binds it to its row and a swap test
 // (httpapi.TestSwappedCiphertextIsRefused); a generated client secret
@@ -85,6 +97,26 @@ var classifiedColumns = map[string]string{
 	"entra_tenants.password_lifetime_days":            notSecret + "the tenant's passwordLifetime policy",
 	"entra_tenants.password_lifetime_status":          notSecret + "whether the passwordLifetime policy could be read",
 	"entra_tenants.password_max_lifetime":             notSecret + "the passwordLifetime policy, as Entra returns it",
+
+	// Free-form content Lookout writes. None may hold a value; the leak
+	// sweeps search every one of them.
+	"rotation_bindings.last_error":                 swept + "why the last rotation failed, and what to do",
+	"binding_client_secrets.cleanup_error":         swept + "why removing a superseded client secret failed",
+	"connection_self_rotations.last_error":         swept + "why the last self-rotation failed, and what to do",
+	"entra_tenants.last_sync_error":                swept + "why the last sync failed",
+	"notification_deliveries.last_error":           swept + "why an email couldn't be sent",
+	"notification_events.data":                     swept + "what an email says: names, key IDs, links and error messages",
+	"audit_entries.details":                        swept + "what an audited change did: names, IDs and error messages",
+	"river_job.args":                               swept + "a job's arguments: IDs only",
+	"river_job.errors":                             swept + "River's record of a job's errors",
+	"river_job.metadata":                           swept + "River's own job metadata",
+	"river_queue.metadata":                         swept + "River's own queue metadata",
+	"river_notification.payload":                   swept + "River's LISTEN/NOTIFY payloads: queue names",
+	"claim_requests.reason":                        swept + "why a claim request was decided, as a person wrote it",
+	"notes.body":                                   swept + "a Note, as a person wrote it",
+	"rotation_bindings.vault_uri":                  identifier + "the vault's URI",
+	"app_registration_rotation_defaults.vault_uri": identifier + "the default vault's URI",
+	"connection_self_rotations.connection":         notSecret + "which kind of connection: entra or mail",
 }
 
 // TestCredentialColumnsAreClassified fails when a column that may hold a
@@ -100,8 +132,9 @@ func TestCredentialColumnsAreClassified(t *testing.T) {
 
 // TestCredentialColumnGuardCatchesNewColumns proves the guard isn't
 // vacuous: columns a migration might add, holding a credential in plain
-// text or in a bytea, or sealed without a key version, each fail it, and
-// so does an entry for a column that's gone.
+// text or in a bytea, free-form text or jsonb a credential could land in,
+// or sealed without a key version, each fail it, and so does an entry for
+// a column that's gone. A plain column with a harmless name doesn't.
 func TestCredentialColumnGuardCatchesNewColumns(t *testing.T) {
 	d := dbtest.Migrated(t)
 	for _, stmt := range []string{
@@ -109,6 +142,11 @@ func TestCredentialColumnGuardCatchesNewColumns(t *testing.T) {
 		`ALTER TABLE organizations ADD COLUMN signing_blob bytea`,
 		`ALTER TABLE accounts ADD COLUMN refresh_password text`,
 		`ALTER TABLE mail_connections ADD COLUMN backup_ciphertext bytea`,
+		`ALTER TABLE organizations ADD COLUMN webhook_url text`,
+		`ALTER TABLE organizations ADD COLUMN sync_payload jsonb`,
+		`ALTER TABLE accounts ADD COLUMN request_body text`,
+		`ALTER TABLE accounts ADD COLUMN nickname text`,
+		`ALTER TABLE accounts ADD COLUMN payload_count integer`,
 	} {
 		if _, err := d.Owner.Exec(t.Context(), stmt); err != nil {
 			t.Fatal(err)
@@ -125,9 +163,17 @@ func TestCredentialColumnGuardCatchesNewColumns(t *testing.T) {
 		"accounts.refresh_password (text) may hold a credential",
 		"mail_connections.backup_ciphertext is sealed but has no key version column",
 		"lists organizations.gone_secret",
+		"organizations.webhook_url (text) may hold a credential",
+		"organizations.sync_payload (jsonb) may hold a credential",
+		"accounts.request_body (text) may hold a credential",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the guard didn't report %q; it reported:\n%s", want, got)
+		}
+	}
+	for _, harmless := range []string{"nickname", "payload_count"} {
+		if strings.Contains(got, harmless) {
+			t.Errorf("the guard reported the harmless column %s:\n%s", harmless, got)
 		}
 	}
 }
@@ -159,7 +205,8 @@ func credentialColumnProblems(t *testing.T, pool *pgxpool.Pool, classes map[stri
 	for _, c := range columns {
 		key := c.table + "." + c.name
 		exists[key] = c.dataType
-		if !credentialLike.MatchString(c.name) && c.dataType != "bytea" {
+		freeForm := slices.Contains(freeFormTypes, c.dataType) && freeFormLike.MatchString(c.name)
+		if !credentialLike.MatchString(c.name) && c.dataType != "bytea" && !freeForm {
 			continue
 		}
 		class, ok := classes[key]

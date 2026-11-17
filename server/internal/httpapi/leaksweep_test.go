@@ -120,7 +120,8 @@ func (s *leakSweep) places() map[string]string {
 		out[name] = buf.String()
 	}
 	var emails strings.Builder
-	for _, sent := range s.h.mail.Sent() {
+	// Every email the Mailer was given, including those that failed.
+	for _, sent := range s.h.mail.Attempted() {
 		raw, err := mail.Compose(sent.Connection.Sender, sent.Message, time.Now())
 		if err != nil {
 			s.h.t.Fatalf("compose a sent email to sweep it: %v", err)
@@ -166,21 +167,45 @@ func (s *leakSweep) find(values map[string]string) []finding {
 func (s *leakSweep) check(values map[string]string, known ...knownLeak) {
 	t := s.h.t
 	t.Helper()
+	r := s.evaluate(values, known)
+	for _, f := range r.leaks {
+		t.Errorf("leak: %s", f)
+	}
+	for _, e := range r.expected {
+		t.Logf("expected failure (known leak): %s", e)
+	}
+	for _, k := range r.stale {
+		t.Errorf("the known leak of canary %q in %s no longer happens: remove it from the test's known leaks (%s)", k.value, k.where, k.reason)
+	}
+}
+
+// sweepResult is what a sweep found: leaks, known leaks that happened as
+// expected, and known leaks that didn't happen.
+type sweepResult struct {
+	leaks    []finding
+	expected []string
+	stale    []knownLeak
+}
+
+func (s *leakSweep) evaluate(values map[string]string, known []knownLeak) sweepResult {
+	s.h.t.Helper()
+	var r sweepResult
 	seen := make([]bool, len(known))
 	for _, f := range s.find(values) {
 		i := slices.IndexFunc(known, func(k knownLeak) bool { return k.value == f.value && k.where == f.where })
 		if i < 0 {
-			t.Errorf("leak: %s", f)
+			r.leaks = append(r.leaks, f)
 			continue
 		}
 		seen[i] = true
-		t.Logf("expected failure (known leak): %s: %s", f, known[i].reason)
+		r.expected = append(r.expected, f.String()+": "+known[i].reason)
 	}
 	for i, k := range known {
 		if !seen[i] {
-			t.Errorf("the known leak of canary %q in %s no longer happens: remove it from the test's known leaks (%s)", k.value, k.where, k.reason)
+			r.stale = append(r.stale, k)
 		}
 	}
+	return r
 }
 
 func (s *leakSweep) ownerPool() *pgxpool.Pool {

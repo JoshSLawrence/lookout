@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -11,19 +12,24 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -75,10 +81,17 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 	_, _ = h.logs.Write([]byte(`{"level":"DEBUG","msg":"probe","x":"` + c.add(t, "log") + `"}` + "\n"))
 	sw.keep(&response{Header: http.Header{"Location": {"https://example/?v=" + url.QueryEscape(c.add(t, "header"))}}})
 	sw.err("probe", errors.New("wrapped: "+c.add(t, "error")))
+	// An email whose send fails still counts.
+	h.mail.SetFail(func(mail.Connection, mail.Message) error { return mail.Permanent(errors.New("refused")) })
+	if err := h.mail.Send(t.Context(), mail.Connection{Sender: "lookout@contoso.example"},
+		mail.Message{To: "avery@contoso.example", Subject: "probe", Text: c.add(t, "failed email")}); err == nil {
+		t.Fatal("the failing send succeeded")
+	}
+	h.mail.SetFail(nil)
 
 	want := map[string]string{
 		"text": "table leak_probe", "bytea": "table leak_probe", "job": "table river_job", "log": "Lookout's logs",
-		"header": "the HTTP responses", "error": "the errors returned",
+		"header": "the HTTP responses", "error": "the errors returned", "failed email": "the emails",
 	}
 	got := map[string]string{}
 	for _, f := range sw.find(c) {
@@ -88,6 +101,22 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 		if got[name] != where {
 			t.Errorf("canary %q planted in %s was found in %q", name, where, got[name])
 		}
+	}
+
+	// A known leak that happens is an expected failure, not a leak; one
+	// that doesn't is stale, so its entry gets removed once it's fixed.
+	r := sw.evaluate(c, []knownLeak{
+		{value: "log", where: "Lookout's logs", reason: "deliberate, for this self-test"},
+		{value: "text", where: "Lookout's logs", reason: "deliberate, and never happens"},
+	})
+	if len(r.expected) != 1 || !strings.Contains(r.expected[0], `"log"`) {
+		t.Errorf("expected failures = %q, want only the log canary's", r.expected)
+	}
+	if len(r.stale) != 1 || r.stale[0].value != "text" {
+		t.Errorf("stale known leaks = %+v, want only the one that never happens", r.stale)
+	}
+	if slices.ContainsFunc(r.leaks, func(f finding) bool { return f.value == "log" }) || len(r.leaks) != len(want)-1 {
+		t.Errorf("leaks = %v, want every planted canary but the known one", r.leaks)
 	}
 }
 
@@ -228,6 +257,109 @@ func generated(g *selfRotationGraph) canaries {
 	return out
 }
 
+// retryWhenAsked is a River retry policy that leaves a failed job waiting
+// until the test retries it, instead of River's backoff, so each failure
+// path runs once, under the fault the test set up for it.
+type retryWhenAsked struct{}
+
+func (retryWhenAsked) NextRetry(*rivertype.JobRow) time.Time { return time.Now().Add(24 * time.Hour) }
+
+// riverWorker is a River client working jobs as the worker command's
+// does: River runs each job, and records its errors on the job itself.
+type riverWorker struct {
+	t      *testing.T
+	pool   *pgxpool.Pool
+	client *river.Client[pgx.Tx]
+	stop   func()
+}
+
+// startRiverWorker starts a River client with the workers register adds,
+// and notification delivery, logging to a buffer the sweep searches.
+func startRiverWorker(t *testing.T, h *harness, sw *leakSweep, name string, register func(*river.Workers)) *riverWorker {
+	t.Helper()
+	logs := &lockedBuffer{}
+	sw.log(name+"'s River logs", logs)
+	workers := river.NewWorkers()
+	register(workers)
+	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
+	client, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
+		Logger:            logging.New(logs, slog.LevelDebug),
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}},
+		Workers:           workers,
+		RetryPolicy:       retryWhenAsked{},
+		FetchCooldown:     20 * time.Millisecond,
+		FetchPollInterval: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+			defer cancel()
+			if err := client.Stop(ctx); err != nil {
+				t.Errorf("stop River: %v", err)
+			}
+		}
+	}
+	t.Cleanup(stop)
+	return &riverWorker{t: t, pool: h.pool, client: client, stop: stop}
+}
+
+// run has River work the job for args: the one queue queues, as the API
+// does, if queue isn't nil; or else one run queues now; or, if River
+// already holds that job waiting for a retry, that one, retried. It waits
+// for River to work it, and returns the error River recorded for that
+// attempt, or nil if it completed. args is called after queue.
+func (w *riverWorker) run(what string, args func() river.JobArgs, queue func()) error {
+	t := w.t
+	t.Helper()
+	ctx := t.Context()
+	var last int64
+	if err := w.pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM river_job`).Scan(&last); err != nil {
+		t.Fatal(err)
+	}
+	if queue != nil {
+		queue()
+	}
+	// The job queued above, or the one waiting for a retry, is the one
+	// the unique insert finds; a job from before this run is retried.
+	res, err := w.client.Insert(ctx, args(), nil)
+	if err != nil {
+		t.Fatalf("%s: queue the job: %v", what, err)
+	}
+	job, before := res.Job, 0
+	if job.ID <= last {
+		if job, err = w.client.JobRetry(ctx, job.ID); err != nil {
+			t.Fatalf("%s: retry the job: %v", what, err)
+		}
+		before = job.Attempt
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if job, err = w.client.JobGet(ctx, job.ID); err != nil {
+			t.Fatalf("%s: read the job: %v", what, err)
+		}
+		if job.Attempt > before && job.State != rivertype.JobStateRunning && job.State != rivertype.JobStateAvailable {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: timed out waiting for River to work job %d (%s, attempt %d)", what, job.ID, job.State, job.Attempt)
+		}
+	}
+	if job.State == rivertype.JobStateCompleted {
+		return nil
+	}
+	if len(job.Errors) == 0 {
+		t.Fatalf("%s: job %d is %s with no error recorded", what, job.ID, job.State)
+	}
+	return errors.New(job.Errors[len(job.Errors)-1].Error)
+}
+
 // failInserts makes every insert into table fail, as a database error
 // would, until the test ends or the returned func runs.
 func failInserts(t *testing.T, h *harness, table string) (restore func()) {
@@ -260,13 +392,12 @@ func failInserts(t *testing.T, h *harness, table string) (restore func()) {
 // recording the pending client secret, a Key Vault write that fails when
 // removing the new client secret fails too, a database error recording the
 // rotation after the Key Vault write, recovery from that and from a
-// crashed rotation, and the binding becoming failing. Each rotation job is
-// left on River's job table with its outcome, as the worker would leave
-// it. Then it sweeps everything for every generated value.
+// crashed rotation, and the binding becoming failing. A real River client
+// works each rotation job, as the worker does, and records its errors
+// itself. Then it sweeps everything for every generated value.
 func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
-	ctx := t.Context()
 	sw := newLeakSweep(h)
 	graph := &selfRotationGraph{Graph: h.graph}
 	rotator, err := bindings.NewRotator(h.pool, bindings.RotatorOptions{
@@ -276,45 +407,27 @@ func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// runJobs runs each queued rotation job once, as the worker does, and
-	// records its outcome on the job's row as River would: the error's
-	// text, or completion.
+	rotator.RemoveWait = 5 * time.Millisecond
+	w := startRiverWorker(t, h, sw, "the rotation worker", func(ws *river.Workers) {
+		river.AddWorker(ws, &bindings.RotateWorker{Rotator: rotator})
+	})
+	var b api.RotationBinding
+	// queued is how the next rotation is asked for, as the API does: the
+	// binding's creation, or a forced rotation.
+	var queued func()
+	// runJobs asks for the rotation, has River work its job, and returns
+	// the error River recorded.
 	runJobs := func(what string) error {
 		t.Helper()
-		rows, err := h.pool.Query(ctx, `SELECT id, (args->>'bindingId')::uuid FROM river_job WHERE kind = $1 AND state = 'available'`,
-			bindings.RotateArgs{}.Kind())
-		if err != nil {
-			t.Fatal(err)
-		}
-		type job struct {
-			id      int64
-			binding uuid.UUID
-		}
-		jobs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (job, error) {
-			var j job
-			err := r.Scan(&j.id, &j.binding)
-			return j, err
-		})
-		if err != nil || len(jobs) != 1 {
-			t.Fatalf("%s: %d rotation jobs queued, want 1 (%v)", what, len(jobs), err)
-		}
-		_, rerr := rotator.Rotate(ctx, jobs[0].binding)
-		sw.err(what, rerr)
-		if rerr == nil {
-			_, err = h.pool.Exec(ctx, `UPDATE river_job SET state = 'completed', attempt = 1, attempted_at = now(), finalized_at = now() WHERE id = $1`, jobs[0].id)
-		} else {
-			_, err = h.pool.Exec(ctx, `UPDATE river_job SET state = 'discarded', attempt = 1, attempted_at = now(), finalized_at = now(),
-				errors = array_append(errors, jsonb_build_object('at', now(), 'attempt', 1, 'error', $2::text, 'trace', ''))
-				WHERE id = $1`, jobs[0].id, rerr.Error())
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rerr
+		q := queued
+		queued = nil
+		return w.run(what, func() river.JobArgs { return bindings.RotateArgs{BindingID: b.Id} }, q)
 	}
 	force := func(b api.RotationBinding) {
 		t.Helper()
-		wantStatus(t, sw.keep(h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil)), http.StatusAccepted)
+		queued = func() {
+			wantStatus(t, sw.keep(h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil)), http.StatusAccepted)
+		}
 	}
 	wantMessage := func(what string, err error, want string) {
 		t.Helper()
@@ -323,10 +436,12 @@ func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
 		}
 	}
 
-	// The binding's first rotation succeeds.
-	res := sw.keep(o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"}}))
-	wantStatus(t, res, http.StatusCreated)
-	b := decode[api.RotationBinding](t, res)
+	// The binding's first rotation, which creating it queues, succeeds.
+	queued = func() {
+		res := sw.keep(o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"}}))
+		wantStatus(t, res, http.StatusCreated)
+		b = decode[api.RotationBinding](t, res)
+	}
 	if err := runJobs("first rotation"); err != nil {
 		t.Fatal(err)
 	}
@@ -383,6 +498,7 @@ func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
 		force(b)
 		wantMessage("Key Vault refusal", runJobs("Key Vault refusal "+string(rune('1'+i))), "Key Vault")
 	}
+	w.stop()
 
 	h.deliverAll()
 	for _, path := range []string{appPath(o.hr.Id), "/api/v1/orgs/contoso/audit", "/api/v1/orgs/contoso/app-registrations",
@@ -391,6 +507,9 @@ func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
 	}
 	if len(h.mail.Sent()) == 0 {
 		t.Fatal("no email was sent: the sweep has none to search")
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND cardinality(errors) > 0`, bindings.RotateArgs{}.Kind()); n == 0 {
+		t.Fatal("River recorded no rotation errors: the sweep has none to search")
 	}
 	values := generated(graph)
 	// The first rotation, the pending insert failure, the Key Vault
@@ -413,8 +532,9 @@ func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
 // value, or may have: an addPassword answer lost on the way back, a token
 // check that never passes, with and without removing the new client
 // secret failing, a rotation interrupted mid-way and finished later, and a
-// pending client secret that no longer decrypts. Then it sweeps
-// everything for every generated value.
+// pending client secret that no longer decrypts. A real River client works
+// each look, as the worker does, and records its errors itself. Then it
+// sweeps everything for every generated value.
 func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 	o := newSelfRotationOrg(t)
 	h := o.h
@@ -422,19 +542,35 @@ func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 	sw := newLeakSweep(h)
 	contoso := o.contoso
 	graph := &selfRotationGraph{Graph: h.graph}
-	rotator, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
-		Keys: h.keys, Graph: graph, Recorder: h.recorder, PublicBaseURL: h.base, Log: logging.New(h.logs, slog.LevelDebug),
-	})
-	if err != nil {
-		t.Fatal(err)
+	// newRotator is the worker's self-rotator with keys. Its clock runs
+	// days ahead, which each forced look moves on, so the connection is
+	// due again, as a rotation River's jobs never force.
+	var days atomic.Int64
+	newRotator := func(keys *secretbox.Keyring) *selfrotation.Rotator {
+		r, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
+			Keys: keys, Graph: graph, Recorder: h.recorder, PublicBaseURL: h.base, Log: logging.New(h.logs, slog.LevelDebug),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.VerifyFor, r.VerifyEvery, r.VerifySpacing, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+		r.Now = func() time.Time { return time.Now().AddDate(0, 0, int(days.Load())) }
+		return r
 	}
-	rotator.VerifyFor, rotator.VerifyEvery, rotator.VerifySpacing, rotator.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+	startWorker := func(name string, keys *secretbox.Keyring) *riverWorker {
+		r := newRotator(keys)
+		return startRiverWorker(t, h, sw, name, func(ws *river.Workers) {
+			river.AddWorker(ws, &selfrotation.CheckWorker{Rotator: r})
+		})
+	}
+	w := startWorker("the self-rotation worker", h.keys)
 	id := h.entraSelfRotationID(contoso)
 	check := func(what string, force bool) error {
 		t.Helper()
-		_, err := rotator.Check(ctx, id, force)
-		sw.err(what, err)
-		return err
+		if force {
+			days.Add(160)
+		}
+		return w.run(what, func() river.JobArgs { return selfrotation.CheckArgs{SelfRotationID: id} }, nil)
 	}
 	wantMessage := func(what string, err error, want string) {
 		t.Helper()
@@ -466,12 +602,15 @@ func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 
 	// A token check that fails, and then removing the new client secret
 	// fails too, so it stays pending.
+	// The clock moved on, so the same look also cleans up superseded
+	// client secrets, whose removals fail too.
 	h.graph.RejectNewClientSecrets(contoso, true)
-	h.graph.FailNextRemovePasswords(contoso, 4)
+	h.graph.FailNextRemovePasswords(contoso, 20)
 	wantMessage("token check and removal", check("token check and removal", true), "kept the old one")
 	if !strings.Contains(h.logs.String(), "couldn't remove the client secret a failed self-rotation created") {
 		t.Fatal("removing the new client secret didn't fail: the test didn't reach that path")
 	}
+	h.graph.FailNextRemovePasswords(contoso, 0)
 	h.graph.RejectNewClientSecrets(contoso, false)
 	// Emails go out before the reseal below, after which the harness's
 	// master key no longer opens the Mail connection.
@@ -481,13 +620,18 @@ func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 	interrupted["tampered"] = h.interruptEntraSelfRotation(id, contoso).Reveal()
 	h.exec(`UPDATE connection_self_rotations SET pending_ciphertext = set_byte(pending_ciphertext, length(pending_ciphertext) - 1,
 		get_byte(pending_ciphertext, length(pending_ciphertext) - 1) # 1) WHERE id = $1`, id)
+	// The worker restarts with a new master key version.
+	w.stop()
 	startup := &lockedBuffer{}
 	sw.log("the start-up reseal's logs", startup)
 	rotated, _ := masterKeys(h)
 	sw.err("start-up reseal", reseal.Secrets(ctx, h.pool, rotated, logging.New(startup, slog.LevelDebug)))
-	_, err = h.selfRotatorWithKeys(rotated).Check(ctx, id, true)
-	wantMessage("tampered pending", err, "interrupted rotation stored")
-	sw.err("tampered pending", err)
+	w = startWorker("the restarted self-rotation worker", rotated)
+	wantMessage("tampered pending", check("tampered pending", true), "interrupted rotation stored")
+	w.stop()
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = $1 AND cardinality(errors) > 0`, selfrotation.CheckArgs{}.Kind()); n == 0 {
+		t.Fatal("River recorded no self-rotation errors: the sweep has none to search")
+	}
 
 	for _, path := range []string{"/api/v1/orgs/contoso/entra-tenants/" + contoso.String(), "/api/v1/orgs/contoso/audit",
 		"/api/v1/orgs/contoso/notification-deliveries", "/api/v1/orgs/contoso/mail-connection"} {
