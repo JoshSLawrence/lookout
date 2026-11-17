@@ -74,8 +74,10 @@ https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWit
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
-connection.
+connection because you’re a member of the Payments Team. Ask a Team
+owner to change the Payments Team’s Recipients.
 Change this digest’s settings:
 https://lookout.contoso.example/o/contoso/teams/1
-Manage your notifications: https://lookout.contoso.example/account
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
 Open Lookout: https://lookout.contoso.example

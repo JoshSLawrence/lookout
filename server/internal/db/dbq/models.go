@@ -336,6 +336,8 @@ type NotificationDelivery struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	SentAt         *time.Time
+	Reason         *string
+	ReasonTeam     *string
 }
 
 type NotificationEvent struct {

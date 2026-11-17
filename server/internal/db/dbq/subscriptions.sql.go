@@ -349,25 +349,27 @@ WITH ev AS (
       AND (s.client_secret_key_id IS NULL
           OR (s.client_secret_app_registration_id = ev.app_registration_id AND s.client_secret_key_id = ANY (ev.key_ids)))
 )
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, NULL::text AS team_name
 FROM matched
 JOIN ev ON true
 JOIN organization_members om ON om.organization_id = ev.organization_id AND om.account_id = matched.account_id
 JOIN accounts ON accounts.id = om.account_id
 WHERE coalesce(accounts.email, accounts.upn) IS NOT NULL
 UNION
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, teams.name AS team_name
 FROM matched
 JOIN ev ON true
 JOIN team_members tm ON tm.organization_id = ev.organization_id AND tm.team_id = matched.team_id
+JOIN teams ON teams.id = tm.team_id
 JOIN accounts ON accounts.id = tm.account_id
 WHERE coalesce(accounts.email, accounts.upn) IS NOT NULL
-ORDER BY 1
+ORDER BY 1, 3 NULLS FIRST
 `
 
 type ListSubscriberRecipientsRow struct {
-	ID      uuid.UUID
-	Address string
+	ID       uuid.UUID
+	Address  string
+	TeamName *string
 }
 
 // The people the event's Organization's Subscriptions send it to, matched
@@ -376,6 +378,11 @@ type ListSubscriberRecipientsRow struct {
 // included, of each matching Team Subscription's Team. As for
 // ListOrganizationAdminRecipients, each Account's email or else its UPN.
 // An event about no app registration matches nothing.
+//
+// team_name is the Team whose Subscription reached the person, or NULL for
+// their own Account Subscription. A person may be reached both ways, and
+// through several Teams: their own Subscription comes first, then each
+// Team by name, so the first row for a person is the one to keep.
 func (q *Queries) ListSubscriberRecipients(ctx context.Context, eventID uuid.UUID) ([]ListSubscriberRecipientsRow, error) {
 	rows, err := q.db.Query(ctx, listSubscriberRecipients, eventID)
 	if err != nil {
@@ -385,7 +392,7 @@ func (q *Queries) ListSubscriberRecipients(ctx context.Context, eventID uuid.UUI
 	var items []ListSubscriberRecipientsRow
 	for rows.Next() {
 		var i ListSubscriberRecipientsRow
-		if err := rows.Scan(&i.ID, &i.Address); err != nil {
+		if err := rows.Scan(&i.ID, &i.Address, &i.TeamName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

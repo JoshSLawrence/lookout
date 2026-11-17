@@ -6663,6 +6663,7 @@ components:
         - id
         - eventKind
         - recipient
+        - reason
         - subject
         - status
         - attempts
@@ -6700,6 +6701,33 @@ components:
         recipient:
           type: string
           minLength: 1
+        reason:
+          type: string
+          nullable: true
+          description: |
+            Why the email went to the recipient, which its footer says too:
+            the first recipient path that reached them. `team_member`,
+            `team_owner`: a Team member, or Team owner, of the Team the event
+            names. `team_recipient`: an extra address in a Rotation
+            binding's Recipients. `subscription`: a matching Subscription,
+            their own or a Team's they're on; which, and what it matches,
+            isn't said, since a Subscription's rules belong to its owner.
+            `organization_admin`, `organization_digest`: an Organization
+            admin, or a member who chose the Organization digest.
+            `invitee`, `requester`, `test`: the address an Invitation
+            invites, the Account that made a Membership request, or the
+            address a test email went to. Null for emails recorded before
+            Lookout kept reasons.
+          enum:
+            - team_member
+            - team_owner
+            - team_recipient
+            - subscription
+            - organization_admin
+            - organization_digest
+            - invitee
+            - requester
+            - test
         subject:
           type: string
           description: Empty if Lookout couldn't render the email.

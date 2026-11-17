@@ -244,10 +244,11 @@ ORDER BY b.id;
 -- name: ListTeamMemberRecipients :many
 -- One of the Organization's Teams' members, Team owners included, as
 -- notification recipients: each Account's email, or its UPN if it has
--- none. Accounts with neither are left out.
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+-- none, and the Team's name. Accounts with neither are left out.
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, teams.name AS team_name
 FROM team_members
 JOIN accounts ON accounts.id = team_members.account_id
+JOIN teams ON teams.id = team_members.team_id
 WHERE team_members.organization_id = $1 AND team_members.team_id = $2
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
 ORDER BY accounts.id;

@@ -23,6 +23,8 @@ https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
-connection.
-Manage your notifications: https://lookout.contoso.example/account
+connection because you’re a member of the Payments Team. Ask a Team
+owner to change the Payments Team’s Recipients.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
 Open Lookout: https://lookout.contoso.example

@@ -349,6 +349,45 @@ func (e NotificationDeliveryEventKind) Valid() bool {
 	}
 }
 
+// Defines values for NotificationDeliveryReason.
+const (
+	NotificationDeliveryReasonInvitee            NotificationDeliveryReason = "invitee"
+	NotificationDeliveryReasonOrganizationAdmin  NotificationDeliveryReason = "organization_admin"
+	NotificationDeliveryReasonOrganizationDigest NotificationDeliveryReason = "organization_digest"
+	NotificationDeliveryReasonRequester          NotificationDeliveryReason = "requester"
+	NotificationDeliveryReasonSubscription       NotificationDeliveryReason = "subscription"
+	NotificationDeliveryReasonTeamMember         NotificationDeliveryReason = "team_member"
+	NotificationDeliveryReasonTeamOwner          NotificationDeliveryReason = "team_owner"
+	NotificationDeliveryReasonTeamRecipient      NotificationDeliveryReason = "team_recipient"
+	NotificationDeliveryReasonTest               NotificationDeliveryReason = "test"
+)
+
+// Valid indicates whether the value is a known member of the NotificationDeliveryReason enum.
+func (e NotificationDeliveryReason) Valid() bool {
+	switch e {
+	case NotificationDeliveryReasonInvitee:
+		return true
+	case NotificationDeliveryReasonOrganizationAdmin:
+		return true
+	case NotificationDeliveryReasonOrganizationDigest:
+		return true
+	case NotificationDeliveryReasonRequester:
+		return true
+	case NotificationDeliveryReasonSubscription:
+		return true
+	case NotificationDeliveryReasonTeamMember:
+		return true
+	case NotificationDeliveryReasonTeamOwner:
+		return true
+	case NotificationDeliveryReasonTeamRecipient:
+		return true
+	case NotificationDeliveryReasonTest:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NotificationDeliveryStatus.
 const (
 	NotificationDeliveryStatusFailed  NotificationDeliveryStatus = "failed"
@@ -1801,9 +1840,24 @@ type NotificationDelivery struct {
 	Id        openapi_types.UUID            `json:"id"`
 
 	// LastError Why the last attempt failed, and what to do about it.
-	LastError *string    `json:"lastError"`
-	Recipient string     `json:"recipient"`
-	SentAt    *time.Time `json:"sentAt"`
+	LastError *string `json:"lastError"`
+
+	// Reason Why the email went to the recipient, which its footer says too:
+	// the first recipient path that reached them. `team_member`,
+	// `team_owner`: a Team member, or Team owner, of the Team the event
+	// names. `team_recipient`: an extra address in a Rotation
+	// binding's Recipients. `subscription`: a matching Subscription,
+	// their own or a Team's they're on; which, and what it matches,
+	// isn't said, since a Subscription's rules belong to its owner.
+	// `organization_admin`, `organization_digest`: an Organization
+	// admin, or a member who chose the Organization digest.
+	// `invitee`, `requester`, `test`: the address an Invitation
+	// invites, the Account that made a Membership request, or the
+	// address a test email went to. Null for emails recorded before
+	// Lookout kept reasons.
+	Reason    *NotificationDeliveryReason `json:"reason"`
+	Recipient string                      `json:"recipient"`
+	SentAt    *time.Time                  `json:"sentAt"`
 
 	// Status `pending` until it's sent, including while a retry is scheduled;
 	// `sending` while an attempt is sending it; `sent` once Graph
@@ -1820,6 +1874,21 @@ type NotificationDelivery struct {
 
 // NotificationDeliveryEventKind What the email is about.
 type NotificationDeliveryEventKind string
+
+// NotificationDeliveryReason Why the email went to the recipient, which its footer says too:
+// the first recipient path that reached them. `team_member`,
+// `team_owner`: a Team member, or Team owner, of the Team the event
+// names. `team_recipient`: an extra address in a Rotation
+// binding's Recipients. `subscription`: a matching Subscription,
+// their own or a Team's they're on; which, and what it matches,
+// isn't said, since a Subscription's rules belong to its owner.
+// `organization_admin`, `organization_digest`: an Organization
+// admin, or a member who chose the Organization digest.
+// `invitee`, `requester`, `test`: the address an Invitation
+// invites, the Account that made a Membership request, or the
+// address a test email went to. Null for emails recorded before
+// Lookout kept reasons.
+type NotificationDeliveryReason string
 
 // NotificationDeliveryStatus `pending` until it's sent, including while a retry is scheduled;
 // `sending` while an attempt is sending it; `sent` once Graph

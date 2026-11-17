@@ -260,8 +260,14 @@ Tone map (the web app's rule: red for < 7 days, destructive and errors; amber fo
 
 Outside the card, 12/18 `fg-3`, two lines:
 
-1. "Lookout sent this to blake@contoso.example through Contoso's Mail connection because you're a member of the Payments Team." The address is known (`render` receives `to`); the reason needs the resolver to pass why the recipient matched (Team member, Team Recipient address, Subscription, Organization admin, Organization digest opt-in, Invitation). Until then: "Lookout sent this to blake@contoso.example through Contoso's Mail connection."
-2. Links: "Manage your notifications" (`LOOKOUT_PUBLIC_BASE_URL/account`) · "Open Lookout" (`LOOKOUT_PUBLIC_BASE_URL`). The worker may run without a base URL; then the footer has no links. The digest's "Change this digest's settings" goes here, not in the card.
+1. "Lookout sent this to blake@contoso.example through Contoso’s Mail connection because you’re a member of the Payments Team. Ask a Team owner to change the Payments Team’s Recipients." The address is `render`'s `to`, and the reason the recipient path that reached them: each Resolver tags its recipients with a `Reason`, `Dedupe` keeps the first path's for a person reached by several, and the delivery row records it (`reason`, `reason_team`), so a retry says the same and the Email deliveries page shows it as a neutral pill. The sentences, in `reason.go`:
+   - Team member: "because you’re a member of the Payments Team", then "Ask a Team owner to change the Payments Team’s Recipients."
+   - Team owner (claim and Membership requests): "because you’re a Team owner of the Payments Team".
+   - A Rotation binding's extra address: "because a Team owner of the Payments Team added this address to its Recipients", and the same advice.
+   - Subscription: "because one of your Subscriptions matched it", or "because a Subscription of the Ledger Team, which you’re a member of, matched it", then "Ask a Team owner to change the Ledger Team’s Subscriptions." It never says which Subscription or what it matches: an Account Subscription's rules are its Account's alone, and a Team's are for its Team owners and Organization admins. The Email deliveries page, for Organization admins, says only "Subscription".
+   - Organization admin: "because you’re an Organization admin of Contoso". Organization digest: "because you chose to receive the Organization digest". Invitation: "because this address was invited to join Contoso". Membership request decided: "because you asked to join the Payments Team". Test email: "because an Organization admin sent a test email to this address".
+   - A delivery recorded before reasons were: "Lookout sent this to blake@contoso.example through Contoso’s Mail connection."
+2. Links: "Manage your notifications" (`LOOKOUT_PUBLIC_BASE_URL/account#subscriptions`, the Account page's Subscriptions) · "Open Lookout" (`LOOKOUT_PUBLIC_BASE_URL`). The worker may run without a base URL; then the footer has no links. The digest's "Change this digest's settings" goes here, not in the card.
 
 ### 3.9 Plain-text part
 
@@ -292,8 +298,10 @@ https://lookout.contoso.example/o/contoso/app-registrations/0b7c…
 
 --
 Lookout sent this to blake@contoso.example through Contoso’s Mail
-connection.
-Manage your notifications: https://lookout.contoso.example/account
+connection because you’re a member of the Payments Team. Ask a Team
+owner to change the Payments Team’s Recipients.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
 Open Lookout: https://lookout.contoso.example
 ```
 
@@ -504,7 +512,7 @@ Decided on 17 Nov 2026:
 
 1. Body text is 15 px, one step above the web app's 14 px.
 2. The `From` display name is `Lookout`.
-3. The footer ships without the "why you got this" line, which follows in its own issue.
+3. The footer ships without the "why you got this" line, which follows in its own issue (§3.8, as built since).
 4. The expiry pill's tone takes a clock and turns red under 7 days, as on the web.
 
 ## 8. Testing
@@ -515,5 +523,6 @@ Decided on 17 Nov 2026:
 - **Samples for review.** `mise run email:samples [dir]` renders the same set and the galleries, through the real `render` and frame, into `dir` (default `email-samples/`, which git ignores). Open the HTML in a browser at 600 px and 375 px, light and dark, or send it to real mail clients.
 - **Design checks over every sample and gallery.** `TestEmailFrame` (title, colour-scheme metas, style blocks, Outlook wrapper, article wrapper, footer), `TestDarkModeCoversEveryColour`, `TestTextContrast`; and over the sources, `TestLayoutTablesArePresentation`, `TestTemplateHexesAreTokens`, `TestEmailTokensMatchWeb`, `TestEmailTokensMatchDoc` and `TestEmailContrast`.
 - **Plain text.** Over every sample: `TestTextSaysWhatTheHTMLSays` finds each URL and key ID of the HTML, links and text, in the text part; `TestTextLinesFit` fails a line over 78 columns that isn't only a URL; `TestTextFrame` checks the header, that the title is the HTML's `<h1>` underlined, and the footer; `TestTextSurvivesMIME` composes the email and decodes the quoted-printable text part back to the bytes `render` produced. `TestWrapText`, `TestTextDefList` and `TestUnderline` cover the funcs.
+- **Reasons.** `TestRecipientReasons` (in `resolvers_test.go`, against Postgres) records each reason through the real resolvers, the first path's for a person on several, and checks both footers say it and nothing a Subscription matches. `TestFootersSayWhy`, `TestFooterWithoutReason` and `TestSampleFootersMatch` check the HTML and text footers say the same sentence, escaped in HTML; `TestSamplesCoverEveryReason` that the sample set shows every reason (`sampleReason` in `samples_test.go`).
 - **Components.** `TestComponentTones` renders each tone's pill (both forms) and callout and checks each one's text and fill against the text pairs table, in light and dark. `TestExpiryPill` and `TestTemplatesReadRendersClock` cover the clock, `TestComponentArguments` the funcs' checks, `TestComponentsEscape` the escaping and `TestPreheader` the preheader.
 - **Brand mark and MIME.** `TestEveryEmailCarriesTheMark` and `TestMarkIsTheIcon` (§3.4). In `server/internal/mail`, `TestComposeGolden` compares `Compose`'s output with `testdata/{alternative,related}.eml`, `TestComposeWithInlineParts` parses a message with the mark back with `net/mail` and `mime/multipart`, and `TestGraphSendsTheMarkAndHeaders` checks the base64 body sent to `sendMail` (§3.13). `TestDeliveredEmailCarriesTheMarkAndHeaders` checks what the Deliverer sends, and `web/e2e/mail.spec.ts` checks the same in Mailpit. The samples `mise run email:samples` writes don't carry the mark, so a browser shows the fallback tile.

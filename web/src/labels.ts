@@ -57,6 +57,22 @@ export const deliveryStatusLabel: Record<NotificationDelivery["status"], string>
   unknown: "May have been sent",
 };
 
+/**
+ * Why a notification email went to its recipient, as the Email deliveries
+ * page names it. Which Subscription matched is never said.
+ */
+export const deliveryReasonLabel: Record<NonNullable<NotificationDelivery["reason"]>, string> = {
+  team_member: "Team member",
+  team_owner: "Team owner",
+  team_recipient: "Recipient",
+  subscription: "Subscription",
+  organization_admin: "Organization admin",
+  organization_digest: "Organization digest",
+  invitee: "Invitee",
+  requester: "Requester",
+  test: "Test recipient",
+};
+
 export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> = {
   invitation: "Invitation",
   mail_connection_test: "Test email",
