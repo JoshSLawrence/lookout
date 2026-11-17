@@ -110,6 +110,10 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await dana.goto(appURL);
   const activityHeading = dana.getByRole("heading", { name: "Activity", exact: true, level: 2 });
   const appActivity = dana.locator("section").filter({ has: activityHeading });
+  // It starts collapsed.
+  const show = appActivity.getByRole("button", { name: "Show Activity" });
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await show.click();
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
   await appActivity.getByRole("combobox", { name: "Team" }).selectOption({ label: team });
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();

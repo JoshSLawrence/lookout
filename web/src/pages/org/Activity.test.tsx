@@ -234,7 +234,19 @@ describe("an app registration's Activity", () => {
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
 
+    // Collapsed at first, and nothing loaded until it's opened.
     const activity = activitySection(await screen.findByRole("heading", { name: "Activity" }));
+    const show = within(activity).getByRole("button", { name: "Show Activity" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    const panel = document.getElementById(show.getAttribute("aria-controls") ?? "");
+    expect(panel).not.toBeVisible();
+    expect(within(activity).queryByRole("table")).not.toBeInTheDocument();
+    expect(asked).toHaveLength(0);
+
+    await userEvent.click(show);
+    const hide = within(activity).getByRole("button", { name: "Hide Activity" });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+    expect(panel).toBeVisible();
     const table = await within(activity).findByRole("table", { name: "Activity of Payroll API" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
     expect(within(activity).getByRole("status")).toHaveTextContent("2 entries.");
@@ -256,6 +268,36 @@ describe("an app registration's Activity", () => {
       expect(asked.at(-1)?.get("teamId")).toBe(payments.id);
     });
     expect(asked.every((q) => !q.has("appRegistrationId") && !q.has("entraTenantId"))).toBe(true);
+
+    // Hiding it keeps what it loaded, and showing it again asks for nothing.
+    const requests = asked.length;
+    await userEvent.click(hide);
+    expect(panel).not.toBeVisible();
+    await userEvent.click(within(activity).getByRole("button", { name: "Show Activity" }));
+    expect(within(panel ?? activity).getByRole("combobox", { name: "Team" })).toHaveValue(
+      payments.id,
+    );
+    expect(asked).toHaveLength(requests);
+  });
+
+  it("asks for nothing while it stays collapsed", async () => {
+    let asked = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.appRegistration(detail()),
+      handlers.entraTenants({ entraTenants: [] }),
+      handlers.appRegistrationActivity([], () => {
+        asked = true;
+      }),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    expect(
+      await screen.findByRole("button", { name: "Show Activity", expanded: false }),
+    ).toBeInTheDocument();
+    // Give any eager request time to go out.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(asked).toBe(false);
   });
 
   it("isn't shown to those who can't see it", async () => {
