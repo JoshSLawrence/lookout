@@ -219,3 +219,10 @@ WHERE app_registration_id = @app_registration_id
   AND NOT (key_id = ANY (@keep::uuid[]))
   AND first_synced_at < @mirrored_before
 RETURNING key_id;
+
+-- name: RecordClientSecretsReread :exec
+-- Records that a re-read that started at read_started_at read the app
+-- registration's client secrets, unless a later one already has.
+UPDATE app_registrations
+SET client_secrets_reread_at = greatest(client_secrets_reread_at, sqlc.arg(read_started_at)::timestamptz)
+WHERE id = @id;
