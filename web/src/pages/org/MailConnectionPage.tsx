@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { Send } from "lucide-react";
+import { useState } from "react";
 
 import type { MailConnection, NotificationDelivery } from "../../api/client";
 import {
@@ -11,30 +12,26 @@ import {
 } from "../../api/queries";
 import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
 import { SelfRotationStatus } from "../../components/SelfRotation";
-import { Button, ErrorAlert, Loading, Time, inputStyles, pageWidth } from "../../components/ui";
+import {
+  Button,
+  Callout,
+  Card,
+  ErrorAlert,
+  Field,
+  Input,
+  PageHeader,
+  Pill,
+  Skeleton,
+  Time,
+  pageWidth,
+} from "../../components/ui";
 import { useOrgSlug } from "./useOrgSlug";
-
-function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <label className="flex flex-col gap-1 text-sm text-stone-700">
-      {label}
-      {children}
-      {hint !== undefined && <span className="text-xs text-stone-500">{hint}</span>}
-    </label>
-  );
-}
 
 /**
  * The Organization's Mail connection, for its Organization admins: the app
  * registration and shared mailbox Lookout sends notification email through.
+ * Three cards: the connection, its client secret's rotation, and a test
+ * email.
  */
 export function MailConnectionPage() {
   const orgSlug = useOrgSlug();
@@ -43,50 +40,68 @@ export function MailConnectionPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h1 className="text-title">Mail connection</h1>
-      <p className="mt-1 text-sm text-stone-600">
-        Lookout sends notification email, such as Invitations, as a shared mailbox, through an app
-        registration that has <code>Mail.Send</code> for that mailbox only. Keep it separate from
-        every Entra connection. The setup guide is <code>docs/setup/mail-connection.md</code>.
-      </p>
-      {connection.isPending && <Loading />}
+      <PageHeader
+        title="Mail connection"
+        description={
+          <>
+            Lookout sends notification email, such as Invitations, as a shared mailbox, through an
+            app registration that has <code>Mail.Send</code> for that mailbox only. Keep it separate
+            from every Entra connection. The setup guide is{" "}
+            <code>docs/setup/mail-connection.md</code>.
+          </>
+        }
+      />
+      {connection.isPending && <CardSkeleton />}
       <ErrorAlert error={connection.error} />
       {connection.data && (
         <ClientSecretUnreadableAlert
           unreadable={connection.data.clientSecretUnreadable}
           label="the Mail connection"
+          className="mb-4"
         />
       )}
-      {connection.isSuccess && (
-        // Remount when the saved connection changes, so the form starts from it.
-        <ConnectionForm key={connection.data?.updatedAt ?? "new"} current={connection.data} />
-      )}
-      {connection.data && (
-        <div className="mt-8 max-w-xl text-sm">
-          <h2 className="text-lg font-semibold text-stone-900">Client secret rotation</h2>
-          <p className="mt-1 text-stone-600">
-            Lookout rotates the Mail connection’s client secret through the Entra connection of the
-            same Entra tenant, when that connection may write to the mail app registration.
-            Otherwise it emails Organization admins Expiry warnings before it expires.
-          </p>
-          <SelfRotationStatus
-            selfRotation={connection.data.selfRotation}
-            label="the Mail connection"
-            onToggle={async (enabled) => {
-              await setMailSelfRotation(orgSlug, enabled);
-              await queryClient.invalidateQueries({
-                queryKey: mailConnectionQuery(orgSlug).queryKey,
-              });
-            }}
-          />
-        </div>
-      )}
-      {connection.data && <TestEmail />}
+      <div className="flex max-w-3xl flex-col gap-4">
+        {connection.isSuccess && (
+          // Remount when the saved connection changes, so the form starts from it.
+          <ConnectionCard key={connection.data?.updatedAt ?? "new"} current={connection.data} />
+        )}
+        {connection.data && (
+          <Card
+            title="Client secret rotation"
+            description="Lookout rotates the Mail connection’s client secret through the Entra connection of the same Entra tenant, when that connection may write to the mail app registration. Otherwise it emails Organization admins Expiry warnings before it expires."
+            bodyClassName="pt-1"
+          >
+            <SelfRotationStatus
+              selfRotation={connection.data.selfRotation}
+              label="the Mail connection"
+              onToggle={async (enabled) => {
+                await setMailSelfRotation(orgSlug, enabled);
+                await queryClient.invalidateQueries({
+                  queryKey: mailConnectionQuery(orgSlug).queryKey,
+                });
+              }}
+            />
+          </Card>
+        )}
+        {connection.data && <TestEmailCard />}
+      </div>
     </main>
   );
 }
 
-function ConnectionForm({ current }: { current: MailConnection | null }) {
+function CardSkeleton() {
+  return (
+    <div className="max-w-3xl rounded-lg border border-border bg-surface p-[18px] shadow-sm">
+      <span className="sr-only">Loading the Mail connection…</span>
+      <Skeleton className="h-5 w-1/3" />
+      {[0, 1, 2].map((i) => (
+        <Skeleton key={i} className="mt-4 h-[34px] w-full" />
+      ))}
+    </div>
+  );
+}
+
+function ConnectionCard({ current }: { current: MailConnection | null }) {
   const orgSlug = useOrgSlug();
   const queryClient = useQueryClient();
   const [tenantId, setTenantId] = useState(current?.tenantId ?? "");
@@ -112,91 +127,108 @@ function ConnectionForm({ current }: { current: MailConnection | null }) {
 
   return (
     <form
-      className="mt-6 grid max-w-xl gap-4"
+      aria-label="Mail connection"
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate();
       }}
     >
-      <Field label="Tenant ID" hint="The Entra tenant of the mail app registration.">
-        <input
-          required
-          value={tenantId}
-          onChange={(e) => {
-            setTenantId(e.target.value);
-          }}
-          placeholder="00000000-0000-0000-0000-000000000000"
-          className={`${inputStyles} font-mono`}
-        />
-      </Field>
-      <Field label="Client ID" hint="The application (client) ID of the mail app registration.">
-        <input
-          required
-          value={clientId}
-          onChange={(e) => {
-            setClientId(e.target.value);
-          }}
-          placeholder="00000000-0000-0000-0000-000000000000"
-          className={`${inputStyles} font-mono`}
-        />
-      </Field>
-      <Field label="Sender mailbox" hint="The shared mailbox Lookout sends as.">
-        <input
-          type="email"
-          required
-          value={senderMailbox}
-          onChange={(e) => {
-            setSenderMailbox(e.target.value);
-          }}
-          placeholder="lookout@contoso.example"
-          className={inputStyles}
-        />
-      </Field>
-      <Field
-        label="Client secret"
-        hint={
+      <Card
+        title="Connection"
+        pills={
           current ? (
-            <>
-              Set <Time at={current.clientSecretSetAt} />. Lookout never shows it again; leave this
-              empty to keep it, or enter a new one to replace it.
-            </>
+            <Pill tone="success" dot>
+              Set up
+            </Pill>
           ) : (
-            "Lookout encrypts it and never shows it again."
+            <Pill dot>Not set up</Pill>
           )
         }
+        description="The mail app registration, and the shared mailbox it sends as."
+        footer={
+          <>
+            <Button type="submit" variant="primary" loading={save.isPending} loadingLabel="Saving…">
+              {current ? "Save changes" : "Set up Mail connection"}
+            </Button>
+            {save.isSuccess && (
+              <span role="status" className="text-sm text-success-soft-fg">
+                Saved.
+              </span>
+            )}
+            {current && (
+              <p className="text-xs text-fg-3 sm:ml-auto">
+                Last changed <Time at={current.updatedAt} /> by {current.updatedBy.displayName}.
+              </p>
+            )}
+          </>
+        }
       >
-        <input
-          type="password"
-          autoComplete="new-password"
-          required={!current}
-          value={clientSecret}
-          onChange={(e) => {
-            setClientSecret(e.target.value);
-          }}
-          className={`${inputStyles} font-mono`}
-        />
-      </Field>
-      <div className="flex items-center gap-3">
-        <Button type="submit" variant="primary" disabled={save.isPending}>
-          {current ? "Save changes" : "Set up Mail connection"}
-        </Button>
-        {save.isSuccess && (
-          <span role="status" className="text-sm text-green-700">
-            Saved.
-          </span>
-        )}
-      </div>
-      {current && (
-        <p className="text-xs text-stone-500">
-          Last changed <Time at={current.updatedAt} /> by {current.updatedBy.displayName}.
-        </p>
-      )}
-      <ErrorAlert error={save.error} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Tenant ID" help="The Entra tenant of the mail app registration.">
+            <Input
+              required
+              value={tenantId}
+              onChange={(e) => {
+                setTenantId(e.target.value);
+              }}
+              placeholder="00000000-0000-0000-0000-000000000000"
+              className="font-mono"
+            />
+          </Field>
+          <Field label="Client ID" help="The application (client) ID of the mail app registration.">
+            <Input
+              required
+              value={clientId}
+              onChange={(e) => {
+                setClientId(e.target.value);
+              }}
+              placeholder="00000000-0000-0000-0000-000000000000"
+              className="font-mono"
+            />
+          </Field>
+          <Field label="Sender mailbox" help="The shared mailbox Lookout sends as.">
+            <Input
+              type="email"
+              required
+              value={senderMailbox}
+              onChange={(e) => {
+                setSenderMailbox(e.target.value);
+              }}
+              placeholder="lookout@contoso.example"
+            />
+          </Field>
+          <Field
+            label="Client secret"
+            help={
+              current ? (
+                <>
+                  Set <Time at={current.clientSecretSetAt} />. Lookout never shows it again; leave
+                  this empty to keep it, or enter a new one to replace it.
+                </>
+              ) : (
+                "Lookout encrypts it and never shows it again."
+              )
+            }
+          >
+            <Input
+              type="password"
+              autoComplete="new-password"
+              required={!current}
+              value={clientSecret}
+              onChange={(e) => {
+                setClientSecret(e.target.value);
+              }}
+              className="font-mono"
+            />
+          </Field>
+        </div>
+        <ErrorAlert error={save.error} />
+      </Card>
     </form>
   );
 }
 
-function TestEmail() {
+function TestEmailCard() {
   const orgSlug = useOrgSlug();
   const me = useQuery(meQuery);
   const queryClient = useQueryClient();
@@ -209,56 +241,51 @@ function TestEmail() {
   });
 
   return (
-    <section className="mt-10">
-      <h2 className="text-lg font-semibold text-stone-900">Send a test email</h2>
-      <p className="mt-1 text-sm text-stone-600">
-        Sends an email through the Mail connection now, so you can check that it works.
-      </p>
+    <Card
+      title="Send a test email"
+      description="Sends an email through the Mail connection now, so you can check that it works."
+    >
       <form
-        className="mt-3 flex flex-wrap items-end gap-3"
+        aria-label="Send a test email"
+        className="flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
           e.preventDefault();
           send.mutate();
         }}
       >
-        <Field label="Send to">
-          <input
+        <Field label="Send to" className="min-w-0 flex-[1_1_240px] sm:max-w-sm">
+          <Input
             type="email"
             required
             value={address}
             onChange={(e) => {
               setTo(e.target.value);
             }}
-            className={`${inputStyles} w-80`}
           />
         </Field>
-        <Button type="submit" disabled={send.isPending}>
-          {send.isPending ? "Sending…" : "Send test email"}
+        <Button type="submit" icon={Send} loading={send.isPending} loadingLabel="Sending…">
+          Send test email
         </Button>
       </form>
       <ErrorAlert error={send.error} />
       {send.data && <TestResult delivery={send.data} />}
-    </section>
+    </Card>
   );
 }
 
 function TestResult({ delivery }: { delivery: NotificationDelivery }) {
   if (delivery.status === "sent") {
     return (
-      <p
-        role="status"
-        className="mt-4 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800"
-      >
-        Sent to {delivery.recipient}. Check that it arrived.
-      </p>
+      <Callout tone="success" role="status" className="mt-4">
+        <p>Sent to {delivery.recipient}. Check that it arrived.</p>
+      </Callout>
     );
   }
   return (
-    <p
-      role="alert"
-      className="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-    >
-      The test email to {delivery.recipient} failed: {delivery.lastError ?? "no reason given"}
-    </p>
+    <Callout tone="danger" className="mt-4">
+      <p>
+        The test email to {delivery.recipient} failed: {delivery.lastError ?? "no reason given"}
+      </p>
+    </Callout>
   );
 }

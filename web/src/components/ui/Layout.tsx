@@ -127,22 +127,18 @@ export function DefinitionList({
   );
 }
 
-const shortDateTime = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-const fullDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
+const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
 
 /**
- * A moment, in the browser's locale, such as 16 Nov 2026, 09:46, with the
- * ISO value for machines and the full timestamp, with seconds and time
- * zone, on hover.
+ * A moment, in the browser's locale and time zone, such as 16 Nov 2026,
+ * 09:46: the full timestamp on hover, and the ISO value for machines.
  */
-export function Time({ at }: { at: string }) {
+export function Time({ at, className }: { at: string; className?: string }) {
   const date = new Date(at);
   return (
-    <time dateTime={at} title={fullDateTime.format(date)}>
-      {shortDateTime.format(date)}
+    <time dateTime={at} title={fullDate.format(date)} className={className}>
+      {shortDate.format(date)}
     </time>
   );
 }

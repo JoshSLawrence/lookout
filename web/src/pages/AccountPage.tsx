@@ -47,7 +47,11 @@ export function AccountPage() {
         description="Who you’re signed in as, the Organizations you belong to, and the emails you get."
       />
       <div className="grid items-start gap-4 min-[1024px]:grid-cols-2">
-        <Card title="Profile" description="From your Entra account, as of your last sign-in.">
+        <Card
+          region
+          title="Profile"
+          description="From your Entra account, as of your last sign-in."
+        >
           <DefinitionList
             items={[
               { term: "Name", detail: account.displayName },
@@ -71,6 +75,7 @@ export function AccountPage() {
           />
         </Card>
         <Card
+          region
           title="Organizations"
           description="Joining them, where you land, and what you’re emailed about."
         >

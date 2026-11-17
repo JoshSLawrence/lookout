@@ -56,14 +56,18 @@ test("the Organization switcher moves between Organizations", async ({ page }) =
   await createOrganization(page, first);
   await createOrganization(page, second);
 
-  const switcher = page.getByRole("button", { name: /^Organization: / });
+  const switcher = page.getByRole("button", { name: /\. Switch Organization$/ });
   const organizations = page.getByRole("menu", { name: "Organizations" });
-  await expect(switcher).toHaveAccessibleName(`Organization: ${second.name}, Organization admin`);
+  await expect(switcher).toHaveAccessibleName(
+    `${second.name}, Organization admin. Switch Organization`,
+  );
   await switcher.click();
   await organizations.getByRole("menuitem", { name: first.name }).click();
   await expect(page).toHaveURL(new RegExp(`/o/${first.slug}$`));
   await expect(page.getByRole("heading", { name: first.name })).toBeVisible();
-  await expect(switcher).toHaveAccessibleName(`Organization: ${first.name}, Organization admin`);
+  await expect(switcher).toHaveAccessibleName(
+    `${first.name}, Organization admin. Switch Organization`,
+  );
 
   await orgTab(page, "Members").click();
   await switcher.click();

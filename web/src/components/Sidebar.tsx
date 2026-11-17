@@ -196,13 +196,18 @@ function AdministrationGroup({ orgSlug }: { orgSlug: string }) {
         to="/o/$orgSlug/requests"
         params={{ orgSlug }}
         icon={Inbox}
+        // It starts with the visible text, "Requests 1". The space between
+        // them shows nowhere, but keeps them two words for checks of that.
         aria-label={count > 0 ? `Requests, ${String(count)} pending` : undefined}
       >
         Requests
         {count > 0 && (
-          <span className="ml-auto min-w-[18px] rounded-pill bg-accent px-1.5 text-center text-[11px] leading-[18px] font-semibold text-accent-fg tabular-nums">
-            {count}
-          </span>
+          <>
+            {" "}
+            <span className="ml-auto min-w-[18px] rounded-pill bg-accent px-1.5 text-center text-[11px] leading-[18px] font-semibold text-accent-fg tabular-nums">
+              {count}
+            </span>
+          </>
         )}
       </NavItem>
       <NavItem to="/o/$orgSlug/audit" params={{ orgSlug }} icon={ScrollText}>
@@ -239,25 +244,25 @@ function OrganizationSwitcher({ current }: { current: ReturnType<typeof useCurre
         trigger={
           <button
             type="button"
-            // Its visible text, after what it is: "Organization: Contoso,
-            // Organization admin".
+            // Its visible text first, then what it does: "Contoso,
+            // Organization admin. Switch Organization".
             aria-label={
               current
-                ? `Organization: ${current.name}, ${roleLabel[current.role]}`
+                ? `${current.name}, ${roleLabel[current.role]}. Switch Organization`
                 : "Choose an Organization"
             }
             className="flex w-full cursor-pointer items-center gap-2 rounded-md border border-border bg-surface-2 px-2.5 py-2 text-left transition-colors duration-[120ms] ease-out hover:border-border-strong hover:bg-surface-3"
           >
+            {/* The initial is drawn by CSS, so it isn't text the name must contain. */}
             <span
               aria-hidden
-              className="grid size-6 shrink-0 place-items-center rounded-sm bg-accent-soft text-[11px] font-bold text-accent-soft-fg"
-            >
-              {current ? initials(current.name).slice(0, 1) : "?"}
-            </span>
+              data-initial={current ? initials(current.name).slice(0, 1) : "?"}
+              className="grid size-6 shrink-0 place-items-center rounded-sm bg-accent-soft text-[11px] font-bold text-accent-soft-fg before:content-[attr(data-initial)]"
+            />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13px] font-semibold text-fg">
                 {current ? current.name : "Choose an Organization"}
-              </span>
+              </span>{" "}
               {current && (
                 <span className="block text-[11.5px] text-fg-3">{roleLabel[current.role]}</span>
               )}
