@@ -311,9 +311,9 @@ func TestRequestTemplates(t *testing.T) {
 			[2]string{"neutral", "Denied"}, "Reason"},
 		{"claim request denied automatically", KindClaimRequestDecided, auto, "Claim request denied: Fabrikam <Connector>",
 			[2]string{"neutral", "Denied"}, "Reason"},
-		{"membership request submitted", KindMembershipRequestSubmitted, membership, "Sam Rivera asks to join Payments",
+		{"membership request submitted", KindMembershipRequestSubmitted, membership, "Sam Rivera asks to join the Payments Team",
 			[2]string{"accent", "Request pending"}, "Message"},
-		{"membership request denied", KindMembershipRequestDecided, membershipDenied, "Your request to join Payments was denied",
+		{"membership request denied", KindMembershipRequestDecided, membershipDenied, "Your request to join the Payments Team was denied",
 			[2]string{"neutral", "Denied"}, "Reason"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
