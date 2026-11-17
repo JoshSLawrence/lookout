@@ -91,12 +91,6 @@ test("the app's pages and assets carry the security headers", async ({ request, 
 });
 
 test("the API's responses carry the security headers", async ({ request, baseURL }) => {
-  // Known gap api-security-headers: nginx's security headers are in the
-  // locations that serve the app, and the API sets none of its own, so
-  // /api/ responses have no CSP, nosniff or Referrer-Policy. The test
-  // fails while the gap reproduces, so Playwright reports it as expected;
-  // once fixed, it passes and Playwright fails it: remove this marker.
-  test.fail(true, "known gap api-security-headers: /api/ responses have no security headers");
   const https = servedOverHTTPS(baseURL);
   for (const path of ["/api/v1/meta", "/api/v1/me", "/api/v1/does-not-exist"]) {
     const res = await request.get(path, { maxRedirects: 0 });
