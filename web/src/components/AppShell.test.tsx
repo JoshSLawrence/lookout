@@ -93,6 +93,7 @@ const payrollApi: AppRegistrationDetail = {
   bindings: [],
   appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
   canManageBindings: false,
+  canSeeActivity: false,
 };
 
 describe("AppShell", () => {

@@ -63,6 +63,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     bindings: [],
     appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     canManageBindings: false,
+    canSeeActivity: false,
     ...over,
   };
 }

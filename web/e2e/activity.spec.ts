@@ -1,0 +1,145 @@
+import { randomUUID } from "node:crypto";
+
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+import { createOrganization, inviteDana, orgTab, signIn, unique } from "./helpers";
+
+// The fake Graph's Contoso connection, which works with any tenant ID as a
+// copy of the fake Contoso tenant, so each run registers an Entra tenant of
+// its own.
+const fakeContoso = {
+  clientId: "5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2",
+  clientSecret: "fake-contoso-connection-secret",
+};
+
+const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+/** The axe violations inside selector, in the light and dark themes. */
+async function axeViolations(page: Page, selector: string) {
+  const out: { theme: string; rule: string; targets: string[] }[] = [];
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    // Spinners and skeletons loop for good, so they're left out.
+    await page.waitForFunction(() =>
+      document
+        .getAnimations()
+        .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
+    );
+    const { violations } = await new AxeBuilder({ page })
+      .include(selector)
+      .withTags(wcag)
+      .analyze();
+    out.push(
+      ...violations.map((v) => ({
+        theme: colorScheme,
+        rule: v.id,
+        targets: v.nodes.map((n) => n.target.join(" ")),
+      })),
+    );
+  }
+  await page.emulateMedia({ colorScheme: null });
+  return out;
+}
+
+test("a Team member reads the Team's Activity and its app registration's, until it's released", async ({
+  page,
+  browser,
+}) => {
+  const org = unique("E2E Activity");
+  const team = `Payroll ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await inviteDana(page, browser, org);
+
+  await orgTab(page, "Entra tenants").click();
+  await page.getByRole("button", { name: "Register an Entra tenant" }).click();
+  const register = page.getByRole("form", { name: "Register an Entra tenant" });
+  await register.getByLabel("Tenant ID").fill(randomUUID());
+  await register.getByLabel("Display name").fill(`Contoso ${org.slug}`);
+  await register.getByLabel("Client ID").fill(fakeContoso.clientId);
+  await register.getByLabel("Client secret").fill(fakeContoso.clientSecret);
+  await register.getByRole("button", { name: "Register" }).click();
+
+  // Avery creates a Team, with Dana as a Team member.
+  await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
+  await page.getByRole("textbox", { name: "Team name" }).fill(team);
+  await page.getByRole("button", { name: "Create Team" }).click();
+  await expect(page.getByRole("heading", { name: team })).toBeVisible();
+  const teamURL = page.url();
+  await page.getByRole("button", { name: "Add a member" }).click();
+  await page.getByRole("combobox", { name: "Organization member" }).selectOption({
+    label: "Dana Invitee",
+  });
+  await page.getByRole("button", { name: "Add to Team" }).click();
+  await expect(page.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
+
+  // The worker syncs the Entra tenant; Avery claims HR Portal for the Team.
+  await orgTab(page, "App registrations").click();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole("status")).toHaveText("6 app registrations.", { timeout: 2_000 });
+  }).toPass({ timeout: 45_000 });
+  await page.getByRole("link", { name: "Contoso HR Portal" }).click();
+  const appURL = page.url();
+  await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
+  await page.getByRole("button", { name: "Claim for this Team" }).click();
+  await expect(page.getByRole("link", { name: team })).toBeVisible();
+
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+
+  // Dana, a plain member and a Team member, reads the Team's Activity.
+  await dana.goto(teamURL);
+  await dana.getByRole("tab", { name: "Activity" }).click();
+  const teamActivity = dana.getByRole("table", { name: `Activity of ${team}` });
+  await expect(
+    teamActivity.getByRole("row", { name: new RegExp(`Added Dana Invitee to ${team}`) }),
+  ).toBeVisible();
+  const claimed = new RegExp(`Claimed Contoso HR Portal for ${team}`);
+  await expect(teamActivity.getByRole("row", { name: claimed })).toBeVisible();
+  const filters = dana.getByRole("search", { name: `Filter the Activity of ${team}` });
+  await filters.getByRole("combobox", { name: "Action" }).selectOption("group:claims");
+  await expect(teamActivity.getByRole("row", { name: claimed })).toBeVisible();
+  await expect(teamActivity.getByRole("row", { name: /Added Dana Invitee/ })).toHaveCount(0);
+  expect(await axeViolations(dana, '[role="tabpanel"]:not([hidden])')).toEqual([]);
+
+  // And the app registration's, at the end of its page.
+  await dana.goto(appURL);
+  const activityHeading = dana.getByRole("heading", { name: "Activity", exact: true, level: 2 });
+  const appActivity = dana.locator("section").filter({ has: activityHeading });
+  // It starts collapsed.
+  const show = appActivity.getByRole("button", { name: "Show Activity" });
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await show.click();
+  await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
+  await appActivity.getByRole("combobox", { name: "Team" }).selectOption({ label: team });
+  await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
+  // Marked, so axe checks only the Activity Section.
+  await appActivity.evaluate((el) => {
+    el.setAttribute("data-e2e", "app-registration-activity");
+  });
+  expect(await axeViolations(dana, '[data-e2e="app-registration-activity"]')).toEqual([]);
+
+  // Releasing it takes Dana's access to its Activity with it, though the
+  // Team's Activity still has the claim.
+  await page.reload();
+  await page.getByRole("button", { name: "Release Contoso HR Portal" }).click();
+  await page
+    .getByRole("dialog", { name: "Release Contoso HR Portal" })
+    .getByRole("button", { name: "Release" })
+    .click();
+  await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
+    "Released Contoso HR Portal.",
+  );
+  await dana.reload();
+  await expect(dana.getByRole("heading", { name: "Contoso HR Portal" })).toBeVisible();
+  await expect(activityHeading).toHaveCount(0);
+  await dana.goto(teamURL);
+  await dana.getByRole("tab", { name: "Activity" }).click();
+  await expect(teamActivity.getByRole("row", { name: claimed })).toBeVisible();
+  await expect(teamActivity.getByRole("row", { name: /Released Contoso HR Portal/ })).toBeVisible();
+  await danaContext.close();
+});

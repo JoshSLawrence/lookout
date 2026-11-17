@@ -779,6 +779,47 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/activity:
+    get:
+      operationId: listTeamActivity
+      summary: Read a Team's Activity
+      description: |
+        The Team's own audit entries: those related to it, such as changes
+        to its membership and settings, its claims and releases, and what
+        happened to app registrations while it claimed them. Newest first,
+        one page at a time. Its Team members and Organization admins can
+        read it; to any other member, it answers 404.
+
+        The filters are the Organization audit log's, less the Team, and
+        combine in the same way. Ask for the next page with the same
+        filters and the previous page's `nextCursor`.
+      tags:
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/AuditFilterFrom"
+        - $ref: "#/components/parameters/AuditFilterTo"
+        - $ref: "#/components/parameters/AuditFilterActor"
+        - $ref: "#/components/parameters/AuditFilterGroup"
+        - $ref: "#/components/parameters/AuditFilterAction"
+        - $ref: "#/components/parameters/AuditFilterAppRegistration"
+        - $ref: "#/components/parameters/AuditFilterEntraTenant"
+        - $ref: "#/components/parameters/AuditCursor"
+        - $ref: "#/components/parameters/AuditLimit"
+      responses:
+        "200":
+          description: One page of the Team's audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/delete:
     post:
       operationId: deleteTeam
@@ -1199,54 +1240,14 @@ paths:
         - audit
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
-        - name: from
-          in: query
-          description: Only entries written at or after this time.
-          schema:
-            type: string
-            format: date-time
-        - name: to
-          in: query
-          description: Only entries written before this time. It must be after `from`.
-          schema:
-            type: string
-            format: date-time
-        - name: actor
-          in: query
-          description: Only entries written by this Account, given by its ID, or by the system, given as `system`.
-          schema:
-            type: string
-            pattern: "^(system|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
-        - name: group
-          in: query
-          description: Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
-          schema:
-            type: string
-            pattern: "^[a-z_]{1,64}$"
-        - name: action
-          in: query
-          description: Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
-          schema:
-            type: string
-            pattern: "^[a-z_.]{1,128}$"
-        - name: teamId
-          in: query
-          description: Only entries related to this Team.
-          schema:
-            type: string
-            format: uuid
-        - name: appRegistrationId
-          in: query
-          description: Only entries related to this app registration, by Lookout's ID for it.
-          schema:
-            type: string
-            format: uuid
-        - name: entraTenantId
-          in: query
-          description: Only entries related to this Entra tenant, by its tenant ID.
-          schema:
-            type: string
-            format: uuid
+        - $ref: "#/components/parameters/AuditFilterFrom"
+        - $ref: "#/components/parameters/AuditFilterTo"
+        - $ref: "#/components/parameters/AuditFilterActor"
+        - $ref: "#/components/parameters/AuditFilterGroup"
+        - $ref: "#/components/parameters/AuditFilterAction"
+        - $ref: "#/components/parameters/AuditFilterTeam"
+        - $ref: "#/components/parameters/AuditFilterAppRegistration"
+        - $ref: "#/components/parameters/AuditFilterEntraTenant"
         - $ref: "#/components/parameters/AuditCursor"
         - $ref: "#/components/parameters/AuditLimit"
       responses:
@@ -1914,6 +1915,50 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppRegistrationDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity:
+    get:
+      operationId: listAppRegistrationActivity
+      summary: Read an app registration's Activity
+      description: |
+        Every audit entry related to the app registration, over its whole
+        history, including those from before the Team that claims it now
+        claimed it. Newest first, one page at a time. Team members of the
+        Team that claims it now, and Organization admins, can read it, so
+        access follows the claim; to any other member, it answers 404.
+        Organization admins see every claim request's entries; a Team
+        member, only those of their own Teams' claim requests and their
+        own, as `GET /api/v1/orgs/{orgSlug}/claim-requests` lists them.
+
+        The filters are the Organization audit log's, less the app
+        registration and its Entra tenant, and combine in the same way. Ask
+        for the next page with the same filters and the previous page's
+        `nextCursor`.
+      tags:
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/AuditFilterFrom"
+        - $ref: "#/components/parameters/AuditFilterTo"
+        - $ref: "#/components/parameters/AuditFilterActor"
+        - $ref: "#/components/parameters/AuditFilterGroup"
+        - $ref: "#/components/parameters/AuditFilterAction"
+        - $ref: "#/components/parameters/AuditFilterTeam"
+        - $ref: "#/components/parameters/AuditCursor"
+        - $ref: "#/components/parameters/AuditLimit"
+      responses:
+        "200":
+          description: One page of the app registration's audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -3614,6 +3659,62 @@ components:
         remove a Team owner: an Organization member other than that Team
         owner, added to the Team if they aren't on it. Required when the
         Team would otherwise lose its last Team owner.
+      schema:
+        type: string
+        format: uuid
+    AuditFilterFrom:
+      name: from
+      in: query
+      description: Only entries written at or after this time.
+      schema:
+        type: string
+        format: date-time
+    AuditFilterTo:
+      name: to
+      in: query
+      description: Only entries written before this time. It must be after `from`.
+      schema:
+        type: string
+        format: date-time
+    AuditFilterActor:
+      name: actor
+      in: query
+      description: Only entries written by this Account, given by its ID, or by the system, given as `system`.
+      schema:
+        type: string
+        pattern: "^(system|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+    AuditFilterGroup:
+      name: group
+      in: query
+      description: Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
+      schema:
+        type: string
+        pattern: "^[a-z_]{1,64}$"
+    AuditFilterAction:
+      name: action
+      in: query
+      description: Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
+      schema:
+        type: string
+        pattern: "^[a-z_.]{1,128}$"
+    AuditFilterTeam:
+      name: teamId
+      in: query
+      description: Only entries related to this Team.
+      schema:
+        type: string
+        format: uuid
+    AuditFilterAppRegistration:
+      name: appRegistrationId
+      in: query
+      description: Only entries related to this app registration, by Lookout's ID for it.
+      schema:
+        type: string
+        format: uuid
+    AuditFilterEntraTenant:
+      name: entraTenantId
+      in: query
+      description: Only entries related to this Entra tenant, by its tenant ID.
       schema:
         type: string
         format: uuid
@@ -5562,6 +5663,7 @@ components:
         - bindings
         - appRegistrationDefault
         - canManageBindings
+        - canSeeActivity
       properties:
         appRegistration:
           $ref: "#/components/schemas/AppRegistration"
@@ -5596,6 +5698,11 @@ components:
             Whether the signed-in Account may create and edit its Rotation
             bindings and app registration default, and force rotations: a
             Team owner of the claiming Team, or an Organization admin.
+        canSeeActivity:
+          type: boolean
+          description: |
+            Whether the signed-in Account may read its Activity: a Team
+            member of the Team that claims it now, or an Organization admin.
     ClientSecretNote:
       type: object
       additionalProperties: false
