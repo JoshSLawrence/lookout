@@ -52,11 +52,33 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli
+          tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli zizmor jq go:golang.org/x/vuln/cmd/govulncheck
           go: "true"
           web: "true"
       - run: mise run lint
       - run: mise run test:shell
+      - run: mise run test:compose
+      - name: Check Go modules for known vulnerabilities
+        run: mise run audit:go
+      - name: Check web dependencies for known vulnerabilities
+        run: mise run audit:web
+
+  # Not a required check yet: it fails until the web image's base has the
+  # fixes for the vulnerabilities it reports.
+  image-scan:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: trivy
+      - uses: ./.github/actions/build-images
+      - run: mise run audit:images --no-build
 
   test-go:
     needs: changes
