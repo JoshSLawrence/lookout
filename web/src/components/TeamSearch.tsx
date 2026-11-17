@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
 import type { Team } from "../api/client";
-import { orgQuery, teamSearchQuery } from "../api/queries";
+import { TEAM_SEARCH_LIMIT, myOrgTeamsQuery, orgQuery, teamSearchQuery } from "../api/queries";
 import { useDebounced } from "../useDebounced";
 import { ErrorAlert, Field, Input, cx } from "./ui";
 
@@ -56,22 +56,39 @@ export function TeamSearch({
   const [collapsed, setCollapsed] = useState(false);
   const settled = useDebounced(query.trim(), TEAM_SEARCH_DEBOUNCE_MS);
 
-  // An Organization admin can manage every Team; anyone else, only the
-  // Teams they own, which are among the Teams they're on.
+  // An Organization admin can manage every Team, so the API searches them.
+  // Anyone else can manage only the Teams they own, which are among their
+  // own Teams: those are searched here, so none is cut off by a page of
+  // Teams they're on but don't own.
   const org = useQuery({ ...orgQuery(orgSlug), enabled: manageable });
-  const mine = manageable && org.data?.role !== "admin";
+  const owned = manageable && org.data !== undefined && org.data.role !== "admin";
   // Without browse, an emptied box, as after a pick, lists nothing at once.
   const ready =
     (browse || (settled !== "" && query.trim() !== "")) && (!manageable || org.data !== undefined);
   const search = useQuery({
-    ...teamSearchQuery(orgSlug, settled, mine),
-    enabled: ready,
+    ...teamSearchQuery(orgSlug, settled),
+    enabled: ready && !owned,
     placeholderData: keepPreviousData,
   });
-  const page = ready ? search.data : undefined;
-  const found = (page?.teams ?? []).filter(
-    (t) => !exclude?.has(t.id) && (!manageable || t.canManage),
-  );
+  const mine = useQuery({ ...myOrgTeamsQuery(orgSlug), enabled: ready && owned });
+  const source = owned ? mine : search;
+
+  // The Teams to offer, at most TEAM_SEARCH_LIMIT, and how many match.
+  let found: TeamRef[] = [];
+  let total = 0;
+  if (ready && owned) {
+    const q = settled.toLowerCase();
+    const matches = (mine.data?.teams ?? []).filter(
+      (t) => t.canManage && !exclude?.has(t.id) && t.name.toLowerCase().includes(q),
+    );
+    found = matches.slice(0, TEAM_SEARCH_LIMIT);
+    total = matches.length;
+  } else if (ready && search.data) {
+    const page = search.data;
+    found = page.teams.filter((t) => !exclude?.has(t.id));
+    // Those left out don't count, as far as this page shows them.
+    total = page.total - (page.teams.length - found.length);
+  }
   // The Team already picked stays listed while the search changes.
   const options: TeamRef[] =
     value && !found.some((t) => t.id === value.id) ? [value, ...found] : found;
@@ -128,19 +145,18 @@ export function TeamSearch({
     }
   };
 
-  const cutShort = page !== undefined && page.total > page.teams.length;
   const status =
-    !ready || search.isError
+    !ready || source.isError
       ? ""
-      : search.isPending || search.isPlaceholderData || settled !== query.trim()
+      : source.isPending || source.isPlaceholderData || settled !== query.trim()
         ? "Searching…"
-        : found.length === 0
+        : total === 0
           ? settled === ""
             ? "No Teams to choose from."
             : `No Teams match “${settled}”.`
-          : cutShort
-            ? `The first ${String(found.length)} ${found.length === 1 ? "Team" : "Teams"}. Type more of a name to find the others.`
-            : `${String(found.length)} ${found.length === 1 ? "Team matches" : "Teams match"}.`;
+          : found.length < total
+            ? `Showing ${String(found.length)} of ${String(total)} Teams. Type more of a name to find the others.`
+            : `${String(total)} ${total === 1 ? "Team matches" : "Teams match"}.`;
 
   return (
     <div className={cx("flex min-w-0 flex-col gap-2", className)}>
@@ -205,7 +221,7 @@ export function TeamSearch({
       <p aria-live="polite" className="text-xs text-fg-3 empty:hidden">
         {status}
       </p>
-      <ErrorAlert error={search.error} />
+      <ErrorAlert error={source.error} />
     </div>
   );
 }

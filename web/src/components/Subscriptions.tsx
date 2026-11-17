@@ -44,6 +44,7 @@ import {
   Notice,
   Pill,
   Select,
+  Skeleton,
 } from "./ui";
 import { controlMotion, cx } from "./ui/styles";
 
@@ -414,11 +415,11 @@ export function SubscriptionForm({
   const found = useQuery(appRegistrationSearchQuery(orgSlug, useDebounced(appSearch.trim(), 300)));
   // The names of chosen Teams that neither the API nor a pick has given,
   // such as a draft's from the master list. A deleted one won't load.
+  const teamsToLookUp = teamIds.filter((t) => !(t in names) && !(t in pickedTeams));
   const teamsLookedUp = useQueries({
-    queries: teamIds
-      .filter((t) => !(t in names) && !(t in pickedTeams))
-      .map((t) => ({ ...teamQuery(orgSlug, t), retry: false })),
+    queries: teamsToLookUp.map((t) => ({ ...teamQuery(orgSlug, t), retry: false })),
   });
+  const deletedTeams = new Set(teamsToLookUp.filter((_, i) => teamsLookedUp[i]?.isError));
   // The names of chosen app registrations, and of the client secret, that
   // the API hasn't given.
   const toLookUp = [
@@ -558,22 +559,30 @@ export function SubscriptionForm({
           {teamMode === "chosen" && (
             <div className="mt-3 flex flex-col gap-3">
               <ul className="flex flex-col gap-1.5 empty:hidden" aria-label="Chosen Teams">
-                {teamIds.map((t) => (
-                  <li key={t} className="flex items-center gap-2 text-[13.5px]">
-                    {allNames[t] ?? t}
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      icon={X}
-                      aria-label={`Remove ${allNames[t] ?? t}`}
-                      onClick={() => {
-                        setTeamIds(teamIds.filter((x) => x !== t));
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  </li>
-                ))}
+                {teamIds.map((t) => {
+                  const name = allNames[t] ?? (deletedTeams.has(t) ? "a deleted Team" : undefined);
+                  return (
+                    <li key={t} className="flex items-center gap-2 text-[13.5px]">
+                      {name ?? (
+                        <>
+                          <Skeleton className="h-3.5 w-24" />
+                          <span className="sr-only">Loading…</span>
+                        </>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        icon={X}
+                        aria-label={`Remove ${name ?? "this Team"}`}
+                        onClick={() => {
+                          setTeamIds(teamIds.filter((x) => x !== t));
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </li>
+                  );
+                })}
               </ul>
               <TeamSearch
                 orgSlug={orgSlug}

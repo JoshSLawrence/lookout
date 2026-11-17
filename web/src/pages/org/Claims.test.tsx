@@ -321,8 +321,42 @@ describe("claiming in an Organization with more Teams than the API lists at once
     expect(await notifications()).toHaveTextContent("Claimed Data Export for Team 0599 directly");
     expect(sent).toEqual([{ teamId: target.id }]);
     // An admin's Teams aren't only their own, and no list asks past the API's limit.
-    expect(asked.some((q) => q.get("q") === "0599" && q.get("mine") === "false")).toBe(true);
+    expect(asked.some((q) => q.get("q") === "0599" && q.get("mine") !== "true")).toBe(true);
     expect(asked.every((q) => Number(q.get("limit")) <= 500)).toBe(true);
+  });
+
+  it("offers a Team owner every Team they own, though they're on more than a page of Teams", async () => {
+    // A member of 25 Teams, the Team owner of only Yak and Zeta, the last two by name.
+    const on = manyTeams(23).map((t) => ({ ...t, myRole: "member" as const }));
+    const yak: Team = { ...payments, id: "7e7e7e7e-0000-4000-8000-0000000000fe", name: "Yak" };
+    const zeta: Team = { ...payments, id: "7e7e7e7e-0000-4000-8000-0000000000ff", name: "Zeta" };
+    useOrg();
+    server.use(
+      handlers.teams({ teams: [...on, yak, zeta, ...manyTeams(600).slice(23)] }),
+      handlers.appRegistration(detail()),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
+    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    // Both are listed before anything is typed, and only they are.
+    expect(await within(dialog).findByRole("option", { name: "Yak" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(dialog).getByRole("option", { name: "Zeta" })).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("option")).toHaveLength(2);
+    expect(within(dialog).getByText("2 Teams match.")).toBeInTheDocument();
+
+    // Part of a name finds one.
+    await userEvent.type(within(dialog).getByRole("combobox", { name: "Team" }), "et");
+    expect(await within(dialog).findByText("1 Team matches.")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("option", { name: "Zeta" }));
+    expect(within(dialog).getByRole("option", { name: "Zeta" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
   });
 });
 

@@ -439,20 +439,19 @@ export const myOrgTeamsQuery = (orgSlug: string) =>
   });
 
 /**
- * The first TEAM_SEARCH_LIMIT Teams whose name contains q, by name, and how
- * many match: of the Organization's Teams or, with mine, of the signed-in
- * Account's. An empty q matches every Team.
+ * The first TEAM_SEARCH_LIMIT of the Organization's Teams whose name
+ * contains q, by name, and how many match. An empty q matches every Team.
  */
-export const teamSearchQuery = (orgSlug: string, q: string, mine = false) =>
+export const teamSearchQuery = (orgSlug: string, q: string) =>
   queryOptions({
-    queryKey: ["orgs", orgSlug, "teams", "search", q.trim(), mine],
+    queryKey: ["orgs", orgSlug, "teams", "search", q.trim()],
     queryFn: async () =>
       unwrap(
         "Searching Teams",
         await api.GET("/api/v1/orgs/{orgSlug}/teams", {
           params: {
             path: { orgSlug },
-            query: { ...(q.trim() ? { q: q.trim() } : {}), mine, limit: TEAM_SEARCH_LIMIT },
+            query: { ...(q.trim() ? { q: q.trim() } : {}), limit: TEAM_SEARCH_LIMIT },
           },
         }),
       ),

@@ -212,11 +212,15 @@ describe("choosing Teams for a Subscription", () => {
 
     // Another is found by name and added.
     const search = within(form).getByRole("combobox", { name: "Find a Team" });
-    await userEvent.type(search, "05");
-    // Those chosen aren't offered again.
-    expect(await within(form).findByRole("option", { name: "Team 0500" })).toBeInTheDocument();
+    // "055" matches Team 0055 and Team 0550 to 0559, all on one page, but
+    // those chosen aren't offered again.
+    await userEvent.type(search, "055");
+    expect(await within(form).findByRole("option", { name: "Team 0551" })).toBeInTheDocument();
+    expect(within(form).getByRole("option", { name: "Team 0055" })).toBeInTheDocument();
     expect(within(form).queryByRole("option", { name: "Team 0550" })).toBeNull();
-    await userEvent.type(search, "77");
+    expect(within(form).getByText("10 Teams match.")).toBeInTheDocument();
+    await userEvent.clear(search);
+    await userEvent.type(search, "0577");
     await userEvent.click(await within(form).findByRole("option", { name: "Team 0577" }));
     expect(within(chosen).getByText("Team 0577")).toBeInTheDocument();
     expect(search).toHaveValue("");
@@ -226,6 +230,26 @@ describe("choosing Teams for a Subscription", () => {
       expect(sent).toHaveLength(1);
     });
     expect((sent[0] as { rule: unknown }).rule).toEqual({ teamIds: [linked.id, found.id] });
+  });
+
+  it("says a chosen Team was deleted, rather than showing its ID", async () => {
+    const gone = "7e7e7e7e-0000-4000-8000-0000000000dd";
+    useOrg();
+    server.use(
+      handlers.teamsById([]),
+      handlers.claimRequests([]),
+      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+      handlers.mySubscriptions({ subscriptions: [] }),
+    );
+    renderApp(`/o/contoso/app-registrations?teamId=${gone}`);
+    await userEvent.click(await screen.findByRole("link", { name: "Subscribe to this filter" }));
+    const form = await screen.findByRole("form", { name: "New Subscription" });
+    const chosen = within(form).getByRole("list", { name: "Chosen Teams" });
+    expect(await within(chosen).findByText("a deleted Team")).toBeInTheDocument();
+    expect(chosen).not.toHaveTextContent(gone);
+    expect(
+      within(chosen).getByRole("button", { name: "Remove a deleted Team" }),
+    ).toBeInTheDocument();
   });
 });
 
