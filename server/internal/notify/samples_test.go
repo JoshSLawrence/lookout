@@ -104,6 +104,16 @@ func samples() []sample {
 	claimDeniedAuto := claimDecided
 	claimDeniedAuto.Approved, claimDeniedAuto.Automatic, claimDeniedAuto.DecidedBy = false, true, ""
 
+	membershipDecided := MembershipRequestDecidedData{
+		OrganizationName: "Contoso", TeamName: "Payments", Approved: true, DecidedBy: "Alex Morgan",
+		TeamURL: sampleBaseURL + "/o/contoso/teams/1",
+	}
+	membershipAuto := membershipDecided
+	membershipAuto.Automatic, membershipAuto.Reason = true, "Added to the Team by Alex Morgan."
+	membershipDenied := membershipDecided
+	membershipDenied.Approved = false
+	membershipDenied.Reason = "The Payments Team is full for this quarter; ask again in January."
+
 	return []sample{
 		{"heads_up", KindHeadsUp, headsUp},
 		{"deletion_warning", KindDeletionWarning, managed},
@@ -165,6 +175,14 @@ func samples() []sample {
 		{"claim_request_approved", KindClaimRequestDecided, claimDecided},
 		{"claim_request_denied", KindClaimRequestDecided, claimDenied},
 		{"claim_request_denied_auto", KindClaimRequestDecided, claimDeniedAuto},
+		{"membership_request_submitted", KindMembershipRequestSubmitted, MembershipRequestSubmittedData{
+			OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera",
+			Message:     "I'm on call for the payroll export from next month.",
+			RequestsURL: sampleBaseURL + "/o/contoso/requests?kind=membership&teamId=1",
+		}},
+		{"membership_request_approved", KindMembershipRequestDecided, membershipDecided},
+		{"membership_request_approved_auto", KindMembershipRequestDecided, membershipAuto},
+		{"membership_request_denied", KindMembershipRequestDecided, membershipDenied},
 		{"invitation", KindInvitation, InvitationData{
 			OrganizationName: "Contoso", InvitedBy: "Alex Morgan", ExpiresAt: at(7, 0),
 			AccountURL: sampleBaseURL + "/account",
