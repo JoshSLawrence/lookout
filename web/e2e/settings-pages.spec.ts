@@ -101,3 +101,26 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("an Organization admin sets Orphan handling to Report only, and the audit log records it", async ({
+  page,
+}) => {
+  const org = unique("E2E Orphans");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+
+  await orgTab(page, "Defaults").click();
+  const handling = page.getByRole("combobox", { name: "Orphan handling" });
+  await expect(handling).toHaveValue("delete");
+  await handling.selectOption("report_only");
+  await page.getByRole("button", { name: "Save defaults" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+
+  await page.reload();
+  await expect(page.getByRole("combobox", { name: "Orphan handling" })).toHaveValue("report_only");
+
+  await orgTab(page, "Audit log").click();
+  await expect(
+    page.getByRole("row", { name: /Changed the Orphan handling from Delete to Report only/ }),
+  ).toBeVisible();
+});

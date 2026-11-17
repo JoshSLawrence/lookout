@@ -361,6 +361,33 @@ func TestResealSkipsUndecryptablePendingClientSecret(t *testing.T) {
 	}
 }
 
+// TestTestConnectionWithUnreadableClientSecret covers Test connection on an
+// Entra connection whose client secret doesn't decrypt: it answers, like
+// any other connection that doesn't work, with what to do, rather than
+// failing with a 500.
+func TestTestConnectionWithUnreadableClientSecret(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	h.exec(tamperEntra, contosoSeed.TenantID)
+
+	res := h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/entra-tenants/"+contosoSeed.TenantID.String()+"/test", nil)
+	wantStatus(t, res, http.StatusOK)
+	got := decode[api.ConnectionTest](t, res)
+	if got.Ok || got.Problem == nil || *got.Problem != api.ConnectionProblemClientSecretUnreadable {
+		t.Errorf("test = %+v, want not ok, with problem %s", got, api.ConnectionProblemClientSecretUnreadable)
+	}
+	for _, want := range []string{"can't decrypt", "Enter the connection's client secret again", "master key version 1"} {
+		if !strings.Contains(got.Message, want) {
+			t.Errorf("message = %q, want it to contain %q", got.Message, want)
+		}
+	}
+	if strings.Contains(string(res.Body), contosoSeed.ClientSecret) || strings.Contains(h.logs.String(), contosoSeed.ClientSecret) {
+		t.Error("the response or the log contains the client secret")
+	}
+}
+
 // wantUnreadable checks that a connection is marked unreadable, with a
 // message that contains want.
 func wantUnreadable(t *testing.T, u *api.ClientSecretUnreadable, what, want string) {

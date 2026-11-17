@@ -1,0 +1,10 @@
+{{define "content" -}}
+{{template "eyebrow" (eyebrow (pill "info" "Rotates on 2 Nov 2026") "Payments Team · Payroll API")}}
+{{template "eyebrow" (eyebrow (pill "success" "Rotated") "Payments Team · Payroll API")}}
+{{template "eyebrow" (eyebrow (pill "warning" "Deletes on 2 Dec 2026") "Payments Team · Payroll API")}}
+{{template "eyebrow" (eyebrow (pill "danger" "Failing · 3 attempts") "Payments Team · Payroll API")}}
+{{template "eyebrow" (eyebrow (pill "neutral" "Weekly digest") "Payments Team · times in Europe/London")}}
+{{template "eyebrow" (eyebrow (pill "accent" "Invitation") "")}}
+{{template "eyebrow" (eyebrow (expiryPill .In6Days) "A long context line that wraps beside its pill on a phone: Fabrikam Platform Engineering Team · Fabrikam Reconciliation Connector")}}
+{{template "eyebrow" (eyebrow (pill "info" .HostileShort) .Hostile)}}
+{{- end}}

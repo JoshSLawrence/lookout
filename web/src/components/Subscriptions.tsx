@@ -16,8 +16,8 @@ import {
   mySubscriptionsQuery,
   saveSubscription,
   subscriptionPreviewQuery,
+  teamQuery,
   teamSubscriptionsQuery,
-  teamsQuery,
 } from "../api/queries";
 import {
   MAX_APP_REGISTRATION_NAME_PATTERN,
@@ -30,6 +30,7 @@ import {
   unmappedFilterReason,
   type UnmappedFilter,
 } from "../subscriptions";
+import { TeamSearch } from "./TeamSearch";
 import {
   ActionGroup,
   Button,
@@ -43,6 +44,7 @@ import {
   Notice,
   Pill,
   Select,
+  Skeleton,
 } from "./ui";
 import { controlMotion, cx } from "./ui/styles";
 
@@ -406,9 +408,18 @@ export function SubscriptionForm({
   const [clientSecret, setClientSecret] = useState(r.clientSecret);
   const [appSearch, setAppSearch] = useState("");
 
+  // The names of Teams picked here, which the API hasn't given.
+  const [pickedTeams, setPickedTeams] = useState<Record<string, string>>({});
+
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const teams = useQuery(teamsQuery(orgSlug));
   const found = useQuery(appRegistrationSearchQuery(orgSlug, useDebounced(appSearch.trim(), 300)));
+  // The names of chosen Teams that neither the API nor a pick has given,
+  // such as a draft's from the master list. A deleted one won't load.
+  const teamsToLookUp = teamIds.filter((t) => !(t in names) && !(t in pickedTeams));
+  const teamsLookedUp = useQueries({
+    queries: teamsToLookUp.map((t) => ({ ...teamQuery(orgSlug, t), retry: false })),
+  });
+  const deletedTeams = new Set(teamsToLookUp.filter((_, i) => teamsLookedUp[i]?.isError));
   // The names of chosen app registrations, and of the client secret, that
   // the API hasn't given.
   const toLookUp = [
@@ -420,9 +431,9 @@ export function SubscriptionForm({
   const lookedUp = useQueries({
     queries: toLookUp.map((a) => ({ ...appRegistrationQuery(orgSlug, a), retry: false })),
   });
-  const allNames: Record<string, string> = { ...names };
+  const allNames: Record<string, string> = { ...names, ...pickedTeams };
   for (const t of tenants.data ?? []) allNames[t.tenantId] = t.displayName;
-  for (const t of teams.data ?? []) allNames[t.id] = t.name;
+  for (const q of teamsLookedUp) if (q.data) allNames[q.data.id] = q.data.name;
   for (const q of lookedUp) {
     const a = q.data?.appRegistration;
     if (!a) continue;
@@ -546,22 +557,52 @@ export function SubscriptionForm({
             </Choice>
           </div>
           {teamMode === "chosen" && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {teams.data?.map((t) => (
-                <ToggleChip
-                  key={t.id}
-                  checked={teamIds.includes(t.id)}
-                  onChange={() => {
-                    setTeamIds(toggle(teamIds, t.id));
-                  }}
-                >
-                  {t.name}
-                </ToggleChip>
-              ))}
+            <div className="mt-3 flex flex-col gap-3">
+              <ul className="flex flex-col gap-1.5 empty:hidden" aria-label="Chosen Teams">
+                {teamIds.map((t) => {
+                  const name = allNames[t] ?? (deletedTeams.has(t) ? "a deleted Team" : undefined);
+                  return (
+                    <li key={t} className="flex items-center gap-2 text-[13.5px]">
+                      {name ?? (
+                        <>
+                          <Skeleton className="h-3.5 w-24" />
+                          <span className="sr-only">Loading…</span>
+                        </>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        icon={X}
+                        aria-label={`Remove ${name ?? "this Team"}`}
+                        onClick={() => {
+                          setTeamIds(teamIds.filter((x) => x !== t));
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <TeamSearch
+                orgSlug={orgSlug}
+                label="Find a Team"
+                className="max-w-xs"
+                exclude={new Set(teamIds)}
+                clearOnPick
+                onChange={(t) => {
+                  setPickedTeams({ ...pickedTeams, [t.id]: t.name });
+                  setTeamIds([...teamIds, t.id]);
+                }}
+              />
             </div>
           )}
           {teamMode === "pattern" && (
-            <Field label="Team name pattern" className="mt-3 max-w-xs">
+            <Field
+              label="Team name pattern"
+              help="Matched against the Team’s name when each email is sent, so renaming a Team changes what it matches."
+              className="mt-3 max-w-xs"
+            >
               <Input
                 value={teamPattern}
                 maxLength={MAX_TEAM_NAME_PATTERN}

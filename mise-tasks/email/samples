@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#MISE description="Render the email sample set (subject, text and HTML per sample) and a gallery page of them into a directory for review"
+#USAGE arg "[dir]" help="Directory to write the samples to" default="email-samples"
+set -euo pipefail
+
+# The samples are the golden tests' (server/internal/notify/samples_test.go),
+# rendered by the real templates through a go test run. Open index.html, the
+# gallery of them all, in a browser, or send the .html files to a mail
+# client, to review a template change. `mise run test:emails` screenshots
+# them.
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd go "Run 'mise install' first."
+
+dir="${usage_dir:-email-samples}"
+mkdir -p "$dir"
+dir="$(cd "$dir" && pwd)"
+
+log_step "Rendering the email samples into $dir"
+cd server
+LOOKOUT_EMAIL_SAMPLES="$dir" run go test ./internal/notify -run '^TestWriteSamples$' -count=1
+log_ok "Wrote $(find "$dir" -maxdepth 1 -type f | wc -l | tr -d ' ') files to $dir"

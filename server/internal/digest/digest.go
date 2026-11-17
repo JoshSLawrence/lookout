@@ -12,7 +12,8 @@
 //
 // Each digest has two sections. "Since the last digest" lists the period's
 // rotations, cleanups, rotation failures, client secrets that expired,
-// Broken bindings and app registrations deleted in Entra, from the
+// Broken bindings, app registrations deleted in Entra, and orphaned client
+// secrets found and left in Entra or deleted from it, from the
 // recorded notification events, once each however many events there were
 // about the same thing. "Coming up before the next digest" lists the
 // scheduled rotations (a current client secret crossing its rotation
@@ -20,7 +21,8 @@
 // of unmanaged client secrets due before the next digest. Each section
 // shows a count of each kind and up to notify.MaxDigestItems items, and
 // links to the master list, filtered, for the rest. A digest with nothing
-// in either section isn't sent.
+// in either section isn't sent, unless it left out events it couldn't
+// read: then it's sent to say so.
 //
 // Periods. A digest is due at each send time of its Schedule. Its period
 // runs from the end of its last period, or from when it was enabled if
@@ -40,7 +42,10 @@
 // registration released and claimed by another Team counts for each Team
 // while it had it. Events are identified, deduplicated and linked by their
 // app_registration_id. An event a digest can't read is logged and left
-// out, rather than holding up every digest after it.
+// out, rather than holding up every digest after it; the digest counts it,
+// and points those who can open it to where they can see what happened:
+// the Team's Activity for a Team digest, the audit log for an Organization
+// admin's Organization digest.
 package digest
 
 import (

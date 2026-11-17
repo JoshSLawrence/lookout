@@ -31,14 +31,14 @@ DELETE FROM sessions WHERE account_id = $1;
 DELETE FROM sessions WHERE expires_at <= now();
 
 -- name: CreateSignInAttempt :exec
-INSERT INTO sign_in_attempts (token_hash, state, nonce, code_verifier, expires_at)
-VALUES ($1, $2, $3, $4, now() + make_interval(secs => sqlc.arg(lifetime_seconds)::integer));
+INSERT INTO sign_in_attempts (token_hash, state, nonce, code_verifier, return_to, expires_at)
+VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => sqlc.arg(lifetime_seconds)::integer));
 
 -- name: TakeSignInAttempt :one
 -- Removes and returns an unexpired sign-in attempt, so each is used once.
 DELETE FROM sign_in_attempts
 WHERE token_hash = $1 AND expires_at > now()
-RETURNING state, nonce, code_verifier;
+RETURNING state, nonce, code_verifier, return_to;
 
 -- name: DeleteExpiredSignInAttempts :execrows
 DELETE FROM sign_in_attempts WHERE expires_at <= now();

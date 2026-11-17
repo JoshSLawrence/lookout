@@ -1,0 +1,1 @@
+Deleted: a superseded client secret of Payroll API

@@ -1,0 +1,33 @@
+Lookout · Contoso
+
+Team digest for Payments
+========================
+
+Weekly digest · Payments Team · times in Europe/London
+
+What happened to the Payments Team’s claimed app registrations in
+Contoso, and what’s due before the next digest.
+
+Since the last digest
+---------------------
+Mon 9 Nov – Mon 16 Nov, 09:46 GMT
+Nothing to report.
+
+Lookout couldn’t read 1 more event, so it’s left out. Check the Payments
+Team’s Activity:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity
+
+Coming up before the next digest
+--------------------------------
+Until Mon 23 Nov, 09:46 GMT
+Nothing to report.
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team. Ask a Team
+owner to change the Payments Team’s Recipients.
+Change this digest’s settings:
+https://lookout.contoso.example/o/contoso/teams/1
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

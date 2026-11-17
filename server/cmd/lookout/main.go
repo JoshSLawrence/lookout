@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -39,6 +40,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
@@ -182,27 +184,36 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	recorder := notify.NewRecorder(jobs)
 	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
 	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
+	deliverer := notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...)
+	deliverer.PublicBaseURL = cfg.PublicBaseURL
+	signInClientID, err := uuid.Parse(cfg.SignInClientID)
+	if err != nil {
+		return fmt.Errorf("%s isn't a GUID: set it to the client ID of the sign-in app registration: %w", config.EnvSignInClientID, err)
+	}
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
-		Version:       version.Version,
-		Log:           log,
-		PublicBaseURL: cfg.PublicBaseURL,
-		Identity:      set.Identity,
-		Sessions:      sessions,
-		SignIn:        signIn,
+		Version:        version.Version,
+		Log:            log,
+		PublicBaseURL:  cfg.PublicBaseURL,
+		SignInClientID: signInClientID,
+		Identity:       set.Identity,
+		Sessions:       sessions,
+		SignIn:         signIn,
 		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
 			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL})),
 		Entra:           entraTenants,
 		MailConnections: conns,
-		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...), conns),
+		Notifications:   notify.NewService(pool, deliverer, conns),
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digest.New(pool, log),
 		Subscriptions:   subscriptions.New(pool, entraTenants),
+		Orphans:         orphans.New(pool),
 		SignInStarts:    httpapi.NewSignInStartLimiter(nil),
 		MemberSearches:  httpapi.NewMemberSearchLimiter(nil),
+		AuditExports:    httpapi.NewAuditExportLimiter(pool.Config().MaxConns),
 		ClientIP:        clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
 	ops.Register(mux, reg, readiness(pool), log)
@@ -242,7 +253,14 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	syncer := entra.NewSyncer(pool, cfg.MasterKey, set.Azure.Graph, syncMetrics, log)
+	if id, err := uuid.Parse(cfg.SignInClientID); err == nil {
+		syncer.SignInClientID = id
+	} else {
+		log.WarnContext(ctx, "the worker doesn't know the sign-in app registration, so every Entra tenant's sign-in approval shows as unknown: set "+
+			config.EnvSignInClientID+" for the worker, as for the api")
+	}
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log, notify.Resolvers(pool)...)
+	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	// Rotations and scheduled notification events record notification
 	// events through an insert-only client, in their own transactions.
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: log})

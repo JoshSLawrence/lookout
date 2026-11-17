@@ -10,7 +10,8 @@
 //   - notification maintenance, every hour: deliveries left claimed by an
 //     interrupted attempt become unknown, events and deliveries older than
 //     90 days are deleted, and so are the old scheduled-event occurrences of
-//     client secrets Lookout no longer mirrors;
+//     client secrets Lookout no longer mirrors, and addPassword attempts
+//     a week after the last of their kind (orphans.PurgeAttempts);
 //   - every ScheduleEntraSyncsInterval, a job that queues a sync of each
 //     Entra tenant whose Organization's sync interval has passed, and the
 //     sync jobs themselves (entrasync.go);
@@ -26,8 +27,11 @@
 //     tenant's app registrations that have a Rotation binding, which reads
 //     their client secrets live, drops those gone from Entra from the
 //     mirror and reconciles the bindings, so a Broken binding is found
-//     within a cleanup run even when delta sync misses the deletion
-//     (bindings.RereadWorker);
+//     within a cleanup run even when delta sync misses the deletion, and
+//     then sweeps the Entra tenant for orphaned client secrets, those of
+//     this deployment's addPassword attempts that never resolved, as the
+//     Organization's Orphan handling says (bindings.RereadWorker, package
+//     orphans);
 //   - after each sync of an Entra tenant, reconciling its Rotation
 //     bindings' states with the mirror: Broken bindings, and pausing and
 //     resuming those whose app registration is deleted in Entra or

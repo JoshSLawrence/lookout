@@ -20,7 +20,7 @@ An offer to an email-style address to join an Organization. Only an Account whos
 _Avoid_: Invite link
 
 **Default Organization**:
-The Organization an Account lands in after signing in. It starts as the Account's first Organization and the Account can change it.
+The Organization an Account lands in after signing in, unless sign-in started from another page of Lookout, which it returns to. It starts as the Account's first Organization and the Account can change it.
 
 **Entra tenant**:
 A Microsoft Entra directory registered to an Organization so that Lookout can see its app registrations. It belongs to exactly one Organization.
@@ -136,7 +136,7 @@ Deleting a superseded client secret from its app registration. It happens on sch
 A Rotation binding whose current client secret no longer exists in Entra, because something outside Lookout changed it.
 
 **Failing binding**:
-A Rotation binding whose rotations keep failing: five in a row, or one once its current client secret is within three days of expiry. Its current client secret still works, and Lookout keeps trying; it's active again once a rotation succeeds.
+A Rotation binding whose rotations keep failing: five in a row, one once its current client secret is within three days of expiry, or one that Lookout refuses because something else wrote its Key Vault secret's latest version: tagged as another app registration's, or untagged once the binding has written to it. Its current client secret still works, and Lookout keeps trying; it's active again once a rotation succeeds.
 _Avoid_: Failed binding, broken (for this)
 
 **Self-rotation**:

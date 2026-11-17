@@ -644,6 +644,14 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 		return TestResult{}, err
 	}
 	creds, err := credentials(s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	if errors.Is(err, secretbox.ErrOpen) {
+		s.log.WarnContext(ctx, "Test connection: can't decrypt the connection's client secret", "tenant_id", tenantID,
+			"key_version", row.ClientSecretKeyVersion, "error", err)
+		return TestResult{
+			Problem: azure.ProblemClientSecretUnreadable,
+			Message: unreadableAdvice(s.keys, row.ClientSecretKeyVersion, err),
+		}, nil
+	}
 	if err != nil {
 		return TestResult{}, err
 	}

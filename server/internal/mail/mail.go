@@ -26,7 +26,15 @@ type Connection struct {
 	ClientSecret logging.Secret
 	// Sender is the shared mailbox's address.
 	Sender string
+	// DisplayName is the name on the From address, such as Lookout in
+	// From: "Lookout" <lookout@contoso.example>. Empty means
+	// DefaultDisplayName.
+	DisplayName string
 }
+
+// DefaultDisplayName is the From address's name when a Connection sets
+// none (docs/design/email.md §3.13).
+const DefaultDisplayName = "Lookout"
 
 // LogValue implements slog.LogValuer. The client secret is never logged.
 func (c Connection) LogValue() slog.Value {
@@ -48,6 +56,24 @@ type Message struct {
 	// spot duplicates. It must be letters, digits, '.', '-' or '_'. Empty
 	// means a random one.
 	ID string
+	// Inline are the files the HTML shows inline, such as the brand mark,
+	// each referenced as cid:<ContentID>. With any, the body is
+	// multipart/related; without, multipart/alternative.
+	Inline []InlinePart
+}
+
+// InlinePart is a file sent with a Message for its HTML to show inline,
+// such as an image the HTML references as <img src="cid:lookout-mark">.
+type InlinePart struct {
+	// ContentID is the part's Content-ID, without its angle brackets. It
+	// must be letters, digits, '.', '-' or '_'.
+	ContentID string
+	// ContentType is the part's media type, such as image/png.
+	ContentType string
+	// Filename names the part in its Content-Disposition. Empty means the
+	// ContentID.
+	Filename string
+	Data     []byte
 }
 
 // Mailer sends email through a Mail connection.

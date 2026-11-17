@@ -139,6 +139,56 @@ wait_for_url() {
   log_ok "$url is up"
 }
 
+# The Playwright image the screenshot tests' browser runs in, locally and in
+# CI, so the baselines in web/e2e/__screenshots__ match wherever they run.
+# Pinned by its index digest. Its version must be @playwright/test's in
+# web/package.json: bump both together, then re-render the baselines with
+# 'mise run test:emails --update-snapshots', and, once #151 is merged,
+# 'mise run test:e2e:update-snapshots'.
+LOOKOUT_PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579"
+
+# start_screenshot_browser -> run the browser server from
+# LOOKOUT_PLAYWRIGHT_IMAGE in a container, removed when the task exits, and
+# export LOOKOUT_E2E_BROWSER_WS, its WebSocket endpoint, for
+# web/playwright.config.ts. Run it from web/, once its dependencies are
+# installed: the server is web/node_modules' own Playwright.
+#
+# It always runs as linux/amd64, as GitHub's ubuntu runners do, because
+# Chromium draws text slightly differently on arm64; an Apple silicon Mac
+# emulates amd64. Its port is one Docker picks, so parallel worktrees don't
+# collide.
+start_screenshot_browser() {
+  local want have name endpoint waited=0
+  require_cmd docker "Install Docker Desktop or Docker Engine."
+  want="${LOOKOUT_PLAYWRIGHT_IMAGE#*:v}"
+  want="${want%%-*}"
+  have="$(pnpm exec playwright --version)"
+  have="${have#Version }"
+  if [[ "$have" != "$want" ]]; then
+    die "@playwright/test is $have, but LOOKOUT_PLAYWRIGHT_IMAGE in mise-tasks/.lib/lookout.sh is for $want. Pin the image for $have, by its tag and the index digest that 'docker buildx imagetools inspect mcr.microsoft.com/playwright:v$have-noble' shows, then re-render the baselines: run 'mise run test:emails --update-snapshots', and, once #151 is merged, 'mise run test:e2e:update-snapshots'."
+  fi
+
+  name="lookout-e2e-browser-$$-$RANDOM"
+  log_step "Starting the screenshot browser in $LOOKOUT_PLAYWRIGHT_IMAGE"
+  on_exit "docker rm --force $(printf '%q' "$name") >/dev/null 2>&1"
+  run docker run --detach --rm --init --ipc=host --platform linux/amd64 \
+    --name "$name" --user pwuser --publish 127.0.0.1::3000 \
+    --volume "$PWD/node_modules:/work/node_modules:ro" \
+    "$LOOKOUT_PLAYWRIGHT_IMAGE" \
+    node /work/node_modules/@playwright/test/cli.js run-server --host 0.0.0.0 --port 3000 >/dev/null
+  until docker logs "$name" 2>&1 | grep -q '^Listening on'; do
+    if ((waited >= 120)); then
+      docker logs "$name" >&2 || true
+      die "The screenshot browser didn't start within 120s (its log is above). Check that Docker can run linux/amd64 images: on Apple silicon, turn on Rosetta in Docker Desktop's settings."
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  endpoint="$(docker port "$name" 3000/tcp | head -n 1)"
+  export LOOKOUT_E2E_BROWSER_WS="ws://127.0.0.1:${endpoint##*:}/"
+  log_ok "The screenshot browser is listening on $LOOKOUT_E2E_BROWSER_WS"
+}
+
 # stack_up [--no-build] -> start the Compose stack and wait until the web
 # container proxies the API. --no-build uses images that already exist, as CI
 # does after building them with a layer cache.

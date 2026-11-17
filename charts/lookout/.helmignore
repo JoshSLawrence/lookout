@@ -1,0 +1,5 @@
+# Not part of the packaged chart: values files for CI's chart checks.
+ci/
+.DS_Store
+*.swp
+*~
