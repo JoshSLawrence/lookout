@@ -76,6 +76,9 @@ type Server struct {
 	// SignInStarts, if set, rate-limits sign-in starts per client IP; see
 	// NewSignInStartLimiter.
 	SignInStarts *ratelimit.Keyed
+	// MemberSearches, if set, rate-limits member searches per Account, for
+	// members who aren't Organization admins; see NewMemberSearchLimiter.
+	MemberSearches *ratelimit.Keyed
 	// ClientIP finds each request's client IP. The zero value trusts no
 	// proxy.
 	ClientIP clientip.Resolver

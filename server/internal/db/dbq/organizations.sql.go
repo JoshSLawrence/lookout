@@ -376,6 +376,60 @@ func (q *Queries) RemoveMember(ctx context.Context, arg RemoveMemberParams) (int
 	return result.RowsAffected(), nil
 }
 
+const searchMembers = `-- name: SearchMembers :many
+SELECT accounts.id, accounts.display_name, accounts.email, accounts.username
+FROM organization_members
+JOIN accounts ON accounts.id = organization_members.account_id
+WHERE organization_members.organization_id = $1
+    AND (strpos(lower(accounts.display_name), lower($2::text)) > 0
+        OR strpos(lower(coalesce(accounts.email, '')), lower($2::text)) > 0
+        OR strpos(lower(coalesce(accounts.username, '')), lower($2::text)) > 0)
+ORDER BY strpos(lower(accounts.display_name), lower($2::text)) <> 1, accounts.display_name, accounts.id
+LIMIT $3::int
+`
+
+type SearchMembersParams struct {
+	OrganizationID uuid.UUID
+	Query          string
+	MaxResults     int32
+}
+
+type SearchMembersRow struct {
+	ID          uuid.UUID
+	DisplayName string
+	Email       *string
+	Username    *string
+}
+
+// The Organization's members whose display name, email or username contains
+// the query, ignoring case: those whose display name starts with it first.
+// strpos, not LIKE, so % and _ in the query match themselves. Only who they
+// are, for the member search picker (ADR-0012).
+func (q *Queries) SearchMembers(ctx context.Context, arg SearchMembersParams) ([]SearchMembersRow, error) {
+	rows, err := q.db.Query(ctx, searchMembers, arg.OrganizationID, arg.Query, arg.MaxResults)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchMembersRow
+	for rows.Next() {
+		var i SearchMembersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DisplayName,
+			&i.Email,
+			&i.Username,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setDefaultOrganization = `-- name: SetDefaultOrganization :exec
 UPDATE accounts SET default_organization_id = $2::uuid
 WHERE id = $1

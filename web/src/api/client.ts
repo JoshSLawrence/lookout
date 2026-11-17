@@ -10,6 +10,7 @@ export type Role = Schemas["Role"];
 export type Organization = Schemas["Organization"];
 export type MyOrganization = Schemas["MyOrganization"];
 export type Member = Schemas["Member"];
+export type AccountSummary = Schemas["AccountSummary"];
 export type Invitation = Schemas["Invitation"];
 export type MyInvitation = Schemas["MyInvitation"];
 export type MyTeam = Schemas["MyTeam"];
@@ -81,11 +82,14 @@ export type SubscriptionPreview = Schemas["SubscriptionPreview"];
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** For a 429, the seconds its Retry-After header says to wait, if it had one. */
+  readonly retryAfter: number | undefined;
+  constructor(status: number, code: string, message: string, retryAfter?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 

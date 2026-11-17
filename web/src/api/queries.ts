@@ -54,9 +54,16 @@ function unwrap<T>(
       response.status,
       error?.code ?? "unknown",
       error?.message ?? `${what} failed with HTTP ${String(response.status)}. Try again.`,
+      response.status === 429 ? retryAfterSeconds(response) : undefined,
     );
   }
   return data;
+}
+
+/** A response's Retry-After, in whole seconds, if it has one. */
+function retryAfterSeconds(response: Response): number | undefined {
+  const seconds = Number(response.headers.get("Retry-After") ?? "");
+  return Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
 
 /** Like unwrap, for responses with no body. */
@@ -178,6 +185,27 @@ export const membersQuery = (orgSlug: string) =>
         "Loading members",
         await api.GET("/api/v1/orgs/{orgSlug}/members", { params: { path: { orgSlug } } }),
       ).members,
+    retry: retryTransient,
+  });
+
+/** The fewest characters a member search takes, not counting spaces at either end. */
+export const memberSearchMinLength = 2;
+
+/**
+ * Organization members whose name, email or username contains q, at most 20:
+ * how anyone, not only Organization admins, finds a member (ADR-0012).
+ */
+export const memberSearchQuery = (orgSlug: string, q: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "member-search", q.trim()],
+    queryFn: async () =>
+      unwrap(
+        "Searching members",
+        await api.GET("/api/v1/orgs/{orgSlug}/member-search", {
+          params: { path: { orgSlug }, query: { q: q.trim() } },
+        }),
+      ).accounts,
+    enabled: q.trim().length >= memberSearchMinLength,
     retry: retryTransient,
   });
 

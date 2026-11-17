@@ -23,7 +23,8 @@ import (
 //     that need an Organization admin. Handlers read the membership with
 //     membershipFrom, and pass its Organization ID to every query. Routes
 //     that change Teams are open to every member here, and package tenancy
-//     checks the Team role (TeamRoutes); likewise routes that edit Notes,
+//     checks the Team role (TeamRoutes), as it does for reading a Team's
+//     member list (in OrgMemberRoutes); likewise routes that edit Notes,
 //     which package notes authorizes (NoteRoutes), and those that claim,
 //     release and request app registrations, which package claims
 //     authorizes (ClaimRoutes), those for Membership requests, which
@@ -45,12 +46,21 @@ const (
 // that any Organization member may use. Every other route under OrgPrefix
 // needs an Organization admin, so a new route is admin-only until it's
 // listed here.
+//
+// The member directory, GET members and GET members/{accountId}, is
+// deliberately not here: every member with their role, sign-ins and Teams
+// is for Organization admins (ADR-0012).
 var OrgMemberRoutes = map[string]bool{
-	"GET " + OrgPrefix + "{orgSlug}":                        true,
-	"GET " + OrgPrefix + "{orgSlug}/members":                true,
-	"GET " + OrgPrefix + "{orgSlug}/members/{accountId}":    true,
-	"GET " + OrgPrefix + "{orgSlug}/teams":                  true,
-	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}":         true,
+	"GET " + OrgPrefix + "{orgSlug}": true,
+	// Members find people by name, such as to add them to a Team, without
+	// browsing the member directory: at most 20, and only who they are.
+	"GET " + OrgPrefix + "{orgSlug}/member-search": true,
+	// Every member sees every Team, with its Team owners.
+	"GET " + OrgPrefix + "{orgSlug}/teams":          true,
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}": true,
+	// A Team's member list is for its own Team members and Organization
+	// admins: package tenancy answers anyone else ErrTeamMemberRequired
+	// (TeamMembers there).
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/members": true,
 	// Members browse the master list, which names each app registration's
 	// Entra tenant. Changing Entra tenants is for admins.
