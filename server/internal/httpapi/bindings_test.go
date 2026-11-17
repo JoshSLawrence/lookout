@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -157,8 +158,9 @@ func TestCreateBindingRotatesAtOnce(t *testing.T) {
 		t.Fatalf("after rotating: %+v", got)
 	}
 	current := *got.CurrentClientSecret
-	wantName := "Lookout: contoso-hr-portal-client-secret " + now.Format(time.DateOnly)
-	if current.DisplayName == nil || *current.DisplayName != wantName || current.EndAt == nil ||
+	// The display name ends with part of its attempt's ID, which names it.
+	wantName := regexp.MustCompile(`^Lookout: contoso-hr-portal-client-secret ` + now.Format(time.DateOnly) + ` · [0-9a-f]{8}$`)
+	if current.DisplayName == nil || !wantName.MatchString(*current.DisplayName) || current.EndAt == nil ||
 		current.EndAt.Sub(now.AddDate(0, 0, 180)).Abs() > time.Minute || current.ClientSecretId == nil {
 		t.Errorf("new current client secret = %+v, want %q expiring in 180 days, mirrored", current, wantName)
 	}
@@ -1254,10 +1256,13 @@ func TestRotationRecoversAfterACrash(t *testing.T) {
 	// An unrelated client secret named the same way, but expiring at
 	// another time, isn't that attempt's.
 	unrelated := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: name, Lifetime: 90 * 24 * time.Hour})
-	// The lease was taken an hour ago, and never ended.
+	// The lease was taken an hour ago, and never ended; the attempt was
+	// recorded with it, and Graph created the client secret then.
 	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour',
 		rotation_attempt_name = $2, rotation_attempt_end = $3, rotation_requested_at = now() - interval '1 hour' WHERE id = $1`,
 		b.Id, name, *crashed.End)
+	h.recordAttempt(o.hr.Id, name, *crashed.End, time.Now().Add(-time.Hour))
+	h.graph.SetClientSecretStart(o.contoso, o.hr.ObjectId, crashed.KeyID, time.Now().Add(-time.Hour))
 
 	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
 		t.Fatalf("rotation after the crash: %s, %v", out, err)
