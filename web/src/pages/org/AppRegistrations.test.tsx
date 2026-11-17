@@ -308,8 +308,8 @@ describe("the master list", () => {
 
   it.each([
     [1000, ["Name", "Entra tenant", "Team", "Client secrets", "Next expiry", "Write access"], []],
-    [700, ["Name", "Next expiry", "Write access"], ["Entra tenant", "Team", "Client secrets"]],
-    [358, ["Name"], ["Entra tenant", "Team", "Client secrets", "Write access"]],
+    [700, ["Name", "Next expiry", "Write access"], ["Team", "Client secrets"]],
+    [358, ["Name"], ["Team", "Client secrets", "Write access"]],
   ])(
     "at %dpx, shows the columns that fit, and the rest when a row is expanded",
     async (width, shown, moved) => {
@@ -343,6 +343,8 @@ describe("the master list", () => {
         expect(headings).toEqual(shown);
         // The next expiry always shows: in its column, or under the name.
         expect(within(row).getByText("Expires in 20 days")).toBeInTheDocument();
+        // So does the Entra tenant: in its column, or under the name.
+        expect(within(row).getByText("Contoso production")).toBeInTheDocument();
         await userEvent.click(
           within(row).getByRole("button", { name: "Show the client secrets of Payroll API" }),
         );

@@ -219,7 +219,42 @@ test.describe("at 1280px", () => {
       ).toBeInViewport({ ratio: 1 });
       const fabrikam = page.getByRole("row", { name: /Fabrikam Website/ });
       await expect(fabrikam.getByText(/^Expires in/)).toBeInViewport({ ratio: 1 });
+      // With no room for its column, the Entra tenant shows under the name,
+      // so the same name in two tenants reads as two rows.
+      await expect(soonest.getByText(`Contoso ${org.slug}`)).toBeInViewport({ ratio: 1 });
+      await expect(fabrikam.getByText(`Fabrikam ${org.slug}`)).toBeInViewport({ ratio: 1 });
     }
+
+    // On the phone, expanding a row never widens the table: its wide
+    // client secrets table scrolls on its own, and every row's pills stay
+    // whole, clear of the actions.
+    const pipeline = page.getByRole("row", { name: /Contoso Build Pipeline/ });
+    await pipeline
+      .getByRole("button", { name: "Show the client secrets of Contoso Build Pipeline" })
+      .click();
+    const outer = page.getByRole("table").first();
+    await expect(outer.locator("table")).toBeVisible();
+    const outerFit = await outer.evaluate((t) => {
+      const wrap = t.parentElement as HTMLElement;
+      return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
+    });
+    expect(outerFit.scrollWidth).toBeLessThanOrEqual(outerFit.clientWidth);
+    const rowPills = outer.locator(":scope > tbody > tr > td:nth-child(2) .rounded-pill");
+    expect(await rowPills.count()).toBeGreaterThanOrEqual(18);
+    const cutOnPhone = await rowPills.evaluateAll((els) =>
+      els
+        .filter((p) => {
+          const cell = p.closest("td") as HTMLElement;
+          const box = p.getBoundingClientRect();
+          const cellBox = cell.getBoundingClientRect();
+          return p.scrollWidth > p.clientWidth + 1 || box.right > cellBox.right + 1;
+        })
+        .map((p) => p.textContent),
+    );
+    expect(cutOnPhone).toEqual([]);
+    await pipeline
+      .getByRole("button", { name: "Hide the client secrets of Contoso Build Pipeline" })
+      .click();
 
     // On the phone, +N shows the rest of a row's pills when tapped.
     const connection = page.getByRole("row", { name: /Lookout Entra connection/ }).first();

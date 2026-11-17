@@ -836,9 +836,10 @@ function Row({
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const phone = !layout.expiry;
-  // What the row has no column for, the expanded row shows.
+  // What the row has no column for, the expanded row shows. The Entra
+  // tenant goes under the name instead, so the same name in two tenants
+  // reads as two rows.
   const moved: Definition[] = [
-    ...(layout.tenant ? [] : [{ term: "Entra tenant", detail: <TenantName tenant={tenant} /> }]),
     ...(layout.team ? [] : [{ term: "Team", detail: <TeamLink orgSlug={orgSlug} app={app} /> }]),
     ...(layout.count ? [] : [{ term: "Client secrets", detail: app.clientSecretCount }]),
     ...(layout.writeAccess
@@ -860,8 +861,9 @@ function Row({
         </Cell>
         {/* The name column takes the room the others leave. Short of it,
             the name shortens, with the whole of it on hover and in its
-            accessible name; its pill never does. On a phone, the pill and
-            the next expiry go on a second line. */}
+            accessible name; its pill never does. Without a tenant column,
+            the tenant goes under the name; on a phone, with the next expiry
+            and the pill. */}
         <Cell className={cx("max-w-0", phone ? "min-w-40" : "min-w-52")}>
           <div className="flex items-center gap-1.5">
             <Link
@@ -874,6 +876,9 @@ function Row({
             </Link>
             {!phone && <RowPills app={app} />}
           </div>
+          {!layout.tenant && (
+            <TenantName tenant={tenant} className="mt-0.5 block truncate text-xs text-fg-3" />
+          )}
           {phone && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <ExpiryPill endAt={app.nextExpiryAt} />
@@ -913,8 +918,13 @@ function Row({
       {open && (
         <tr id={detailId}>
           <td colSpan={columnsFor(layout).length} className="bg-surface-2 py-3 pr-4 pl-12">
-            {moved.length > 0 && <DefinitionList items={moved} className="mb-3" />}
-            <Credentials app={app} />
+            {/* Zero wide to the table's layout, and as wide as the cell
+                once laid out, so wide credentials scroll inside their own
+                container rather than widen the table. */}
+            <div className="w-0 min-w-full">
+              {moved.length > 0 && <DefinitionList items={moved} className="mb-3" />}
+              <Credentials app={app} />
+            </div>
           </td>
         </tr>
       )}
