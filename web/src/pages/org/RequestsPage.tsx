@@ -31,7 +31,7 @@ export function RequestsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">Claim requests</h2>
+      <h1 className="text-title">Claim requests</h1>
       <p className="mt-1 text-sm text-stone-600">
         Teams ask here to claim app registrations they aren’t Entra owners of. Approving one lets
         the Team claim it and denies every other Team’s request for it. Each requesting Team’s

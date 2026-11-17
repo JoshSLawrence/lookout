@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, openAccountPage, orgTab, signIn, unique } from "./helpers";
 
 // The fake Fabrikam tenant itself, not a copy: a direct claim compares the
 // Account's home Entra tenant with the app registration's, and Dana's home
@@ -84,10 +84,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     const danaContext = await browser.newContext();
     const dana = await danaContext.newPage();
     await signIn(dana, /Dana Invitee/);
-    await dana
-      .getByRole("navigation", { name: "Main" })
-      .getByRole("link", { name: "Account" })
-      .click();
+    await openAccountPage(dana);
     await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
     await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
     await orgTab(dana, "Teams").click();

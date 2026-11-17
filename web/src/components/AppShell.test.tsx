@@ -1,14 +1,99 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw/http";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
+import type { AppRegistrationDetail, EntraTenant } from "../api/client";
 import { CSRF_HEADER } from "../api/client";
 import { meQuery } from "../api/queries";
 import { browser } from "../signIn";
-import { handlers, testMe } from "../test/handlers";
+import { themeStorageKey } from "../theme";
+import {
+  contoso,
+  fabrikam,
+  handlers,
+  selfRotation,
+  testMe,
+  testMeWithOrgs,
+} from "../test/handlers";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
+
+/** Opens the Account menu in the sidebar, and returns it. */
+async function openAccountMenu() {
+  await userEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+  return screen.findByRole("menu", { name: "Account" });
+}
+
+async function signOutFromMenu() {
+  const menu = await openAccountMenu();
+  await userEvent.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
+}
+
+const tenant: EntraTenant = {
+  tenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+  displayName: "Contoso production",
+  usersMaySignIn: true,
+  connection: {
+    clientId: "bbbbbbbb-2222-4222-8222-222222222222",
+    clientSecretSetAt: "2026-11-10T09:00:00Z",
+    clientSecretUnreadable: null,
+  },
+  writeMode: {
+    mode: "owned_only",
+    grantedPermissions: ["Application.Read.All", "Application.ReadWrite.OwnedBy"],
+    checkedAt: "2026-11-15T12:00:00Z",
+  },
+  passwordLifetime: { status: "set", maxLifetime: "P180D", days: 180 },
+  sync: {
+    inProgress: false,
+    lastStartedAt: "2026-11-15T12:00:00Z",
+    lastFinishedAt: "2026-11-15T12:00:02Z",
+    lastSucceededAt: "2026-11-15T12:00:02Z",
+    lastFullSyncAt: "2026-11-15T02:00:05Z",
+    lastError: null,
+    lastErrorAt: null,
+    lagSeconds: 42,
+  },
+  selfRotation: selfRotation(),
+  appRegistrationCount: 17,
+  createdAt: "2026-11-10T09:00:00Z",
+};
+
+const payrollApi: AppRegistrationDetail = {
+  appRegistration: {
+    id: "c1c1c1c1-0000-4000-8000-000000000001",
+    entraTenantId: tenant.tenantId,
+    objectId: "d1d1d1d1-0000-4000-8000-000000000001",
+    appId: "e1e1e1e1-0000-4000-8000-000000000001",
+    displayName: "Payroll API",
+    createdInEntraAt: null,
+    ownerObjectIds: [],
+    isEntraConnection: false,
+    isMailConnection: false,
+    selfRotation: null,
+    lookoutIsOwner: false,
+    writeAccess: true,
+    teamId: null,
+    teamName: null,
+    claimedAt: null,
+    managed: false,
+    deletedInEntraAt: null,
+    lastSyncedAt: "2026-11-15T12:00:00Z",
+    refreshedAt: null,
+    clientSecretCount: 0,
+    nextExpiryAt: null,
+    clientSecrets: [],
+    certificates: [],
+  },
+  note: { body: "", version: 0, updatedAt: null, updatedBy: null },
+  clientSecretNotes: [],
+  canEditNotes: false,
+  claimRequests: [],
+  bindings: [],
+  appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
+  canManageBindings: false,
+};
 
 describe("AppShell", () => {
   it("signs in straight away someone who isn't signed in", async () => {
@@ -47,10 +132,39 @@ describe("AppShell", () => {
     expect(within(home).getByRole("presentation")).toHaveAttribute("src", "/favicon.svg");
   });
 
+  it("opens the Account page from the Account menu", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
+    renderApp("/o/contoso");
+    const menu = await openAccountMenu();
+    server.use(handlers.myInvitations());
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Account" }));
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/account");
+  });
+
+  it("switches the theme from the Account menu", async () => {
+    localStorage.clear();
+    server.use(handlers.getMe(), handlers.myInvitations());
+    renderApp("/account");
+    let menu = await openAccountMenu();
+    const theme = within(menu).getByRole("group", { name: "Theme" });
+    expect(within(theme).getByRole("menuitemradio", { name: "System" })).toBeChecked();
+
+    await userEvent.click(within(theme).getByRole("menuitemradio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem(themeStorageKey)).toBe("dark");
+
+    menu = await openAccountMenu();
+    expect(within(menu).getByRole("menuitemradio", { name: "Dark" })).toBeChecked();
+    await userEvent.click(within(menu).getByRole("menuitemradio", { name: "System" }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(localStorage.getItem(themeStorageKey)).toBeNull();
+  });
+
   it("signs out to the signed-out page, which doesn't sign straight back in", async () => {
     server.use(handlers.getMe(), handlers.getMeta(), handlers.myInvitations(), handlers.signOut());
     renderApp("/account");
-    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
 
     expect(await screen.findByRole("heading", { name: "You’re signed out" })).toBeInTheDocument();
     expect(window.location.search).toBe("?signedOut=true");
@@ -75,7 +189,7 @@ describe("AppShell", () => {
       }),
     );
     const { queryClient } = renderApp("/account");
-    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
     await waitFor(() => {
       expect(signingOut).toBe(true);
     });
@@ -103,11 +217,222 @@ describe("AppShell", () => {
       handlers.signOut((request) => sent.push(request.headers.get(CSRF_HEADER))),
     );
     renderApp("/account");
-    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
 
     expect(await screen.findByRole("heading", { name: "You’re signed out" })).toBeInTheDocument();
     await waitFor(() => {
       expect(sent).toEqual([testMe.csrfToken]);
     });
+  });
+});
+
+describe("the sidebar", () => {
+  it("shows an Organization admin the Administration group", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.claimRequests([]),
+    );
+    renderApp("/o/contoso");
+    const org = await screen.findByRole("navigation", { name: "Organization" });
+    expect(
+      within(org)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual([
+      "Overview",
+      "App registrations",
+      "Teams",
+      "Members",
+      "Subscriptions",
+      "Invitations",
+      "Entra tenants",
+      "Defaults",
+      "Mail connection",
+      "Email deliveries",
+      "Requests",
+      "Audit log",
+    ]);
+    expect(within(org).getByRole("list", { name: "Administration" })).toBeInTheDocument();
+    expect(within(org).getByRole("link", { name: "Overview" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("shows a member no Administration group", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(fabrikam));
+    renderApp("/o/fabrikam");
+    const org = await screen.findByRole("navigation", { name: "Organization" });
+    expect(within(org).getByRole("link", { name: "App registrations" })).toBeInTheDocument();
+    expect(within(org).queryByRole("list", { name: "Administration" })).not.toBeInTheDocument();
+    expect(within(org).queryByRole("link", { name: "Invitations" })).not.toBeInTheDocument();
+  });
+
+  it("shows only Platform operators the Platform group", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(fabrikam));
+    renderApp("/o/fabrikam");
+    const platform = await screen.findByRole("navigation", { name: "Platform" });
+    expect(
+      within(platform)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["Organizations", "Platform operators", "Audit log"]);
+  });
+
+  it("shows no Platform group to others", async () => {
+    server.use(
+      handlers.getMe({ ...testMeWithOrgs, isPlatformOperator: false }),
+      handlers.getOrganization(fabrikam),
+    );
+    renderApp("/o/fabrikam");
+    expect(await screen.findByRole("navigation", { name: "Organization" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Platform" })).not.toBeInTheDocument();
+  });
+
+  it("is for the Default Organization outside an Organization's pages", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.myInvitations());
+    renderApp("/account");
+    const org = await screen.findByRole("navigation", { name: "Organization" });
+    expect(within(org).getByRole("link", { name: "Members" })).toHaveAttribute(
+      "href",
+      "/o/contoso/members",
+    );
+    expect(screen.getByRole("button", { name: /^Organization: Contoso/ })).toBeInTheDocument();
+  });
+
+  it("counts the pending Claim requests on Requests", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.claimRequests([
+        {
+          id: "5e5e5e5e-0000-4000-8000-000000000001",
+          appRegistration: {
+            id: payrollApi.appRegistration.id,
+            displayName: payrollApi.appRegistration.displayName,
+            appId: payrollApi.appRegistration.appId,
+            entraTenantId: tenant.tenantId,
+          },
+          team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
+          requestedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
+          justification: "Payments runs it.",
+          status: "pending",
+          createdAt: "2026-11-15T12:00:00Z",
+          decidedAt: null,
+          decidedBy: null,
+          reason: null,
+          automatic: false,
+        },
+      ]),
+    );
+    renderApp("/o/contoso/teams");
+    const requests = await screen.findByRole("link", { name: "Requests, 1 pending" });
+    expect(requests).toHaveTextContent("Requests1");
+  });
+});
+
+describe("the phone drawer", () => {
+  beforeEach(() => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(fabrikam));
+  });
+
+  it("opens from the menu button, and Escape closes it, back to the button", async () => {
+    renderApp("/o/fabrikam");
+    const button = await screen.findByRole("button", { name: "Open navigation" });
+    await userEvent.click(button);
+    const drawer = await screen.findByRole("dialog", { name: "Navigation" });
+    expect(within(drawer).getByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(button).toHaveAttribute("aria-expanded", "true");
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+    });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes on the scrim, back to the button", async () => {
+    renderApp("/o/fabrikam");
+    const button = await screen.findByRole("button", { name: "Open navigation" });
+    await userEvent.click(button);
+    expect(await screen.findByRole("dialog", { name: "Navigation" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("drawer-scrim"));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+    });
+    expect(button).toHaveFocus();
+  });
+
+  it("closes once a link in it is followed", async () => {
+    server.use(handlers.teams({ teams: [] }));
+    renderApp("/o/fabrikam");
+    await userEvent.click(await screen.findByRole("button", { name: "Open navigation" }));
+    const drawer = await screen.findByRole("dialog", { name: "Navigation" });
+    await userEvent.click(within(drawer).getByRole("link", { name: "Teams" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe("/o/fabrikam/teams");
+  });
+});
+
+describe("the top bar", () => {
+  it("shows the breadcrumbs of an app registration", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.appRegistration(payrollApi),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${payrollApi.appRegistration.id}`);
+    const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    await waitFor(() => {
+      expect(
+        within(crumbs)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(["Fabrikam", "/App registrations", "/Payroll API"]);
+    });
+    expect(within(crumbs).getByRole("link", { name: "Fabrikam" })).toHaveAttribute(
+      "href",
+      "/o/fabrikam",
+    );
+    expect(within(crumbs).getByRole("link", { name: "App registrations" })).toHaveAttribute(
+      "href",
+      "/o/fabrikam/app-registrations",
+    );
+    expect(within(crumbs).getByText("Payroll API")).toHaveAttribute("aria-current", "page");
+  });
+
+  it("shows when the Organization's Entra tenants last synced, the stalest first", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.entraTenants({
+        entraTenants: [tenant, { ...tenant, sync: { ...tenant.sync, lagSeconds: 300 } }],
+      }),
+    );
+    renderApp("/o/fabrikam");
+    expect(await screen.findByText("Synced 5 min ago")).toBeInTheDocument();
+  });
+
+  it("says when the last sync failed", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.entraTenants({
+        entraTenants: [
+          tenant,
+          {
+            ...tenant,
+            sync: { ...tenant.sync, lastError: "Entra rejected the client secret." },
+          },
+        ],
+      }),
+    );
+    renderApp("/o/fabrikam");
+    expect(await screen.findByText("Last sync failed")).toBeInTheDocument();
   });
 });

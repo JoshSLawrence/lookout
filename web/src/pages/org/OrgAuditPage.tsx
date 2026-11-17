@@ -11,7 +11,7 @@ export function OrgAuditPage() {
   const audit = useInfiniteQuery(orgAuditQuery(orgSlug));
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">Audit log</h2>
+      <h1 className="text-title">Audit log</h1>
       <p className="mt-1 mb-4 text-sm text-stone-600">
         Everything that changed this Organization, newest first. Entries can’t be edited or deleted.
       </p>

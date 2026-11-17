@@ -49,7 +49,8 @@ export function InvitationsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">Invite someone</h2>
+      <h1 className="text-title">Invitations</h1>
+      <h2 className="mt-6 text-lg font-semibold text-stone-900">Invite someone</h2>
       <form
         className="mt-3 flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
@@ -82,7 +83,7 @@ export function InvitationsPage() {
       </Notice>
       <ErrorAlert error={invite.error ?? resend.error ?? revoke.error} />
 
-      <h2 className="mt-8 text-lg font-semibold text-stone-900">Invitations</h2>
+      <h2 className="mt-8 text-lg font-semibold text-stone-900">Sent Invitations</h2>
       {invitations.isPending && <Loading />}
       <ErrorAlert error={invitations.error} />
       {invitations.data?.length === 0 && (

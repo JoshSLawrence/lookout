@@ -24,7 +24,7 @@ export function DeliveriesPage() {
   return (
     <main className={`${pageWidth} py-8`}>
       <div className="flex items-center justify-between gap-4">
-        <h2 className="text-lg font-semibold text-stone-900">Email deliveries</h2>
+        <h1 className="text-title">Email deliveries</h1>
         <Button
           disabled={deliveries.isFetching}
           onClick={() => {

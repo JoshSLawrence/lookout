@@ -30,7 +30,7 @@ export function DefaultsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">Organization defaults</h2>
+      <h1 className="text-title">Organization defaults</h1>
       <p className="mt-1 text-sm text-stone-600">
         These apply to every Rotation binding that doesn’t set its own. Lock one and every Rotation
         binding uses it. The Lifetime, and the Lifetimes a Rotation binding may choose, must meet

@@ -34,7 +34,6 @@ import {
   Textarea,
   Tooltip,
   linkStyles,
-  pageWidth,
   tabStyles,
   useToast,
   type ButtonSize,
@@ -55,7 +54,8 @@ const calloutTones: CalloutTone[] = ["info", "warning", "danger", "success"];
  */
 export function ComponentGallery() {
   return (
-    <main className={`${pageWidth} py-8`}>
+    // It sits outside the shell, so it centres itself.
+    <main className="mx-auto w-full max-w-6xl px-6 py-8">
       <PageHeader
         title="Component gallery"
         pills={<Pill tone="info">Development only</Pill>}

@@ -147,8 +147,8 @@ Skeleton rows (3) with the table header visible; skeleton blocks for cards; neve
 
 ### App shell
 
-- **Sidebar** 248px, `--surface`, brand at the top, Organization switcher (card-style button opening a Radix DropdownMenu), three nav groups (Organization; Administration, admins only; Platform, operators only), each item icon + label, active = `--accent-soft`. Requests shows a count pill. Footer: avatar, name, email, menu (Account, theme, Sign out).
-- **Top bar** 52px, translucent `--bg` with blur, hamburger (phone), breadcrumb, right-side status (`Synced 40 s ago`).
+- **Sidebar** 248px, `--surface`, brand at the top, Organization switcher (card-style button opening a Radix DropdownMenu), three nav groups (Organization; Administration, admins only; Platform, operators only, with the operator console's Organizations, Platform operators and Audit log), each item icon + label, active = `--accent-soft`. Requests shows a count pill. Footer: avatar, name, email, menu (Account, theme, Sign out). Outside an Organization's pages, the sidebar is for the Default Organization.
+- **Top bar** 52px, translucent `--bg` with blur, hamburger (phone), breadcrumb built from the route tree (each route's `staticData.crumb`), right-side status (`Synced 40 s ago`: the stalest of the Organization's Entra tenants).
 - **Content** max 1280px, gutters per §2.3.
 - Below 860px the sidebar is a drawer with scrim; Escape and scrim-click close it.
 
@@ -173,7 +173,7 @@ Three states: `system` (default), `light`, `dark`, persisted per browser in `loc
 
 - `index.html` gets a 6-line inline script before any stylesheet that reads the key and sets `data-theme` on `<html>`; CSS defines dark tokens under both `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` and `:root[data-theme="dark"]`. No flash: the attribute is set before first paint, and `system` needs no JS at all.
 - `color-scheme: light|dark` is set in the same blocks so native form controls, scrollbars and `<dialog>` backdrops follow.
-- A `useTheme()` hook exposes `{ choice, setChoice, resolved }`; the control is a three-way segmented button in the Account menu (and optionally the sidebar footer). It listens to `matchMedia` for `system` so a change mid-session applies.
+- A `useTheme()` hook exposes `{ choice, setChoice, resolved }`; the control is a System / Light / Dark radio group in the Account menu. It's menu items, not a segmented button: a menu takes Tab away, so only its items can be reached from the keyboard. `ThemeToggle`, the segmented button, is for pages outside the shell, such as the component gallery. It listens to `matchMedia` for `system` so a change mid-session applies.
 - Tests: Vitest asserts the inline script sets the attribute for each stored value; Playwright asserts no `prefers-color-scheme` mismatch on first paint (screenshot `html` background colour before hydration).
 
 ### Tailwind v4 wiring

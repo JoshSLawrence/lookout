@@ -43,7 +43,7 @@ export function MembersPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">Members</h2>
+      <h1 className="text-title">Members</h1>
       {isAdmin && (
         <p className="mt-1 text-sm text-stone-600">
           An Organization always keeps at least one Organization admin. Open a member to see their

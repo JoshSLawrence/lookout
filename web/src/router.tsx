@@ -8,9 +8,17 @@ import {
   redirect,
 } from "@tanstack/react-router";
 
+import type { ComponentType } from "react";
+
 import { UnauthorizedError } from "./api/client";
 import { meQuery } from "./api/queries";
 import { AppShell } from "./components/AppShell";
+import {
+  AppRegistrationCrumb,
+  MemberCrumb,
+  OrganizationCrumb,
+  TeamCrumb,
+} from "./components/Breadcrumbs";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
 import { AppRegistrationPage } from "./pages/org/AppRegistrationPage";
@@ -125,6 +133,7 @@ const indexRoute = createRoute({
 const accountRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/account",
+  staticData: { crumb: "Account" },
   component: AccountPage,
 });
 
@@ -133,6 +142,7 @@ const accountRoute = createRoute({
 const orgRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/o/$orgSlug",
+  staticData: { crumb: OrganizationCrumb },
   component: OrgLayout,
 });
 
@@ -147,6 +157,7 @@ const orgIndexRoute = createRoute({
 const appRegistrationsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/app-registrations",
+  staticData: { crumb: "App registrations" },
   validateSearch: (search: Record<string, unknown>): MasterListSearch =>
     validateMasterListSearch(search),
   component: AppRegistrationsPage,
@@ -155,60 +166,70 @@ const appRegistrationsRoute = createRoute({
 const appRegistrationRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/app-registrations/$appRegistrationId",
+  staticData: { crumb: AppRegistrationCrumb, crumbParent: appRegistrationsRoute },
   component: AppRegistrationPage,
 });
 
 const membersRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/members",
+  staticData: { crumb: "Members" },
   component: MembersPage,
 });
 
 const memberRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/members/$accountId",
+  staticData: { crumb: MemberCrumb, crumbParent: membersRoute },
   component: MemberPage,
 });
 
 const teamsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/teams",
+  staticData: { crumb: "Teams" },
   component: TeamsPage,
 });
 
 const teamRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/teams/$teamId",
+  staticData: { crumb: TeamCrumb, crumbParent: teamsRoute },
   component: TeamPage,
 });
 
 const invitationsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/invitations",
+  staticData: { crumb: "Invitations" },
   component: InvitationsPage,
 });
 
 const entraTenantsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/entra-tenants",
+  staticData: { crumb: "Entra tenants" },
   component: EntraTenantsPage,
 });
 
 const defaultsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/defaults",
+  staticData: { crumb: "Defaults" },
   component: DefaultsPage,
 });
 
 const mailConnectionRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/mail",
+  staticData: { crumb: "Mail connection" },
   component: MailConnectionPage,
 });
 
 const deliveriesRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/deliveries",
+  staticData: { crumb: "Email deliveries" },
   component: DeliveriesPage,
 });
 
@@ -217,6 +238,7 @@ const deliveriesRoute = createRoute({
 const subscriptionsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/subscriptions",
+  staticData: { crumb: "Subscriptions" },
   validateSearch: (search: Record<string, unknown>): SubscriptionDraft =>
     validateSubscriptionDraft(search),
   component: SubscriptionsPage,
@@ -226,12 +248,14 @@ const subscriptionsRoute = createRoute({
 const requestsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/requests",
+  staticData: { crumb: "Requests" },
   component: RequestsPage,
 });
 
 const orgAuditRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/audit",
+  staticData: { crumb: "Audit log" },
   component: OrgAuditPage,
 });
 
@@ -239,24 +263,28 @@ const orgAuditRoute = createRoute({
 const platformRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/platform",
+  staticData: { crumb: "Platform" },
   component: PlatformLayout,
 });
 
 const platformIndexRoute = createRoute({
   getParentRoute: () => platformRoute,
   path: "/",
+  staticData: { crumb: "Organizations" },
   component: PlatformOrganizationsPage,
 });
 
 const platformOperatorsRoute = createRoute({
   getParentRoute: () => platformRoute,
   path: "/operators",
+  staticData: { crumb: "Platform operators" },
   component: PlatformOperatorsPage,
 });
 
 const platformAuditRoute = createRoute({
   getParentRoute: () => platformRoute,
   path: "/audit",
+  staticData: { crumb: "Audit log" },
   component: PlatformAuditPage,
 });
 
@@ -309,4 +337,22 @@ declare module "@tanstack/react-router" {
   interface Register {
     router: ReturnType<typeof createAppRouter>;
   }
+
+  // What the breadcrumbs in the shell read from each route.
+  interface StaticDataRouteOption {
+    /** The route's breadcrumb: its name, or a component that names its object, such as the open Team. */
+    crumb?: string | ComponentType;
+    /** For a detail page that isn't nested under its list page, that list page, whose crumb comes first. */
+    crumbParent?: CrumbRoute;
+  }
+}
+
+/**
+ * The parts of a route the breadcrumbs read. Not AnyRoute: a route type
+ * in a route option would make the router's own types circular.
+ */
+interface CrumbRoute {
+  id: string;
+  fullPath: string;
+  options: { staticData?: { crumb?: string | ComponentType } };
 }
