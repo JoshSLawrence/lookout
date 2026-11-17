@@ -300,7 +300,8 @@ func AddPasswordMayHaveActed(err error) bool {
 // server error (5xx), a network failure, or any other failure Lookout
 // can't tell is definite. A definite answer is ErrNotFound, a refusal such
 // as 400, 401 or 403, or a token request Entra refused for a reason Lookout
-// knows, such as an expired client secret.
+// knows, such as an expired client secret, or with a 400 or 401 for one it
+// doesn't, such as Conditional Access blocking the connection.
 func Temporary(err error) bool {
 	if errors.Is(err, ErrNotFound) {
 		return false
@@ -311,18 +312,30 @@ func Temporary(err error) bool {
 		case ProblemInvalidSecret, ProblemSecretExpired, ProblemTenantNotFound, ProblemAppNotFound, ProblemConsentMissing:
 			return false
 		}
+		if ce.Status != 0 {
+			return temporaryStatus(ce.Status)
+		}
 	}
 	var ge *GraphError
 	if errors.As(err, &ge) {
-		return ge.Status == http.StatusRequestTimeout || ge.Status == http.StatusTooManyRequests || ge.Status >= 500
+		return temporaryStatus(ge.Status)
 	}
 	return true
+}
+
+// temporaryStatus reports whether an HTTP status may pass on its own:
+// 408, 429 or a server error.
+func temporaryStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
 }
 
 // ConnectionError means the Entra connection doesn't work.
 type ConnectionError struct {
 	Problem ConnectionProblem
 	Err     error
+	// Status is the HTTP status Entra answered a token request it refused
+	// with, or 0 if it didn't answer one.
+	Status int
 }
 
 func (e *ConnectionError) Error() string {

@@ -271,7 +271,7 @@ func (q *Queries) GetEntraConnection(ctx context.Context, tenantID uuid.UUID) (E
 }
 
 const getEntraSelfRotation = `-- name: GetEntraSelfRotation :one
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at FROM connection_self_rotations
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since FROM connection_self_rotations
 WHERE connection = 'entra' AND organization_id = $1 AND entra_tenant_id = $2
 `
 
@@ -312,6 +312,7 @@ func (q *Queries) GetEntraSelfRotation(ctx context.Context, arg GetEntraSelfRota
 		&i.LastRotatedAt,
 		&i.LastCheckedAt,
 		&i.UpdatedAt,
+		&i.ExpiryUnsureSince,
 	)
 	return i, err
 }
@@ -341,7 +342,7 @@ func (q *Queries) GetMailConnectionByOrganization(ctx context.Context, organizat
 }
 
 const getMailSelfRotation = `-- name: GetMailSelfRotation :one
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at FROM connection_self_rotations
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since FROM connection_self_rotations
 WHERE connection = 'mail' AND organization_id = $1
 `
 
@@ -377,6 +378,7 @@ func (q *Queries) GetMailSelfRotation(ctx context.Context, organizationID uuid.U
 		&i.LastRotatedAt,
 		&i.LastCheckedAt,
 		&i.UpdatedAt,
+		&i.ExpiryUnsureSince,
 	)
 	return i, err
 }
@@ -398,7 +400,7 @@ func (q *Queries) GetOrganizationName(ctx context.Context, id uuid.UUID) (GetOrg
 }
 
 const getSelfRotation = `-- name: GetSelfRotation :one
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at FROM connection_self_rotations WHERE id = $1
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since FROM connection_self_rotations WHERE id = $1
 `
 
 func (q *Queries) GetSelfRotation(ctx context.Context, id uuid.UUID) (ConnectionSelfRotation, error) {
@@ -433,12 +435,13 @@ func (q *Queries) GetSelfRotation(ctx context.Context, id uuid.UUID) (Connection
 		&i.LastRotatedAt,
 		&i.LastCheckedAt,
 		&i.UpdatedAt,
+		&i.ExpiryUnsureSince,
 	)
 	return i, err
 }
 
 const listPendingClientSecretsToReseal = `-- name: ListPendingClientSecretsToReseal :many
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at FROM connection_self_rotations
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since FROM connection_self_rotations
 WHERE pending_key_version IS NOT NULL
   AND pending_key_version <> $1::integer
 `
@@ -483,6 +486,7 @@ func (q *Queries) ListPendingClientSecretsToReseal(ctx context.Context, currentV
 			&i.LastRotatedAt,
 			&i.LastCheckedAt,
 			&i.UpdatedAt,
+			&i.ExpiryUnsureSince,
 		); err != nil {
 			return nil, err
 		}
@@ -530,7 +534,7 @@ func (q *Queries) ListSelfRotationsDue(ctx context.Context, arg ListSelfRotation
 }
 
 const listSelfRotationsOfOrganization = `-- name: ListSelfRotationsOfOrganization :many
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at FROM connection_self_rotations WHERE organization_id = $1
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since FROM connection_self_rotations WHERE organization_id = $1
 `
 
 func (q *Queries) ListSelfRotationsOfOrganization(ctx context.Context, organizationID uuid.UUID) ([]ConnectionSelfRotation, error) {
@@ -571,6 +575,7 @@ func (q *Queries) ListSelfRotationsOfOrganization(ctx context.Context, organizat
 			&i.LastRotatedAt,
 			&i.LastCheckedAt,
 			&i.UpdatedAt,
+			&i.ExpiryUnsureSince,
 		); err != nil {
 			return nil, err
 		}
@@ -692,7 +697,7 @@ func (q *Queries) LockEntraConnection(ctx context.Context, tenantID uuid.UUID) (
 }
 
 const lockSelfRotation = `-- name: LockSelfRotation :one
-SELECT s.id, s.organization_id, s.connection, s.entra_tenant_id, s.mail_organization_id, s.enabled, s.generation, s.key_id, s.end_at, s.expiry_status, s.expiry_unknown_notified_at, s.expiry_warned_offset, s.blocked, s.pending_key_id, s.pending_end_at, s.pending_key_version, s.pending_ciphertext, s.lease, s.started_at, s.attempt_name, s.attempt_end, s.consecutive_failures, s.failing_since, s.last_error, s.last_attempt_at, s.last_rotated_at, s.last_checked_at, s.updated_at,
+SELECT s.id, s.organization_id, s.connection, s.entra_tenant_id, s.mail_organization_id, s.enabled, s.generation, s.key_id, s.end_at, s.expiry_status, s.expiry_unknown_notified_at, s.expiry_warned_offset, s.blocked, s.pending_key_id, s.pending_end_at, s.pending_key_version, s.pending_ciphertext, s.lease, s.started_at, s.attempt_name, s.attempt_end, s.consecutive_failures, s.failing_since, s.last_error, s.last_attempt_at, s.last_rotated_at, s.last_checked_at, s.updated_at, s.expiry_unsure_since,
     (s.lease IS NOT NULL AND s.started_at > now() - make_interval(secs => $1::integer))::boolean AS lease_active
 FROM connection_self_rotations s
 WHERE s.id = $2
@@ -743,6 +748,7 @@ func (q *Queries) LockSelfRotation(ctx context.Context, arg LockSelfRotationPara
 		&i.ConnectionSelfRotation.LastRotatedAt,
 		&i.ConnectionSelfRotation.LastCheckedAt,
 		&i.ConnectionSelfRotation.UpdatedAt,
+		&i.ConnectionSelfRotation.ExpiryUnsureSince,
 		&i.LeaseActive,
 	)
 	return i, err
@@ -799,27 +805,31 @@ func (q *Queries) RecordExpiryWarned(ctx context.Context, arg RecordExpiryWarned
 const recordSelfRotationCheck = `-- name: RecordSelfRotationCheck :execrows
 UPDATE connection_self_rotations
 SET key_id = $1, end_at = $2, expiry_status = $3, blocked = $4,
+    expiry_unsure_since = $5::timestamptz,
     last_checked_at = now(), updated_at = now()
-WHERE id = $5 AND generation = $6
+WHERE id = $6 AND generation = $7
 `
 
 type RecordSelfRotationCheckParams struct {
-	KeyID        *uuid.UUID
-	EndAt        *time.Time
-	ExpiryStatus string
-	Blocked      *string
-	ID           uuid.UUID
-	Generation   int32
+	KeyID             *uuid.UUID
+	EndAt             *time.Time
+	ExpiryStatus      string
+	Blocked           *string
+	ExpiryUnsureSince *time.Time
+	ID                uuid.UUID
+	Generation        int32
 }
 
 // Records what a look at the connection found, unless its client secret
-// changed meanwhile.
+// changed meanwhile, with when the run of looks that couldn't tell started,
+// if one is going on.
 func (q *Queries) RecordSelfRotationCheck(ctx context.Context, arg RecordSelfRotationCheckParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordSelfRotationCheck,
 		arg.KeyID,
 		arg.EndAt,
 		arg.ExpiryStatus,
 		arg.Blocked,
+		arg.ExpiryUnsureSince,
 		arg.ID,
 		arg.Generation,
 	)
@@ -836,7 +846,7 @@ SET consecutive_failures = consecutive_failures + 1,
     last_error = $2, lease = NULL, started_at = NULL, attempt_name = NULL, attempt_end = NULL,
     updated_at = now()
 WHERE id = $3 AND lease = $4
-RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at
+RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since
 `
 
 type RecordSelfRotationFailedParams struct {
@@ -884,6 +894,7 @@ func (q *Queries) RecordSelfRotationFailed(ctx context.Context, arg RecordSelfRo
 		&i.LastRotatedAt,
 		&i.LastCheckedAt,
 		&i.UpdatedAt,
+		&i.ExpiryUnsureSince,
 	)
 	return i, err
 }
@@ -915,7 +926,7 @@ const recordSelfRotationSucceeded = `-- name: RecordSelfRotationSucceeded :exec
 UPDATE connection_self_rotations
 SET generation = generation + 1,
     key_id = pending_key_id, end_at = pending_end_at, expiry_status = 'known',
-    expiry_unknown_notified_at = NULL, expiry_warned_offset = NULL,
+    expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_warned_offset = NULL,
     pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
     lease = NULL, started_at = NULL, attempt_name = NULL, attempt_end = NULL,
     consecutive_failures = 0, failing_since = NULL, last_error = NULL,
@@ -975,7 +986,7 @@ func (q *Queries) ResealPendingClientSecret(ctx context.Context, arg ResealPendi
 const resetEntraSelfRotation = `-- name: ResetEntraSelfRotation :exec
 UPDATE connection_self_rotations
 SET generation = generation + 1,
-    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL,
+    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL,
     expiry_warned_offset = NULL, blocked = NULL,
     pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
     consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
@@ -992,7 +1003,7 @@ func (q *Queries) ResetEntraSelfRotation(ctx context.Context, tenantID uuid.UUID
 const resetMailSelfRotation = `-- name: ResetMailSelfRotation :exec
 UPDATE connection_self_rotations
 SET generation = generation + 1,
-    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL,
+    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL,
     expiry_warned_offset = NULL, blocked = NULL,
     pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
     consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
@@ -1011,7 +1022,7 @@ const setSelfRotationEnabled = `-- name: SetSelfRotationEnabled :one
 UPDATE connection_self_rotations
 SET enabled = $1, last_checked_at = NULL, updated_at = now()
 WHERE id = $2
-RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at
+RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since
 `
 
 type SetSelfRotationEnabledParams struct {
@@ -1052,6 +1063,7 @@ func (q *Queries) SetSelfRotationEnabled(ctx context.Context, arg SetSelfRotatio
 		&i.LastRotatedAt,
 		&i.LastCheckedAt,
 		&i.UpdatedAt,
+		&i.ExpiryUnsureSince,
 	)
 	return i, err
 }

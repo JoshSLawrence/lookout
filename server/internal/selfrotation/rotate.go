@@ -60,6 +60,10 @@ const (
 	// RemindUnknownEvery is how often Organization admins are reminded that
 	// Lookout can't tell when a connection's client secret expires.
 	RemindUnknownEvery = 7 * 24 * time.Hour
+	// UnsureFor is how long looks at a connection's client secret may keep
+	// failing in a way that may pass, such as a timeout or throttling,
+	// before Lookout counts it as unseen and tells Organization admins.
+	UnsureFor = 24 * time.Hour
 	// CheckEvery is how often the worker looks at each connection.
 	CheckEvery = 15 * time.Minute
 	// ScheduleInterval is how often the scheduler looks for connections
@@ -382,32 +386,33 @@ const (
 // candidates are the client secrets of the connection's app registration:
 // from the mirror, if a sync has run since the stored one was saved, and
 // otherwise read live through the Entra connection of its Entra tenant, if
-// it may read app registrations. It reports whether Lookout saw them.
-func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, since time.Time) ([]candidate, sight) {
+// it may read app registrations. It reports whether Lookout saw them and,
+// if it's unsure, Graph's error.
+func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, since time.Time) ([]candidate, sight, error) {
 	if t.app != nil && t.writer.LastSyncSucceededAt != nil && t.writer.LastSyncSucceededAt.After(since) {
-		return mirrored(t.secrets), seen
+		return mirrored(t.secrets), seen, nil
 	}
 	if t.writer == nil || (t.writer.WriteMode != nil && *t.writer.WriteMode == string(azure.WriteModeInsufficient)) {
-		return nil, unseen
+		return nil, unseen, nil
 	}
 	creds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
 		log.WarnContext(ctx, "couldn't open the Entra connection to read the connection's app registration", "error", err)
-		return nil, unseen
+		return nil, unseen, nil
 	}
 	app, err := r.graph.Tenant(creds).ApplicationByAppID(ctx, t.clientID)
 	if errors.Is(err, azure.ErrNotFound) {
-		return nil, seen
+		return nil, seen, nil
 	}
 	if err != nil && azure.Temporary(err) {
-		log.WarnContext(ctx, "couldn't read the connection's app registration this time; keeping what Lookout knew", "error", err)
-		return nil, unsure
+		log.WarnContext(ctx, "couldn't read the connection's app registration this time", "error", err)
+		return nil, unsure, err
 	}
 	if err != nil {
 		log.WarnContext(ctx, "Graph refused to read the connection's app registration", "error", err)
-		return nil, unseen
+		return nil, unseen, nil
 	}
-	return live(app.ClientSecrets), seen
+	return live(app.ClientSecrets), seen, nil
 }
 
 // Check looks at one connection's client secret, as the CheckArgs job
@@ -419,7 +424,8 @@ func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, si
 //     tenant. If it can't tell, it tells Organization admins
 //     (noticeExpiryUnknown). A Graph failure that may pass, such as a
 //     timeout, throttling or a server error, changes nothing and tells
-//     nobody: only a definite answer makes it unseen.
+//     nobody: only a definite answer makes it unseen, or such failures in
+//     a row for UnsureFor, which a definite answer starts counting again.
 //  2. It removes the client secrets self-rotation superseded that have
 //     expired.
 //  3. If self-rotation is on, Lookout can write to the app registration,
@@ -452,7 +458,9 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 
 	// 1. Which client secret is the stored one?
 	keyID, endAt, status := t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus
+	unsureSince := t.row.ExpiryUnsureSince
 	unsureExpiry := false
+	var outage error
 	if status == ExpiryKnown && keyID != nil && t.app != nil && !slices.ContainsFunc(t.secrets, func(s dbq.ClientSecretView) bool { return s.KeyID == *keyID }) {
 		// It's gone from Entra: look again.
 		status = ExpiryUnchecked
@@ -470,26 +478,36 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 			for i, s := range superseded {
 				keys[i] = s.KeyID
 			}
-			switch secrets, sees := r.candidates(ctx, log, t, since); sees {
+			switch secrets, sees, err := r.candidates(ctx, log, t, since); sees {
 			case seen:
 				found, st, soonest := match(value.Reveal(), secrets, since, keys)
-				keyID, endAt, status = nil, soonest, st
+				keyID, endAt, status, unsureSince = nil, soonest, st, nil
 				if found != nil {
 					keyID, endAt = &found.KeyID, found.End
 				}
 			case unseen:
-				keyID, endAt, status = nil, nil, ExpiryUnseen
+				keyID, endAt, status, unsureSince = nil, nil, ExpiryUnseen, nil
 			case unsure:
-				// A Graph failure that may pass says nothing about the
-				// credential: keep what Lookout knew, and tell nobody.
-				keyID, endAt, status = t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus
-				unsureExpiry = true
+				if unsureSince == nil {
+					unsureSince = &now
+				}
+				if now.Sub(*unsureSince) < UnsureFor {
+					// A Graph failure that may pass says nothing about the
+					// credential: keep what Lookout knew, and tell nobody.
+					keyID, endAt, status = t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus
+					unsureExpiry = true
+				} else {
+					// It has kept failing for too long to wait any more.
+					log.WarnContext(ctx, "reading the connection's app registration has failed for too long: counting it as unseen", "unsure_since", *unsureSince)
+					keyID, endAt, status, outage = nil, nil, ExpiryUnseen, err
+				}
 			}
 		}
 	}
 	blocked := t.blocked()
 	n, err := r.q.RecordSelfRotationCheck(ctx, dbq.RecordSelfRotationCheckParams{
 		ID: t.row.ID, Generation: t.row.Generation, KeyID: keyID, EndAt: endAt, ExpiryStatus: status, Blocked: (*string)(blocked),
+		ExpiryUnsureSince: unsureSince,
 	})
 	if err != nil {
 		return OutcomeSkipped, fmt.Errorf("record the check: %w", err)
@@ -499,8 +517,9 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 		return OutcomeSkipped, nil
 	}
 	t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus, t.row.Blocked = keyID, endAt, status, (*string)(blocked)
+	t.row.ExpiryUnsureSince = unsureSince
 	if !unsureExpiry {
-		if err := r.noticeExpiryUnknown(ctx, t); err != nil {
+		if err := r.noticeExpiryUnknown(ctx, t, outage); err != nil {
 			return OutcomeSkipped, err
 		}
 	}
@@ -546,8 +565,10 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 // which client secret is the stored one: once if several match, since
 // Expiry warnings then cover the soonest of them, and every
 // RemindUnknownEvery if none matches or Lookout can't see them. It forgets
-// it told them once it can tell.
-func (r *Rotator) noticeExpiryUnknown(ctx context.Context, t target) error {
+// it told them once it can tell. outage is Graph's error if reading the
+// app registration has kept failing for UnsureFor, and the notice says
+// what to do about it.
+func (r *Rotator) noticeExpiryUnknown(ctx context.Context, t target, outage error) error {
 	unknown := t.row.ExpiryStatus == ExpiryAmbiguous || t.row.ExpiryStatus == ExpiryNotFound || t.row.ExpiryStatus == ExpiryUnseen
 	if !unknown {
 		if t.row.ExpiryUnknownNotifiedAt != nil {
@@ -562,6 +583,10 @@ func (r *Rotator) noticeExpiryUnknown(ctx context.Context, t target) error {
 		every := int32(RemindUnknownEvery / time.Second)
 		params.RenotifySecs = &every
 	}
+	reason := expiryAdvice(t.row.ExpiryStatus, outage != nil, t.advice())
+	if outage != nil {
+		reason += " " + azure.ProblemOf(outage).Advice()
+	}
 	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		n, err := q.RecordExpiryUnknownNotified(ctx, params)
 		if err != nil || n == 0 {
@@ -569,7 +594,7 @@ func (r *Rotator) noticeExpiryUnknown(ctx context.Context, t target) error {
 		}
 		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{
 			Kind: notify.KindConnectionExpiryUnknown, OrganizationAdmins: true,
-			Data: notify.ConnectionExpiryUnknownData{ConnectionData: r.connectionData(t), Reason: expiryAdvice(t.row.ExpiryStatus, t.advice())},
+			Data: notify.ConnectionExpiryUnknownData{ConnectionData: r.connectionData(t), Reason: reason},
 		})
 		return err
 	})

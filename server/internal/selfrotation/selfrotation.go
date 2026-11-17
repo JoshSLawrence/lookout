@@ -165,9 +165,23 @@ func upper(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+// unseenByOutage reports whether the row is unseen because its last look
+// came after UnsureFor of failures that may pass, rather than a definite
+// answer.
+func unseenByOutage(row dbq.ConnectionSelfRotation) bool {
+	return row.ExpiryStatus == ExpiryUnseen && row.ExpiryUnsureSince != nil && row.LastCheckedAt != nil &&
+		!row.LastCheckedAt.Before(row.ExpiryUnsureSince.Add(UnsureFor))
+}
+
 // expiryAdvice says why Lookout doesn't know when the stored client secret
-// expires, and what to do.
-func expiryAdvice(status string, c adviceContext) string {
+// expires, and what to do. outage means it's unseen because reading the
+// app registration has kept failing for UnsureFor in a way that may pass.
+func expiryAdvice(status string, outage bool, c adviceContext) string {
+	if status == ExpiryUnseen && outage {
+		return fmt.Sprintf("Lookout can't see this credential: reading the client secrets of %s (client ID %s) in Entra tenant %s has kept failing for more than %d hours, "+
+			"with timeouts, throttling or server errors, so Lookout can't tell when the stored one expires. Lookout reminds Organization admins weekly until it can see it.",
+			c.app(), c.clientID, c.tenantID, int(UnsureFor.Hours()))
+	}
 	switch status {
 	case ExpiryAmbiguous:
 		return fmt.Sprintf("Several client secrets of %s (client ID %s) start with the same characters as the stored one, so Lookout can't tell which it is, and doesn't rotate it. "+
@@ -249,11 +263,11 @@ func viewOf(row dbq.ConnectionSelfRotation, superseded []dbq.ConnectionSupersede
 	}
 	switch {
 	case row.Blocked != nil && row.ExpiryStatus != ExpiryKnown && row.ExpiryStatus != ExpiryUnchecked:
-		problem = Blocked(*row.Blocked).advice(c) + " " + expiryAdvice(row.ExpiryStatus, c)
+		problem = Blocked(*row.Blocked).advice(c) + " " + expiryAdvice(row.ExpiryStatus, unseenByOutage(row), c)
 	case row.Blocked != nil:
 		problem = Blocked(*row.Blocked).advice(c)
 	case row.ExpiryStatus == ExpiryAmbiguous || row.ExpiryStatus == ExpiryNotFound || row.ExpiryStatus == ExpiryUnseen:
-		problem = expiryAdvice(row.ExpiryStatus, c)
+		problem = expiryAdvice(row.ExpiryStatus, unseenByOutage(row), c)
 	}
 	if problem != "" {
 		v.Problem = &problem

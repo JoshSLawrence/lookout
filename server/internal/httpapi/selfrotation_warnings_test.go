@@ -167,7 +167,8 @@ func (t *appReadHookTenant) ApplicationByAppID(ctx context.Context, appID uuid.U
 // TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures covers a
 // Mail connection whose app registration Lookout reads live: a timeout,
 // throttling or a server error keeps the expiry status Lookout had and
-// emails nobody. Only a definite answer, such as a 403, makes it unseen.
+// emails nobody. A definite answer, such as a 403, makes it unseen, and so
+// do a day of such failures in a row.
 func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) {
 	o := newSelfRotationOrg(t)
 	h := o.h
@@ -190,19 +191,53 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 		fmt.Errorf("read the app registration: %w", context.DeadlineExceeded),
 	}
 
+	unknownMail := func() []string {
+		t.Helper()
+		h.deliverAll()
+		var texts []string
+		for _, s := range h.mail.Sent() {
+			if strings.Contains(s.Message.Subject, "Expiry unknown: the Mail connection") {
+				texts = append(texts, s.Message.Text)
+			}
+		}
+		return texts
+	}
+
 	// Never yet seen: it stays unchecked.
 	for _, fail = range temporary {
 		check(selfrotation.ExpiryUnchecked)
 	}
-	if got := h.mailTo("Expiry unknown: the Mail connection"); len(got) != 0 {
+	if got := unknownMail(); len(got) != 0 {
 		t.Fatalf("%d Expiry unknown emails after temporary Graph failures, want none", len(got))
 	}
 
-	// A 403 is definite: Lookout can't see the credential, and says so.
+	// After a day of them in a row, Lookout can't see it, and says why.
+	h.exec(`UPDATE connection_self_rotations SET expiry_unsure_since = now() - interval '25 hours' WHERE id = $1`, id)
+	fail = temporary[0]
+	check(selfrotation.ExpiryUnseen)
+	texts := unknownMail()
+	if len(texts) != 1 {
+		t.Fatalf("%d Expiry unknown emails after a day of temporary Graph failures, want 1", len(texts))
+	}
+	if !strings.Contains(texts[0], "kept failing for more than 24 hours") || !strings.Contains(texts[0], azure.ProblemUnreachable.Advice()) {
+		t.Errorf("the Expiry unknown email doesn't say why or what to do:\n%s", texts[0])
+	}
+	if sr := h.mailSelfRotation(o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "kept failing for more than 24 hours") {
+		t.Errorf("self-rotation after a day of temporary Graph failures = %+v", sr)
+	}
+
+	// A 403 is definite: Lookout can't see the credential, and the run of
+	// failures is over.
 	fail = &azure.ConnectionError{Problem: azure.ProblemConsentMissing, Err: &azure.GraphError{Status: http.StatusForbidden, Code: "Authorization_RequestDenied"}}
 	check(selfrotation.ExpiryUnseen)
-	if got := h.mailTo("Expiry unknown: the Mail connection"); len(got) != 1 {
-		t.Fatalf("%d Expiry unknown emails after a 403, want 1", len(got))
+	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND expiry_unsure_since IS NULL`, id); n != 1 {
+		t.Error("a definite answer didn't end the run of temporary failures")
+	}
+	if sr := h.mailSelfRotation(o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "no Entra connection of this Organization can read") {
+		t.Errorf("self-rotation after a 403 = %+v", sr)
+	}
+	if got := unknownMail(); len(got) != 1 {
+		t.Fatalf("%d Expiry unknown emails after a 403 a moment later, want still 1", len(got))
 	}
 
 	// A week on, a reminder is due, but a temporary failure keeps it
@@ -211,8 +246,16 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 	for _, fail = range temporary {
 		check(selfrotation.ExpiryUnseen)
 	}
-	if got := h.mailTo("Expiry unknown: the Mail connection"); len(got) != 1 {
+	if got := unknownMail(); len(got) != 1 {
 		t.Fatalf("%d Expiry unknown emails after temporary Graph failures, want still 1", len(got))
+	}
+
+	// The outage ends with a definite answer that it's still unseen: the
+	// overdue reminder goes out.
+	fail = &azure.ConnectionError{Problem: azure.ProblemConsentMissing, Err: &azure.GraphError{Status: http.StatusForbidden, Code: "Authorization_RequestDenied"}}
+	check(selfrotation.ExpiryUnseen)
+	if got := unknownMail(); len(got) != 2 {
+		t.Fatalf("%d Expiry unknown emails once the outage ended with a 403, want 2", len(got))
 	}
 
 	// Once Graph answers, Lookout knows it.

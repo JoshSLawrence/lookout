@@ -193,6 +193,7 @@ type ConnectionSelfRotation struct {
 	LastRotatedAt           *time.Time
 	LastCheckedAt           *time.Time
 	UpdatedAt               time.Time
+	ExpiryUnsureSince       *time.Time
 }
 
 type ConnectionSupersededClientSecret struct {
