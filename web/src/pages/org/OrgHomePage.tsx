@@ -21,6 +21,7 @@ import {
   Skeleton,
   SkeletonRows,
   Table,
+  Tooltip,
   buttonStyles,
   cx,
   linkStyles,
@@ -235,14 +236,18 @@ function YourTeamRow({
 
   return (
     <tr>
-      <Cell>
-        <Link
-          to="/o/$orgSlug/teams/$teamId"
-          params={{ orgSlug, teamId: team.id }}
-          className="font-medium text-fg hover:text-link hover:underline"
-        >
-          {team.name}
-        </Link>
+      <Cell className="whitespace-nowrap">
+        {/* A long name stays on one line, cut short, with the whole of it
+            in the tooltip and, as the link's text, its accessible name. */}
+        <Tooltip content={team.name}>
+          <Link
+            to="/o/$orgSlug/teams/$teamId"
+            params={{ orgSlug, teamId: team.id }}
+            className="block max-w-48 truncate font-medium text-fg hover:text-link hover:underline"
+          >
+            {team.name}
+          </Link>
+        </Tooltip>
       </Cell>
       <Cell>
         {team.myRole && (
@@ -292,9 +297,13 @@ function ToDecide({
   failed: boolean;
 }) {
   const count = requests?.filter((r) => r.team.id === team.id && r.canDecide).length;
-  if (count === undefined || count === 0) {
+  // The list stops at requestsLimit, so past it there may be more, as the
+  // Requests card says too.
+  const truncated = (requests?.length ?? 0) >= requestsLimit;
+  if (count === undefined || (count === 0 && !truncated)) {
     return <CountValue count={count} failed={failed} skeleton="h-3.5 w-6" />;
   }
+  const shown = `${count.toLocaleString()}${truncated ? "+" : ""}`;
   return (
     <Link
       to="/o/$orgSlug/requests"
@@ -303,9 +312,9 @@ function ToDecide({
       className={cx("font-medium", linkStyles)}
       // Out of the table, such as in a list of links, the number alone
       // says nothing. The name starts with it, as it shows.
-      aria-label={`${count.toLocaleString()} to decide for ${team.name}`}
+      aria-label={`${shown} to decide for ${team.name}`}
     >
-      {count.toLocaleString()}
+      {shown}
     </Link>
   );
 }

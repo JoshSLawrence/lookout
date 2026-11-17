@@ -323,6 +323,37 @@ describe("the Overview", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("says there may be more to decide once the pending list is full", async () => {
+    // A full page of 100: Payments' and, after them, Billing's own Team owners'.
+    const memberships = Array.from({ length: 100 }, (_, i) => ({
+      ...membershipRequest,
+      id: `6f6f6f6f-0000-4000-8000-000000000${String(i).padStart(3, "0")}`,
+      ...(i < 40 ? {} : { team: billing, canDecide: false }),
+    }));
+    serve({ org: fabrikam, teams: [billing, payments], memberships });
+    renderApp("/o/fabrikam");
+
+    const table = await yourTeamsTable();
+    expect(
+      await within(row(table, "Payments")).findByRole("link", {
+        name: "40+ to decide for Payments",
+      }),
+    ).toHaveTextContent(/^40\+$/);
+  });
+
+  it("keeps a long Team name on one line, cut short, with the whole name to read", async () => {
+    const name = "Payments Platform Reliability and Settlement Engineering";
+    serve({ org: fabrikam, teams: [{ ...billing, name }] });
+    renderApp("/o/fabrikam");
+
+    const table = await yourTeamsTable();
+    const link = within(table).getByRole("link", { name });
+    expect(link).toHaveClass("truncate");
+    expect(link.closest("td")).toHaveClass("whitespace-nowrap");
+    link.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(name);
+  });
+
   it("lists ten Teams, and links the rest", async () => {
     const many = Array.from({ length: 12 }, (_, i) => ({
       ...billing,
