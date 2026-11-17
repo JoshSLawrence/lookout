@@ -144,10 +144,17 @@ func recipients(msgs []mail.Message) []string {
 func wantMentions(t *testing.T, m mail.Message, want ...string) {
 	t.Helper()
 	for _, w := range want {
-		if !strings.Contains(m.Text, w) || !strings.Contains(m.HTML, w) {
+		if !strings.Contains(flatText(m.Text), w) || !strings.Contains(m.HTML, w) {
 			t.Errorf("%q doesn't mention %q:\n%s", m.Subject, w, m.Text)
 		}
 	}
+}
+
+// flatText is an email's text part with its line breaks and runs of
+// spaces as single spaces: the text part wraps its paragraphs, so a phrase
+// may span two lines.
+func flatText(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // TestLifecycleEventsOfABinding walks one Rotation binding through its

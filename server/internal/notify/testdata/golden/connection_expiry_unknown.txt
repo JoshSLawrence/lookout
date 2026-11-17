@@ -1,11 +1,22 @@
-Expiry unknown: the Mail connection
+Lookout · Contoso
 
-Lookout can't tell when the client secret of the Mail connection in
-Contoso expires, so it doesn't rotate it.
+Lookout can’t tell when the client secret of the Mail connection expires
+========================================================================
+
+Lookout doesn’t know when the client secret of the Mail connection
+expires, so it doesn’t rotate it.
 
 Why:
-The Entra connection of Contoso is Read-only, so Lookout can't list the Mail connection's client secrets and doesn't know which one it uses. Grant the Entra connection Application.ReadWrite.OwnedBy, or enter the client secret's expiry by hand.
+The Entra connection of Contoso is Read-only, so Lookout can't list the
+Mail connection's client secrets and doesn't know which one it uses.
+Grant the Entra connection Application.ReadWrite.OwnedBy, or enter the
+client secret's expiry by hand.
 
-Open the connection's settings:
-
+Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/mail
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection.
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example

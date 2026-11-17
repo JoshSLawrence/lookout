@@ -1,17 +1,16 @@
-Claim request: {{.TeamName}} wants {{.AppRegistrationName}}
+{{define "title"}}The {{.TeamName}} Team wants to claim {{.AppRegistrationName}}{{end}}
 
-{{.RequestedBy}} asked for the {{.TeamName}} Team to claim the app
-registration {{.AppRegistrationName}} in {{.OrganizationName}}. They aren't
-one of its Entra owners, so an Organization admin must approve or deny the
-request.
+{{- define "body" -}}
+{{.RequestedBy}} asked for the {{.TeamName}} Team to claim the app registration {{.AppRegistrationName}}. They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.
 
-Team: {{.TeamName}}
-App registration: {{.AppRegistrationName}}
-Requested by: {{.RequestedBy}}
+{{deflist
+  (row "Team" "text" .TeamName)
+  (row "App registration" "text" .AppRegistrationName)
+  (row "Requested by" "text" .RequestedBy)}}
 
 Justification:
 {{.Justification}}
 
-Approve or deny it on the Requests page:
-
+Open the Requests page:
 {{.RequestsURL}}
+{{- end}}

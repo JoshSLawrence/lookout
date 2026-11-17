@@ -83,7 +83,7 @@ func TestLifecycleTemplates(t *testing.T) {
 				t.Errorf("subject = %q, want %q", msg.Subject, c.subject)
 			}
 			for _, want := range append([]string{"payroll-prod", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", url}, c.says...) {
-				if text := strings.TrimSuffix(strings.TrimPrefix(want, "<strong>"), "</strong>"); !strings.Contains(msg.Text, text) {
+				if text := strings.TrimSuffix(strings.TrimPrefix(want, "<strong>"), "</strong>"); !strings.Contains(flatText(msg.Text), text) {
 					t.Errorf("text doesn't say %q:\n%s", text, msg.Text)
 				}
 				if !strings.Contains(msg.HTML, want) {
@@ -215,8 +215,8 @@ func TestHealthTemplates(t *testing.T) {
 		OrganizationName: "Contoso", Connection: "the Mail connection", AppRegistrationName: "Payroll <API>", SettingsURL: settingsURL,
 	}
 	expired := ConnectionExpiryWarningData{ConnectionData: conn, ExpiresAt: sampleNow.Add(-time.Hour), Expired: true, Reason: multiline}
-	appLink := "Open the app registration:\n\n" + appURL
-	settingsLink := "Open the connection's settings:\n\n" + settingsURL
+	appLink := "Open the app registration:\n" + appURL
+	settingsLink := "Open the connection’s settings:\n" + settingsURL
 
 	for _, c := range []struct {
 		name string
@@ -269,7 +269,7 @@ func TestHealthTemplates(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, want := range c.says {
-				if !strings.Contains(msg.Text, want) {
+				if !strings.Contains(flatText(msg.Text), want) {
 					t.Errorf("text doesn't say %q:\n%s", want, msg.Text)
 				}
 				if !strings.Contains(msg.HTML, want) {
@@ -334,7 +334,7 @@ func TestRequestTemplates(t *testing.T) {
 		name string
 		kind Kind
 		data any
-		// title is the text part's first line.
+		// title is the text part's title, the HTML's.
 		title string
 		// pill is the eyebrow pill's tone and text.
 		pill [2]string
@@ -344,14 +344,14 @@ func TestRequestTemplates(t *testing.T) {
 		{"invitation", KindInvitation, InvitationData{
 			OrganizationName: "Contoso", InvitedBy: "Alex Morgan", ExpiresAt: sampleNow.Add(7 * 24 * time.Hour),
 			AccountURL: "https://lookout.contoso.example/account",
-		}, "You're invited to join Contoso on Lookout", [2]string{"accent", "Invitation"}, ""},
-		{"claim request submitted", KindClaimRequestSubmitted, submitted, "Claim request: Payments wants Fabrikam <Connector>",
+		}, "You’re invited to join Contoso", [2]string{"accent", "Invitation"}, ""},
+		{"claim request submitted", KindClaimRequestSubmitted, submitted, "The Payments Team wants to claim Fabrikam <Connector>",
 			[2]string{"accent", "Request pending"}, "Justification"},
-		{"claim request approved", KindClaimRequestDecided, approved, "Claim request approved: Fabrikam <Connector>",
+		{"claim request approved", KindClaimRequestDecided, approved, "The Payments Team’s claim request for Fabrikam <Connector> was approved",
 			[2]string{"success", "Approved"}, ""},
-		{"claim request denied", KindClaimRequestDecided, denied, "Claim request denied: Fabrikam <Connector>",
+		{"claim request denied", KindClaimRequestDecided, denied, "The Payments Team’s claim request for Fabrikam <Connector> was denied",
 			[2]string{"neutral", "Denied"}, "Reason"},
-		{"claim request denied automatically", KindClaimRequestDecided, auto, "Claim request denied: Fabrikam <Connector>",
+		{"claim request denied automatically", KindClaimRequestDecided, auto, "The Payments Team’s claim request for Fabrikam <Connector> was denied",
 			[2]string{"neutral", "Denied"}, "Reason"},
 		{"membership request submitted", KindMembershipRequestSubmitted, membership, "Sam Rivera asks to join the Payments Team",
 			[2]string{"accent", "Request pending"}, "Message"},
@@ -367,8 +367,8 @@ func TestRequestTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if first, _, _ := strings.Cut(msg.Text, "\n"); first != c.title {
-				t.Errorf("text starts %q, want %q", first, c.title)
+			if got := textTitle(msg.Text); got != c.title {
+				t.Errorf("the text's title is %q, want %q", got, c.title)
 			}
 			tone, text := c.pill[0], c.pill[1]
 			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {

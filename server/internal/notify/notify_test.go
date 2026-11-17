@@ -432,7 +432,7 @@ func TestInvitationEmail(t *testing.T) {
 		t.Errorf("To %q, Subject %q", m.To, m.Subject)
 	}
 	for _, want := range []string{"Avery Operator invited you to join Contoso <Labs>", "https://lookout.contoso.example/account", "29 Nov 2026, 09:30 UTC"} {
-		if !strings.Contains(m.Text, want) {
+		if !strings.Contains(strings.Join(strings.Fields(m.Text), " "), want) {
 			t.Errorf("text lacks %q:\n%s", want, m.Text)
 		}
 	}

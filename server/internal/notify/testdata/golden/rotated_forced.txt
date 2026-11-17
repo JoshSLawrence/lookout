@@ -1,12 +1,27 @@
-Rotated: Payroll API
+Lookout · Contoso
 
-Lookout rotated, as someone asked, the client
-secret of the app registration Payroll API in Contoso,
-for the Payments Team.
+A client secret of Payroll API was rotated
+==========================================
 
-The new client secret (key ID 5f0c0000-0000-4000-8000-000000000001) is in the Key Vault secret
-payroll-client-secret in https://contoso-payments.vault.azure.net/. It expires 31 May 2027, 09:30 UTC.
+As someone asked, Lookout rotated the client secret of the app
+registration Payroll API, claimed by the Payments Team, into the Key
+Vault secret payroll-client-secret.
+
+  New key ID  5f0c0000-0000-4000-8000-000000000001
+  Expires     31 May 2027, 09:30 UTC
+  Writes to   payroll-client-secret
+              https://contoso-payments.vault.azure.net/
+
+What happens next
+-----------------
+Anything that reads the value from the Key Vault secret gets the new
+one.
 
 Open the app registration:
-
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection.
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example

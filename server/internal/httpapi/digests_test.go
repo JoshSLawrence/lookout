@@ -946,7 +946,7 @@ func TestDigestOfOnlyUnreadableEvents(t *testing.T) {
 		t.Fatal("no Team digest email")
 	}
 	wantMentions(t, msgs[0], "Nothing to report.", "Lookout couldn’t read 1 more event, so it’s left out.", "Check the Payments Team’s Activity")
-	if !strings.Contains(msgs[0].Text, activity) {
+	if !strings.Contains(flatText(msgs[0].Text), activity) {
 		t.Errorf("the Team digest doesn't link to the Team's Activity:\n%s", msgs[0].Text)
 	}
 	var averys string
@@ -959,7 +959,7 @@ func TestDigestOfOnlyUnreadableEvents(t *testing.T) {
 	}
 	for _, m := range orgDigests {
 		admin := strings.EqualFold(m.To, averys)
-		if got := strings.Contains(m.Text, "Check the audit log"); got != admin {
+		if got := strings.Contains(flatText(m.Text), "Check the audit log"); got != admin {
 			t.Errorf("the Organization digest to %s points to the audit log: %t, want %t", m.To, got, admin)
 		}
 	}
