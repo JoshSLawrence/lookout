@@ -23,7 +23,7 @@ Wed 11 Nov, 09:46 · Rotated · Fabrikam Connector
 Tue 10 Nov, 09:46 · Rotated · Payroll API
   Rotated into the Key Vault secret payroll-client-secret in https://contoso-payments.vault.azure.net/. The new client secret has key ID 5f0c0000-0000-4000-8000-000000000001.
 
-See all 5 in Lookout:
+Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&managed=true&sort=nextExpiry
 
 Coming up before the next digest
@@ -37,7 +37,7 @@ Wed 18 Nov, 09:46 · Rotation · Payroll API
 Fri 20 Nov, 09:46 · Expiry · Fabrikam Connector
   The unmanaged client secret fabrikam-sync (key ID 9a8b0000-0000-4000-8000-000000000002) expires. No Rotation binding manages it.
 
-See all 2 upcoming in Lookout:
+Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=5&sort=nextExpiry
 
 Change this digest’s settings:

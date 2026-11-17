@@ -156,7 +156,7 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 	sec.More = sec.Total - len(sec.Items)
 	sec.Skipped = skipped
 	if sec.Total > 0 {
-		sec.ListURL = s.sinceListURL(t, sec.Counts, teams, unclaimed)
+		sec.ListURL, sec.ListLabel = s.sinceListURL(t, sec.Counts, teams, unclaimed)
 	}
 	return sec, nil
 }
@@ -169,10 +169,10 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 // expired client secrets when every item is one expiring. When neither
 // narrows an Organization digest at all, it links to the audit log for an
 // Organization admin, which records every one of these but expiries, and
-// otherwise to the Teams page.
-func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool) string {
+// otherwise to the Teams page. The label names where it links.
+func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool) (link, label string) {
 	if s.baseURL == "" {
-		return ""
+		return "", ""
 	}
 	expired := 0
 	for _, c := range counts {
@@ -195,13 +195,16 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 	}
 	if teamID == nil && len(filters) == 0 {
 		if t.admin {
-			return s.baseURL + "/o/" + t.orgSlug + "/audit"
+			return s.baseURL + "/o/" + t.orgSlug + "/audit", "Open the audit log"
 		}
-		return s.baseURL + "/o/" + t.orgSlug + "/teams"
+		return s.baseURL + "/o/" + t.orgSlug + "/teams", "Open the Teams page"
 	}
 	filters.Set("sort", "nextExpiry")
-	return s.masterListURL(t.orgSlug, teamID, filters)
+	return s.masterListURL(t.orgSlug, teamID, filters), masterListLabel
 }
+
+// masterListLabel is the link to the master list.
+const masterListLabel = "Open the master list"
 
 // sinceItem is the digest item an event of kind k, with data raw, makes,
 // with the app registration as the event's data names it, and what
@@ -373,6 +376,7 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, loc 
 		days := int(math.Ceil(latest.Sub(now).Hours() / 24))
 		days = max(1, min(days, 3650))
 		sec.ListURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"expiringWithinDays": {strconv.Itoa(days)}, "sort": {"nextExpiry"}})
+		sec.ListLabel = masterListLabel
 	}
 	return sec, nil
 }

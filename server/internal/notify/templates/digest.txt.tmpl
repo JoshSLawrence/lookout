@@ -8,10 +8,10 @@
 {{.Rule}}
 {{.Aside}}
 {{if .Any}}{{with .Counts}}{{.}}
-{{end}}{{with .Table}}{{range .Rows}}
+{{end}}{{range .TextRows}}
 {{.When}} · {{.What}} · {{.Name}}{{with .Context}} ({{.}}){{end}}
 {{with .Detail}}  {{.}}
-{{end}}{{end}}{{end}}{{with .SeeAllText}}
+{{end}}{{end}}{{with .SeeAllText}}
 {{.}}
 {{end}}{{else}}Nothing to report.
 {{end}}{{with .Skipped}}
