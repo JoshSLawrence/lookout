@@ -1,18 +1,27 @@
-Expired: a client secret of Fabrikam Connector
+Lookout · Contoso
 
-A client secret of the app registration Fabrikam Connector in
-Contoso, claimed by the Payments Team, expired on
-16 Nov 2026, 07:46 UTC.
+An unmanaged client secret of Fabrikam Connector has expired
+============================================================
 
-Client secret: fabrikam-sync
-Key ID: 5f0c0000-0000-4000-8000-000000000001
-Hint: Qz9
-Expired: 16 Nov 2026, 07:46 UTC
+A client secret of the app registration Fabrikam Connector, claimed by
+the Payments Team, expired on 16 Nov 2026, 07:46 UTC.
 
-What happens next: anything still using it can no longer sign in with it.
-It's unmanaged, and Lookout never deletes unmanaged client secrets: once
-nothing uses it, remove it from the app registration in Entra.
+  Client secret  fabrikam-sync
+  Key ID         5f0c0000-0000-4000-8000-000000000001
+  Hint           Qz9
+  Expired        16 Nov 2026, 07:46 UTC
+
+What happens next
+-----------------
+Anything still using it can no longer sign in with it. It’s unmanaged,
+and Lookout never deletes unmanaged client secrets: once nothing uses
+it, remove it from the app registration in Entra.
 
 Open the app registration:
-
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection.
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example

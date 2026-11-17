@@ -95,7 +95,7 @@ func TestMailConnection(t *testing.T) {
 	if sent[0].Connection.ClientSecret.Reveal() != mailSecret {
 		t.Error("the Mailer didn't get the stored client secret")
 	}
-	if !strings.Contains(sent[0].Message.Text, "Avery Operator sent it") {
+	if !strings.Contains(flatText(sent[0].Message.Text), "Avery Operator sent it") {
 		t.Errorf("test email text = %q", sent[0].Message.Text)
 	}
 

@@ -1,19 +1,29 @@
-Deleted: a superseded client secret of Payroll API
+Lookout · Contoso
 
-Lookout deleted a superseded client secret from the app
-registration Payroll API in Contoso, as someone asked,
-before it expired.
+A superseded client secret of Payroll API was deleted
+=====================================================
 
-Client secret: payroll-prod
-Key ID: 9a8b0000-0000-4000-8000-000000000002
-Hint: Ab1
-Would have expired: 2 Dec 2026, 09:30 UTC
+Lookout deleted a superseded client secret from the app registration
+Payroll API, claimed by the Payments Team, as someone asked, before it
+expired.
 
-The Rotation binding payroll-client-secret in https://contoso-payments.vault.azure.net/, for the
-Payments Team, had superseded it. Anything still using it can't sign in
-with it any more: it should read the current value from that Key Vault
-secret.
+  Client secret       payroll-prod
+  Key ID              9a8b0000-0000-4000-8000-000000000002
+  Hint                Ab1
+  Would have expired  2 Dec 2026, 09:30 UTC
+  Writes to           payroll-client-secret
+                      https://contoso-payments.vault.azure.net/
+
+What happens next
+-----------------
+Anything still using it can’t sign in with it any more: it should read
+the current value from the Rotation binding’s Key Vault secret.
 
 Open the app registration:
-
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection.
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example

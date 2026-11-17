@@ -1,22 +1,38 @@
+{{define "title"}}{{(digest .).Title}}{{end}}
+
+{{- define "body" -}}
 {{- $d := digest . -}}
-{{$d.Title}}
 {{$d.Cadence}} · {{$d.Context}}
 
 {{$d.Lede}}
-{{range $d.Sections}}
-{{.Heading}}
-{{.Rule}}
+{{- range $d.Sections}}
+
+{{h2 .Heading}}
 {{.Aside}}
-{{if .Any}}{{with .Counts}}{{.}}
-{{end}}{{range .TextRows}}
+{{- if .Any}}
+{{- with .Counts}}
+{{.}}
+{{- end}}
+{{- range .TextRows}}
+
 {{.When}} · {{.What}} · {{.Name}}{{with .Context}} ({{.}}){{end}}
-{{with .Detail}}  {{.}}
-{{end}}{{end}}{{with .SeeAllText}}
+{{- with .Detail}}
+  {{.}}
+{{- end}}
+{{- with .URL}}
+  {{.}}
+{{- end}}
+{{- end}}
+{{- with .SeeAllText}}
+
 {{.}}
-{{end}}{{else}}Nothing to report.
-{{end}}{{with .SkippedText}}
+{{- end}}
+{{- else}}
+Nothing to report.
+{{- end}}
+{{- with .SkippedText}}
+
 {{.}}
-{{end}}{{end}}{{with $d.SettingsURL}}
-Change this digest’s settings:
-{{.}}
-{{end}}
+{{- end}}
+{{- end}}
+{{- end}}

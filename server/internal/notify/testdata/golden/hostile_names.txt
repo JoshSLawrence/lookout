@@ -1,4 +1,14 @@
-This is a test email from Lookout.
+Lookout · Contoso <R&D> "Labs"
 
-Alex "Al" <Morgan> & co sent it to check the Mail connection of Contoso <R&D> "Labs".
-It arrived, so Lookout can send notification email through it.
+This is a test email from Lookout
+=================================
+
+Alex "Al" <Morgan> & co sent it to check the Mail connection of Contoso
+<R&D> "Labs". It arrived, so Lookout can send notification email through
+it.
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso <R&D>
+"Labs"’s Mail connection.
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example

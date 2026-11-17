@@ -1,22 +1,20 @@
-{{if .Approved}}You've joined the {{.TeamName}} Team{{else}}Your request to join the {{.TeamName}} Team was denied{{end}}
+{{define "title"}}{{if .Approved}}You’ve joined the {{.TeamName}} Team{{else}}Your request to join the {{.TeamName}} Team was denied{{end}}{{end}}
 
+{{- define "body" -}}
 {{if .Automatic -}}
-{{.DecidedBy}} added you to the {{.TeamName}} Team in {{.OrganizationName}},
-so your request to join it is approved. You're a Team member now: you can
-edit the Notes on the Team's app registrations, and you receive its
-notification emails.
+{{.DecidedBy}} added you to the {{.TeamName}} Team, so your request to join it is approved. You’re a Team member now: you can edit the Notes on the Team’s app registrations, and you receive its notification emails.
 {{- else if .Approved -}}
-{{.DecidedBy}} approved your request to join the {{.TeamName}} Team in
-{{.OrganizationName}}. You're a Team member now: you can edit the Notes on
-the Team's app registrations, and you receive its notification emails.
+{{.DecidedBy}} approved your request to join the {{.TeamName}} Team. You’re a Team member now: you can edit the Notes on the Team’s app registrations, and you receive its notification emails.
 {{- else -}}
-{{.DecidedBy}} denied your request to join the {{.TeamName}} Team in
-{{.OrganizationName}}. You can ask one of its Team owners why, or ask again.
+{{.DecidedBy}} denied your request to join the {{.TeamName}} Team. You can ask one of its Team owners why, or ask again.
 {{- end}}
-{{if and .Reason (not .Automatic)}}
+{{- /* An automatic approval's reason names who added them, as the first paragraph does. */}}
+{{- if and .Reason (not .Automatic)}}
+
 Reason:
 {{.Reason}}
-{{end}}
-Open the Team:
+{{- end}}
 
+Open the Team:
 {{.TeamURL}}
+{{- end}}
