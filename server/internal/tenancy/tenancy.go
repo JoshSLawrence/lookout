@@ -1,6 +1,7 @@
 // Package tenancy manages Organizations, the tenancy boundary (ADR-0007):
-// Organization membership and roles, Teams and Team ownership, Invitations,
-// the Default Organization and the Platform operator role.
+// Organization membership and roles, Teams and Team ownership, Membership
+// requests, Invitations, the Default Organization and the Platform operator
+// role.
 //
 // Every method that touches an Organization's data takes the Organization's
 // ID, usually inside the Membership that the HTTP API's authorization layer
@@ -88,7 +89,9 @@ type Service struct {
 	q        *dbq.Queries
 	mailer   InvitationMailer
 	releaser TeamReleaser
-	log      *slog.Logger
+	// requestMailer emails people about Membership requests.
+	requestMailer MembershipRequestMailer
+	log           *slog.Logger
 }
 
 // New returns a Service. mailer emails Invitations; nil means
@@ -97,7 +100,7 @@ func New(pool *pgxpool.Pool, mailer InvitationMailer, log *slog.Logger, opts ...
 	if mailer == nil {
 		mailer = NoInvitationMail{Log: log}
 	}
-	s := &Service{pool: pool, q: dbq.New(pool), mailer: mailer, log: log}
+	s := &Service{pool: pool, q: dbq.New(pool), mailer: mailer, requestMailer: NoMembershipRequestMail{Log: log}, log: log}
 	for _, o := range opts {
 		o(s)
 	}

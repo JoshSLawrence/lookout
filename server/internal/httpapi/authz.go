@@ -23,10 +23,13 @@ import (
 //     that need an Organization admin. Handlers read the membership with
 //     membershipFrom, and pass its Organization ID to every query. Routes
 //     that change Teams are open to every member here, and package tenancy
-//     checks the Team role (TeamRoutes); likewise routes that edit Notes,
+//     checks the Team role (TeamRoutes), as it does for reading a Team's
+//     member list (in OrgMemberRoutes); likewise routes that edit Notes,
 //     which package notes authorizes (NoteRoutes), and those that claim,
 //     release and request app registrations, which package claims
-//     authorizes (ClaimRoutes), and those that configure rotation, which
+//     authorizes (ClaimRoutes), those for Membership requests, which
+//     package tenancy authorizes (MembershipRequestRoutes), and those
+//     that configure rotation, which
 //     package bindings authorizes (BindingRoutes), those for
 //     Subscriptions, which package subscriptions scopes to the Account's
 //     own or authorizes for the Team (SubscriptionRoutes), and those of a
@@ -43,12 +46,21 @@ const (
 // that any Organization member may use. Every other route under OrgPrefix
 // needs an Organization admin, so a new route is admin-only until it's
 // listed here.
+//
+// The member directory, GET members and GET members/{accountId}, is
+// deliberately not here: every member with their role, sign-ins and Teams
+// is for Organization admins (ADR-0012).
 var OrgMemberRoutes = map[string]bool{
-	"GET " + OrgPrefix + "{orgSlug}":                        true,
-	"GET " + OrgPrefix + "{orgSlug}/members":                true,
-	"GET " + OrgPrefix + "{orgSlug}/members/{accountId}":    true,
-	"GET " + OrgPrefix + "{orgSlug}/teams":                  true,
-	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}":         true,
+	"GET " + OrgPrefix + "{orgSlug}": true,
+	// Members find people by name, such as to add them to a Team, without
+	// browsing the member directory: at most 20, and only who they are.
+	"GET " + OrgPrefix + "{orgSlug}/member-search": true,
+	// Every member sees every Team, with its Team owners.
+	"GET " + OrgPrefix + "{orgSlug}/teams":          true,
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}": true,
+	// A Team's member list is for its own Team members and Organization
+	// admins: package tenancy answers anyone else ErrTeamMemberRequired
+	// (TeamMembers there).
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/members": true,
 	// Members browse the master list, which names each app registration's
 	// Entra tenant. Changing Entra tenants is for admins.
@@ -68,6 +80,9 @@ var OrgMemberRoutes = map[string]bool{
 	// Organization admins change the time zone.
 	"GET " + OrgPrefix + "{orgSlug}/time-zone":             true,
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest": true,
+	// Members see what Lookout does with orphaned client secrets. Only
+	// Organization admins change it.
+	"GET " + OrgPrefix + "{orgSlug}/orphan-handling": true,
 	// The audit log's action groups are the same for everyone, and Team
 	// activity filters by them too. Only Organization admins read the
 	// Organization's audit log.
@@ -129,6 +144,22 @@ var ClaimRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/release":        true,
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim-requests": true,
 	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":               true,
+}
+
+// MembershipRequestRoutes are the Organization-scoped routes, as ServeMux
+// patterns, for Membership requests. Any Organization member may reach
+// them: any member who isn't on a Team may ask to join it, Team owners
+// needn't be Organization admins to decide requests to join their Team,
+// and only the requester cancels one. Package tenancy authorizes each,
+// reading the Account's Organization role and Team role inside the
+// transaction that makes the change, under the Organization's lock, and
+// scopes the list to what the Account may see.
+var MembershipRequestRoutes = map[string]bool{
+	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/membership-requests":                true,
+	"GET " + OrgPrefix + "{orgSlug}/membership-requests":                                true,
+	"POST " + OrgPrefix + "{orgSlug}/membership-requests/{membershipRequestId}/approve": true,
+	"POST " + OrgPrefix + "{orgSlug}/membership-requests/{membershipRequestId}/deny":    true,
+	"POST " + OrgPrefix + "{orgSlug}/membership-requests/{membershipRequestId}/cancel":  true,
 }
 
 // DigestRoutes are the Organization-scoped routes, as ServeMux patterns,
@@ -210,8 +241,8 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
-			!BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] && !DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] &&
-			!m.IsAdmin() {
+			!MembershipRequestRoutes[r.Pattern] && !BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] &&
+			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

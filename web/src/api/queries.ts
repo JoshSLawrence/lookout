@@ -19,6 +19,7 @@ import {
   type MailConnection,
   type RegisterEntraTenantRequest,
   type OrganizationDefaults,
+  type OrphanHandling,
   type Role,
   type SetMailConnectionRequest,
   type SubscriptionRequest,
@@ -53,9 +54,16 @@ function unwrap<T>(
       response.status,
       error?.code ?? "unknown",
       error?.message ?? `${what} failed with HTTP ${String(response.status)}. Try again.`,
+      response.status === 429 ? retryAfterSeconds(response) : undefined,
     );
   }
   return data;
+}
+
+/** A response's Retry-After, in whole seconds, if it has one. */
+function retryAfterSeconds(response: Response): number | undefined {
+  const seconds = Number(response.headers.get("Retry-After") ?? "");
+  return Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
 
 /** Like unwrap, for responses with no body. */
@@ -177,6 +185,27 @@ export const membersQuery = (orgSlug: string) =>
         "Loading members",
         await api.GET("/api/v1/orgs/{orgSlug}/members", { params: { path: { orgSlug } } }),
       ).members,
+    retry: retryTransient,
+  });
+
+/** The fewest characters a member search takes, not counting spaces at either end. */
+export const memberSearchMinLength = 2;
+
+/**
+ * Organization members whose name, email or username contains q, at most 20:
+ * how anyone, not only Organization admins, finds a member (ADR-0012).
+ */
+export const memberSearchQuery = (orgSlug: string, q: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "member-search", q.trim()],
+    queryFn: async () =>
+      unwrap(
+        "Searching members",
+        await api.GET("/api/v1/orgs/{orgSlug}/member-search", {
+          params: { path: { orgSlug }, query: { q: q.trim() } },
+        }),
+      ).accounts,
+    enabled: q.trim().length >= memberSearchMinLength,
     retry: retryTransient,
   });
 
@@ -1005,6 +1034,24 @@ export const orgDefaultsQuery = (orgSlug: string) =>
     retry: retryTransient,
   });
 
+/**
+ * Every override of the Organization defaults that Rotation bindings and
+ * app registration defaults keep: what locking a default would clear.
+ * Organization admins only.
+ */
+export const rotationOverridesQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "defaults", "overrides"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the overrides of the Organization defaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/defaults/overrides", {
+          params: { path: { orgSlug } },
+        }),
+      ).overrides,
+    retry: retryTransient,
+  });
+
 /** Saves the Organization defaults. Broken rules throw ValidationFailedError. */
 export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefaults) {
   return unwrap(
@@ -1039,6 +1086,34 @@ export async function setOrgTimeZone(orgSlug: string, timeZone: string) {
       body: { timeZone },
     }),
   ).timeZone;
+}
+
+// --- Orphan handling ----------------------------------------------------------
+
+/**
+ * What Lookout does with an orphaned client secret it finds: delete it, or
+ * report it only. Any member reads it.
+ */
+export const orphanHandlingQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "orphan-handling"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Organization’s Orphan handling",
+        await api.GET("/api/v1/orgs/{orgSlug}/orphan-handling", { params: { path: { orgSlug } } }),
+      ).handling,
+    retry: retryTransient,
+  });
+
+/** Changes the Organization's Orphan handling. Organization admins only. */
+export async function setOrphanHandling(orgSlug: string, handling: OrphanHandling) {
+  return unwrap(
+    "Saving the Organization’s Orphan handling",
+    await api.PUT("/api/v1/orgs/{orgSlug}/orphan-handling", {
+      params: { path: { orgSlug } },
+      body: { handling },
+    }),
+  ).handling;
 }
 
 export const teamDigestQuery = (orgSlug: string, teamId: string) =>

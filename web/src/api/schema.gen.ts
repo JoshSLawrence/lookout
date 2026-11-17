@@ -52,6 +52,21 @@ export interface paths {
          *     rewriting it. Sign-in then starts anyway, rather than redirecting in
          *     a loop, and the API logs a warning.
          *
+         *     `returnTo` names the page of the web app to return to once signed
+         *     in, such as `/o/contoso/teams?tab=1`. It's stored with the sign-in
+         *     attempt on the server, never in a cookie or Entra's `state`, and is
+         *     checked when sign-in starts and again when it finishes. Only a path
+         *     on the public base URL is accepted: at most 2048 characters of
+         *     printable ASCII, starting with exactly one `/`, with no `//`,
+         *     backslash or fragment, a path of only letters, digits, `-`, `.`,
+         *     `_`, `~` and `/` with no `.` or `..` segment, a query with no `//`,
+         *     backslash, control character or look-alike of a slash even once
+         *     percent-decoded, and nothing under `/api` or `/sign-in`. Any other
+         *     value is ignored, and sign-in lands in the Default Organization, as
+         *     it does without one. The redirect to the public base URL keeps it,
+         *     and so does every redirect to the sign-in page with an error, as
+         *     `returnTo`, so signing in again from there returns to it.
+         *
          *     If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
          *
          *     Each client IP may start signing in about 10 times a minute, in
@@ -84,9 +99,12 @@ export interface paths {
          *     authorization code, validates the ID token, applies the sign-in gate,
          *     creates or updates the Account and starts a session.
          *
-         *     It always redirects: with the session cookie set, to `/o/<slug>`
-         *     for the Account's Default Organization, or to `/` if it has none; or
-         *     to `/sign-in?error=<code>`, where the code says why sign-in failed:
+         *     It always redirects: with the session cookie set, to the `returnTo`
+         *     page that GET /api/v1/auth/login stored with the attempt, if it
+         *     still passes the same checks, or else to `/o/<slug>` for the
+         *     Account's Default Organization, or to `/` if it has none; or to
+         *     `/sign-in?error=<code>`, plus the attempt's `returnTo` page if it
+         *     had one that still passes, where the code says why sign-in failed:
          *
          *     - `tenant_not_registered`: the person isn't a Platform operator or an
          *       Organization member, no pending Invitation is addressed to their
@@ -105,6 +123,13 @@ export interface paths {
          *     - `cancelled`: the person cancelled at the identity provider.
          *     - `unavailable`: Lookout couldn't reach Entra.
          *     - `failed`: anything else.
+         *
+         *     It's also where Entra returns after a tenant admin approves the
+         *     sign-in app registration through an Entra tenant's admin-consent
+         *     link (`signInApproval.adminConsentUrl`): with `admin_consent=True`
+         *     (in any case) and no code, it signs nobody in and redirects to
+         *     `/sign-in?notice=sign_in_approved`. Any other `admin_consent` value
+         *     takes the sign-in path above.
          */
         get: operations["completeSignIn"];
         put?: never;
@@ -310,8 +335,43 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Organization members */
+        /**
+         * List Organization members
+         * @description Organization admins only (ADR-0012). Other members find people with
+         *     GET /api/v1/orgs/{orgSlug}/member-search instead.
+         */
         get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/member-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Organization members
+         * @description Any member. Finds Organization members whose display name, email or
+         *     username contains `q`, ignoring case, such as to pick someone to add
+         *     to a Team. It returns only who they are: no role, sign-in times or
+         *     Teams (ADR-0012). Members whose display name starts with `q` come
+         *     first, then by display name. Only this Organization's members are
+         *     ever returned.
+         *
+         *     Each Account that isn't an Organization admin may search about 30
+         *     times a minute, in bursts of up to 10, so the search can't rebuild
+         *     the member directory; past that it answers 429
+         *     `member_search_rate_limited` with `Retry-After`. Organization admins
+         *     aren't limited.
+         */
+        get: operations["searchMembers"];
         put?: never;
         post?: never;
         delete?: never;
@@ -329,9 +389,10 @@ export interface paths {
         };
         /**
          * Get an Organization member and their Teams
-         * @description Any member. The member, and each Team they're on with their role
-         *     there. `lastTeamOwner` marks the Teams where removing them from the
-         *     Organization needs a replacement Team owner.
+         * @description Organization admins only (ADR-0012). The member, and each Team
+         *     they're on with their role there. `lastTeamOwner` marks the Teams
+         *     where removing them from the Organization needs a replacement Team
+         *     owner.
          */
         get: operations["getMember"];
         put?: never;
@@ -519,7 +580,10 @@ export interface paths {
         };
         /**
          * List a Team's members
-         * @description Any member. Every Team member and Team owner, with their last sign-in.
+         * @description The Team's own Team members and Team owners, and Organization
+         *     admins. Every Team member and Team owner, with their last sign-in
+         *     for Organization admins only. Anyone else in the Organization gets 403 `team_member_required`:
+         *     they see only the Team's owners, in the Team's `owners` (ADR-0012).
          */
         get: operations["listTeamMembers"];
         put?: never;
@@ -575,6 +639,36 @@ export interface paths {
          */
         put: operations["setTeamMemberRole"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask to join a Team
+         * @description Submits a Membership request: the signed-in Account asks to join the
+         *     Team as a Team member, with an optional message. Any Organization
+         *     member who isn't on the Team can, except Organization admins, who
+         *     add themselves directly (409 `admin_can_join_directly`). The Team's
+         *     Team owners are emailed, and one of them, or an Organization admin,
+         *     approves or denies it. Already on the Team, or already asking to
+         *     join it, answers 409. Claim requests and Membership requests share one
+         *     budget: each Account may submit 10 of them an hour in an
+         *     Organization, and past that it answers 429 with `Retry-After`.
+         *     Asking to join the same Team again within the hour, such as after
+         *     cancelling, emails nobody.
+         */
+        post: operations["createMembershipRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -775,10 +869,46 @@ export interface paths {
          *     A sync interval outside 30 to 3600 seconds answers 400
          *     `invalid_sync_interval`.
          *
-         *     Every change is audited, with the old and new defaults. Saving the
-         *     same defaults again records nothing.
+         *     Lookout keeps no override of a Locked default, so locking one
+         *     clears every Rotation binding's and app registration default's
+         *     override of it, and deletes any app registration default left
+         *     setting nothing. Their effective values don't change: a Locked
+         *     default is what they used already. `GET /defaults/overrides` lists
+         *     what a Lock would clear.
+         *
+         *     Every change is audited, with the old and new defaults. A Lock that
+         *     clears overrides lists each in the entry's
+         *     `details.clearedOverrides`, with its old value, so it can be set
+         *     again after unlocking; each app registration whose overrides it
+         *     cleared gets an `app_registration.overrides_cleared` entry too,
+         *     which its Activity and its Team's show. Saving the same defaults
+         *     again records nothing.
          */
         put: operations["setOrganizationDefaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/defaults/overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the overrides of the Organization defaults
+         * @description Organization admins only. Every value the Organization's Rotation
+         *     bindings and app registration defaults set for themselves instead
+         *     of taking the Organization default, one item per value, ordered by
+         *     app registration. Locking a default clears the overrides of it, so
+         *     the Defaults page lists those before saving.
+         */
+        get: operations["listRotationOverrides"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -807,6 +937,42 @@ export interface paths {
          *     nothing.
          */
         put: operations["setOrganizationTimeZone"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/orphan-handling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the Organization's Orphan handling
+         * @description Any member. What Lookout does with an orphaned client secret it
+         *     finds, one it created on an app registration but never received
+         *     the value of: `delete` it from Entra, the default, or
+         *     `report_only`, which leaves it in Entra, shows it as orphaned and
+         *     emails the app registration's Recipients about it once. It applies
+         *     to every orphaned client secret Lookout finds: in a rotation, in a
+         *     self-rotation and in the sweep each cleanup run makes. Teams can't
+         *     override it.
+         */
+        get: operations["getOrphanHandling"];
+        /**
+         * Change the Organization's Orphan handling
+         * @description Organization admins only. It applies from the next orphaned client
+         *     secret Lookout finds, and the next cleanup run. Switching to
+         *     `delete` deletes the orphaned client secrets already reported, and
+         *     switching to `report_only` reports, once, those Entra wouldn't
+         *     delete. A change is audited; saving the same handling again records
+         *     nothing.
+         */
+        put: operations["setOrphanHandling"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1214,9 +1380,10 @@ export interface paths {
          *     or denies it. Team owners of the Team, and Organization admins, can.
          *     A Team can have one pending request per app registration, and an
          *     app registration that's claimed, deleted in Entra or a connection's
-         *     can't be requested: those answer 409. Each Account may submit 10
-         *     claim requests an hour in an Organization; past that it answers 429
-         *     with `Retry-After`. A Team submitting again for the same app
+         *     can't be requested: those answer 409. Claim requests and Membership
+         *     requests share one budget: each Account may submit 10 of them an
+         *     hour in an Organization, and past that it answers 429 with
+         *     `Retry-After`. A Team submitting again for the same app
          *     registration within the hour, such as after cancelling, emails
          *     nobody.
          */
@@ -1538,6 +1705,101 @@ export interface paths {
          *     it can. A request that's no longer pending answers 409.
          */
         post: operations["cancelClaimRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/membership-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Membership requests
+         * @description For the Requests view. Organization admins see every Membership
+         *     request; other members see those to join the Teams they're a Team
+         *     owner of, and their own. `status=pending` lists pending ones,
+         *     oldest first; `status=decided` lists approved, denied and cancelled
+         *     ones, newest first. Each says whether the signed-in Account may
+         *     decide or cancel it.
+         */
+        get: operations["listMembershipRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a Membership request
+         * @description Team owners of the Team, and Organization admins, but never the
+         *     requester (403 `own_request`). Anyone else who can't see the
+         *     request gets 404. The requester joins the Team as a Team member and
+         *     is emailed. The reason is optional. A request that's no longer
+         *     pending answers 409.
+         */
+        post: operations["approveMembershipRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deny a Membership request
+         * @description Team owners of the Team, and Organization admins, but never the
+         *     requester (403 `own_request`). Anyone else who can't see the
+         *     request gets 404. The requester is emailed, with the reason if one
+         *     is given. A request that's no longer pending answers 409.
+         */
+        post: operations["denyMembershipRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel your Membership request
+         * @description Withdraws a pending Membership request. Only the Account that asked
+         *     can: its Team owners and Organization admins get 403, and anyone
+         *     else who can't see it 404. A request that's no longer pending
+         *     answers 409.
+         */
+        post: operations["cancelMembershipRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2020,6 +2282,10 @@ export interface components {
         MemberList: {
             members: components["schemas"]["Member"][];
         };
+        MemberSearchResults: {
+            /** @description The matching Organization members' Accounts. */
+            accounts: components["schemas"]["AccountSummary"][];
+        };
         SetMemberRoleRequest: {
             role: components["schemas"]["Role"];
         };
@@ -2053,7 +2319,12 @@ export interface components {
             createdAt: string;
             /** @description How many Team members and Team owners it has. */
             memberCount: number;
-            /** @description The Team owners, by name. There's always at least one. */
+            /**
+             * @description The Team owners, by name. There's always at least one. Every
+             *     Organization member sees them, so they know whom to ask about
+             *     the Team; its other members are listed only to its own Team
+             *     members and Organization admins (ADR-0012).
+             */
             owners: components["schemas"]["AccountName"][];
             /**
              * @description The signed-in Account's role in the Team, or null if it isn't on it.
@@ -2062,7 +2333,15 @@ export interface components {
             myRole: "member" | "owner" | null;
             /** @description Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin. */
             canManage: boolean;
+            myMembershipRequest: components["schemas"]["PendingMembershipRequest"];
         };
+        /** @description The signed-in Account's pending request to join the Team, or null if it has none. */
+        PendingMembershipRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            createdAt: string;
+        } | null;
         TeamList: {
             teams: components["schemas"]["Team"][];
         };
@@ -2079,8 +2358,12 @@ export interface components {
             role: components["schemas"]["TeamRole"];
             /** Format: date-time */
             addedAt: string;
-            /** Format: date-time */
-            lastSignInAt: string;
+            /**
+             * Format: date-time
+             * @description When they last signed in. Only Organization admins see it
+             *     (ADR-0012); for anyone else it's left out.
+             */
+            lastSignInAt?: string;
         };
         TeamMemberList: {
             members: components["schemas"]["TeamMember"][];
@@ -2356,6 +2639,19 @@ export interface components {
         TimeZoneName: string;
         OrganizationTimeZone: {
             timeZone: components["schemas"]["TimeZoneName"];
+        };
+        /** @description What Lookout does with an orphaned client secret it finds. */
+        OrphanHandling: {
+            /**
+             * @description `delete` deletes it from Entra, audits it and lists it in the
+             *     next digests, emailing no one at the time. `report_only` leaves
+             *     it in Entra, shows it as orphaned, audits it, emails its app
+             *     registration's Recipients once (Organization admins, for a
+             *     connection's app registration) and lists it in the next
+             *     digests.
+             * @enum {string}
+             */
+            handling: "delete" | "report_only";
         };
         /** @description When a Team's Team digest goes out to its members. */
         TeamDigest: {
@@ -2655,10 +2951,47 @@ export interface components {
             passwordLifetime: components["schemas"]["PasswordLifetime"];
             sync: components["schemas"]["EntraTenantSync"];
             selfRotation: components["schemas"]["SelfRotation"];
+            signInApproval?: components["schemas"]["SignInApproval"];
             /** @description How many app registrations Lookout mirrors for it, not counting those deleted in Entra. */
             appRegistrationCount: number;
             /** Format: date-time */
             createdAt: string;
+        };
+        /**
+         * @description Organization admins only; left out for other members. Whether the
+         *     Entra tenant has approved the deployment's sign-in app registration,
+         *     so that its people can sign in without an admin's approval, and the
+         *     link one of its admins opens to approve it.
+         */
+        SignInApproval: {
+            /**
+             * @description `approved` if the Entra tenant has a service principal for the
+             *     sign-in app registration, `not_approved` if it has none, and
+             *     `unknown` until the worker checks, or when the Entra connection
+             *     can't read service principals, or the worker doesn't know the
+             *     sign-in client ID. The worker checks every few minutes, through
+             *     the Entra connection.
+             * @enum {string}
+             */
+            status: "approved" | "not_approved" | "unknown";
+            /**
+             * Format: date-time
+             * @description When the worker last checked, or null if it hasn't.
+             */
+            checkedAt: string | null;
+            /**
+             * Format: uuid
+             * @description The client ID of the deployment's sign-in app registration (`LOOKOUT_SIGNIN_CLIENT_ID`). It isn't secret.
+             */
+            signInClientId: string;
+            /**
+             * Format: uri
+             * @description Entra's admin-consent endpoint for this Entra tenant and the
+             *     sign-in app registration. An admin of the tenant opens it to
+             *     approve Lookout's sign-in for everyone there; Entra then returns
+             *     to GET /api/v1/auth/callback, the sign-in redirect URI.
+             */
+            adminConsentUrl: string;
         };
         EntraTenantList: {
             entraTenants: components["schemas"]["EntraTenant"][];
@@ -2712,6 +3045,13 @@ export interface components {
              *     list's expiry filters.
              */
             superseded: boolean;
+            /**
+             * @description Whether it's an orphaned client secret that Lookout found and
+             *     left in Entra: one Lookout created but never received the value
+             *     of, so nothing holds it. Lookout leaves one under Orphan
+             *     handling `report_only`, or while Entra won't delete it.
+             */
+            orphaned: boolean;
         };
         Certificate: {
             /** Format: uuid */
@@ -2929,10 +3269,37 @@ export interface components {
         KeyVaultSecretName: string;
         /** @description Email addresses that hear about the binding's events, besides the claiming Team's members. */
         ExtraRecipients: string[];
+        RotationOverrides: {
+            overrides: components["schemas"]["RotationOverride"][];
+        };
+        /** @description One value a Rotation binding or an app registration default sets for itself. */
+        RotationOverride: {
+            /** @enum {string} */
+            kind: "rotation_binding" | "app_registration_default";
+            /**
+             * Format: uuid
+             * @description The Rotation binding's ID, or for an app registration default, its app registration's.
+             */
+            id: string;
+            /** Format: uuid */
+            appRegistrationId: string;
+            /** @description The app registration's display name. */
+            appRegistration: string;
+            /** @description A Rotation binding's Key Vault secret name. Null for an app registration default. */
+            keyVaultSecretName: string | null;
+            /**
+             * @description The value's field in `BindingOverrides`.
+             * @enum {string}
+             */
+            field: "lifetimeDays" | "rotationThresholdDays" | "headsUpOffsetDays" | "deletionWarningOffsetDays";
+            days: number;
+        };
         /**
          * @description The values a Rotation binding, or an app registration default, sets
-         *     for itself, in days. Null or missing takes the Organization default;
-         *     a Locked default can't be overridden.
+         *     for itself, in days. Null or missing takes the Organization default.
+         *     A Locked default can't be overridden: a value that differs from it
+         *     answers 422 `locked`, and one equal to it is accepted but not kept,
+         *     so a Locked value never comes back here.
          */
         BindingOverrides: {
             /** @description The Lifetime, one of the Organization's allowed Lifetimes. */
@@ -3153,6 +3520,10 @@ export interface components {
              *     claimed otherwise or the Team was deleted.
              */
             automatic: boolean;
+            /** @description Whether the signed-in Account may approve or deny it now. Only Organization admins decide claim requests, while they're pending. */
+            canDecide: boolean;
+            /** @description Whether the signed-in Account may cancel it now. Only its submitter can, while it's pending. */
+            canCancel: boolean;
         };
         ClaimRequestAppRegistration: {
             /** Format: uuid */
@@ -3179,6 +3550,47 @@ export interface components {
         } | null;
         ClaimRequestList: {
             claimRequests: components["schemas"]["ClaimRequest"][];
+        };
+        CreateMembershipRequestRequest: {
+            /** @description Optional. Why you want to join, for the Team's owners. */
+            message?: string;
+        };
+        DecideMembershipRequestRequest: {
+            /** @description Optional. Why, for the requester. */
+            reason?: string;
+        };
+        /** @description An Organization member's request to join a Team as a Team member. */
+        MembershipRequest: {
+            /** Format: uuid */
+            id: string;
+            team: components["schemas"]["ClaimRequestTeam"];
+            requestedBy: components["schemas"]["ClaimRequestAccount"];
+            /** @description The requester's message to the Team's owners, if they wrote one. */
+            message: string | null;
+            status: components["schemas"]["ClaimRequestStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was approved, denied or cancelled. Null while it's pending.
+             */
+            decidedAt: string | null;
+            decidedBy: components["schemas"]["ClaimRequestAccount"];
+            /** @description Why it was decided as it was, if anyone said, or what decided it automatically. */
+            reason: string | null;
+            /**
+             * @description Whether Lookout decided it: approved because someone added the
+             *     requester to the Team directly, or cancelled because the Team
+             *     was deleted or the requester left the Organization.
+             */
+            automatic: boolean;
+            /** @description Whether the signed-in Account may approve or deny it now, as a Team owner of the Team or an Organization admin, while it's pending. */
+            canDecide: boolean;
+            /** @description Whether the signed-in Account may cancel it now. Only the requester can, while it's pending. */
+            canCancel: boolean;
+        };
+        MembershipRequestList: {
+            membershipRequests: components["schemas"]["MembershipRequest"][];
         };
         MailConnection: {
             /**
@@ -3236,7 +3648,7 @@ export interface components {
              * @description What the email is about.
              * @enum {string}
              */
-            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired";
+            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired";
             recipient: string;
             /** @description Empty if Lookout couldn't render the email. */
             subject: string;
@@ -3479,6 +3891,7 @@ export interface components {
         KeyId: string;
         ClaimRequestId: string;
         TeamId: string;
+        MembershipRequestId: string;
         SubscriptionId: string;
         /**
          * @description Who becomes a Team owner in this same action, when you demote or
@@ -3542,6 +3955,12 @@ export interface operations {
             query?: {
                 /** @description Set to `1` by the redirect to the public base URL, so that redirect happens at most once. */
                 moved?: string;
+                /**
+                 * @description The page of the web app to return to once signed in, such as
+                 *     `/o/contoso/teams`. A value that isn't a safe path of the web app
+                 *     is ignored, rather than refused.
+                 */
+                returnTo?: string;
             };
             header?: never;
             path?: never;
@@ -3579,6 +3998,8 @@ export interface operations {
     completeSignIn: {
         parameters: {
             query?: {
+                /** @description Set by Entra, as `True`, when it returns from its admin-consent endpoint rather than from a sign-in. */
+                admin_consent?: string;
                 /** @description The authorization code from the identity provider. */
                 code?: string;
                 /** @description The state value sent with the authorization request. */
@@ -3847,7 +4268,54 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    searchMembers: {
+        parameters: {
+            query: {
+                /**
+                 * @description What to look for: 2 to 100 characters, not counting spaces at
+                 *     either end. It's matched as typed, so `%` and `_` match
+                 *     themselves.
+                 */
+                q: string;
+                /** @description The most members to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching members, at most `limit` of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberSearchResults"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description This Account searched members too often. The message says when to try again. */
+            429: {
+                headers: {
+                    /** @description Seconds until this Account can search again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getMember: {
@@ -3874,6 +4342,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -4198,6 +4667,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -4302,6 +4772,40 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    createMembershipRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMembershipRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The pending Membership request. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getTeamDigest: {
@@ -4611,6 +5115,33 @@ export interface operations {
             422: components["responses"]["ValidationFailed"];
         };
     };
+    listRotationOverrides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The overrides. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationOverrides"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getOrganizationTimeZone: {
         parameters: {
             query?: never;
@@ -4660,6 +5191,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrganizationTimeZone"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOrphanHandling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Organization's Orphan handling. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrphanHandling"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setOrphanHandling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrphanHandling"];
+            };
+        };
+        responses: {
+            /** @description The Organization's Orphan handling, as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrphanHandling"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -4961,6 +5549,8 @@ export interface operations {
                 expiringWithinDays?: number;
                 /** @description Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one. */
                 hasExpiredClientSecrets?: boolean;
+                /** @description Only app registrations with (true), or without (false), an orphaned client secret that Lookout found and left in Entra (`orphaned` on the client secret). */
+                hasOrphanedClientSecrets?: boolean;
                 /**
                  * @description Only app registrations whose client secrets Lookout can (true),
                  *     or can't (false), rotate: see `writeAccess` on each. In an
@@ -5663,6 +6253,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClaimRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listMembershipRequests: {
+        parameters: {
+            query?: {
+                /** @description Pending requests, or decided and cancelled ones. */
+                status?: "pending" | "decided";
+                /** @description Only requests to join this Team. */
+                teamId?: string;
+                /** @description How many to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Membership requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequestList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveMembershipRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                membershipRequestId: components["parameters"]["MembershipRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideMembershipRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The approved Membership request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    denyMembershipRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                membershipRequestId: components["parameters"]["MembershipRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideMembershipRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The denied Membership request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    cancelMembershipRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                membershipRequestId: components["parameters"]["MembershipRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled Membership request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequest"];
                 };
             };
             400: components["responses"]["BadRequest"];

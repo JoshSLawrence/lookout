@@ -43,6 +43,7 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 			MaxClientSecrets:          p.MaxClientSecrets,
 			ExpiringWithinDays:        p.ExpiringWithinDays,
 			HasExpiredClientSecrets:   p.HasExpiredClientSecrets,
+			HasOrphanedClientSecrets:  p.HasOrphanedClientSecrets,
 			WriteAccess:               p.WriteAccess,
 		},
 	}
@@ -228,7 +229,7 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		return api.AppRegistrationDetail{}, err
 	}
 	for i, r := range requests {
-		out.ClaimRequests[i] = claimRequestJSON(r)
+		out.ClaimRequests[i] = claimRequestJSON(m, r)
 	}
 	byBinding := bindingNotes(list)
 	for i, b := range rotation.Bindings {
@@ -288,6 +289,7 @@ func appRegistrationJSON(a entra.AppRegistration) api.AppRegistration {
 			// Never null: sqlc can't tell that an OR of two EXISTS isn't.
 			Managed:    cs.Managed != nil && *cs.Managed,
 			Superseded: cs.Superseded,
+			Orphaned:   cs.Orphaned != nil && *cs.Orphaned,
 		}
 	}
 	for i, c := range a.Certificates {

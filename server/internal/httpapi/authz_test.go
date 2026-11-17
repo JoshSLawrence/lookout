@@ -11,11 +11,13 @@ import (
 
 // TestMembersUseOnlyMemberRoutes sends a plain Organization member to
 // every Organization-scoped endpoint of their own Organization: the routes
-// in OrgMemberRoutes, TeamRoutes, NoteRoutes, ClaimRoutes, BindingRoutes,
-// SubscriptionRoutes, DigestRoutes and ActivityRoutes get past the
-// authorization layer, and every other one answers 403 organization_admin_required before its
+// in OrgMemberRoutes, TeamRoutes, NoteRoutes, ClaimRoutes,
+// MembershipRequestRoutes, BindingRoutes, SubscriptionRoutes,
+// DigestRoutes and ActivityRoutes get past the authorization layer, and
+// every other one answers 403 organization_admin_required before its
 // handler runs. (Package tenancy then authorizes each of TeamRoutes, as
-// teams_test.go covers, package notes each of NoteRoutes, as TestNotes
+// teams_test.go covers, and of MembershipRequestRoutes, as
+// membership_requests_test.go covers, package notes each of NoteRoutes, as TestNotes
 // covers, package claims each of ClaimRoutes, as claims_test.go covers,
 // package bindings each of BindingRoutes, as bindings_test.go covers,
 // package subscriptions each of SubscriptionRoutes, as
@@ -27,7 +29,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
 	blake := h.join(avery, "contoso", "member")
-	own := &orgFixture{slug: "contoso", admin: avery, memberID: avery.accountID, teamName: "Contoso Payments"}
+	own := &orgFixture{slug: "contoso", admin: avery, memberID: avery.accountID, memberName: fakeIdentity("operator").DisplayName, teamName: "Contoso Payments"}
 	own.invitationID = h.invite(avery, "contoso", "pending@contoso.example").Id
 	own.teamID = h.createTeam(avery, "contoso", own.teamName).Id
 	// An Entra tenant to name in requests, so they're valid.
@@ -41,16 +43,20 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		t.Error("members may change the Organization defaults")
 	}
 	// Only Organization admins decide claim requests, change the
-	// Organization's time zone, and read its whole audit log.
+	// Organization's time zone and Orphan handling, read its whole audit
+	// log, and browse the member directory (ADR-0012).
 	for _, route := range []string{
 		"GET /api/v1/orgs/{orgSlug}/audit",
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
 		"PUT /api/v1/orgs/{orgSlug}/time-zone",
+		"PUT /api/v1/orgs/{orgSlug}/orphan-handling",
+		"GET /api/v1/orgs/{orgSlug}/members",
+		"GET /api/v1/orgs/{orgSlug}/members/{accountId}",
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
-			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route] ||
-			httpapi.ActivityRoutes[route] {
+			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||
+			httpapi.DigestRoutes[route] || httpapi.ActivityRoutes[route] {
 			t.Errorf("members may reach %s", route)
 		}
 	}
@@ -61,8 +67,8 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		}
 		route := ep.method + " " + ep.path
 		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
-			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route] ||
-			httpapi.ActivityRoutes[route]
+			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||
+			httpapi.DigestRoutes[route] || httpapi.ActivityRoutes[route]
 		// The second attack is the one on the attacker's own Organization.
 		a := ep.attacks(own, own)[1]
 		res := h.call(blake, ep.method, a.path, a.body)

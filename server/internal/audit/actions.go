@@ -16,13 +16,16 @@ const (
 	GroupPlatformOperators Group = "platform_operators"
 	GroupMembership        Group = "membership"
 	GroupTeams             Group = "teams"
-	GroupConnections       Group = "connections"
-	GroupSettings          Group = "settings"
-	GroupNotifications     Group = "notifications"
-	GroupAppRegistrations  Group = "app_registrations"
-	GroupClaims            Group = "claims"
-	GroupRotation          Group = "rotation"
-	GroupCleanup           Group = "cleanup"
+	// GroupMembershipRequests is Membership requests: people asking to
+	// join Teams.
+	GroupMembershipRequests Group = "membership_requests"
+	GroupConnections        Group = "connections"
+	GroupSettings           Group = "settings"
+	GroupNotifications      Group = "notifications"
+	GroupAppRegistrations   Group = "app_registrations"
+	GroupClaims             Group = "claims"
+	GroupRotation           Group = "rotation"
+	GroupCleanup            Group = "cleanup"
 )
 
 // Relation is a related object that an entry for an action must name:
@@ -75,6 +78,13 @@ var specs = []spec{
 	{TeamCreated, GroupTeams, RelTeam},
 	{TeamDeleted, GroupTeams, RelTeam},
 
+	// A Membership request is pending only while its Team exists, so every
+	// decision names it too.
+	{MembershipRequestSubmitted, GroupMembershipRequests, RelTeam},
+	{MembershipRequestApproved, GroupMembershipRequests, RelTeam},
+	{MembershipRequestDenied, GroupMembershipRequests, RelTeam},
+	{MembershipRequestCancelled, GroupMembershipRequests, RelTeam},
+
 	{EntraTenantRegistered, GroupConnections, RelEntraTenant},
 	{EntraTenantUpdated, GroupConnections, RelEntraTenant},
 	{EntraTenantRemoved, GroupConnections, RelEntraTenant},
@@ -88,7 +98,9 @@ var specs = []spec{
 	{ConnectionCleanedUp, GroupConnections, RelEntraTenant},
 
 	{OrganizationDefaultsChanged, GroupSettings, 0},
+	{OrganizationOverridesCleared, GroupSettings, 0},
 	{OrganizationTimeZoneChanged, GroupSettings, 0},
+	{OrphanHandlingChanged, GroupSettings, 0},
 
 	// A Team's Subscription names its Team.
 	{SubscriptionCreated, GroupNotifications, 0},
@@ -119,10 +131,14 @@ var specs = []spec{
 	{BindingPaused, GroupRotation, relApp},
 	{BindingResumed, GroupRotation, relApp},
 	{AppRegistrationDefaultChanged, GroupRotation, relApp},
+	{AppRegistrationOverridesCleared, GroupRotation, relApp},
 
 	{CleanupForced, GroupCleanup, relApp},
 	{ClientSecretCleanedUp, GroupCleanup, relApp},
 	{CleanupFailed, GroupCleanup, relApp},
+	{OrphanDeleted, GroupCleanup, relApp},
+	{OrphanReported, GroupCleanup, relApp},
+	{OrphanAmbiguous, GroupCleanup, relApp},
 }
 
 var specByAction = func() map[Action]spec {
@@ -138,7 +154,7 @@ var specByAction = func() map[Action]spec {
 
 // groupOrder is every group, in the order the filter lists them.
 var groupOrder = []Group{
-	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupConnections, GroupSettings,
+	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupMembershipRequests, GroupConnections, GroupSettings,
 	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup,
 }
 

@@ -42,6 +42,7 @@ const payments: Team = {
   owners: [{ id: testMeWithOrgs.account.id, displayName: "Avery Operator" }],
   myRole: "owner",
   canManage: true,
+  myMembershipRequest: null,
 };
 
 function subscription(over: Partial<Subscription> = {}): Subscription {

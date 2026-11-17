@@ -109,7 +109,8 @@ Vault.
 Self-rotation is on by default: Lookout matches the client secret you enter to
 its password credential by its hint, the first three characters Entra shows,
 and once it's within the Organization default rotation threshold, creates a
-new one named `Lookout: self-rotation <date>` with the Organization default
+new one named `Lookout: self-rotation <date> · <attempt>`, where
+`<attempt>` is 8 hex digits that name that one attempt, with the Organization default
 Lifetime. It keeps the new value encrypted, and switches to it only once Entra
 has issued tokens for it three times in a row, a few seconds apart, within two
 minutes; otherwise it removes it again and keeps the old one. The old client
@@ -202,6 +203,25 @@ are told, within 10 minutes**, even when the delta query never reports the
 deletion. This re-read adds no client secrets, which the next sync picks up,
 and never takes from the refresh budgets that people's refreshes use.
 
+The same run sweeps for orphaned client secrets: ones Lookout created but
+never received the value of. Just before each `addPassword`, a rotation or a
+connection's self-rotation records the attempt in Lookout's database, with
+the display name it asks for, which ends with 8 hex digits naming that one
+attempt, and resolves it once it tracks the client secret it created. A
+client secret is orphaned only if it's the one client secret with the exact
+display name of an attempt of this deployment that's more than an hour old
+and never resolved, and Lookout doesn't track it. So a client secret another
+deployment of Lookout, or another Organization, created is never one, nor is
+one a released Rotation binding left behind. If several client secrets have
+an attempt's display name, Lookout can't tell which it created, so it
+deletes and reports none of them, and records that in the audit log. The
+sweep reuses what the re-read read, and reads Graph only for the other app
+registrations with such an attempt, one request each. Attempts are deleted a
+week after the last of their kind. The Organization's Orphan handling, on
+the Organization defaults page, decides whether Lookout deletes them from Entra (Delete, the default) or
+leaves them and tells their Recipients once (Report only). Deleting one
+needs the same write access as rotating.
+
 Each Entra tenant shows when it last synced, when it last had a full sync,
 and, if the last sync failed, why. The worker's `/metrics` export
 `lookout_entra_sync_lag_seconds` (seconds since each tenant last synced),
@@ -217,16 +237,18 @@ registrations. It changes nothing in Entra.
 With `LOOKOUT_AZURE=fake`, an in-memory Graph stands in for Entra. It knows
 three Entra tenants, the home tenants of the fake sign-in page's people:
 
-| Tenant        | Tenant ID                              | Client ID                              | Client secret                     | Write mode  |
-| ------------- | -------------------------------------- | -------------------------------------- | --------------------------------- | ----------- |
-| Contoso       | `ec843c53-e1e9-48c9-92cf-65c23f43a754` | `5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2` | `fake-contoso-connection-secret`  | Tenant-wide |
-| Fabrikam      | `2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f` | `6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3` | `fake-fabrikam-connection-secret` | Owned-only  |
-| Tailspin Toys | `7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c` | `7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4` | `fake-tailspin-connection-secret` | Read-only   |
+| Tenant        | Tenant ID                              | Client ID                              | Client secret                     | Write mode  | Sign-in approval |
+| ------------- | -------------------------------------- | -------------------------------------- | --------------------------------- | ----------- | ---------------- |
+| Contoso       | `ec843c53-e1e9-48c9-92cf-65c23f43a754` | `5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2` | `fake-contoso-connection-secret`  | Tenant-wide | Sign-in approved |
+| Fabrikam      | `2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f` | `6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3` | `fake-fabrikam-connection-secret` | Owned-only  | Sign-in approved |
+| Tailspin Toys | `7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c` | `7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4` | `fake-tailspin-connection-secret` | Read-only   | Not yet approved |
 
 Any other tenant ID also works with one of these connections, as a copy of
 that tenant whose connection is homed there, so several Organizations can
 each register one. Registering
 Contoso with "users may sign in" lets the fake sign-in page's Blake Member
-sign in. Tests control the fake through `azure.FakeGraph`: they add and remove
-app registrations and client secrets, change owners, and change a tenant's
-write mode.
+sign in. The sign-in approval column is what each tenant's card shows for
+the fake sign-in app registration; a connection shows Unknown only once it
+loses `Application.Read.All`. Tests control the fake through
+`azure.FakeGraph`: they add and remove app registrations and client secrets,
+change owners, change a tenant's write mode, and add service principals.

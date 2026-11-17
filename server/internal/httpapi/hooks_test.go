@@ -20,6 +20,9 @@ type hooks struct {
 	// beforeRemovePassword runs before each removePassword, with the key
 	// ID.
 	beforeRemovePassword func(keyID uuid.UUID)
+	// afterAddPassword runs after each addPassword Graph answered, with the
+	// display name asked for.
+	afterAddPassword func(displayName string)
 }
 
 type hookGraph struct {
@@ -41,6 +44,14 @@ func (t hookTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uui
 		f(keyID)
 	}
 	return t.TenantGraph.RemovePassword(ctx, objectID, keyID)
+}
+
+func (t hookTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (azure.NewClientSecret, error) {
+	s, err := t.TenantGraph.AddPassword(ctx, objectID, displayName, end)
+	if f := t.h.afterAddPassword; f != nil && err == nil {
+		f(displayName)
+	}
+	return s, err
 }
 
 type hookKeyVault struct {
