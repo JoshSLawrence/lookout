@@ -483,7 +483,10 @@ export interface paths {
         };
         /**
          * List the Organization's Teams
-         * @description Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+         * @description Any member. Each Team with its Team owners, its member count and the
+         *     signed-in Account's role in it, by name. `q` and `mine` filter the
+         *     list, and `limit` bounds it; `total` counts every Team that matches
+         *     the filters, so a page can say when the list was cut short.
          */
         get: operations["listTeams"];
         put?: never;
@@ -790,6 +793,48 @@ export interface paths {
          *     page's `nextCursor`. There's no search inside `details`.
          */
         get: operations["listOrganizationAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the Organization's audit log
+         * @description Organization admins only. Every entry the filters keep, newest
+         *     first, in one file to download: CSV or JSON, as `format` says. The
+         *     filters are the audit log's, and combine the same way.
+         *
+         *     One download holds at most 10,000 entries. When the filters keep
+         *     more, it answers 400 with the code `audit_export_too_large` and
+         *     nothing else: narrow the date range, or add filters, and download
+         *     again.
+         *
+         *     Each download is itself audited, as `audit_log.exported`, recording
+         *     its format, filters and number of entries. A filter's ID that isn't
+         *     one of the Organization's objects is recorded as `unknown`.
+         *
+         *     Each API process prepares only a few downloads at once, so that
+         *     downloads can't hold every database connection. When it's busy, it
+         *     answers 429 with the code `audit_export_busy` and a `Retry-After`
+         *     header: download again after that many seconds.
+         *
+         *     In CSV, a cell that starts with `=`, `+`, `-`, `@`, a tab or a
+         *     carriage return gets a leading `'`, so a spreadsheet shows it as
+         *     text rather than running it as a formula. `details` is the entry's
+         *     details as a JSON object. JSON is an array of audit entries, as the
+         *     audit log returns them.
+         */
+        get: operations["exportOrganizationAudit"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2344,6 +2389,8 @@ export interface components {
         } | null;
         TeamList: {
             teams: components["schemas"]["Team"][];
+            /** @description How many Teams match the filters. It's more than the number listed when `limit` cut the list short. */
+            total: number;
         };
         CreateTeamRequest: {
             /** @example Payments */
@@ -3650,6 +3697,23 @@ export interface components {
              */
             eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired";
             recipient: string;
+            /**
+             * @description Why the email went to the recipient, which its footer says too:
+             *     the first recipient path that reached them. `team_member`,
+             *     `team_owner`: a Team member, or Team owner, of the Team the event
+             *     names. `team_recipient`: an extra address in a Rotation
+             *     binding's Recipients. `subscription`: a matching Subscription,
+             *     their own or a Team's they're on; which, and what it matches,
+             *     isn't said, since a Subscription's rules belong to its owner.
+             *     `organization_admin`, `organization_digest`: an Organization
+             *     admin, or a member who chose the Organization digest.
+             *     `invitee`, `requester`, `test`: the address an Invitation
+             *     invites, the Account that made a Membership request, or the
+             *     address a test email went to. Null for emails recorded before
+             *     Lookout kept reasons.
+             * @enum {string|null}
+             */
+            reason: "team_member" | "team_owner" | "team_recipient" | "subscription" | "organization_admin" | "organization_digest" | "invitee" | "requester" | "test" | null;
             /** @description Empty if Lookout couldn't render the email. */
             subject: string;
             /**
@@ -3697,7 +3761,7 @@ export interface components {
             /** @description One of these Teams claims the app registration. Not with `teamNamePattern`. */
             teamIds?: string[];
             /**
-             * @description The name of the Team that claims the app registration matches this, such as `payments-*`. Not with `teamIds`.
+             * @description The name of the Team that claimed the app registration when the event happened matches this, such as `payments-*`. It's matched against the Team's name when the email is delivered, so renaming a Team changes what the pattern matches from then on. Not with `teamIds`.
              * @example payments-*
              */
             teamNamePattern?: string;
@@ -3776,7 +3840,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description The request doesn't match this API. */
+        /** @description The request doesn't match this API. Every operation answers this when its path, query string or JSON body has text that isn't valid UTF-8 or that contains a NUL character. */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -3831,6 +3895,15 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["ValidationError"];
+            };
+        };
+        /** @description The request body is larger than 1 MiB, the most the API accepts. Any request with a larger body gets this, before it's authenticated. */
+        PayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
             };
         };
         /** @description Too many requests of this kind in a short time. The message says when to try again. */
@@ -3948,6 +4021,7 @@ export interface operations {
                     "application/json": components["schemas"]["Meta"];
                 };
             };
+            400: components["responses"]["BadRequest"];
         };
     };
     startSignIn: {
@@ -3978,6 +4052,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             /**
              * @description This client IP started signing in too often, and the request asked
              *     for JSON. The code is `too_many_attempts`, and the message says
@@ -4075,6 +4150,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -4097,6 +4173,7 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -4124,6 +4201,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listMyInvitations: {
@@ -4144,6 +4222,7 @@ export interface operations {
                     "application/json": components["schemas"]["MyInvitationList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -4165,6 +4244,7 @@ export interface operations {
                     "application/json": components["schemas"]["MyTeamList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -4412,6 +4492,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     previewOwnershipTransfer: {
@@ -4479,11 +4560,19 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listTeams: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only Teams whose name contains this, ignoring case. */
+                q?: string;
+                /** @description Only Teams the signed-in Account is on. */
+                mine?: boolean;
+                /** @description How many Teams to return. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -4493,7 +4582,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Teams, by name. */
+            /** @description The Teams that match the filters, by name. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4537,6 +4626,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     getTeam: {
@@ -4641,6 +4731,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listTeamMembers: {
@@ -4702,6 +4793,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     removeTeamMember: {
@@ -4772,6 +4864,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     createMembershipRequest: {
@@ -4805,6 +4898,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -4865,6 +4959,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listInvitations: {
@@ -4924,6 +5019,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     resendInvitation: {
@@ -5032,6 +5128,66 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    exportOrganizationAudit: {
+        parameters: {
+            query: {
+                /** @description The file's format. */
+                format: "csv" | "json";
+                /** @description Only entries written at or after this time. */
+                from?: components["parameters"]["AuditFilterFrom"];
+                /** @description Only entries written before this time. It must be after `from`. */
+                to?: components["parameters"]["AuditFilterTo"];
+                /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+                actor?: components["parameters"]["AuditFilterActor"];
+                /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                group?: components["parameters"]["AuditFilterGroup"];
+                /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                action?: components["parameters"]["AuditFilterAction"];
+                /** @description Only entries related to this Team. */
+                teamId?: components["parameters"]["AuditFilterTeam"];
+                /** @description Only entries related to this app registration, by Lookout's ID for it. */
+                appRegistrationId?: components["parameters"]["AuditFilterAppRegistration"];
+                /** @description Only entries related to this Entra tenant, by its tenant ID. */
+                entraTenantId?: components["parameters"]["AuditFilterEntraTenant"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The audit entries, as a file to download. */
+            200: {
+                headers: {
+                    /** @description `attachment`, with a file name such as `lookout-audit-contoso-20261117T093000Z.csv`. */
+                    "Content-Disposition": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/json": components["schemas"]["AuditEntry"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description This API process is preparing as many downloads as it runs at once. The code is `audit_export_busy`. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before downloading again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listOrganizationAuditActions: {
         parameters: {
             query?: never;
@@ -5053,6 +5209,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuditActions"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };
@@ -5112,6 +5269,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["ValidationFailed"];
         };
     };
@@ -5197,6 +5355,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     getOrphanHandling: {
@@ -5311,6 +5470,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listEntraTenants: {
@@ -5369,6 +5529,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     getEntraTenant: {
@@ -5461,6 +5622,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     testEntraConnection: {
@@ -5524,6 +5686,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listAppRegistrations: {
@@ -5744,6 +5907,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     setClientSecretNote: {
@@ -5780,6 +5944,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     claimAppRegistration: {
@@ -5814,6 +5979,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["GraphFailed"];
         };
@@ -5880,6 +6046,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -5915,6 +6082,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["ValidationFailed"];
             502: components["responses"]["KeyVaultFailed"];
         };
@@ -5953,6 +6121,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["ValidationFailed"];
             502: components["responses"]["KeyVaultFailed"];
         };
@@ -6025,6 +6194,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     repairRotationBinding: {
@@ -6061,6 +6231,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     setRotationBindingNote: {
@@ -6097,6 +6268,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     setAppRegistrationDefault: {
@@ -6131,6 +6303,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["ValidationFailed"];
         };
     };
@@ -6198,6 +6371,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     denyClaimRequest: {
@@ -6231,6 +6405,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     cancelClaimRequest: {
@@ -6326,6 +6501,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     denyMembershipRequest: {
@@ -6359,6 +6535,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     cancelMembershipRequest: {
@@ -6447,6 +6624,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     setMailSelfRotation: {
@@ -6478,6 +6656,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     sendTestEmail: {
@@ -6509,6 +6688,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -6595,6 +6775,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     updateMySubscription: {
@@ -6627,6 +6808,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     deleteMySubscription: {
@@ -6684,6 +6866,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listTeamSubscriptions: {
@@ -6745,6 +6928,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     updateTeamSubscription: {
@@ -6778,6 +6962,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     deleteTeamSubscription: {
@@ -6825,6 +7010,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -6855,6 +7041,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listPlatformOperators: {
@@ -6875,6 +7062,7 @@ export interface operations {
                     "application/json": components["schemas"]["PlatformOperatorList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -6906,6 +7094,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     revokePlatformOperator: {

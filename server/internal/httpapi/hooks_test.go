@@ -11,8 +11,8 @@ import (
 )
 
 // hooks let a test act in the middle of a rotation or cleanup, as another
-// request or job might: each runs, if set, just before the call it names.
-// Tests set them from the goroutine that then runs the rotation or
+// request or job might: each runs, if set, just before or after the call it
+// names. Tests set them from the goroutine that then runs the rotation or
 // cleanup.
 type hooks struct {
 	// beforeSetSecret runs before each Key Vault write.
@@ -21,7 +21,7 @@ type hooks struct {
 	// ID.
 	beforeRemovePassword func(keyID uuid.UUID)
 	// afterAddPassword runs after each addPassword Graph answered, with the
-	// display name asked for.
+	// display name asked for, before the rotation goes on.
 	afterAddPassword func(displayName string)
 }
 

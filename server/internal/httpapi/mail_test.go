@@ -88,6 +88,9 @@ func TestMailConnection(t *testing.T) {
 	if dl.Status != api.NotificationDeliveryStatusSent || dl.EventKind != api.NotificationDeliveryEventKindMailConnectionTest || dl.Recipient != "avery@contoso.example" || dl.SentAt == nil {
 		t.Errorf("test delivery = %+v", dl)
 	}
+	if dl.Reason == nil || *dl.Reason != api.NotificationDeliveryReasonTest {
+		t.Errorf("test delivery's reason = %v, want test", dl.Reason)
+	}
 	sent := h.mail.Sent()
 	if len(sent) != 1 || sent[0].Message.To != "avery@contoso.example" || sent[0].Connection.Sender != "alerts@contoso.example" {
 		t.Fatalf("sent %+v", sent)
@@ -95,7 +98,7 @@ func TestMailConnection(t *testing.T) {
 	if sent[0].Connection.ClientSecret.Reveal() != mailSecret {
 		t.Error("the Mailer didn't get the stored client secret")
 	}
-	if !strings.Contains(sent[0].Message.Text, "Avery Operator sent it") {
+	if !strings.Contains(flatText(sent[0].Message.Text), "Avery Operator sent it") {
 		t.Errorf("test email text = %q", sent[0].Message.Text)
 	}
 

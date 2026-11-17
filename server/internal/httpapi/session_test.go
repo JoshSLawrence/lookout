@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,5 +132,101 @@ func TestAPIResponsesAreNotCached(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	if got := h.get(h.client, "/api/v1/meta").Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+}
+
+// checkClearedCookie checks that a Set-Cookie clearing a __Host- cookie
+// still meets the prefix's rules: Secure, Path=/ and no Domain. A browser
+// ignores one that doesn't, so the cookie would outlive sign-out.
+func checkClearedCookie(t *testing.T, c *http.Cookie, what string) {
+	t.Helper()
+	if c == nil {
+		t.Fatalf("%s didn't clear the session cookie", what)
+	}
+	if c.MaxAge >= 0 || c.Value != "" || !c.Secure || !c.HttpOnly || c.Path != "/" || c.Domain != "" || c.SameSite != http.SameSiteLaxMode {
+		t.Errorf("%s cleared the session cookie with Max-Age=%d Value=%q Secure=%v HttpOnly=%v Path=%q Domain=%q SameSite=%v, want Max-Age<0, no value, Secure, HttpOnly, Path=/, no Domain and SameSite=Lax",
+			what, c.MaxAge, c.Value, c.Secure, c.HttpOnly, c.Path, c.Domain, c.SameSite)
+	}
+}
+
+// Clearing the session cookie, at sign-out or when it no longer works,
+// meets the __Host- prefix's rules, or browsers would keep it.
+func TestSessionCookieClearsMeetTheHostPrefixRules(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	if !strings.HasPrefix(session.CookieName, "__Host-") {
+		t.Fatalf("the session cookie is %q, want the __Host- prefix", session.CookieName)
+	}
+	b := h.signedIn("operator")
+	stolen := newBrowser(t, h.srv)
+	stolen.Jar.SetCookies(mustURL(t, h.base), b.Jar.Cookies(mustURL(t, h.base)))
+
+	res := h.call(b, http.MethodPost, "/api/v1/auth/logout", nil)
+	wantStatus(t, res, http.StatusNoContent)
+	checkClearedCookie(t, findCookie(res, session.CookieName), "sign-out")
+
+	_, res = h.me(stolen)
+	wantStatus(t, res, http.StatusUnauthorized)
+	checkClearedCookie(t, findCookie(res, session.CookieName), "a request with a dead session")
+}
+
+// Session fixation: a session cookie planted in the browser before sign-in,
+// such as the attacker's own, never becomes the signed-in session. Signing
+// in sets a new session token and ends the planted session.
+func TestSignInNeverKeepsAPlantedSession(t *testing.T) {
+	h := newHarness(t, harnessOptions{tenants: allowTenant(member.TenantID)})
+	attacker := newBrowser(t, h.srv)
+	cb := h.signIn(attacker, "member")
+	wantStatus(t, cb, http.StatusFound)
+	planted := findCookie(cb, session.CookieName)
+
+	victim := newBrowser(t, h.srv)
+	victim.Jar.SetCookies(mustURL(t, h.base), []*http.Cookie{session.Cookie(planted.Name, planted.Value, time.Hour)})
+	cb = h.signIn(victim, "operator")
+	wantStatus(t, cb, http.StatusFound)
+	issued := findCookie(cb, session.CookieName)
+	checkCookieFlags(t, issued, session.Lifetime)
+	if issued.Value == planted.Value {
+		t.Fatal("sign-in kept the planted session token")
+	}
+	me, _ := h.me(victim)
+	if me.Account.EntraObjectId != operator.ObjectID {
+		t.Errorf("the victim's browser is signed in as %s, want the operator", me.Account.DisplayName)
+	}
+	// The planted session is gone, so its holder can't follow the victim.
+	if _, res := h.me(attacker); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the planted session still works after the victim signed in over it: GET /me %d", res.StatusCode)
+	}
+	if n := h.count("SELECT count(*) FROM sessions WHERE token_hash = $1", session.Hash(planted.Value)); n != 0 {
+		t.Errorf("the planted session is still stored")
+	}
+}
+
+// Using a session moves its idle timeout, never its absolute lifetime, and
+// requests never re-issue the cookie with a later expiry.
+func TestUsingASessionNeverExtendsItsLifetime(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	cb := h.signIn(h.client, "operator")
+	wantStatus(t, cb, http.StatusFound)
+	token := findCookie(cb, session.CookieName).Value
+	expiry := func() time.Time {
+		t.Helper()
+		var at time.Time
+		if err := h.pool.QueryRow(t.Context(), "SELECT expires_at FROM sessions WHERE token_hash = $1", session.Hash(token)).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	before := expiry()
+	if lifetime := time.Until(before); lifetime > session.Lifetime || lifetime < session.Lifetime-time.Minute {
+		t.Errorf("the session expires in %v, want %v", lifetime, session.Lifetime)
+	}
+	h.exec(`UPDATE sessions SET last_seen_at = now() - interval '1 hour'`)
+	_, res := h.me(h.client)
+	wantStatus(t, res, http.StatusOK)
+	if c := findCookie(res, session.CookieName); c != nil {
+		t.Errorf("GET /me re-issued the session cookie: %v", c)
+	}
+	if after := expiry(); !after.Equal(before) {
+		t.Errorf("using the session moved its absolute expiry from %v to %v", before, after)
 	}
 }

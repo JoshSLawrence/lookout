@@ -56,6 +56,7 @@ export type ClientSecretUnreadable = Schemas["ClientSecretUnreadable"];
 export type SetMailConnectionRequest = Schemas["SetMailConnectionRequest"];
 export type NotificationDelivery = Schemas["NotificationDelivery"];
 export type ClaimRequest = Schemas["ClaimRequest"];
+export type MembershipRequest = Schemas["MembershipRequest"];
 export type ClaimResult = Schemas["ClaimResult"];
 export type ReleaseResult = Schemas["ReleaseResult"];
 export type RotationBinding = Schemas["RotationBinding"];

@@ -152,6 +152,9 @@ type harnessOptions struct {
 	// memberSearches, if set, rate-limits member searches. Most tests
 	// search too little to need it.
 	memberSearches *ratelimit.Keyed
+	// auditExports, if set, caps the audit log downloads streaming at
+	// once. Otherwise the cap is the API's, for the pool.
+	auditExports *httpapi.AuditExportLimiter
 	// clientIP finds each request's client IP.
 	clientIP clientip.Resolver
 }
@@ -247,6 +250,9 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
 
 	digestSettings := digest.New(pool, log)
+	if opts.auditExports == nil {
+		opts.auditExports = httpapi.NewAuditExportLimiter(pool.Config().MaxConns)
+	}
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:        "1.2.3",
 		Log:            log,
@@ -268,6 +274,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Orphans:         orphans.New(pool),
 		SignInStarts:    opts.signInStarts,
 		MemberSearches:  opts.memberSearches,
+		AuditExports:    opts.auditExports,
 		ClientIP:        opts.clientIP,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,

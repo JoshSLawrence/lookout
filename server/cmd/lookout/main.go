@@ -184,6 +184,8 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	recorder := notify.NewRecorder(jobs)
 	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
 	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
+	deliverer := notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...)
+	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	signInClientID, err := uuid.Parse(cfg.SignInClientID)
 	if err != nil {
 		return fmt.Errorf("%s isn't a GUID: set it to the client ID of the sign-in app registration: %w", config.EnvSignInClientID, err)
@@ -201,7 +203,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL})),
 		Entra:           entraTenants,
 		MailConnections: conns,
-		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...), conns),
+		Notifications:   notify.NewService(pool, deliverer, conns),
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
@@ -211,6 +213,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Orphans:         orphans.New(pool),
 		SignInStarts:    httpapi.NewSignInStartLimiter(nil),
 		MemberSearches:  httpapi.NewMemberSearchLimiter(nil),
+		AuditExports:    httpapi.NewAuditExportLimiter(pool.Config().MaxConns),
 		ClientIP:        clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
 	ops.Register(mux, reg, readiness(pool), log)
@@ -257,6 +260,7 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			config.EnvSignInClientID+" for the worker, as for the api")
 	}
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log, notify.Resolvers(pool)...)
+	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	// Rotations and scheduled notification events record notification
 	// events through an insert-only client, in their own transactions.
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: log})

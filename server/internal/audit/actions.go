@@ -26,6 +26,9 @@ const (
 	GroupClaims             Group = "claims"
 	GroupRotation           Group = "rotation"
 	GroupCleanup            Group = "cleanup"
+	// GroupAuditLog is what's done with the audit log itself, such as
+	// downloading it.
+	GroupAuditLog Group = "audit_log"
 )
 
 // Relation is a related object that an entry for an action must name:
@@ -125,6 +128,7 @@ var specs = []spec{
 	{RotationForced, GroupRotation, relApp},
 	{BindingRotated, GroupRotation, relApp},
 	{RotationFailed, GroupRotation, relApp},
+	{RotationRefused, GroupRotation, relApp},
 	{BindingBroken, GroupRotation, relApp},
 	{BindingRecovered, GroupRotation, relApp},
 	{BindingRepaired, GroupRotation, relApp},
@@ -139,6 +143,8 @@ var specs = []spec{
 	{OrphanDeleted, GroupCleanup, relApp},
 	{OrphanReported, GroupCleanup, relApp},
 	{OrphanAmbiguous, GroupCleanup, relApp},
+
+	{AuditLogExported, GroupAuditLog, 0},
 }
 
 var specByAction = func() map[Action]spec {
@@ -155,7 +161,7 @@ var specByAction = func() map[Action]spec {
 // groupOrder is every group, in the order the filter lists them.
 var groupOrder = []Group{
 	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupMembershipRequests, GroupConnections, GroupSettings,
-	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup,
+	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup, GroupAuditLog,
 }
 
 // GroupActions is an action group and its actions.

@@ -1,0 +1,158 @@
+package notify
+
+// emailToken is one colour of the email design system
+// (docs/design/email.md §3.1), as hex for each theme. Email can't use CSS
+// custom properties, so templates inline the light value and the <style>
+// block switches to the dark one.
+type emailToken struct {
+	Light, Dark string
+}
+
+// emailTokens is the email-safe subset of the web app's colour tokens. Each
+// value equals the web token of the same name in web/src/index.css, or the
+// one emailTokenWebName names; tokens_test.go checks both themes, and that
+// docs/design/email.md lists the same table.
+var emailTokens = map[string]emailToken{
+	"bg":              {"#f7f5f2", "#0f0e0d"},
+	"surface":         {"#ffffff", "#1a1816"},
+	"surface-2":       {"#f4f2ee", "#23201d"},
+	"border":          {"#e4e1dc", "#2e2a26"},
+	"fg":              {"#1c1917", "#f2efe9"},
+	"fg-2":            {"#5c554e", "#b3aca3"},
+	"fg-3":            {"#6f685f", "#908780"},
+	"accent":          {"#c2410c", "#fb923c"},
+	"accent-fg":       {"#ffffff", "#1c0a00"},
+	"link":            {"#b43b0a", "#fdba74"},
+	"danger":          {"#b91c1c", "#f87171"},
+	"danger-soft":     {"#fdecec", "#3b1414"},
+	"danger-soft-fg":  {"#991b1b", "#fca5a5"},
+	"warning-soft":    {"#fdf3dc", "#3a2a08"},
+	"warning-soft-fg": {"#8a4b06", "#fcd34d"},
+	"success-soft":    {"#e6f6ea", "#0f2e1a"},
+	"success-soft-fg": {"#166534", "#86efac"},
+	"info-soft":       {"#e8f0fe", "#12233f"},
+	"info-soft-fg":    {"#1e40af", "#93c5fd"},
+	"neutral-soft":    {"#efede9", "#2c2824"},
+	"neutral-soft-fg": {"#4a443e", "#d6d0c8"},
+	"accent-soft":     {"#fdeee3", "#3a1f0f"},
+	"accent-soft-fg":  {"#9a3412", "#fdba74"},
+	"mark-tile":       {"#ea580c", "#fb923c"},
+}
+
+// emailTokenWebName names the web token an email token copies, where the
+// names differ.
+var emailTokenWebName = map[string]string{
+	// The brand tile is the orange of the mark, which the web app uses
+	// for its focus ring.
+	"mark-tile": "ring",
+}
+
+// The colour properties an email class sets. Templates set them inline, as
+// the light value; the class's dark rule overrides them.
+const (
+	propColor      = "color"
+	propBackground = "background-color"
+	propBorder     = "border-color"
+)
+
+// emailDecl is one colour property an email class sets, to a token.
+type emailDecl struct {
+	Property, Token string
+}
+
+// emailClass is a class templates put on an element whose inline style
+// uses a token's light value, so that the <style> block can switch it to
+// the dark one. Every inline colour needs a class that sets the same
+// property to the same token; render_test.go checks each rendered email.
+type emailClass struct {
+	Name  string
+	Decls []emailDecl
+}
+
+// emailTones are the tones of pills and callouts (docs/design/email.md
+// §3.6–3.7), as on the web. Each tone t draws its fill from the token
+// "t-soft" and its text from "t-soft-fg".
+var emailTones = []string{"info", "success", "warning", "danger", "neutral", "accent"}
+
+// toneClasses are the classes of pills and callouts, one of each per tone:
+// lo-pill-<tone> and lo-callout-<tone>, each setting the tone's fill and
+// text.
+func toneClasses() []emailClass {
+	var out []emailClass
+	for _, component := range []string{"pill", "callout"} {
+		for _, tone := range emailTones {
+			out = append(out, emailClass{"lo-" + component + "-" + tone, []emailDecl{
+				{propBackground, tone + "-soft"}, {propColor, tone + "-soft-fg"},
+			}})
+		}
+	}
+	return out
+}
+
+// emailClasses are the colour classes the layout and content templates
+// use. Add one here, with its inline light value in the template, to use a
+// token on a new kind of element.
+var emailClasses = append([]emailClass{
+	{"lo-bg", []emailDecl{{propBackground, "bg"}}},
+	{"lo-card", []emailDecl{{propBackground, "surface"}, {propBorder, "border"}}},
+	{"lo-fg", []emailDecl{{propColor, "fg"}}},
+	{"lo-fg2", []emailDecl{{propColor, "fg-2"}}},
+	{"lo-fg3", []emailDecl{{propColor, "fg-3"}}},
+	{"lo-link", []emailDecl{{propColor, "link"}}},
+	// The button's <td> and its <a>.
+	{"lo-btn", []emailDecl{{propBackground, "accent"}, {propBorder, "accent"}}},
+	{"lo-btn-label", []emailDecl{{propColor, "accent-fg"}}},
+	{"lo-mark", []emailDecl{{propBackground, "mark-tile"}}},
+	// A definition table.
+	{"lo-surface2", []emailDecl{{propBackground, "surface-2"}, {propBorder, "border"}}},
+	// An item table's rules, and a failure's text in one of its rows.
+	{"lo-rule", []emailDecl{{propBorder, "border"}}},
+	{"lo-danger", []emailDecl{{propColor, "danger"}}},
+}, toneClasses()...)
+
+// emailRule is a rule of the <style> block's dark mode: an email class and
+// its colours' dark values. The layout adds !important to each, so they
+// beat the inline light values.
+type emailRule struct {
+	Class string
+	Decls []emailCSSDecl
+}
+
+// emailCSSDecl is a CSS property and its value.
+type emailCSSDecl struct {
+	Property, Value string
+}
+
+// darkRules are the dark rules for clients that honour
+// prefers-color-scheme: every property of every class.
+func darkRules() []emailRule {
+	return classRules(func(string) bool { return true })
+}
+
+// outlookTextRules and outlookBackgroundRules are the dark rules again for
+// Outlook.com and the Outlook apps, which ignore prefers-color-scheme and
+// mark what they recolour with data-ogsc (text and borders) and data-ogsb
+// (backgrounds) instead.
+func outlookTextRules() []emailRule {
+	return classRules(func(p string) bool { return p != propBackground })
+}
+
+func outlookBackgroundRules() []emailRule {
+	return classRules(func(p string) bool { return p == propBackground })
+}
+
+func classRules(keep func(property string) bool) []emailRule {
+	var rules []emailRule
+	for _, c := range emailClasses {
+		var decls []emailCSSDecl
+		for _, d := range c.Decls {
+			if keep(d.Property) {
+				decls = append(decls, emailCSSDecl{d.Property, emailTokens[d.Token].Dark})
+			}
+		}
+		if len(decls) > 0 {
+			rules = append(rules, emailRule{Class: c.Name, Decls: decls})
+		}
+	}
+	return rules
+}

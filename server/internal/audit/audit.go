@@ -235,6 +235,33 @@ type Filter struct {
 	// ClaimRequestsSeenBy, if set, leaves out the entries of claim
 	// requests that this member may not see. Other entries stay.
 	ClaimRequestsSeenBy *Viewer
+
+	// badActor is an actor SetActor couldn't read.
+	badActor bool
+}
+
+// SystemActor is how the actor filter names the system, as SetActor reads
+// it.
+const SystemActor = string(RoleSystem)
+
+// SetActor sets f's actor from the form the API takes it in: an Account's
+// ID, or SystemActor for the entries the system wrote. Anything else makes
+// f invalid, which ListOrganization reports as ErrInvalidFilter. Reading the
+// filter doesn't fail on its own, so callers check who may read the audit
+// log first, and a member who may not learns that, not that the actor is
+// malformed.
+func (f *Filter) SetActor(actor string) {
+	f.Actor, f.System, f.badActor = nil, false, false
+	if actor == SystemActor {
+		f.System = true
+		return
+	}
+	id, err := uuid.Parse(actor)
+	if err != nil {
+		f.badActor = true
+		return
+	}
+	f.Actor = &id
 }
 
 // Viewer is a member who isn't an Organization admin, as the claim
@@ -264,6 +291,8 @@ func (f Filter) ForAppRegistrationActivity(app uuid.UUID) Filter {
 
 func (f Filter) validate() error {
 	switch {
+	case f.badActor:
+		return fmt.Errorf("%w: actor must be an Account's ID, or %s for entries the system wrote", ErrInvalidFilter, SystemActor)
 	case f.From != nil && f.To != nil && !f.From.Before(*f.To):
 		return fmt.Errorf("%w: from must be before to", ErrInvalidFilter)
 	case f.Actor != nil && f.System:
@@ -304,6 +333,19 @@ func (f Filter) validate() error {
 //
 // TestAuditLogPerformance checks the plans.
 func (f Filter) listSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.NamedArgs) {
+	ids, args := f.idsSQL(orgID, before, limit)
+	return `SELECT a.*, actor.display_name AS actor_name
+FROM (
+    ` + ids + `
+) page
+JOIN audit_entries a ON a.id = page.id
+LEFT JOIN accounts actor ON actor.id = a.actor_account_id
+ORDER BY a.id DESC`, args
+}
+
+// idsSQL is the query for the IDs of the entries listSQL reads, newest
+// first.
+func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.NamedArgs) {
 	where := []string{"e.organization_id = ANY (@organization_ids::uuid[])", "e.id < @before"}
 	args := pgx.NamedArgs{"organization_ids": []uuid.UUID{orgID}, "before": cursor(before), "limit": limit}
 	add := func(cond, name string, v any) {
@@ -377,13 +419,7 @@ func (f Filter) listSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx
 		}
 		ids = "SELECT id FROM (\n    " + strings.Join(branches, "\n    UNION ALL\n    ") + "\n    ) branches\n    ORDER BY id DESC\n    LIMIT @limit"
 	}
-	return `SELECT a.*, actor.display_name AS actor_name
-FROM (
-    ` + ids + `
-) page
-JOIN audit_entries a ON a.id = page.id
-LEFT JOIN accounts actor ON actor.id = a.actor_account_id
-ORDER BY a.id DESC`, args
+	return ids, args
 }
 
 // ListOrganization returns a page of an Organization's audit log that f
@@ -398,7 +434,7 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 	if err != nil {
 		return Page{}, fmt.Errorf("read the audit log: %w", err)
 	}
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Row])
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByName[Row])
 	if err != nil {
 		return Page{}, fmt.Errorf("read the audit log: %w", err)
 	}

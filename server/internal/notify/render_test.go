@@ -10,10 +10,12 @@ import (
 // TestLifecycleTemplates renders each scheduled event's email: each names
 // the app registration and the client secret by display name, key ID and
 // hint, says when it expires and what happens next, links to the app
-// registration's page, and escapes what Entra or people chose in HTML.
+// registration's page, and escapes what Entra or people chose in HTML. The
+// HTML's eyebrow pill says the status in its tone, from render's clock, and
+// its lede puts the app registration's name and the date in bold.
 func TestLifecycleTemplates(t *testing.T) {
 	expires := time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC)
-	rotates := expires.Add(-30 * 24 * time.Hour)
+	rotates := expires.Add(-9 * 24 * time.Hour)
 	const url = "https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e"
 	managed := ManagedClientSecretData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll <API>",
@@ -30,46 +32,318 @@ func TestLifecycleTemplates(t *testing.T) {
 	}
 	unclaimed := unmanaged
 	unclaimed.TeamName = ""
+	expiringSoon := unmanaged
+	expiringSoon.ExpiresAt = sampleNow.Add(5 * 24 * time.Hour)
+	expired := unmanaged
+	expired.ExpiresAt = sampleNow.Add(-2 * time.Hour)
 
 	for _, c := range []struct {
+		name    string
 		kind    Kind
 		data    any
 		subject string
-		says    []string
+		// says are what both parts say. A value in <strong> is bold in
+		// the HTML only.
+		says []string
+		// pill is the eyebrow pill's tone and text.
+		pill [2]string
 	}{
-		{KindHeadsUp, headsUp, "Heads-up: a client secret of Payroll <API> rotates on 2 November 2026",
-			[]string{"2 November 2026 at 09:30 UTC", "payroll-client-secret", "superseded"}},
-		{KindDeletionWarning, managed, "Deletion warning: a superseded client secret of Payroll <API> is deleted on 2 December 2026",
-			[]string{"cleanup deletes it", "payroll-client-secret"}},
-		{KindExpiryWarning, unmanaged, "Expiry warning: a client secret of Payroll <API> expires on 2 December 2026",
-			[]string{"unmanaged", "A Team owner of"}},
-		{KindExpiryWarning, unclaimed, "Expiry warning: a client secret of Payroll <API> expires on 2 December 2026",
-			[]string{"unmanaged", "is unclaimed"}},
-		{KindExpired, unmanaged, "Expired: a client secret of Payroll <API>",
-			[]string{"never deletes unmanaged client secrets"}},
+		{"heads-up", KindHeadsUp, headsUp, "Heads-up: a client secret of Payroll <API> rotates on 23 Nov 2026",
+			[]string{"2 Dec 2026, 09:30 UTC", "<strong>23 Nov 2026, 09:30 UTC</strong>", "payroll-client-secret", "superseded"},
+			[2]string{"info", "Rotates on 23 Nov 2026"}},
+		{"heads-up soon", KindHeadsUp, managed, "Heads-up: a client secret of Payroll <API> rotates soon",
+			[]string{"2 Dec 2026, 09:30 UTC", "payroll-client-secret", "superseded"},
+			[2]string{"info", "Rotates soon"}},
+		{"deletion warning", KindDeletionWarning, managed, "Deletion warning: a superseded client secret of Payroll <API> is deleted on 2 Dec 2026",
+			[]string{"<strong>2 Dec 2026, 09:30 UTC</strong>", "cleanup deletes it", "payroll-client-secret"},
+			[2]string{"warning", "Deletes on 2 Dec 2026"}},
+		{"expiry warning", KindExpiryWarning, unmanaged, "Expiry warning: a client secret of Payroll <API> expires on 2 Dec 2026",
+			[]string{"<strong>2 Dec 2026, 09:30 UTC</strong>", "unmanaged", "A Team owner of"},
+			[2]string{"warning", "Expires in 16 days"}},
+		{"expiry warning unclaimed", KindExpiryWarning, unclaimed, "Expiry warning: a client secret of Payroll <API> expires on 2 Dec 2026",
+			[]string{"<strong>2 Dec 2026, 09:30 UTC</strong>", "unmanaged", "is unclaimed"},
+			[2]string{"warning", "Expires in 16 days"}},
+		{"expiry warning under 7 days", KindExpiryWarning, expiringSoon, "Expiry warning: a client secret of Payroll <API> expires on 21 Nov 2026",
+			[]string{"<strong>21 Nov 2026, 09:46 UTC</strong>", "unmanaged", "A Team owner of"},
+			[2]string{"danger", "Expires in 5 days"}},
+		{"expired", KindExpired, expired, "Expired: a client secret of Payroll <API>",
+			[]string{"<strong>16 Nov 2026, 07:46 UTC</strong>", "never deletes unmanaged client secrets"},
+			[2]string{"danger", "Expired"}},
 	} {
-		t.Run(string(c.kind), func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			raw, err := json.Marshal(c.data)
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "blake@contoso.example")
+			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, "", sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if msg.Subject != c.subject {
 				t.Errorf("subject = %q, want %q", msg.Subject, c.subject)
 			}
-			for _, want := range append([]string{"payroll-prod", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "2 December 2026 at 09:30 UTC", url}, c.says...) {
-				if !strings.Contains(msg.Text, want) {
+			for _, want := range append([]string{"payroll-prod", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", url}, c.says...) {
+				if text := strings.TrimSuffix(strings.TrimPrefix(want, "<strong>"), "</strong>"); !strings.Contains(flatText(msg.Text), text) {
+					t.Errorf("text doesn't say %q:\n%s", text, msg.Text)
+				}
+				if !strings.Contains(msg.HTML, want) {
+					t.Errorf("HTML doesn't say %q:\n%s", want, msg.HTML)
+				}
+			}
+			tone, text := c.pill[0], c.pill[1]
+			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {
+				t.Errorf("HTML has no %s pill %q:\n%s", tone, text, msg.HTML)
+			}
+			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "<strong>Payroll &lt;API&gt;</strong>") {
+				t.Errorf("the app registration's name isn't escaped, and bold in the lede, in HTML only:\n%s", msg.HTML)
+			}
+			if strings.Contains(msg.HTML, "<code") {
+				t.Errorf("HTML has a <code> element: IDs belong in the definition table:\n%s", msg.HTML)
+			}
+		})
+	}
+}
+
+// TestRotationFailedSaysWhy: Rotation failed says which rule made the
+// binding failing: FailingAfter failures in a row, or a failure once its
+// current client secret expires within three days.
+func TestRotationFailedSaysWhy(t *testing.T) {
+	soon, later := sampleNow.Add(2*24*time.Hour), sampleNow.Add(20*24*time.Hour)
+	const byExpiry = "and its current client secret expires within"
+	for _, c := range []struct {
+		name     string
+		failures int
+		expires  *time.Time
+		says     string
+		byExpiry bool
+	}{
+		{"once, near expiry", 1, &soon, "It has failed once, " + byExpiry, true},
+		{"three times, near expiry", 3, &soon, "It has failed 3 times in a row, " + byExpiry, true},
+		{"five times", FailingAfter, &later, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
+		{"five times, near expiry", FailingAfter, &soon, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
+		{"five times, expiry unknown", FailingAfter, nil, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			raw, err := json.Marshal(RotationFailedData{
+				OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+				VaultURI: "https://contoso-payments.vault.azure.net/", KeyVaultSecretName: "payroll-client-secret",
+				Failures: c.failures, Error: "x", CurrentExpiresAt: c.expires,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(KindRotationFailed, raw, "blake@contoso.example", Reason{}, "", sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Join(strings.Fields(msg.Text), " ")
+			for part, s := range map[string]string{"text": text, "HTML": msg.HTML} {
+				if !strings.Contains(s, c.says) {
+					t.Errorf("%s doesn't say %q:\n%s", part, c.says, s)
+				}
+				if strings.Contains(s, byExpiry) != c.byExpiry {
+					t.Errorf("%s says %q: %v, want %v", part, byExpiry, !c.byExpiry, c.byExpiry)
+				}
+			}
+		})
+	}
+}
+
+// TestHealthTemplates renders the emails about a Rotation binding or a
+// connection that needs someone: each says its status in a pill of its
+// tone, puts the error or the reason in a callout that keeps its line
+// breaks, labels its link in the text part, and escapes what Entra or
+// people chose in HTML.
+func TestHealthTemplates(t *testing.T) {
+	const appURL = "https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e"
+	const settingsURL = "https://lookout.contoso.example/o/contoso/mail"
+	const vaultURI = "https://contoso-payments.vault.azure.net/"
+	soon := sampleNow.Add(2 * 24 * time.Hour)
+	const multiline = "First <line>\n\nThird line & more"
+	failed := RotationFailedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll <API>",
+		VaultURI: vaultURI, KeyVaultSecretName: "payroll-client-secret",
+		Failures: 3, Error: multiline, CurrentExpiresAt: &soon, AppRegistrationURL: appURL,
+	}
+	// Failing at its first failure, as a binding is once its current
+	// client secret expires within three days.
+	once := failed
+	once.Failures, once.CurrentExpiresAt = 1, &soon
+	conn := ConnectionData{
+		OrganizationName: "Contoso", Connection: "the Mail connection", AppRegistrationName: "Payroll <API>", SettingsURL: settingsURL,
+	}
+	expired := ConnectionExpiryWarningData{ConnectionData: conn, ExpiresAt: sampleNow.Add(-time.Hour), Expired: true, Reason: multiline}
+	appLink := "Open the app registration:\n" + appURL
+	settingsLink := "Open the connection’s settings:\n" + settingsURL
+
+	for _, c := range []struct {
+		name string
+		kind Kind
+		data any
+		// says are what both parts say.
+		says []string
+		// pill is the eyebrow pill's tone and text.
+		pill [2]string
+		// callout is the callout's tone, or "" for none.
+		callout string
+		// link is the text part's labelled link.
+		link string
+	}{
+		{"rotation failed", KindRotationFailed, failed, []string{"3 times in a row", "payroll-client-secret", "18 Nov 2026, 09:46 UTC"},
+			[2]string{"danger", "Failing · 3 attempts"}, "danger", appLink},
+		{"rotation failed once", KindRotationFailed, once, []string{"failed once"},
+			[2]string{"danger", "Failing · 1 attempt"}, "danger", appLink},
+		{"broken binding", KindBrokenBinding, BrokenBindingData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll <API>",
+			VaultURI: vaultURI, KeyVaultSecretName: "payroll-client-secret", MissingKeyID: sampleKeyID, AppRegistrationURL: appURL,
+		}, []string{sampleKeyID, "repairs it"}, [2]string{"danger", "Broken"}, "", appLink},
+		{"deleted in Entra", KindDeletedInEntra, DeletedInEntraData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll <API>",
+			Bindings:  []string{"payroll-client-secret in " + vaultURI},
+			RestoreBy: sampleNow.Add(30 * 24 * time.Hour), AppRegistrationURL: appURL,
+		}, []string{"payroll-client-secret", vaultURI, "16 Dec 2026, 09:46 UTC"},
+			[2]string{"warning", "Deleted in Entra · bindings paused"}, "", appLink},
+		{"connection rotated", KindConnectionRotated, ConnectionRotatedData{
+			ConnectionData: conn, NewKeyID: sampleKeyID, ExpiresAt: sampleNow.Add(180 * 24 * time.Hour),
+		}, []string{sampleKeyID, "the Mail connection"}, [2]string{"success", "Rotated"}, "", settingsLink},
+		{"connection rotation failed", KindConnectionRotationFailed, ConnectionRotationFailedData{
+			ConnectionData: conn, Failures: 2, Error: multiline, CurrentExpiresAt: &soon,
+		}, []string{"2 times in a row", "18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Failing · 2 attempts"}, "danger", settingsLink},
+		{"connection expiry warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
+			ConnectionData: conn, ExpiresAt: soon, Reason: multiline,
+		}, []string{"18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Expires in 2 days"}, "warning", settingsLink},
+		{"connection expired", KindConnectionExpiryWarning, expired, []string{"expired"},
+			[2]string{"danger", "Expired"}, "warning", settingsLink},
+		{"connection expiry unknown", KindConnectionExpiryUnknown, ConnectionExpiryUnknownData{ConnectionData: conn, Reason: multiline},
+			[]string{"the Mail connection"}, [2]string{"warning", "Expiry unknown"}, "warning", settingsLink},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			raw, err := json.Marshal(c.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, "", sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range c.says {
+				if !strings.Contains(flatText(msg.Text), want) {
 					t.Errorf("text doesn't say %q:\n%s", want, msg.Text)
 				}
 				if !strings.Contains(msg.HTML, want) {
 					t.Errorf("HTML doesn't say %q:\n%s", want, msg.HTML)
 				}
 			}
-			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "Payroll &lt;API&gt;") {
-				t.Errorf("the app registration's name isn't escaped in HTML only:\n%s", msg.HTML)
+			tone, text := c.pill[0], c.pill[1]
+			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {
+				t.Errorf("HTML has no %s pill %q:\n%s", tone, text, msg.HTML)
+			}
+			if c.callout != "" {
+				if !strings.Contains(msg.HTML, `<td class="lo-callout-`+c.callout+`"`) ||
+					!strings.Contains(msg.HTML, "First &lt;line&gt;<br><br>Third line &amp; more") {
+					t.Errorf("HTML has no %s callout that keeps the line breaks:\n%s", c.callout, msg.HTML)
+				}
+				if !strings.Contains(msg.Text, multiline) {
+					t.Errorf("text doesn't keep the line breaks:\n%s", msg.Text)
+				}
+			}
+			if !strings.Contains(msg.Text, c.link) {
+				t.Errorf("text doesn't label its link %q:\n%s", c.link, msg.Text)
+			}
+			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "<strong>Payroll &lt;API&gt;</strong>") {
+				t.Errorf("the app registration's name isn't escaped, and bold, in HTML only:\n%s", msg.HTML)
+			}
+			if strings.Contains(msg.HTML, "<code") || strings.Contains(msg.HTML, "border-left:3px") {
+				t.Errorf("HTML has a <code> element or a quote bar: use the definition table and callouts:\n%s", msg.HTML)
+			}
+		})
+	}
+}
+
+// TestRequestTemplates renders the Invitation and the request emails: each
+// text part starts with a title line, the HTML's eyebrow pill says the
+// status in its tone, and what people typed is in a neutral callout that
+// keeps its line breaks, escaped.
+func TestRequestTemplates(t *testing.T) {
+	const multiline = "First <b>line</b>\n\nThird line & more"
+	const escaped = "First &lt;b&gt;line&lt;/b&gt;<br><br>Third line &amp; more"
+	submitted := ClaimRequestSubmittedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam <Connector>",
+		RequestedBy: "Sam Rivera", Justification: multiline, RequestsURL: "https://lookout.contoso.example/o/contoso/requests",
+	}
+	approved := ClaimRequestDecidedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam <Connector>",
+		Approved: true, DecidedBy: "Alex Morgan", AppRegistrationURL: "https://lookout.contoso.example/o/contoso/app-registrations/1",
+	}
+	denied := approved
+	denied.Approved, denied.Reason = false, multiline
+	auto := approved
+	auto.Approved, auto.Automatic, auto.DecidedBy, auto.Reason = false, true, "Lookout", "The Ledger Team claimed this app registration."
+	membership := MembershipRequestSubmittedData{
+		OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera", Message: multiline,
+		RequestsURL: "https://lookout.contoso.example/o/contoso/requests?kind=membership",
+	}
+	membershipDenied := MembershipRequestDecidedData{
+		OrganizationName: "Contoso", TeamName: "Payments", DecidedBy: "Alex Morgan", Reason: multiline,
+		TeamURL: "https://lookout.contoso.example/o/contoso/teams/1",
+	}
+
+	for _, c := range []struct {
+		name string
+		kind Kind
+		data any
+		// title is the text part's title, the HTML's.
+		title string
+		// pill is the eyebrow pill's tone and text.
+		pill [2]string
+		// callout is the neutral callout's title, or "" for none.
+		callout string
+	}{
+		{"invitation", KindInvitation, InvitationData{
+			OrganizationName: "Contoso", InvitedBy: "Alex Morgan", ExpiresAt: sampleNow.Add(7 * 24 * time.Hour),
+			AccountURL: "https://lookout.contoso.example/account",
+		}, "You’re invited to join Contoso", [2]string{"accent", "Invitation"}, ""},
+		{"claim request submitted", KindClaimRequestSubmitted, submitted, "The Payments Team wants to claim Fabrikam <Connector>",
+			[2]string{"accent", "Request pending"}, "Justification"},
+		{"claim request approved", KindClaimRequestDecided, approved, "The Payments Team’s claim request for Fabrikam <Connector> was approved",
+			[2]string{"success", "Approved"}, ""},
+		{"claim request denied", KindClaimRequestDecided, denied, "The Payments Team’s claim request for Fabrikam <Connector> was denied",
+			[2]string{"neutral", "Denied"}, "Reason"},
+		{"claim request denied automatically", KindClaimRequestDecided, auto, "The Payments Team’s claim request for Fabrikam <Connector> was denied",
+			[2]string{"neutral", "Denied"}, "Reason"},
+		{"membership request submitted", KindMembershipRequestSubmitted, membership, "Sam Rivera asks to join the Payments Team",
+			[2]string{"accent", "Request pending"}, "Message"},
+		{"membership request denied", KindMembershipRequestDecided, membershipDenied, "Your request to join the Payments Team was denied",
+			[2]string{"neutral", "Denied"}, "Reason"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			raw, err := json.Marshal(c.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(c.kind, raw, "dana@fabrikam.example", Reason{}, "", sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := textTitle(msg.Text); got != c.title {
+				t.Errorf("the text's title is %q, want %q", got, c.title)
+			}
+			tone, text := c.pill[0], c.pill[1]
+			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {
+				t.Errorf("HTML has no %s pill %q:\n%s", tone, text, msg.HTML)
+			}
+			hasCallout := strings.Contains(msg.HTML, `<td class="lo-callout-neutral"`)
+			if hasCallout != (c.callout != "") || (c.callout != "" && !strings.Contains(msg.HTML, `font-weight:600;">`+c.callout+`</p>`)) {
+				t.Errorf("HTML's neutral callout: %v, want %q:\n%s", hasCallout, c.callout, msg.HTML)
+			}
+			if strings.Contains(msg.HTML, "<b>") || strings.Contains(msg.HTML, "<Connector>") {
+				t.Errorf("what people or Entra chose isn't escaped in HTML:\n%s", msg.HTML)
+			}
+			if c.callout != "" && c.name != "claim request denied automatically" && !strings.Contains(msg.HTML, escaped) {
+				t.Errorf("the callout doesn't keep the line breaks, escaped:\n%s", msg.HTML)
+			}
+			if strings.Contains(msg.HTML, "border-left:3px") {
+				t.Errorf("HTML has a quote bar: use a callout:\n%s", msg.HTML)
 			}
 		})
 	}
@@ -92,23 +366,29 @@ func TestOrphanReportedTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg, err := render(KindOrphanReported, raw, "blake@contoso.example")
+		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", Reason{}, "", sampleNow)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if msg.Subject != "Orphaned client secret: Payroll <API>" {
 			t.Errorf("subject = %q", msg.Subject)
 		}
+		// The text part is wrapped at 72 columns, and the command continued
+		// over lines with a backslash, as a shell reads it.
+		text := strings.Join(strings.Fields(strings.ReplaceAll(msg.Text, " \\\n", " ")), " ")
+		if !strings.Contains(msg.Text, "  az ad app credential delete \\\n") {
+			t.Errorf("connection %v: the text part doesn't continue the command over lines:\n%s", connection, msg.Text)
+		}
 		for _, want := range []string{
-			"Lookout: payroll 2026-11-14", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "14 November 2026 at 08:00 UTC", url,
+			"Lookout: payroll 2026-11-14", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "14 Nov 2026, 08:00 UTC", url,
 			"az ad app credential delete --id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d --key-id 5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
 			"Report only", "email about this client secret again", "Payments",
 		} {
-			if !strings.Contains(msg.Text, want) || !strings.Contains(msg.HTML, want) {
+			if !strings.Contains(text, want) || !strings.Contains(msg.HTML, want) {
 				t.Errorf("connection %v: the email doesn't say %q:\n%s", connection, want, msg.Text)
 			}
 		}
-		if got := strings.Contains(msg.Text, "Lookout connection"); got != connection {
+		if got := strings.Contains(text, "Lookout connection"); got != connection {
 			t.Errorf("connection %v: mentions a Lookout connection: %v", connection, got)
 		}
 		if strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "Payroll &lt;API&gt;") {
