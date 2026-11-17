@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,7 @@ func renderSample(t *testing.T, s sample) mail.Message {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(s.kind, raw, sampleTo, sampleBaseURL)
+	msg, err := render(s.kind, raw, sampleTo, sampleBaseURL, sampleNow)
 	if err != nil {
 		t.Fatalf("render %s: %v", s.name, err)
 	}
@@ -47,9 +48,24 @@ func sampleFiles(name string, msg mail.Message) map[string]string {
 	}
 }
 
-// TestGolden renders each sample and compares it, byte for byte, with its
-// files in testdata/golden. After changing a template, run
-// `go test ./internal/notify -update` and review the diff.
+// goldenFiles are the files TestGolden compares and `mise run
+// email:samples` writes, by name: each sample's, and each component
+// gallery's HTML.
+func goldenFiles(t *testing.T) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for _, s := range samples() {
+		maps.Copy(files, sampleFiles(s.name, renderSample(t, s)))
+	}
+	for _, g := range componentGalleries {
+		files[galleryFile(g)] = renderGallery(t, g).HTML
+	}
+	return files
+}
+
+// TestGolden renders each sample and component gallery and compares it,
+// byte for byte, with its files in testdata/golden. After changing a
+// template, run `go test ./internal/notify -update` and review the diff.
 func TestGolden(t *testing.T) {
 	golden, err := os.OpenRoot(goldenDir)
 	if err != nil {
@@ -57,37 +73,34 @@ func TestGolden(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = golden.Close() })
 
-	want := map[string]bool{}
-	for _, s := range samples() {
-		files := sampleFiles(s.name, renderSample(t, s))
-		for name, got := range files {
-			want[name] = true
-			path := filepath.Join(goldenDir, name)
-			if *update {
-				if err := golden.WriteFile(name, []byte(got), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				continue
+	files := goldenFiles(t)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		got := files[name]
+		path := filepath.Join(goldenDir, name)
+		if *update {
+			if err := golden.WriteFile(name, []byte(got), 0o600); err != nil {
+				t.Fatal(err)
 			}
-			old, err := golden.ReadFile(name)
-			if err != nil {
-				t.Errorf("%s: %v: run `go test ./internal/notify -update` to write it", s.name, err)
-				continue
-			}
-			if !bytes.Equal(old, []byte(got)) {
-				t.Errorf("%s differs from what the templates render: if the change is intended, run `go test ./internal/notify -update` and review the diff\n%s",
-					path, firstDifference(string(old), got))
-			}
+			continue
+		}
+		old, err := golden.ReadFile(name)
+		if err != nil {
+			t.Errorf("%s: %v: run `go test ./internal/notify -update` to write it", path, err)
+			continue
+		}
+		if !bytes.Equal(old, []byte(got)) {
+			t.Errorf("%s differs from what the templates render: if the change is intended, run `go test ./internal/notify -update` and review the diff\n%s",
+				path, firstDifference(string(old), got))
 		}
 	}
 
-	// A golden file whose sample has gone is stale.
+	// A golden file whose sample or gallery has gone is stale.
 	entries, err := fs.ReadDir(golden.FS(), ".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if want[e.Name()] {
+		if _, ok := files[e.Name()]; ok {
 			continue
 		}
 		if *update {
@@ -137,9 +150,9 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 	}
 }
 
-// TestWriteSamples renders the sample set into the existing directory
-// LOOKOUT_EMAIL_SAMPLES names, for `mise run email:samples`. Without it,
-// it's skipped.
+// TestWriteSamples renders the sample set and the component galleries into
+// the existing directory LOOKOUT_EMAIL_SAMPLES names, for `mise run
+// email:samples`. Without it, it's skipped.
 func TestWriteSamples(t *testing.T) {
 	dir := os.Getenv(samplesEnv)
 	if dir == "" {
@@ -151,14 +164,31 @@ func TestWriteSamples(t *testing.T) {
 		t.Fatalf("open %s: %v: create the directory first", samplesEnv, err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	n := 0
-	for _, s := range samples() {
-		for name, content := range sampleFiles(s.name, renderSample(t, s)) {
-			if err := root.WriteFile(name, []byte(content), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			n++
+	files := goldenFiles(t)
+	for name, content := range files {
+		if err := root.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	t.Logf("wrote %d files to %s", n, dir)
+	t.Logf("wrote %d files to %s", len(files), dir)
+}
+
+// renderedEmail is an email the design checks read: a sample, or a
+// component gallery.
+type renderedEmail struct {
+	name string
+	msg  mail.Message
+}
+
+// allEmails renders every sample and component gallery.
+func allEmails(t *testing.T) []renderedEmail {
+	t.Helper()
+	var out []renderedEmail
+	for _, s := range samples() {
+		out = append(out, renderedEmail{s.name, renderSample(t, s)})
+	}
+	for _, g := range componentGalleries {
+		out = append(out, renderedEmail{galleryFile(g), renderGallery(t, g)})
+	}
+	return out
 }

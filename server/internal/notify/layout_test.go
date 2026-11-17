@@ -10,12 +10,12 @@ import (
 	"testing"
 )
 
-// TestEmailFrame checks every sample's HTML has the frame
-// docs/design/email.md §3.3–3.10 describes.
+// TestEmailFrame checks every sample's and component gallery's HTML has
+// the frame docs/design/email.md §3.3–3.10 describes.
 func TestEmailFrame(t *testing.T) {
-	for _, s := range samples() {
-		t.Run(s.name, func(t *testing.T) {
-			msg := renderSample(t, s)
+	for _, e := range allEmails(t) {
+		t.Run(e.name, func(t *testing.T) {
+			msg := e.msg
 			h := msg.HTML
 			title := regexp.MustCompile(`<title>([^<]*)</title>`).FindStringSubmatch(h)
 			if title == nil || html.UnescapeString(title[1]) != msg.Subject {
@@ -55,17 +55,30 @@ func TestEmailFrame(t *testing.T) {
 	}
 }
 
-// TestLayoutTablesArePresentation: every table the layout draws, the
-// button's included, is a layout table.
+// TestLayoutTablesArePresentation: every table the layout and the
+// components draw is a layout table, but for the definition table, a data
+// table with a caption.
 func TestLayoutTablesArePresentation(t *testing.T) {
-	src, err := fs.ReadFile(templateFS, "templates/layout.html.tmpl")
-	if err != nil {
-		t.Fatal(err)
+	tables := []string{string(msoOpen)}
+	for _, path := range htmlFiles {
+		src, err := fs.ReadFile(templateFS, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, regexp.MustCompile(`<table[^>]*>(?:\s*<caption)?`).FindAllString(string(src), -1)...)
 	}
-	for _, table := range append(regexp.MustCompile(`<table[^>]*>`).FindAllString(string(src), -1), string(msoOpen)) {
-		if !strings.Contains(table, `role="presentation"`) {
+	data := 0
+	for _, table := range tables {
+		switch {
+		case strings.Contains(table, `role="presentation"`):
+		case strings.HasSuffix(table, "<caption"):
+			data++
+		default:
 			t.Errorf("a layout table has no role=\"presentation\": %s", table)
 		}
+	}
+	if data != 1 {
+		t.Errorf("found %d data tables, want 1, the definition table", data)
 	}
 }
 
@@ -99,7 +112,7 @@ func TestFrameEscapes(t *testing.T) {
 // TestFooterWithoutBaseURL: without LOOKOUT_PUBLIC_BASE_URL the footer
 // still names the recipient, but has no links.
 func TestFooterWithoutBaseURL(t *testing.T) {
-	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, "")
+	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, "", sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,15 +178,16 @@ func tokensWithLight(hex string) []string {
 	return names
 }
 
-// TestDarkModeCoversEveryColour: in every sample, each element that sets a
-// colour inline, as a style property or bgcolor, has an email class that
+// TestDarkModeCoversEveryColour: in every sample and component gallery,
+// each element that sets a colour inline, as a style property or bgcolor,
+// has an email class that
 // sets the same property to the token with that light value, so the dark
 // rules switch it. And every link sets its own colour, so no client's blue
 // shows.
 func TestDarkModeCoversEveryColour(t *testing.T) {
-	for _, s := range samples() {
-		t.Run(s.name, func(t *testing.T) {
-			for _, el := range walkBody(t, renderSample(t, s).HTML) {
+	for _, e := range allEmails(t) {
+		t.Run(e.name, func(t *testing.T) {
+			for _, el := range walkBody(t, e.msg.HTML) {
 				if el.tag == "a" && el.color == "" {
 					t.Errorf("a link has no colour of its own: %s", el.raw)
 				}
@@ -224,20 +238,20 @@ func TestColourDecl(t *testing.T) {
 }
 
 // TestTextContrast: every text colour on every background in every sample
-// is a pair docs/design/email.md lists, and so passes TestEmailContrast's
-// check of at least 4.5:1 in both themes.
+// and component gallery is a pair docs/design/email.md lists, and so passes
+// TestEmailContrast's check of at least 4.5:1 in both themes.
 func TestTextContrast(t *testing.T) {
 	listed := map[[2]string]bool{}
 	for _, p := range docPairs(t) {
 		listed[[2]string{p.fg, p.bg}] = true
 	}
 	seen := map[[2]string]string{}
-	for _, s := range samples() {
-		for _, el := range walkBody(t, renderSample(t, s).HTML) {
+	for _, e := range allEmails(t) {
+		for _, el := range walkBody(t, e.msg.HTML) {
 			if el.text != "" {
 				pair := [2]string{el.color, el.background}
 				if _, ok := seen[pair]; !ok {
-					seen[pair] = s.name + ": " + el.text
+					seen[pair] = e.name + ": " + el.text
 				}
 			}
 		}

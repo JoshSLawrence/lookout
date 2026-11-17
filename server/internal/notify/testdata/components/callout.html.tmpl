@@ -1,0 +1,9 @@
+{{define "content" -}}
+{{template "callout" (callout "info" "Scheduled" "Lookout rotates it on 2 Nov 2026.")}}
+{{template "callout" (callout "success" "Fixed" "The Rotation binding is healthy again.")}}
+{{template "callout" (callout "warning" "Why Lookout isn’t rotating it" "Self-rotation is off for this connection. Turn it on, or enter a new client secret before it expires.")}}
+{{template "callout" (callout "danger" "What went wrong, and what to do" "Key Vault answered HTTP 403 (Forbidden): the Entra connection of Contoso can’t set secrets in contoso-payments.\nGrant it the Key Vault Secrets Officer role on the vault, then force a rotation.")}}
+{{template "callout" (callout "neutral" "Justification" "Payments runs the nightly Fabrikam reconciliation job that signs in with this app registration.\nWe need its client secret rotated into our vault before the January audit.")}}
+{{template "callout" (callout "accent" "" "A callout without a title.")}}
+{{template "callout" (callout "neutral" .Hostile .HostileMultiline)}}
+{{- end}}

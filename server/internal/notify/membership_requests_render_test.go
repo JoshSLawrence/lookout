@@ -52,7 +52,7 @@ func TestMembershipRequestTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "dana@fabrikam.example", "")
+			msg, err := render(c.kind, raw, "dana@fabrikam.example", "", sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}

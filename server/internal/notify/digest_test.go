@@ -32,7 +32,7 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(KindTeamDigest, raw, "blake@contoso.example", "")
+	msg, err := render(KindTeamDigest, raw, "blake@contoso.example", "", sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", "")
+	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", "", sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}

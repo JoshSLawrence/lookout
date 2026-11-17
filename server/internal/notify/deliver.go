@@ -405,7 +405,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 // send renders the event for one delivery and sends it, returning the
 // subject it rendered. Its Message-ID comes from the delivery's ID.
 func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, dl dbq.NotificationDelivery) (string, error) {
-	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient, d.PublicBaseURL)
+	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient, d.PublicBaseURL, time.Now())
 	if err != nil {
 		return "", mail.Permanent(err)
 	}

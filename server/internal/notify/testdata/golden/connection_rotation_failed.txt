@@ -13,4 +13,4 @@ Add it as an owner in Entra, then force a rotation.
 
 Lookout keeps trying.
 
-https://lookout.contoso.example/o/contoso/settings/mail
+https://lookout.contoso.example/o/contoso/mail
