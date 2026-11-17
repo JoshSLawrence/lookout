@@ -53,9 +53,10 @@ Run `mise tasks` for the full list. The main ones:
 | ----------------------- | ------------------------------------------------------------------- |
 | `mise run dev`          | Run the stack from source                                           |
 | `mise run gen`          | Regenerate the Go server, TypeScript client and sqlc code           |
-| `mise run lint`         | golangci-lint, ESLint, Prettier, Redocly, actionlint and shellcheck |
+| `mise run lint`         | golangci-lint, ESLint, Prettier, Redocly, actionlint, zizmor and shellcheck |
 | `mise run fmt`          | Format Go, web and shell code                                       |
-| `mise run test`         | Go tests (with Postgres from Compose), web unit tests and shell helper tests |
+| `mise run test`         | Go tests (with Postgres from Compose), web unit tests, shell helper tests and Compose hardening checks |
+| `mise run audit`        | Known vulnerabilities: govulncheck, `pnpm audit` of the production dependencies and a Trivy scan of the built images |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
 | `mise run test:emails`  | Axe-check every email sample and screenshot a representative set, in the pinned Playwright container |

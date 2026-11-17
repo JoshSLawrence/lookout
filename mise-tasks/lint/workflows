@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#MISE description="Audit GitHub Actions workflows and actions for security problems with zizmor: fails on a medium or high finding"
+#MISE sources=[".github/**/*"]
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd zizmor "Run 'mise install zizmor'."
+require_cmd jq "Run 'mise install jq'."
+
+# With GH_TOKEN set, zizmor also runs its online audits, such as known
+# vulnerable actions and impostor commits; without it, only offline ones.
+mode=(--offline)
+[[ -z "${GH_TOKEN:-}" ]] || mode=()
+
+# Show every finding, the low ones included...
+log_step "zizmor"
+run zizmor "${mode[@]}" --no-exit-codes .github
+
+# ...but fail only on medium and high ones, as pnpm audit and Trivy fail
+# only from high. Low findings are hardening advice to weigh, not defects.
+blocking="$(zizmor "${mode[@]}" --format json --min-severity medium .github 2>/dev/null | jq length)"
+[[ "$blocking" -eq 0 ]] ||
+  die "zizmor found $blocking medium or high finding(s), shown above. Fix each; see the audit's documentation link for how."
+log_ok "zizmor found no medium or high findings"
