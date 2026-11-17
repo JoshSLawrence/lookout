@@ -457,6 +457,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a Team's Activity
+         * @description The Team's own audit entries: those related to it, such as changes
+         *     to its membership and settings, its claims and releases, and what
+         *     happened to app registrations while it claimed them. Newest first,
+         *     one page at a time. Its Team members and Organization admins can
+         *     read it; to any other member, it answers 404.
+         *
+         *     The filters are the Organization audit log's, less the Team, and
+         *     combine in the same way. Ask for the next page with the same
+         *     filters and the previous page's `nextCursor`.
+         */
+        get: operations["listTeamActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete": {
         parameters: {
             query?: never;
@@ -547,6 +575,36 @@ export interface paths {
          */
         put: operations["setTeamMemberRole"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask to join a Team
+         * @description Submits a Membership request: the signed-in Account asks to join the
+         *     Team as a Team member, with an optional message. Any Organization
+         *     member who isn't on the Team can, except Organization admins, who
+         *     add themselves directly (409 `admin_can_join_directly`). The Team's
+         *     Team owners are emailed, and one of them, or an Organization admin,
+         *     approves or denies it. Already on the Team, or already asking to
+         *     join it, answers 409. Claim requests and Membership requests share one
+         *     budget: each Account may submit 10 of them an hour in an
+         *     Organization, and past that it answers 429 with `Retry-After`.
+         *     Asking to join the same Team again within the hour, such as after
+         *     cancelling, emails nobody.
+         */
+        post: operations["createMembershipRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -996,6 +1054,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an app registration's Activity
+         * @description Every audit entry related to the app registration, over its whole
+         *     history, including those from before the Team that claims it now
+         *     claimed it. Newest first, one page at a time. Team members of the
+         *     Team that claims it now, and Organization admins, can read it, so
+         *     access follows the claim; to any other member, it answers 404.
+         *     Organization admins see every claim request's entries; a Team
+         *     member, only those of their own Teams' claim requests and their
+         *     own, as `GET /api/v1/orgs/{orgSlug}/claim-requests` lists them.
+         *
+         *     The filters are the Organization audit log's, less the app
+         *     registration and its Entra tenant, and combine in the same way. Ask
+         *     for the next page with the same filters and the previous page's
+         *     `nextCursor`.
+         */
+        get: operations["listAppRegistrationActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh": {
         parameters: {
             query?: never;
@@ -1154,9 +1244,10 @@ export interface paths {
          *     or denies it. Team owners of the Team, and Organization admins, can.
          *     A Team can have one pending request per app registration, and an
          *     app registration that's claimed, deleted in Entra or a connection's
-         *     can't be requested: those answer 409. Each Account may submit 10
-         *     claim requests an hour in an Organization; past that it answers 429
-         *     with `Retry-After`. A Team submitting again for the same app
+         *     can't be requested: those answer 409. Claim requests and Membership
+         *     requests share one budget: each Account may submit 10 of them an
+         *     hour in an Organization, and past that it answers 429 with
+         *     `Retry-After`. A Team submitting again for the same app
          *     registration within the hour, such as after cancelling, emails
          *     nobody.
          */
@@ -1478,6 +1569,101 @@ export interface paths {
          *     it can. A request that's no longer pending answers 409.
          */
         post: operations["cancelClaimRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/membership-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Membership requests
+         * @description For the Requests view. Organization admins see every Membership
+         *     request; other members see those to join the Teams they're a Team
+         *     owner of, and their own. `status=pending` lists pending ones,
+         *     oldest first; `status=decided` lists approved, denied and cancelled
+         *     ones, newest first. Each says whether the signed-in Account may
+         *     decide or cancel it.
+         */
+        get: operations["listMembershipRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a Membership request
+         * @description Team owners of the Team, and Organization admins, but never the
+         *     requester (403 `own_request`). Anyone else who can't see the
+         *     request gets 404. The requester joins the Team as a Team member and
+         *     is emailed. The reason is optional. A request that's no longer
+         *     pending answers 409.
+         */
+        post: operations["approveMembershipRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deny a Membership request
+         * @description Team owners of the Team, and Organization admins, but never the
+         *     requester (403 `own_request`). Anyone else who can't see the
+         *     request gets 404. The requester is emailed, with the reason if one
+         *     is given. A request that's no longer pending answers 409.
+         */
+        post: operations["denyMembershipRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel your Membership request
+         * @description Withdraws a pending Membership request. Only the Account that asked
+         *     can: its Team owners and Organization admins get 403, and anyone
+         *     else who can't see it 404. A request that's no longer pending
+         *     answers 409.
+         */
+        post: operations["cancelMembershipRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2002,7 +2188,15 @@ export interface components {
             myRole: "member" | "owner" | null;
             /** @description Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin. */
             canManage: boolean;
+            myMembershipRequest: components["schemas"]["PendingMembershipRequest"];
         };
+        /** @description The signed-in Account's pending request to join the Team, or null if it has none. */
+        PendingMembershipRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            createdAt: string;
+        } | null;
         TeamList: {
             teams: components["schemas"]["Team"][];
         };
@@ -2773,6 +2967,11 @@ export interface components {
              *     Team owner of the claiming Team, or an Organization admin.
              */
             canManageBindings: boolean;
+            /**
+             * @description Whether the signed-in Account may read its Activity: a Team
+             *     member of the Team that claims it now, or an Organization admin.
+             */
+            canSeeActivity: boolean;
         };
         ClientSecretNote: {
             /** Format: uuid */
@@ -3088,6 +3287,10 @@ export interface components {
              *     claimed otherwise or the Team was deleted.
              */
             automatic: boolean;
+            /** @description Whether the signed-in Account may approve or deny it now. Only Organization admins decide claim requests, while they're pending. */
+            canDecide: boolean;
+            /** @description Whether the signed-in Account may cancel it now. Only its submitter can, while it's pending. */
+            canCancel: boolean;
         };
         ClaimRequestAppRegistration: {
             /** Format: uuid */
@@ -3114,6 +3317,47 @@ export interface components {
         } | null;
         ClaimRequestList: {
             claimRequests: components["schemas"]["ClaimRequest"][];
+        };
+        CreateMembershipRequestRequest: {
+            /** @description Optional. Why you want to join, for the Team's owners. */
+            message?: string;
+        };
+        DecideMembershipRequestRequest: {
+            /** @description Optional. Why, for the requester. */
+            reason?: string;
+        };
+        /** @description An Organization member's request to join a Team as a Team member. */
+        MembershipRequest: {
+            /** Format: uuid */
+            id: string;
+            team: components["schemas"]["ClaimRequestTeam"];
+            requestedBy: components["schemas"]["ClaimRequestAccount"];
+            /** @description The requester's message to the Team's owners, if they wrote one. */
+            message: string | null;
+            status: components["schemas"]["ClaimRequestStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was approved, denied or cancelled. Null while it's pending.
+             */
+            decidedAt: string | null;
+            decidedBy: components["schemas"]["ClaimRequestAccount"];
+            /** @description Why it was decided as it was, if anyone said, or what decided it automatically. */
+            reason: string | null;
+            /**
+             * @description Whether Lookout decided it: approved because someone added the
+             *     requester to the Team directly, or cancelled because the Team
+             *     was deleted or the requester left the Organization.
+             */
+            automatic: boolean;
+            /** @description Whether the signed-in Account may approve or deny it now, as a Team owner of the Team or an Organization admin, while it's pending. */
+            canDecide: boolean;
+            /** @description Whether the signed-in Account may cancel it now. Only the requester can, while it's pending. */
+            canCancel: boolean;
+        };
+        MembershipRequestList: {
+            membershipRequests: components["schemas"]["MembershipRequest"][];
         };
         MailConnection: {
             /**
@@ -3171,7 +3415,7 @@ export interface components {
              * @description What the email is about.
              * @enum {string}
              */
-            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired";
+            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired";
             recipient: string;
             /** @description Empty if Lookout couldn't render the email. */
             subject: string;
@@ -3414,6 +3658,7 @@ export interface components {
         KeyId: string;
         ClaimRequestId: string;
         TeamId: string;
+        MembershipRequestId: string;
         SubscriptionId: string;
         /**
          * @description Who becomes a Team owner in this same action, when you demote or
@@ -3422,6 +3667,22 @@ export interface components {
          *     Team would otherwise lose its last Team owner.
          */
         ReplacementOwnerId: string;
+        /** @description Only entries written at or after this time. */
+        AuditFilterFrom: string;
+        /** @description Only entries written before this time. It must be after `from`. */
+        AuditFilterTo: string;
+        /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+        AuditFilterActor: string;
+        /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+        AuditFilterGroup: string;
+        /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+        AuditFilterAction: string;
+        /** @description Only entries related to this Team. */
+        AuditFilterTeam: string;
+        /** @description Only entries related to this app registration, by Lookout's ID for it. */
+        AuditFilterAppRegistration: string;
+        /** @description Only entries related to this Entra tenant, by its tenant ID. */
+        AuditFilterEntraTenant: string;
         /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
         AuditCursor: string;
         /** @description How many entries to return. */
@@ -4016,6 +4277,52 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listTeamActivity: {
+        parameters: {
+            query?: {
+                /** @description Only entries written at or after this time. */
+                from?: components["parameters"]["AuditFilterFrom"];
+                /** @description Only entries written before this time. It must be after `from`. */
+                to?: components["parameters"]["AuditFilterTo"];
+                /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+                actor?: components["parameters"]["AuditFilterActor"];
+                /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                group?: components["parameters"]["AuditFilterGroup"];
+                /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                action?: components["parameters"]["AuditFilterAction"];
+                /** @description Only entries related to this app registration, by Lookout's ID for it. */
+                appRegistrationId?: components["parameters"]["AuditFilterAppRegistration"];
+                /** @description Only entries related to this Entra tenant, by its tenant ID. */
+                entraTenantId?: components["parameters"]["AuditFilterEntraTenant"];
+                /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
+                cursor?: components["parameters"]["AuditCursor"];
+                /** @description How many entries to return. */
+                limit?: components["parameters"]["AuditLimit"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the Team's audit entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     deleteTeam: {
         parameters: {
             query?: never;
@@ -4175,6 +4482,40 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    createMembershipRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMembershipRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The pending Membership request. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getTeamDigest: {
@@ -4357,21 +4698,21 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only entries written at or after this time. */
-                from?: string;
+                from?: components["parameters"]["AuditFilterFrom"];
                 /** @description Only entries written before this time. It must be after `from`. */
-                to?: string;
+                to?: components["parameters"]["AuditFilterTo"];
                 /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
-                actor?: string;
+                actor?: components["parameters"]["AuditFilterActor"];
                 /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
-                group?: string;
+                group?: components["parameters"]["AuditFilterGroup"];
                 /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
-                action?: string;
+                action?: components["parameters"]["AuditFilterAction"];
                 /** @description Only entries related to this Team. */
-                teamId?: string;
+                teamId?: components["parameters"]["AuditFilterTeam"];
                 /** @description Only entries related to this app registration, by Lookout's ID for it. */
-                appRegistrationId?: string;
+                appRegistrationId?: components["parameters"]["AuditFilterAppRegistration"];
                 /** @description Only entries related to this Entra tenant, by its tenant ID. */
-                entraTenantId?: string;
+                entraTenantId?: components["parameters"]["AuditFilterEntraTenant"];
                 /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
                 cursor?: components["parameters"]["AuditCursor"];
                 /** @description How many entries to return. */
@@ -4902,6 +5243,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppRegistrationDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAppRegistrationActivity: {
+        parameters: {
+            query?: {
+                /** @description Only entries written at or after this time. */
+                from?: components["parameters"]["AuditFilterFrom"];
+                /** @description Only entries written before this time. It must be after `from`. */
+                to?: components["parameters"]["AuditFilterTo"];
+                /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+                actor?: components["parameters"]["AuditFilterActor"];
+                /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                group?: components["parameters"]["AuditFilterGroup"];
+                /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                action?: components["parameters"]["AuditFilterAction"];
+                /** @description Only entries related to this Team. */
+                teamId?: components["parameters"]["AuditFilterTeam"];
+                /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
+                cursor?: components["parameters"]["AuditCursor"];
+                /** @description How many entries to return. */
+                limit?: components["parameters"]["AuditLimit"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the app registration's audit entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -5491,6 +5877,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClaimRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listMembershipRequests: {
+        parameters: {
+            query?: {
+                /** @description Pending requests, or decided and cancelled ones. */
+                status?: "pending" | "decided";
+                /** @description Only requests to join this Team. */
+                teamId?: string;
+                /** @description How many to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Membership requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequestList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveMembershipRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                membershipRequestId: components["parameters"]["MembershipRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideMembershipRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The approved Membership request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    denyMembershipRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                membershipRequestId: components["parameters"]["MembershipRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideMembershipRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The denied Membership request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    cancelMembershipRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                membershipRequestId: components["parameters"]["MembershipRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled Membership request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRequest"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -93,6 +93,7 @@ const payrollApi: AppRegistrationDetail = {
   bindings: [],
   appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
   canManageBindings: false,
+  canSeeActivity: false,
 };
 
 describe("AppShell", () => {
@@ -325,6 +326,8 @@ describe("the sidebar", () => {
           decidedBy: null,
           reason: null,
           automatic: false,
+          canDecide: true,
+          canCancel: true,
         },
       ]),
     );

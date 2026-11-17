@@ -58,6 +58,13 @@ tags:
       otherwise the Team submits a claim request, which an Organization
       admin approves or denies. Organization admins can claim directly for
       any Team. Releasing ends a claim.
+  - name: membership-requests
+    description: |
+      Membership requests: an Organization member asks to join a Team as a
+      Team member, and one of its Team owners, or an Organization admin,
+      approves or denies it. Adding the requester to the Team directly
+      approves it; deleting the Team, or removing the requester from the
+      Organization, cancels it.
   - name: bindings
     description: |
       Rotation bindings: which Key Vault secret a claimed app registration's
@@ -772,6 +779,47 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/activity:
+    get:
+      operationId: listTeamActivity
+      summary: Read a Team's Activity
+      description: |
+        The Team's own audit entries: those related to it, such as changes
+        to its membership and settings, its claims and releases, and what
+        happened to app registrations while it claimed them. Newest first,
+        one page at a time. Its Team members and Organization admins can
+        read it; to any other member, it answers 404.
+
+        The filters are the Organization audit log's, less the Team, and
+        combine in the same way. Ask for the next page with the same
+        filters and the previous page's `nextCursor`.
+      tags:
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/AuditFilterFrom"
+        - $ref: "#/components/parameters/AuditFilterTo"
+        - $ref: "#/components/parameters/AuditFilterActor"
+        - $ref: "#/components/parameters/AuditFilterGroup"
+        - $ref: "#/components/parameters/AuditFilterAction"
+        - $ref: "#/components/parameters/AuditFilterAppRegistration"
+        - $ref: "#/components/parameters/AuditFilterEntraTenant"
+        - $ref: "#/components/parameters/AuditCursor"
+        - $ref: "#/components/parameters/AuditLimit"
+      responses:
+        "200":
+          description: One page of the Team's audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/delete:
     post:
       operationId: deleteTeam
@@ -942,6 +990,55 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests:
+    post:
+      operationId: createMembershipRequest
+      summary: Ask to join a Team
+      description: |
+        Submits a Membership request: the signed-in Account asks to join the
+        Team as a Team member, with an optional message. Any Organization
+        member who isn't on the Team can, except Organization admins, who
+        add themselves directly (409 `admin_can_join_directly`). The Team's
+        Team owners are emailed, and one of them, or an Organization admin,
+        approves or denies it. Already on the Team, or already asking to
+        join it, answers 409. Claim requests and Membership requests share one
+        budget: each Account may submit 10 of them an hour in an
+        Organization, and past that it answers 429 with `Retry-After`.
+        Asking to join the same Team again within the hour, such as after
+        cancelling, emails nobody.
+      tags:
+        - membership-requests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMembershipRequestRequest"
+      responses:
+        "201":
+          description: The pending Membership request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembershipRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/digest:
     get:
       operationId: getTeamDigest
@@ -1144,54 +1241,14 @@ paths:
         - audit
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
-        - name: from
-          in: query
-          description: Only entries written at or after this time.
-          schema:
-            type: string
-            format: date-time
-        - name: to
-          in: query
-          description: Only entries written before this time. It must be after `from`.
-          schema:
-            type: string
-            format: date-time
-        - name: actor
-          in: query
-          description: Only entries written by this Account, given by its ID, or by the system, given as `system`.
-          schema:
-            type: string
-            pattern: "^(system|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
-        - name: group
-          in: query
-          description: Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
-          schema:
-            type: string
-            pattern: "^[a-z_]{1,64}$"
-        - name: action
-          in: query
-          description: Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
-          schema:
-            type: string
-            pattern: "^[a-z_.]{1,128}$"
-        - name: teamId
-          in: query
-          description: Only entries related to this Team.
-          schema:
-            type: string
-            format: uuid
-        - name: appRegistrationId
-          in: query
-          description: Only entries related to this app registration, by Lookout's ID for it.
-          schema:
-            type: string
-            format: uuid
-        - name: entraTenantId
-          in: query
-          description: Only entries related to this Entra tenant, by its tenant ID.
-          schema:
-            type: string
-            format: uuid
+        - $ref: "#/components/parameters/AuditFilterFrom"
+        - $ref: "#/components/parameters/AuditFilterTo"
+        - $ref: "#/components/parameters/AuditFilterActor"
+        - $ref: "#/components/parameters/AuditFilterGroup"
+        - $ref: "#/components/parameters/AuditFilterAction"
+        - $ref: "#/components/parameters/AuditFilterTeam"
+        - $ref: "#/components/parameters/AuditFilterAppRegistration"
+        - $ref: "#/components/parameters/AuditFilterEntraTenant"
         - $ref: "#/components/parameters/AuditCursor"
         - $ref: "#/components/parameters/AuditLimit"
       responses:
@@ -1865,6 +1922,50 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity:
+    get:
+      operationId: listAppRegistrationActivity
+      summary: Read an app registration's Activity
+      description: |
+        Every audit entry related to the app registration, over its whole
+        history, including those from before the Team that claims it now
+        claimed it. Newest first, one page at a time. Team members of the
+        Team that claims it now, and Organization admins, can read it, so
+        access follows the claim; to any other member, it answers 404.
+        Organization admins see every claim request's entries; a Team
+        member, only those of their own Teams' claim requests and their
+        own, as `GET /api/v1/orgs/{orgSlug}/claim-requests` lists them.
+
+        The filters are the Organization audit log's, less the app
+        registration and its Entra tenant, and combine in the same way. Ask
+        for the next page with the same filters and the previous page's
+        `nextCursor`.
+      tags:
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/AuditFilterFrom"
+        - $ref: "#/components/parameters/AuditFilterTo"
+        - $ref: "#/components/parameters/AuditFilterActor"
+        - $ref: "#/components/parameters/AuditFilterGroup"
+        - $ref: "#/components/parameters/AuditFilterAction"
+        - $ref: "#/components/parameters/AuditFilterTeam"
+        - $ref: "#/components/parameters/AuditCursor"
+        - $ref: "#/components/parameters/AuditLimit"
+      responses:
+        "200":
+          description: One page of the app registration's audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh:
     post:
       operationId: refreshAppRegistration
@@ -2108,9 +2209,10 @@ paths:
         or denies it. Team owners of the Team, and Organization admins, can.
         A Team can have one pending request per app registration, and an
         app registration that's claimed, deleted in Entra or a connection's
-        can't be requested: those answer 409. Each Account may submit 10
-        claim requests an hour in an Organization; past that it answers 429
-        with `Retry-After`. A Team submitting again for the same app
+        can't be requested: those answer 409. Claim requests and Membership
+        requests share one budget: each Account may submit 10 of them an
+        hour in an Organization, and past that it answers 429 with
+        `Retry-After`. A Team submitting again for the same app
         registration within the hour, such as after cancelling, emails
         nobody.
       tags:
@@ -2653,6 +2755,172 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ClaimRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/membership-requests:
+    get:
+      operationId: listMembershipRequests
+      summary: List Membership requests
+      description: |
+        For the Requests view. Organization admins see every Membership
+        request; other members see those to join the Teams they're a Team
+        owner of, and their own. `status=pending` lists pending ones,
+        oldest first; `status=decided` lists approved, denied and cancelled
+        ones, newest first. Each says whether the signed-in Account may
+        decide or cancel it.
+      tags:
+        - membership-requests
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: status
+          in: query
+          description: Pending requests, or decided and cancelled ones.
+          schema:
+            type: string
+            enum:
+              - pending
+              - decided
+            default: pending
+        - name: teamId
+          in: query
+          description: Only requests to join this Team.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: How many to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: The Membership requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembershipRequestList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve:
+    post:
+      operationId: approveMembershipRequest
+      summary: Approve a Membership request
+      description: |
+        Team owners of the Team, and Organization admins, but never the
+        requester (403 `own_request`). Anyone else who can't see the
+        request gets 404. The requester joins the Team as a Team member and
+        is emailed. The reason is optional. A request that's no longer
+        pending answers 409.
+      tags:
+        - membership-requests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/MembershipRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecideMembershipRequestRequest"
+      responses:
+        "200":
+          description: The approved Membership request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembershipRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny:
+    post:
+      operationId: denyMembershipRequest
+      summary: Deny a Membership request
+      description: |
+        Team owners of the Team, and Organization admins, but never the
+        requester (403 `own_request`). Anyone else who can't see the
+        request gets 404. The requester is emailed, with the reason if one
+        is given. A request that's no longer pending answers 409.
+      tags:
+        - membership-requests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/MembershipRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecideMembershipRequestRequest"
+      responses:
+        "200":
+          description: The denied Membership request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembershipRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel:
+    post:
+      operationId: cancelMembershipRequest
+      summary: Cancel your Membership request
+      description: |
+        Withdraws a pending Membership request. Only the Account that asked
+        can: its Team owners and Organization admins get 403, and anyone
+        else who can't see it 404. A request that's no longer pending
+        answers 409.
+      tags:
+        - membership-requests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/MembershipRequestId"
+      responses:
+        "200":
+          description: The cancelled Membership request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembershipRequest"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -3375,6 +3643,13 @@ components:
       schema:
         type: string
         format: uuid
+    MembershipRequestId:
+      name: membershipRequestId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     SubscriptionId:
       name: subscriptionId
       in: path
@@ -3390,6 +3665,62 @@ components:
         remove a Team owner: an Organization member other than that Team
         owner, added to the Team if they aren't on it. Required when the
         Team would otherwise lose its last Team owner.
+      schema:
+        type: string
+        format: uuid
+    AuditFilterFrom:
+      name: from
+      in: query
+      description: Only entries written at or after this time.
+      schema:
+        type: string
+        format: date-time
+    AuditFilterTo:
+      name: to
+      in: query
+      description: Only entries written before this time. It must be after `from`.
+      schema:
+        type: string
+        format: date-time
+    AuditFilterActor:
+      name: actor
+      in: query
+      description: Only entries written by this Account, given by its ID, or by the system, given as `system`.
+      schema:
+        type: string
+        pattern: "^(system|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+    AuditFilterGroup:
+      name: group
+      in: query
+      description: Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
+      schema:
+        type: string
+        pattern: "^[a-z_]{1,64}$"
+    AuditFilterAction:
+      name: action
+      in: query
+      description: Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
+      schema:
+        type: string
+        pattern: "^[a-z_.]{1,128}$"
+    AuditFilterTeam:
+      name: teamId
+      in: query
+      description: Only entries related to this Team.
+      schema:
+        type: string
+        format: uuid
+    AuditFilterAppRegistration:
+      name: appRegistrationId
+      in: query
+      description: Only entries related to this app registration, by Lookout's ID for it.
+      schema:
+        type: string
+        format: uuid
+    AuditFilterEntraTenant:
+      name: entraTenantId
+      in: query
+      description: Only entries related to this Entra tenant, by its tenant ID.
       schema:
         type: string
         format: uuid
@@ -3833,6 +4164,7 @@ components:
         - owners
         - myRole
         - canManage
+        - myMembershipRequest
       properties:
         id:
           type: string
@@ -3864,6 +4196,23 @@ components:
         canManage:
           type: boolean
           description: Whether the signed-in Account can manage the Team, as a Team owner or an Organization admin.
+        myMembershipRequest:
+          $ref: "#/components/schemas/PendingMembershipRequest"
+    PendingMembershipRequest:
+      type: object
+      additionalProperties: false
+      nullable: true
+      description: The signed-in Account's pending request to join the Team, or null if it has none.
+      required:
+        - id
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
     TeamList:
       type: object
       additionalProperties: false
@@ -5320,6 +5669,7 @@ components:
         - bindings
         - appRegistrationDefault
         - canManageBindings
+        - canSeeActivity
       properties:
         appRegistration:
           $ref: "#/components/schemas/AppRegistration"
@@ -5354,6 +5704,11 @@ components:
             Whether the signed-in Account may create and edit its Rotation
             bindings and app registration default, and force rotations: a
             Team owner of the claiming Team, or an Organization admin.
+        canSeeActivity:
+          type: boolean
+          description: |
+            Whether the signed-in Account may read its Activity: a Team
+            member of the Team that claims it now, or an Organization admin.
     ClientSecretNote:
       type: object
       additionalProperties: false
@@ -5931,6 +6286,8 @@ components:
         - decidedBy
         - reason
         - automatic
+        - canDecide
+        - canCancel
       properties:
         id:
           type: string
@@ -5965,6 +6322,12 @@ components:
           description: |
             Whether Lookout decided it, because the app registration was
             claimed otherwise or the Team was deleted.
+        canDecide:
+          type: boolean
+          description: Whether the signed-in Account may approve or deny it now. Only Organization admins decide claim requests, while they're pending.
+        canCancel:
+          type: boolean
+          description: Whether the signed-in Account may cancel it now. Only its submitter can, while it's pending.
     ClaimRequestAppRegistration:
       type: object
       additionalProperties: false
@@ -6024,6 +6387,89 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ClaimRequest"
+    CreateMembershipRequestRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        message:
+          type: string
+          maxLength: 2000
+          description: Optional. Why you want to join, for the Team's owners.
+    DecideMembershipRequestRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 2000
+          description: Optional. Why, for the requester.
+    MembershipRequest:
+      type: object
+      additionalProperties: false
+      description: An Organization member's request to join a Team as a Team member.
+      required:
+        - id
+        - team
+        - requestedBy
+        - message
+        - status
+        - createdAt
+        - decidedAt
+        - decidedBy
+        - reason
+        - automatic
+        - canDecide
+        - canCancel
+      properties:
+        id:
+          type: string
+          format: uuid
+        team:
+          $ref: "#/components/schemas/ClaimRequestTeam"
+        requestedBy:
+          $ref: "#/components/schemas/ClaimRequestAccount"
+        message:
+          type: string
+          nullable: true
+          description: The requester's message to the Team's owners, if they wrote one.
+        status:
+          $ref: "#/components/schemas/ClaimRequestStatus"
+        createdAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was approved, denied or cancelled. Null while it's pending.
+        decidedBy:
+          $ref: "#/components/schemas/ClaimRequestAccount"
+        reason:
+          type: string
+          nullable: true
+          description: Why it was decided as it was, if anyone said, or what decided it automatically.
+        automatic:
+          type: boolean
+          description: |
+            Whether Lookout decided it: approved because someone added the
+            requester to the Team directly, or cancelled because the Team
+            was deleted or the requester left the Organization.
+        canDecide:
+          type: boolean
+          description: Whether the signed-in Account may approve or deny it now, as a Team owner of the Team or an Organization admin, while it's pending.
+        canCancel:
+          type: boolean
+          description: Whether the signed-in Account may cancel it now. Only the requester can, while it's pending.
+    MembershipRequestList:
+      type: object
+      additionalProperties: false
+      required:
+        - membershipRequests
+      properties:
+        membershipRequests:
+          type: array
+          items:
+            $ref: "#/components/schemas/MembershipRequest"
     MailConnection:
       type: object
       additionalProperties: false
@@ -6132,6 +6578,8 @@ components:
             - mail_connection_test
             - claim_request_submitted
             - claim_request_decided
+            - membership_request_submitted
+            - membership_request_decided
             - rotated
             - rotation_failed
             - connection_rotated

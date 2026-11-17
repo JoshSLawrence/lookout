@@ -1,0 +1,320 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { AppRegistration, AppRegistrationDetail, AuditEntry, Team } from "../../api/client";
+import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const blake = {
+  id: "99999999-0000-4000-8000-000000000009",
+  displayName: "Blake Member",
+  email: "blake@contoso.example",
+  username: "blake@contoso.example",
+};
+
+const payments: Team = {
+  id: "7e7e7e7e-0000-4000-8000-000000000001",
+  name: "Payments",
+  createdAt: "2026-11-01T00:00:00Z",
+  memberCount: 2,
+  owners: [{ id: blake.id, displayName: blake.displayName }],
+  myRole: "member",
+  canManage: false,
+  myMembershipRequest: null,
+};
+
+const app: AppRegistration = {
+  id: "c1c1c1c1-0000-4000-8000-000000000001",
+  entraTenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+  objectId: "d1d1d1d1-0000-4000-8000-000000000001",
+  appId: "e1e1e1e1-0000-4000-8000-000000000001",
+  displayName: "Payroll API",
+  createdInEntraAt: null,
+  ownerObjectIds: [],
+  isEntraConnection: false,
+  isMailConnection: false,
+  selfRotation: null,
+  lookoutIsOwner: false,
+  writeAccess: true,
+  teamId: payments.id,
+  teamName: payments.name,
+  claimedAt: "2026-11-10T00:00:00Z",
+  managed: true,
+  deletedInEntraAt: null,
+  lastSyncedAt: "2026-11-15T12:00:00Z",
+  refreshedAt: null,
+  clientSecretCount: 0,
+  nextExpiryAt: null,
+  clientSecrets: [],
+  certificates: [],
+};
+
+function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetail {
+  return {
+    appRegistration: app,
+    note: { body: "", version: 0, updatedAt: null, updatedBy: null },
+    clientSecretNotes: [],
+    canEditNotes: false,
+    claimRequests: [],
+    bindings: [],
+    appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
+    canManageBindings: false,
+    canSeeActivity: true,
+    ...over,
+  };
+}
+
+function entry(overrides: Partial<AuditEntry> & Pick<AuditEntry, "id" | "action">): AuditEntry {
+  return {
+    at: "2026-11-16T09:46:00Z",
+    actor: { type: "account", account: { id: blake.id, displayName: blake.displayName } },
+    actingRole: "team_owner",
+    target: { type: "app_registration", id: app.id },
+    organizationId: contoso.id,
+    appRegistrationId: app.id,
+    teamId: payments.id,
+    entraTenantId: app.entraTenantId,
+    details: { appRegistration: "Payroll API", team: "Payments", method: "entra_owner" },
+    ...overrides,
+  };
+}
+
+const claimed = entry({ id: "3", action: "app_registration.claimed" });
+const released = entry({
+  id: "1",
+  action: "app_registration.released",
+  at: "2026-11-02T08:00:00Z",
+  teamId: "7e7e7e7e-0000-4000-8000-000000000002",
+  details: { appRegistration: "Payroll API", team: "Billing" },
+});
+
+/** The Section that heading names. */
+function activitySection(heading: HTMLElement): HTMLElement {
+  const section = heading.closest("section");
+  if (!section) throw new Error("the Activity heading isn't in a section");
+  return section;
+}
+
+/** What every page here loads for the filters. */
+function filterOptions() {
+  return [
+    handlers.members({
+      members: [
+        {
+          account: blake,
+          role: "member",
+          joinedAt: "2026-11-01T00:00:00Z",
+          lastSignInAt: "2026-11-15T00:00:00Z",
+        },
+      ],
+    }),
+    handlers.teams({ teams: [payments] }),
+    handlers.entraTenants({ entraTenants: [] }),
+    handlers.auditActions({
+      groups: [
+        { group: "claims", actions: ["app_registration.claimed", "app_registration.released"] },
+      ],
+    }),
+  ];
+}
+
+/** What the Team page loads besides the Team: its members, rail and tab counts. */
+function teamPage(team: Team) {
+  return [
+    handlers.team(team),
+    handlers.teamMembers({ members: [] }),
+    handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    handlers.teamDigest({
+      cadence: "weekly",
+      time: "08:00",
+      weekday: "monday",
+      timeZone: "Europe/London",
+      nextDigestAt: "2026-11-23T08:00:00Z",
+      canManage: false,
+    }),
+  ];
+}
+
+describe("a Team's Activity", () => {
+  it("shows its Team members the Team's entries, filtered, a page at a time", async () => {
+    const asked: URLSearchParams[] = [];
+    const searched: URLSearchParams[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      // Ahead of the Team page's, so it answers the search.
+      handlers.appRegistrations({ appRegistrations: [app], nextCursor: null, total: 1 }, (r) => {
+        searched.push(new URL(r.url).searchParams);
+      }),
+      ...teamPage(payments),
+      ...filterOptions(),
+      handlers.teamActivity(
+        [
+          { entries: [claimed], nextCursor: "1" },
+          { entries: [released], nextCursor: null },
+        ],
+        (url) => asked.push(url.searchParams),
+      ),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+
+    await userEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    const table = await screen.findByRole("table", { name: "Activity of Payments" });
+    expect(within(table).getByRole("row", { name: /Claimed Payroll API/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Load older entries" }));
+    await screen.findByRole("row", { name: /Released Payroll API/ });
+    expect(asked[1]?.get("cursor")).toBe("1");
+
+    // The Team is fixed, so there's no Team filter.
+    const filters = screen.getByRole("search", { name: "Filter the Activity of Payments" });
+    expect(within(filters).queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
+    await userEvent.selectOptions(
+      within(filters).getByRole("combobox", { name: "Action" }),
+      "group:claims",
+    );
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("group")).toBe("claims");
+    });
+    expect(asked.every((q) => !q.has("teamId"))).toBe(true);
+
+    // The app registration search lists only the Team's.
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    await userEvent.type(
+      within(filters).getByRole("combobox", { name: "App registration" }),
+      "Pay",
+    );
+    await waitFor(() => {
+      expect(searched.some((q) => q.get("name") === "Pay")).toBe(true);
+    });
+    expect(searched.find((q) => q.get("name") === "Pay")?.get("teamId")).toBe(payments.id);
+  });
+
+  it("isn't offered to a member who isn't on the Team", async () => {
+    let asked = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage({ ...payments, myRole: null }),
+      handlers.teamActivity([], () => {
+        asked = true;
+      }),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    expect(await screen.findByRole("tab", { name: /^Members/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Activity" })).not.toBeInTheDocument();
+    expect(asked).toBe(false);
+  });
+
+  it("is offered to an Organization admin who isn't on the Team", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      ...teamPage({ ...payments, myRole: null, canManage: true }),
+      handlers.teamSubscriptions({ subscriptions: [] }),
+      handlers.members({ members: [] }),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    expect(await screen.findByRole("tab", { name: "Activity" })).toBeInTheDocument();
+  });
+});
+
+describe("an app registration's Activity", () => {
+  it("shows its whole history at the end of the page, filtered by Team", async () => {
+    const asked: URLSearchParams[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.appRegistration(detail()),
+      ...filterOptions(),
+      handlers.appRegistrationActivity(
+        [{ entries: [claimed, released], nextCursor: null }],
+        (url) => asked.push(url.searchParams),
+      ),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+
+    // Collapsed at first, and nothing loaded until it's opened.
+    const activity = activitySection(await screen.findByRole("heading", { name: "Activity" }));
+    const show = within(activity).getByRole("button", { name: "Show Activity" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    const panel = document.getElementById(show.getAttribute("aria-controls") ?? "");
+    expect(panel).not.toBeVisible();
+    expect(within(activity).queryByRole("table")).not.toBeInTheDocument();
+    expect(asked).toHaveLength(0);
+
+    await userEvent.click(show);
+    const hide = within(activity).getByRole("button", { name: "Hide Activity" });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+    expect(panel).toBeVisible();
+    const table = await within(activity).findByRole("table", { name: "Activity of Payroll API" });
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(within(activity).getByRole("status")).toHaveTextContent("2 entries.");
+
+    // The app registration and its Entra tenant are fixed.
+    const filters = within(activity).getByRole("search");
+    expect(
+      within(filters).queryByRole("combobox", { name: "Entra tenant" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    expect(
+      within(filters).queryByRole("combobox", { name: "App registration" }),
+    ).not.toBeInTheDocument();
+    await userEvent.selectOptions(
+      within(filters).getByRole("combobox", { name: "Team" }),
+      payments.id,
+    );
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("teamId")).toBe(payments.id);
+    });
+    expect(asked.every((q) => !q.has("appRegistrationId") && !q.has("entraTenantId"))).toBe(true);
+
+    // Hiding it keeps what it loaded, and showing it again asks for nothing.
+    const requests = asked.length;
+    await userEvent.click(hide);
+    expect(panel).not.toBeVisible();
+    await userEvent.click(within(activity).getByRole("button", { name: "Show Activity" }));
+    expect(within(panel ?? activity).getByRole("combobox", { name: "Team" })).toHaveValue(
+      payments.id,
+    );
+    expect(asked).toHaveLength(requests);
+  });
+
+  it("asks for nothing while it stays collapsed", async () => {
+    let asked = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.appRegistration(detail()),
+      handlers.entraTenants({ entraTenants: [] }),
+      handlers.appRegistrationActivity([], () => {
+        asked = true;
+      }),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    expect(
+      await screen.findByRole("button", { name: "Show Activity", expanded: false }),
+    ).toBeInTheDocument();
+    // Give any eager request time to go out.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(asked).toBe(false);
+  });
+
+  it("isn't shown to those who can't see it", async () => {
+    let asked = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.appRegistration(detail({ canSeeActivity: false })),
+      handlers.entraTenants({ entraTenants: [] }),
+      handlers.appRegistrationActivity([], () => {
+        asked = true;
+      }),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    expect(await screen.findByRole("heading", { name: "Payroll API" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Activity" })).not.toBeInTheDocument();
+    expect(asked).toBe(false);
+  });
+});

@@ -1,0 +1,20 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">{{if .Approved}}You’ve joined {{.TeamName}}{{else}}Your request to join {{.TeamName}} was denied{{end}}</h1>
+{{if .Automatic -}}
+<p>{{.DecidedBy}} added you to the <strong>{{.TeamName}}</strong> Team in {{.OrganizationName}}, so your request to join it is approved. You’re a Team member now: you can edit the Notes on the Team’s app registrations, and you receive its notification emails.</p>
+{{- else if .Approved -}}
+<p>{{.DecidedBy}} approved your request to join the <strong>{{.TeamName}}</strong> Team in {{.OrganizationName}}. You’re a Team member now: you can edit the Notes on the Team’s app registrations, and you receive its notification emails.</p>
+{{- else -}}
+<p>{{.DecidedBy}} denied your request to join the <strong>{{.TeamName}}</strong> Team in {{.OrganizationName}}. You can ask one of its Team owners why, or ask again.</p>
+{{- end}}
+{{- /* An automatic approval's reason names who added them, as the text above does. */}}
+{{if and .Reason (not .Automatic) -}}
+<p style="margin:16px 0 4px;font-weight:600;">Reason</p>
+<p style="margin:0;white-space:pre-wrap;border-left:3px solid #e7e5e4;padding-left:12px;">{{.Reason}}</p>
+{{- end}}
+<p style="margin:24px 0;">
+  <a href="{{.TeamURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the Team</a>
+</p>
+<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.TeamURL}}">{{.TeamURL}}</a></p>
+{{- end}}
+{{template "layout" .}}

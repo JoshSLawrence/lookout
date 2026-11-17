@@ -56,7 +56,11 @@ _Avoid_: Group, squad
 A Team member who can manage the Team's membership, claim and release app registrations, and configure rotation. Every Team has at least one Team owner.
 
 **Team member**:
-A user who belongs to a Team, can edit notes on the Team's app registrations, and receives their notifications by default.
+A user who belongs to a Team, can edit notes on the Team's app registrations, and receives their notifications by default. Someone becomes one when a Team owner adds them, or approves their Membership request.
+
+**Membership request**:
+An Organization member's request to join a Team as a Team member. It waits for one of that Team's Team owners, or an Organization admin, to approve or deny it.
+_Avoid_: Join request, access request, team request
 
 ## Azure objects
 
@@ -84,6 +88,9 @@ _Avoid_: Adopt, associate, take ownership
 **Claim request**:
 A Team's request to claim an app registration that it cannot claim directly. It waits for an Organization admin to approve or deny it.
 
+**Request**:
+A Claim request or a Membership request. The Requests view lists the ones a person can decide, the ones they submitted and the ones already decided.
+
 **Release**:
 To end a Team's claim on an app registration so that it becomes unclaimed.
 
@@ -94,6 +101,10 @@ _Avoid_: Tracked, bound
 **Note**:
 A single shared piece of text that Lookout stores against an app registration, client secret or Rotation binding and never writes back to Entra.
 _Avoid_: Comment, description (Entra's own field)
+
+**Activity**:
+The part of the audit log that a Team, or the Team that claims an app registration, can see. A Team's Activity holds what happened to the Team, its claims and claim requests, and its app registrations while it claimed them. An app registration's Activity holds its whole history, from before the current claim too, but not other Teams' claim requests for it. Only Organization admins see the whole audit log.
+_Avoid_: History, timeline, feed
 
 ## Rotation
 

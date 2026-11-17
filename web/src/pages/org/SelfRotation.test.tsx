@@ -85,6 +85,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     // Even if the API said so, a connection's app registration gets no
     // binding UI.
     canManageBindings: true,
+    canSeeActivity: false,
     ...over,
   };
 }

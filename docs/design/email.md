@@ -1,0 +1,336 @@
+> **Decided (2026-11-17):** body text at 15px; the `From` display name is `Lookout`; the footer ships first and the "why you got this" line follows in its own issue; expiry pill tone takes a clock and turns red under 7 days, as on the web.
+
+# Lookout email design review
+
+Reviewed against `docs/design/direction.md` (the approved web design system), `docs/design/mockup.html` and `GLOSSARY.md`, on 16 Nov 2026. The notify package is identical in the worktree and in `the demo checkout` (commit `842a0d2`), so the findings apply to the deployed demo.
+
+## 1. Scope and method
+
+- Code read: `server/internal/notify/{render.go,digest.go,notify.go,invitations.go,deliver.go}`, all 19 kinds' templates in `server/internal/notify/templates/` (`<kind>.subject.tmpl`, `<kind>.txt.tmpl`, `<kind>.html.tmpl`, shared `layout.html.tmpl`), and the sending path `server/internal/mail/{mime.go,graph.go,mail.go}`.
+- Rendered: every kind with placeholder data (Contoso, Fabrikam, Payments Team, Alex Morgan, Sam Rivera), 25 variants including approved/denied/automatic claim decisions, forced rotation, already-gone cleanup, expired connection, an empty digest and an Organization digest. A throwaway `_test.go` in the package called the unexported `render`; it was deleted afterwards and the tree is clean.
+- Outputs: `samples/` (subject, text, HTML per variant), `shots/current/` (100 PNGs: each variant at 600 px and 375 px, light and dark), `proposed/` (two hand-built prototypes of the proposed system) and `shots/proposed/` (12 PNGs).
+- Clients considered: Outlook for Windows classic (Word rendering engine), new Outlook / Outlook.com / Outlook mobile, Gmail web and mobile, Apple Mail and iOS Mail.
+
+## 2. How the emails differ from the design language today
+
+The copy is good: it uses Glossary terms, says what happens next, and the HTML escapes what Entra and people chose (tests cover it). The problems are visual, structural and client-compatibility ones.
+
+### 2.1 Palette and type
+
+| Aspect | Emails today | Direction |
+|---|---|---|
+| Page background | `#f5f5f4` (stone-100) | `--bg` `#f7f5f2` |
+| Card border | `#e7e5e4` (stone-200), 8 px radius | `--border` `#e4e1dc`, `--radius-lg` 14 px |
+| Secondary text | `#57534e` (stone-600) | `--fg-2` `#5c554e` |
+| Footer text | `#78716c` on `#f5f5f4`, **4.40:1** | `--fg-3` `#6f685f` on `--bg`, 5.05:1 |
+| Primary button | `#ea580c` (orange-600) with white text, **3.56:1, fails AA** | `--accent` `#c2410c`, white text, 5.18:1. The direction calls this out explicitly in §2.1. |
+| Links | Browser default (`#0000ee`, underlined, purple when visited) | `--link` `#b43b0a` |
+| Brand | The word "Lookout" in `#c2410c`, 600 | Mark (26 px tile) + wordmark Inter 600 15 px `-0.01em`, §7 |
+| Title | `<h1>` 20 px, weight from browser default (bold 700) | Page title 22/28, 600, `-0.01em` |
+| Section heading | `<h2>` 16 px bold | 15/22, 600 |
+| Body | Browser default 16 px, line-height normal | 14/21 (web); see §3.2 for the email size |
+| Labels | 14 px `#57534e` | 12/16, 500, `--fg-3` |
+| Code and IDs | Bare `<code>`, browser default Courier at 13 px | 0.86 em, `ui-monospace, SF Mono, Menlo, Consolas` |
+| Status | None. The subject prefix ("Rotated:", "Broken binding:") is the only status signal | Six pill tones; "meaning in colour, never colour alone" |
+| Callouts (`Reason`, `Error`, `Justification`) | `border-left: 3px solid #e7e5e4` quote bar, no tone | Callout: tone, md radius, soft fill |
+| Dates | `2 December 2026 at 09:30 UTC`; digests `Mon 9 November 2026, 09:46 GMT` | `16 Nov 2026, 09:46` |
+| Dark mode | None. The 600-dark and 375-dark screenshots are pixel-identical to the light ones | Full dark token set |
+
+The three stone greys are close to the warm tokens, so the emails look almost right, which is the trap: they will drift further every time the web app's tokens move. The emails need their own token table that is derived from, and tested against, the web app's.
+
+### 2.2 Structure and client compatibility
+
+- **`<div>` layout.** `layout.html.tmpl` centres a `max-width:560px` `<div>`. Outlook for Windows (Word engine) ignores `max-width` on block elements, so the card stretches to the reading pane's full width, and it ignores `border-radius`. The standard fix is a table frame with an `<!--[if mso]>` fixed-width wrapper.
+- **The button is a padded `<a>`.** Outlook for Windows ignores padding on `<a>`, so the button collapses to orange text on an orange sliver. Padding and `bgcolor` belong on the `<td>`.
+- **No `<style>` block, so no mobile or dark overrides.** All styles are inline (correct as the base), but there is nothing for clients that do honour `<style>` to improve on. At 375 px the card keeps 24 px padding inside 24 px gutters, leaving 279 px for text; the key-value table's label column wraps ("Client / secret").
+- **`<meta name="color-scheme">` and `supported-color-schemes` are missing**, so Apple Mail and iOS Mail cannot switch the email to dark, and new Outlook / Outlook mobile apply their own partial inversion to the hard-coded light colours.
+- **The `<code>` in body copy** (`https://contoso-payments.vault.azure.net/`) is unstyled Courier and breaks mid-URL at narrow widths.
+- **No `<title>`**, so clients and screen readers that show the document title have nothing.
+- **Two links to the same target** ("Open the app registration" plus "Or open this link: <URL>") in every event email. Keeping a copyable URL is right for forwarded or text-only contexts, but it should be styled as a fallback line, not a second underlined call to action.
+- **No preheader.** The inbox preview shows "Lookout Heads-up: a client secret of…", repeating the subject.
+- **The digest is a bulleted list** with run-on metadata (`Tue 10 November 2026, 09:46 GMT · Rotated · Payroll API (Payments)`) and a wrapped detail line; at 375 px it is hard to scan (see `shots/current/team_digest-375-light.png`). Counts are inline bold text, not pills. "See them in Lookout" is ambiguous link text repeated per section.
+- **The footer** says only "Lookout sent this email through your Organization's Mail connection." It doesn't say to whom, why, or how to change it; only the digest links to its settings.
+
+### 2.3 Plain-text part
+
+Each kind hand-wraps its own text at roughly 76 columns, so substitutions overflow and the structure varies:
+
+- `invitation`, `claim_request_submitted` and `claim_request_decided` have no title line; every other kind repeats the subject as its first line.
+- `rotation_failed.txt` and `connection_rotation_failed.txt` end with a bare URL after "Lookout keeps trying." with no "Open the app registration:" label; the other kinds label it.
+- `heads_up.txt` says "rotates soon" in its title even when `RotatesAt` is known; the subject gives the day.
+- There is no text footer at all, while the HTML has one.
+- Digest text has a `section` define of its own; nothing is shared with a text layout.
+
+### 2.4 Sending path
+
+`mail.Compose` builds `multipart/alternative` (text then HTML, quoted-printable), which Graph `sendMail` accepts as MIME, so both parts arrive. Three gaps:
+
+- `From` has no display name, so the inbox shows the bare sender mailbox address unless Exchange supplies one.
+- No `Auto-Submitted: auto-generated` or `X-Auto-Response-Suppress` headers, so out-of-office replies and auto-replies go back to the shared mailbox.
+- No `multipart/related`, so an inline (CID) brand mark isn't possible yet.
+
+### 2.5 Accessibility today
+
+Good: `lang="en"`, `charset`, a single `<h1>`, descriptive button text, pre-wrapped multi-line reasons. Gaps: the button fails AA (3.56:1); the footer is 4.40:1; the key-value tables use `<td>` for labels with no `<th scope="row">`; the digest's `h2`s are fine but the list items pack four facts into one line; link text "See them in Lookout" and the raw URL links are non-descriptive; no `<title>`; no `role="article"` wrapper; no alt text question yet because there is no image.
+
+## 3. Proposed email design system
+
+Put this in `docs/design/email.md`, referenced from `direction.md`, with the token table tested against `web/src/index.css` the way `tokens.test.ts` already tests the web tokens.
+
+### 3.1 Tokens: the email-safe subset, as inline hex
+
+Email can't use CSS variables (Gmail strips them; Outlook ignores them), so the templates inline hex values and a `<style>` block redefines them for dark mode with `!important` on classes. One Go map, `emailTokens`, holds both columns and is the single source for templates and the golden tests.
+
+| Token | Light | Dark | Email use |
+|---|---|---|---|
+| `bg` | `#f7f5f2` | `#0f0e0d` | `<body>` and outer table `bgcolor` |
+| `surface` | `#ffffff` | `#1a1816` | the card |
+| `surface-2` | `#f4f2ee` | `#23201d` | definition table, digest count row |
+| `border` | `#e4e1dc` | `#2e2a26` | card border, table rules |
+| `fg` | `#1c1917` | `#f2efe9` | headings, body |
+| `fg-2` | `#5c554e` | `#b3aca3` | detail lines |
+| `fg-3` | `#6f685f` | `#908780` | labels, eyebrow, footer |
+| `accent` / `accent-fg` | `#c2410c` / `#ffffff` | `#fb923c` / `#1c0a00` | primary button |
+| `link` | `#b43b0a` | `#fdba74` | links |
+| `danger` | `#b91c1c` | `#f87171` | "Rotation failed" text in a digest row |
+| `danger-soft` / `-fg` | `#fdecec` / `#991b1b` | `#3b1414` / `#fca5a5` | danger pill and callout |
+| `warning-soft` / `-fg` | `#fdf3dc` / `#8a4b06` | `#3a2a08` / `#fcd34d` | warning pill and callout |
+| `success-soft` / `-fg` | `#e6f6ea` / `#166534` | `#0f2e1a` / `#86efac` | success pill |
+| `info-soft` / `-fg` | `#e8f0fe` / `#1e40af` | `#12233f` / `#93c5fd` | info pill (scheduled things, connections) |
+| `neutral-soft` / `-fg` | `#efede9` / `#4a443e` | `#2c2824` / `#d6d0c8` | neutral pill, Justification callout |
+| `accent-soft` / `-fg` | `#fdeee3` / `#9a3412` | `#3a1f0f` / `#fdba74` | Invitation and claim-request pills |
+| `mark-tile` | `#ea580c` | `#fb923c` | the brand tile behind the image (decorative only) |
+
+Not carried over: `surface-3`, `border-strong`, `ring`, shadows, `scrim` (no hover, focus or elevation in email). Every text pair above is at least 4.9:1 in both columns (computed; the lowest is `fg-3` on `surface-2` at 4.92:1 light and `fg-3` on `surface` at 5.03:1 dark).
+
+### 3.2 Typography
+
+No web fonts: Outlook and Gmail ignore `@font-face`, and the direction forbids CDNs anyway. Stack: `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif` (SF and Segoe UI are close relatives of Inter). Mono: `"SF Mono", Menlo, Consolas, "Courier New", monospace`.
+
+| Role | Size / line | Weight | Colour |
+|---|---|---|---|
+| Wordmark | 15 / 20 | 600, `-0.01em` | `fg` |
+| Title (`h1`) | 22 / 28 | 600, `-0.01em` | `fg` |
+| Section (`h2`) | 15 / 22 | 600 | `fg` |
+| Body | **15 / 22** | 400 | `fg` |
+| Detail | 13 / 18 | 400 | `fg-2` |
+| Label, eyebrow, footer | 12 / 16 (footer 12 / 18) | 500 labels, 400 footer | `fg-3` |
+| Pill | 11.5 / 16 | 500 | tone fg |
+| Button | 14 / 20 | 600 | `accent-fg` |
+| Code, IDs, vault URIs | 13 / 20 mono | 400 | `fg` (`fg-2` for URIs) |
+
+Body is 15 px, one step above the web app's 14 px: email is read at a glance in a narrow pane, and 14 px with Segoe UI is small in Outlook. Everything else matches the direction's scale. Set `line-height` explicitly on every text element and `mso-line-height-rule: exactly` where a line must not grow.
+
+### 3.3 Layout
+
+```
+bg (#f7f5f2), 24px gutter (16px on phones)
+┌─ 600px max, centred ──────────────────────────────┐
+│ [mark 28px] Lookout                      Contoso   │  header row, 14px below
+│ ┌─ card: surface, 1px border, 14px radius, 24px ─┐ │
+│ │ (pill: status)  Payments Team · Payroll API     │ │  eyebrow
+│ │ Title 22/28                                     │ │
+│ │ Lede 15/22                                      │ │
+│ │ ┌ definition table on surface-2, 10px radius ┐  │ │
+│ │ │ Client secret   payroll-prod                │  │ │
+│ │ │ Key ID          5f0c…  (mono)               │  │ │
+│ │ └─────────────────────────────────────────────┘  │ │
+│ │ What happens next (h2 15/22)                    │ │
+│ │ paragraph                                       │ │
+│ │ [ Open the app registration ]  (accent button)  │ │
+│ │ If the button doesn't open, copy this link: …   │ │  12px fg-3
+│ └─────────────────────────────────────────────────┘ │
+│ Footer 12/18 fg-3: to whom, why, manage · open     │
+└────────────────────────────────────────────────────┘
+```
+
+Mechanics: a 100 % outer `<table role="presentation">` with `bgcolor`; an `<!--[if mso]><table width="600">` wrapper so Outlook for Windows gets a fixed 600 px; the inner table `style="width:100%;max-width:600px"` for everyone else. The card is one `<td>` with `bgcolor`, `border` and `border-radius` (Outlook squares the corners; acceptable). A `<style>` block carries only progressive enhancement: `@media (max-width:480px)` for 16 px gutters and a full-width button, and the dark overrides in §3.10.
+
+### 3.4 Header and the brand mark
+
+Inline SVG doesn't render in Gmail, Outlook or Yahoo, and `data:` URIs are blocked by Gmail web and some Outlook builds. The choices left:
+
+1. **Hosted PNG at `LOOKOUT_PUBLIC_BASE_URL/icon-192.png`.** Already served by nginx. But Lookout is self-hosted and often on a private network (the demo is on Tailscale), so a phone off the VPN shows a broken image, and Outlook for Windows blocks external images from senders not in Safe Senders. Also a tracking-pixel-shaped request per open, which security teams dislike.
+2. **CID inline attachment** (`multipart/related` wrapping the `multipart/alternative`, plus an `image/png` part with `Content-ID: <lookout-mark>` and `Content-Disposition: inline`). Renders in Gmail, Outlook (all), Apple Mail and iOS Mail without a download prompt, works offline and on private networks, and adds about 3 KB per message. Graph's MIME `sendMail` limit is 4 MB, so it's negligible. Gmail web doesn't list a CID image that the HTML references as an attachment.
+3. **No image.** A typographic tile: a 28 px `<td>` with `bgcolor="#ea580c"`, `border-radius: 7px`, and a white "L"? Reads as a placeholder rather than the watchtower.
+
+Recommendation: **option 2, with option 3's tile as the fallback.** The `<img src="cid:lookout-mark" width="28" height="28" alt="Lookout">` sits inside a 28 px `<td bgcolor="#ea580c" style="border-radius:7px">`. When the image shows, the tile is hidden under it; when it's blocked, the recipient sees an orange square with "Lookout" as alt text, and the wordmark beside it carries the brand regardless. The PNG is a 56 px (2×) export of `assets/icon.svg`, embedded in the Go binary beside the templates. In dark mode the image keeps its own colours (clients don't invert images) and the fallback tile switches to `#fb923c`.
+
+The header row also shows the Organization name on the right in `fg-3` 12 px, so a person in several Organizations sees which one the email is about before the title.
+
+### 3.5 Buttons
+
+One primary button per email, never two. Bulletproof form: `<table role="presentation"><tr><td bgcolor="#c2410c" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px"><a href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none">Label</a></td></tr></table>`. The `<td>` carries colour and (through `mso-padding-alt`) padding for Outlook; the `<a>` carries padding for everyone else. No VML needed: a square-cornered 34 px button in Outlook is fine. Labels stay verbs from the web app: "Open the app registration", "Open the Requests page", "Open your Account page", "Open the connection's settings".
+
+Under it, one 12 px `fg-3` line: "If the button doesn't open, copy this link:" followed by the URL as a link in `link` colour with `word-break: break-all`. This replaces "Or open this link:", which read as a second call to action.
+
+No secondary or danger buttons in email: anything destructive happens in the app after sign-in.
+
+### 3.6 Status pill equivalents
+
+A pill is a `<td>` (or `<span>` inside running text) with `bgcolor`, tone colours, `border-radius:999px`, `padding:3px 9px`, 11.5/16, 500, `white-space:nowrap`. Outlook for Windows ignores `border-radius` and inline padding on a `<span>`, so pills in Outlook are small rectangles; inside a `<td>` (the eyebrow and the digest count row) they keep their padding. No dot: the text says what the colour says, which satisfies principle 4 without an image.
+
+Tone map (the web app's rule: red for < 7 days, destructive and errors; amber for < 30 days, pending, superseded-awaiting-cleanup; green for Managed, Active, Sent; blue for Lookout's connections; grey for Unmanaged and counts):
+
+| Kind | Pill | Tone |
+|---|---|---|
+| `heads_up` | `Rotates on 2 Nov 2026` (or `Rotates soon`) | info |
+| `rotated` | `Rotated` (`Rotated on request` when forced) | success |
+| `deletion_warning` | `Deletes on 2 Dec 2026` | warning |
+| `deleted` | `Deleted` (`Already gone` when `AlreadyGone`) | neutral |
+| `expiry_warning` | `Expires in N days` | warning, danger when < 7 days |
+| `expired` | `Expired` | danger |
+| `rotation_failed` | `Failing · 3 attempts` | danger |
+| `broken_binding` | `Broken` | danger |
+| `deleted_in_entra` | `Deleted in Entra · bindings paused` | warning |
+| `connection_rotated` | `Rotated` | success |
+| `connection_rotation_failed` | `Failing · 2 attempts` | danger |
+| `connection_expiry_warning` | `Expires in N days` / `Expired` | warning / danger |
+| `connection_expiry_unknown` | `Expiry unknown` | warning |
+| `claim_request_submitted` | `Request pending` | accent |
+| `claim_request_decided` | `Approved` / `Denied` | success / neutral |
+| `invitation` | `Invitation` | accent |
+| `mail_connection_test` | `Test email` | info |
+| digests | `Weekly digest` / `Daily digest`; count pills per section (Rotations success, Cleanups neutral, Failures danger, Expiries warning, Rotations-upcoming info) | neutral |
+
+"Expires in N days" needs a reference time, so `render` takes `now` (tests pass a fixed one); today it has none.
+
+### 3.7 Definition table, callouts and the digest list
+
+- **Definition table** (client secret facts, binding facts): a real data table on `surface-2` with a 10 px radius and 1 px border, `<th scope="row">` labels in 12/16 500 `fg-3`, values 14/20 `fg`, IDs and vault URIs in mono 13 px with `word-break: break-all`, a hidden `<caption>`. Rows for the lifecycle emails: Client secret, Key ID, Hint, Expires, Writes to (Key Vault secret name over its vault URI). Rotated: New key ID, Expires, Superseded key ID, Writes to. This replaces the bare `<code>` vault URIs in running copy.
+- **Callouts** for `Reason`, `Error`, `Justification` and "Why Lookout isn't rotating it": a `<td>` with tone `bgcolor`, 10 px radius, 12–14 px padding, a 13/18 600 title line and `white-space: pre-wrap` body. Danger tone for errors, neutral for a person's justification or an admin's reason, warning for "why Lookout isn't rotating it".
+- **Digest list**: a two-column table per section, `When` (12/18 `fg-3`, nowrap, 112 px) and the item (`What` 14/20 600 · app registration as a link · Team in `fg-2`, then `Detail` 13/18 `fg-2`), 1 px `border` rules between rows. Section header: `h2` left, period right in `fg-3` 12 px; under 480 px the period drops under the heading and the `When` cell stacks above the item (`display:block`). Count pills in a row under the heading. Link text "See all 28 upcoming in Lookout, including the 26 not listed here" instead of "…and 26 more: see them in Lookout". "Rotation failed" rows use `danger` text for `What`.
+
+### 3.8 Footer
+
+Outside the card, 12/18 `fg-3`, two lines:
+
+1. "Lookout sent this to blake@contoso.example through Contoso's Mail connection because you're a member of the Payments Team." The address is known (`render` receives `to`); the reason needs the resolver to pass why the recipient matched (Team member, Team Recipient address, Subscription, Organization admin, Organization digest opt-in, Invitation). Until then: "Lookout sent this to blake@contoso.example through Contoso's Mail connection."
+2. Links: "Manage your notifications" (Account page) · "Open Lookout" (base URL). The digest's "Change this digest's settings" goes here, not in the card.
+
+### 3.9 Plain-text part
+
+A shared `layout.txt.tmpl` with the same frame as the HTML, so both parts say the same thing in the same order:
+
+```
+Lookout · Contoso
+
+Heads-up: a client secret of Payroll API rotates on 2 Nov 2026
+==============================================================
+
+Lookout will rotate the current client secret of the app registration
+Payroll API, claimed by the Payments Team, on 2 Nov 2026, 09:30 UTC.
+
+  Client secret  payroll-prod
+  Key ID         5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f
+  Hint           Ab1
+  Expires        2 Dec 2026, 09:30 UTC
+  Writes to      payroll-client-secret
+                 https://contoso-payments.vault.azure.net/
+
+What happens next
+-----------------
+Lookout creates a new client secret, ...
+
+Open the app registration:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c…
+
+--
+Lookout sent this to blake@contoso.example through Contoso's Mail
+connection. Manage your notifications: https://lookout.contoso.example/account
+```
+
+A `wrap` template func (72 columns, never wrapping inside a URL or a key ID) replaces hand-wrapping, so long names can't push lines past 78. Every kind gets a title line, a labelled link line and the footer. The `--` signature separator is the convention clients recognise.
+
+### 3.10 Dark-mode handling
+
+Clients fall into three groups, and the templates need all three:
+
+1. **Honour `prefers-color-scheme`** (Apple Mail, iOS Mail, some Outlook builds). Requires `<meta name="color-scheme" content="light dark">`, `<meta name="supported-color-schemes" content="light dark">` and `:root { color-scheme: light dark }` in `<style>`, then `@media (prefers-color-scheme: dark) { .lo-card { background-color:#1a1816 !important } … }` using the dark column of §3.1 on classes (`lo-bg`, `lo-card`, `lo-surface2`, `lo-fg`, `lo-fg2`, `lo-fg3`, `lo-link`, `lo-btn`, `lo-pill-*`, `lo-callout-*`, `lo-mark-fallback`). The prototype shows this working: `shots/proposed/heads_up-600-dark.png`.
+2. **Outlook apps and Outlook.com** apply their own inversion unless the email targets their `[data-ogsc]` (text) and `[data-ogsb]` (background) attribute selectors. Duplicate the dark rules under those selectors.
+3. **Gmail (web, iOS, Android)** ignores both and, on mobile, inverts light colours itself. Design so inversion is tolerable: no pure white text, no large pure-black areas, soft pills whose inverted result still has contrast (an inverted `#e8f0fe`/`#1e40af` pair keeps ~7:1), and the brand mark as an image, which inversion leaves alone. The one thing to avoid is light text on the accent button being inverted to dark text on a light-blue button; Gmail does this to everything, and the result is still 7.9:1.
+
+Dark values in the `<style>` block duplicate the light inline values exactly once each, so the golden tests can assert that every inline light hex has a dark counterpart in the block.
+
+### 3.11 Client matrix
+
+| | Outlook Windows classic | New Outlook, Outlook.com, Outlook mobile | Gmail web | Gmail mobile | Apple Mail, iOS Mail |
+|---|---|---|---|---|---|
+| `<style>` | partial | yes | yes (head only, no `@font-face`) | yes | yes |
+| Media queries | no | yes | yes | partial | yes |
+| `prefers-color-scheme` | no | partial (`data-ogsc`) | no | no (own inversion) | yes |
+| `max-width` on div | no | yes | yes | yes | yes |
+| `border-radius` | no | yes | yes | yes | yes |
+| Padding on `<a>` | no | yes | yes | yes | yes |
+| Inline SVG | no | no | no | no | yes |
+| `data:` images | yes | partial | no | no | yes |
+| CID images | yes | yes | yes | yes | yes |
+| External images | blocked unless safe sender | shown | shown (proxied) | shown | shown (can be blocked) |
+
+Everything in §3.3–3.10 is chosen so the first column degrades to a readable, square-cornered, full-width-in-Outlook email rather than a broken one.
+
+### 3.12 Dates
+
+One format for one-off emails, close to the web app's `16 Nov 2026, 09:46`: `2 Dec 2026, 09:30 UTC` (`date`), `2 Dec 2026` (`day`). Digests keep their time zone: `Mon 9 Nov 2026, 09:46 GMT` (`local`), with the digest's eyebrow saying "times in Europe/London" once rather than every line. Subjects use `day`.
+
+### 3.13 Headers and MIME
+
+- `From: "Lookout" <mailbox>` (display name on the address; the mailbox stays the Mail connection's sender). Consider `"Lookout (Contoso)"` when a sender serves several Organizations; the Organization is also in the header row and the subject context.
+- `Auto-Submitted: auto-generated` and `X-Auto-Response-Suppress: OOF, AutoReply` on every message, so out-of-office and auto-replies don't bounce into the shared mailbox.
+- `multipart/related` (HTML + the mark) inside `multipart/alternative`? No: the correct nesting is `multipart/related` on the outside with the `multipart/alternative` as its first part and the image second, so text-only clients still see the text part.
+- Subjects stay as they are (they're good), except `heads_up` text's title should match the subject's day.
+
+## 4. Template-by-template fix list
+
+All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.8), button (§3.5), tokens (§3.1), type (§3.2), dark block (§3.10), `<title>` from the subject, a preheader from the lede, dates (§3.12). Then per kind:
+
+| Kind | Fixes |
+|---|---|
+| `layout.html.tmpl` | Rewrite as the table frame; add `<title>`, `color-scheme` metas, `<style>` with mobile and dark rules, `role="article"` wrapper, preheader slot, header row with CID mark + wordmark + Organization, footer with recipient, reason, links. Content templates stop declaring their own `<h1>` styles and call `{{template "title" …}}`-style partials. |
+| `heads_up` | Pill `Rotates on …` (info); title "A client secret of Payroll API rotates soon"; definition table with Writes to; "What happens next" as `h2`; text title says the day. |
+| `deletion_warning` | Pill `Deletes on …` (warning); definition table; `h2` "What happens next". |
+| `deleted` | Pill `Deleted` / `Already gone` (neutral); definition table (Expiry optional); drop the `<code>` vault URI from copy, into the table. |
+| `rotated` | Pill `Rotated` / `Rotated on request` (success); definition table: New key ID, Expires, Superseded key ID, Writes to; shorter lede. |
+| `expiry_warning` | Pill `Expires in N days` (warning / danger under 7); definition table; `h2` "What happens next"; the claimed/unclaimed paragraph unchanged. |
+| `expired` | Pill `Expired` (danger); definition table; `h2`. |
+| `rotation_failed` | Pill `Failing · 3 attempts` (danger); definition table: Binding, Vault, Current client secret expires; danger callout "What went wrong, and what to do" for `.Error`; "Lookout keeps trying…" as the closing line. Text part: label the URL. |
+| `broken_binding` | Pill `Broken` (danger); definition table: Binding, Vault, Missing key ID; two short paragraphs; `h2` "How to repair it". |
+| `deleted_in_entra` | Pill `Deleted in Entra · bindings paused` (warning); the bindings list as a definition table (one row per binding, Key Vault secret over vault URI); "Restore by" row; `h2` "What happens next". |
+| `connection_rotated` | Pill `Rotated` (success); definition table: Connection, App registration, New key ID, Expires, Superseded key ID. |
+| `connection_rotation_failed` | Pill `Failing · N attempts` (danger); danger callout; label the URL in text. |
+| `connection_expiry_warning` | Pill `Expires in N days` / `Expired`; warning callout "Why Lookout isn't rotating it". |
+| `connection_expiry_unknown` | Pill `Expiry unknown` (warning); warning callout for `.Reason` with a title ("Why"). |
+| `claim_request_submitted` | Pill `Request pending` (accent); neutral callout "Justification" quoting Sam Rivera; definition rows: Team, App registration, Requested by. Text: add a title line. |
+| `claim_request_decided` | Pill `Approved` (success) / `Denied` (neutral); neutral callout "Reason" when present; text title line. |
+| `invitation` | Pill `Invitation` (accent); definition rows: Organization, Invited by, Expires; the UPN sentence as its own short paragraph; "If you weren't expecting it…" stays in the footer area of the card. |
+| `mail_connection_test` | Pill `Test email` (info); keep it short; this is the email admins judge the design by, so it should show the header, a pill, a button ("Open the Mail connection's settings") and the footer. |
+| `digest` (Team and Organization) | §3.7 list and count pills; eyebrow `Weekly digest · Payments Team · times in Europe/London`; period and "Until" on the section header line; "See all N …" link text; "Nothing." becomes "Nothing to report." in `fg-3`; settings link moves to the footer; the Skipped note stays under the section it applies to. Text part gets the same section frame. |
+| All `*.txt.tmpl` | Share `layout.txt.tmpl` (§3.9); `wrap`; title line, labelled link, footer. |
+
+## 5. Accessibility
+
+- **Contrast**: button to `#c2410c` on white (5.18:1); links to `#b43b0a` (5.88:1); footer and labels to `#6f685f` (5.05:1 on `bg`, 4.92:1 on `surface-2`); pills all above 6:1 in both themes. Keep the direction's rule that pills carry their meaning in text.
+- **`lang` and `dir`**: keep `lang="en"` on `<html>`; add `dir="ltr"`, and repeat `lang` on the `role="article"` wrapper, because some clients drop the `<html>` element. `<title>` = the subject.
+- **Headings**: one `<h1>` (the title, now phrased as a sentence, with the status in the pill instead of a "Rotated:" prefix); `<h2>` for "What happens next", "What went wrong, and what to do", "How to repair it", and the digest sections. No heading inside the pill or eyebrow.
+- **Tables**: layout tables get `role="presentation"`; the definition table and the digest lists are data tables with `<th scope="row">` or `<th scope="col">` and a visually hidden `<caption>`.
+- **Alt text**: the mark's `alt="Lookout"`; it is the only image. The fallback tile is decorative (`aria-hidden` isn't needed on a `<td>` background).
+- **Link text**: buttons keep their verbs; "See all 28 upcoming in Lookout"; "Manage your notifications"; "Change this digest's settings"; the copyable URL line is introduced by "copy this link:" so the raw URL isn't the only text. Never "here" or "this link" alone.
+- **Preheader**: `aria-hidden="true"` and `display:none`, so screen readers don't read it twice.
+- **Reduced motion, focus**: not applicable in email; no animation, no GIFs.
+- **Plain text** remains the accessible fallback and must carry everything the HTML does, including the footer.
+
+## 6. Prototype notes
+
+`proposed/heads_up.html` and `proposed/team_digest.html` implement §3 by hand with Contoso data; `heads_up_mark_loaded.html` swaps the CID reference for a data URI so the loaded state can be screenshotted. Screenshots in `shots/proposed/`. Observations from them:
+
+- The blocked-mark fallback shows Chromium's broken-image glyph over the orange tile; mail clients show alt text instead, which is the intended degradation. Keep the tile and the alt.
+- At 375 px the digest's period line and the section heading compete for one row; the production template should stack them under 480 px (prototype note, not fixed there).
+- The `When` cell's `border-bottom` doubles the rule when it stacks on phones; drop the border on `.lo-when` in the mobile block.
+- In dark mode, "Rotation failed" in a digest row needs the dark `danger` (`#f87171`); the prototype left it at the light value.
+
+## 7. Open questions for the user
+
+1. Body at 15 px rather than the web app's 14 px: agree, or keep 14 px for parity?
+2. `From` display name: `Lookout` or `Lookout (Contoso)`?
+3. The "why you got this" footer line needs recipient-reason plumbing from the resolvers. Ship the footer without it first (issue 1) and add the reason later (issue 10), or hold the footer until both land?
+4. Expiry-warning pill tone turning red under 7 days means `render` takes a clock. Fine, or keep tone static per kind?

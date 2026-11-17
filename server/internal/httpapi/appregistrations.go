@@ -209,6 +209,10 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 	if err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
+	canSeeActivity, err := s.Tenancy.CanSeeAppRegistrationActivity(ctx, m, id)
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
 	out := api.AppRegistrationDetail{
 		AppRegistration:        appRegistrationJSON(a),
 		Note:                   noteJSON(notes.Note{}),
@@ -218,12 +222,13 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		Bindings:               make([]api.RotationBinding, len(rotation.Bindings)),
 		AppRegistrationDefault: appDefaultJSON(rotation.Default),
 		CanManageBindings:      rotation.CanManage,
+		CanSeeActivity:         canSeeActivity,
 	}
 	if err := s.withSelfRotation(ctx, m, &out.AppRegistration); err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
 	for i, r := range requests {
-		out.ClaimRequests[i] = claimRequestJSON(r)
+		out.ClaimRequests[i] = claimRequestJSON(m, r)
 	}
 	byBinding := bindingNotes(list)
 	for i, b := range rotation.Bindings {

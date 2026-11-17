@@ -96,6 +96,32 @@ func (q *Queries) GetActorEntraIdentity(ctx context.Context, id uuid.UUID) (GetA
 	return i, err
 }
 
+const getAppRegistrationActivityAccess = `-- name: GetAppRegistrationActivityAccess :one
+SELECT EXISTS (
+    SELECT 1 FROM claims
+    JOIN team_members ON team_members.team_id = claims.team_id AND team_members.account_id = $1
+    WHERE claims.organization_id = $2 AND claims.app_registration_id = app_registrations.id
+)::boolean AS on_claiming_team
+FROM app_registrations
+WHERE app_registrations.organization_id = $2 AND app_registrations.id = $3
+`
+
+type GetAppRegistrationActivityAccessParams struct {
+	AccountID         uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+}
+
+// Whether the Account is on the Team that claims the app registration now,
+// which lets it read the app registration's Activity. No row means the
+// Organization has no such app registration.
+func (q *Queries) GetAppRegistrationActivityAccess(ctx context.Context, arg GetAppRegistrationActivityAccessParams) (bool, error) {
+	row := q.db.QueryRow(ctx, getAppRegistrationActivityAccess, arg.AccountID, arg.OrganizationID, arg.AppRegistrationID)
+	var on_claiming_team bool
+	err := row.Scan(&on_claiming_team)
+	return on_claiming_team, err
+}
+
 const getClaimForUpdate = `-- name: GetClaimForUpdate :one
 SELECT claims.app_registration_id, claims.organization_id, claims.team_id, claims.method, claims.claimed_by, claims.claimed_at, teams.name AS team_name
 FROM claims
@@ -193,32 +219,40 @@ func (q *Queries) GetClaimingTeamRole(ctx context.Context, arg GetClaimingTeamRo
 	return role, err
 }
 
-const getRecentClaimRequestsBy = `-- name: GetRecentClaimRequestsBy :one
+const getRecentRequestsBy = `-- name: GetRecentRequestsBy :one
+WITH recent AS (
+    SELECT c.created_at FROM claim_requests c
+    WHERE c.organization_id = $2::uuid AND c.requested_by = $3::uuid
+      AND c.created_at > now() - make_interval(secs => $1::integer)
+    UNION ALL
+    SELECT m.created_at FROM membership_requests m
+    WHERE m.organization_id = $2::uuid AND m.requested_by = $3::uuid
+      AND m.created_at > now() - make_interval(secs => $1::integer)
+)
 SELECT count(*)::integer AS submitted,
     greatest(ceil(extract(epoch FROM
-        coalesce(min(created_at), now()) + make_interval(secs => $1::integer) - now())), 1)::integer AS retry_after_seconds
-FROM claim_requests
-WHERE organization_id = $2 AND requested_by = $3
-  AND created_at > now() - make_interval(secs => $1::integer)
+        coalesce(min(recent.created_at), now()) + make_interval(secs => $1::integer) - now())), 1)::integer AS retry_after_seconds
+FROM recent
 `
 
-type GetRecentClaimRequestsByParams struct {
+type GetRecentRequestsByParams struct {
 	WindowSecs     int32
 	OrganizationID uuid.UUID
-	RequestedBy    *uuid.UUID
+	RequestedBy    uuid.UUID
 }
 
-type GetRecentClaimRequestsByRow struct {
+type GetRecentRequestsByRow struct {
 	Submitted         int32
 	RetryAfterSeconds int32
 }
 
-// How many claim requests an Account submitted in the Organization in the
-// last window_secs seconds, and how many whole seconds until the oldest of
-// them leaves the window.
-func (q *Queries) GetRecentClaimRequestsBy(ctx context.Context, arg GetRecentClaimRequestsByParams) (GetRecentClaimRequestsByRow, error) {
-	row := q.db.QueryRow(ctx, getRecentClaimRequestsBy, arg.WindowSecs, arg.OrganizationID, arg.RequestedBy)
-	var i GetRecentClaimRequestsByRow
+// How many Requests, claim requests and Membership requests together, an
+// Account submitted in the Organization in the last window_secs seconds,
+// and how many whole seconds until the oldest of them leaves the window.
+// Both kinds share one budget.
+func (q *Queries) GetRecentRequestsBy(ctx context.Context, arg GetRecentRequestsByParams) (GetRecentRequestsByRow, error) {
+	row := q.db.QueryRow(ctx, getRecentRequestsBy, arg.WindowSecs, arg.OrganizationID, arg.RequestedBy)
+	var i GetRecentRequestsByRow
 	err := row.Scan(&i.Submitted, &i.RetryAfterSeconds)
 	return i, err
 }

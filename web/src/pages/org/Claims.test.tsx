@@ -15,6 +15,7 @@ const payments: Team = {
   owners: [{ id: testMeWithOrgs.account.id, displayName: "Avery Operator" }],
   myRole: "owner",
   canManage: true,
+  myMembershipRequest: null,
 };
 
 const billing: Team = {
@@ -62,6 +63,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     bindings: [],
     appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     canManageBindings: false,
+    canSeeActivity: false,
     ...over,
   };
 }
@@ -83,6 +85,8 @@ const request: ClaimRequest = {
   decidedBy: null,
   reason: null,
   automatic: false,
+  canDecide: true,
+  canCancel: true,
 };
 
 /** The toasts, once one says something. */
