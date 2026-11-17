@@ -44,11 +44,14 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 | `--info-soft` / `-fg` | `#e8f0fe` / `#1e40af` | `#12233f` / `#93c5fd` | connections, informational (7.6 / 8.7) |
 | `--neutral-soft` / `-fg` | `#efede9` / `#4a443e` | `#2c2824` / `#d6d0c8` | Unmanaged, counts |
 | `--scrim` | `rgba(28,25,23,.45)` | `rgba(0,0,0,.6)` | dialog backdrop, drawer |
+| `--mark-sky-1` / `--mark-sky-2` | `#ea580c` / `#f59e0b` | `#df5b17` / `#e99b17` | the brand mark's sky gradient, top to bottom (§7) |
+| `--mark-sun` | `#fcd34d` | `#f3ce56` | the brand mark's sun and window band |
+| `--mark-ink` | `#3b1a35` | `#391c34` | the brand mark's tower and ridge |
 
 Notes:
 
 - `--accent` light is orange-700, not the current orange-600: white text on orange-600 is 3.56:1 and fails AA. Dark mode flips to orange-400 with near-black text, which is both higher contrast (8.5:1) and reads as modern.
-- The brand mark keeps its own four colours (`--mark-sky-1/2`, `--mark-sun`, `--mark-ink`); in dark mode they can be nudged 10% less saturated so the tile doesn't glow.
+- The brand mark keeps its own four colours (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`), only for the mark. In dark mode they're 10% less saturated (HSL), so the tile doesn't glow.
 - Red is reserved for "expires in < 7 days", destructive actions and errors. Amber for "< 30 days", pending, superseded-awaiting-cleanup. Green for Managed/Active/Sent. Blue for Lookout's own connections. Grey for Unmanaged and counts.
 
 ### 2.2 Typography
@@ -206,7 +209,7 @@ Three states: `system` (default), `light`, `dark`, persisted per browser in `loc
 }
 ```
 
-Then components use `bg-surface text-fg border-border rounded-lg` and never a raw palette class. An ESLint rule (`no-restricted-syntax` in `web/eslint.config.js`, matching any Tailwind colour utility with a palette colour, such as `bg-stone-100`, `text-orange-600` or `text-white`, in string literals) keeps raw palette classes out after migration.
+Then components use `bg-surface text-fg border-border rounded-lg` and never a raw palette class. An ESLint rule (`no-restricted-syntax` in `web/eslint.config.js`, matching any Tailwind colour utility with a palette colour, such as `bg-stone-100`, `text-orange-600` or `text-white`, in string literals) keeps raw palette classes out of every file, as an error.
 
 ## 6. Libraries
 
@@ -229,7 +232,7 @@ Not adding:
 
 ## 7. Brand mark
 
-Keep `assets/icon.svg` and `favicon.svg`. Changes: express the sky gradient and ink through CSS variables when the mark is inlined in the sidebar so dark mode can soften it; use the 32-grid variant at 26px in the sidebar with a 7px radius and `--shadow-sm`. Wordmark is Inter 600 15px, `-0.01em`, next to the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
+Keep `assets/icon.svg` and `favicon.svg`. The sidebar inlines the 32-grid variant (`BrandMark` in `web/src/components/`) at 26px with a 7px radius and `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
 
 ## 8. Email
 
