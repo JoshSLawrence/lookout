@@ -35,6 +35,10 @@ corners.
         .lo-card { padding: 20px 16px !important; }
         .lo-btn-table { width: 100% !important; }
         .lo-btn-label { display: block !important; text-align: center !important; }
+        .lo-stack { display: block !important; width: auto !important; text-align: left !important; }
+        .lo-aside { padding: 2px 0 0 !important; white-space: normal !important; }
+        .lo-when { display: block !important; width: auto !important; padding: 10px 0 0 !important; border-bottom: 0 !important; }
+        .lo-event { display: block !important; padding: 2px 0 10px !important; }
       }
       @media (prefers-color-scheme: dark) {
         {{- range darkRules}}
@@ -87,8 +91,8 @@ corners.
               <tr>
                 <td class="lo-fg3" style="padding:16px 4px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6f685f;text-align:left;">
                   Lookout sent this to {{.To}} through {{.OrganizationName}}’s Mail connection.
-                  {{- if .BaseURL}}<br>
-                  <a class="lo-link" href="{{.BaseURL}}/account" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a> · <a class="lo-link" href="{{.BaseURL}}" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>
+                  {{- if or .FooterLink.URL .BaseURL}}<br>
+                  {{if .FooterLink.URL}}<a class="lo-link" href="{{.FooterLink.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.FooterLink.Label}}</a>{{if .BaseURL}} · {{end}}{{end}}{{if .BaseURL}}<a class="lo-link" href="{{.BaseURL}}/account" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a> · <a class="lo-link" href="{{.BaseURL}}" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>{{end}}
                   {{- end}}
                 </td>
               </tr>

@@ -2,15 +2,17 @@ package notify
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
 
 // TestDigestTemplates renders a Team digest and an Organization digest:
-// each shows its period and times in its time zone, the counts and items of
-// each section, "Nothing." for an empty one, how many more there are with a
-// link to the master list, and escapes what Entra or people chose in HTML.
+// each shows its period and times in its time zone, the counts of each
+// section as pills, its items in a data table, "Nothing to report." for an
+// empty one, how many more there are with a link to the master list, and
+// escapes what Entra or people chose in HTML.
 func TestDigestTemplates(t *testing.T) {
 	end := time.Date(2026, 11, 16, 13, 0, 0, 0, time.UTC)
 	const list = "https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry"
@@ -19,10 +21,14 @@ func TestDigestTemplates(t *testing.T) {
 		PeriodStart: end.Add(-7 * 24 * time.Hour), PeriodEnd: end, NextDigestAt: end.Add(7 * 24 * time.Hour),
 		Since: DigestSection{
 			Total: 27, More: 26, ListURL: list,
-			Counts: []DigestCount{{Label: "Rotations", Count: 27}}, Skipped: 2,
+			Counts:  []DigestCount{{Label: "Rotations", Count: 25}, {Label: "Rotation failures", Count: 1}, {Label: "Something new", Count: 1}},
+			Skipped: 2,
 			Items: []DigestItem{{
 				What: "Rotated", At: end.Add(-time.Hour), AppRegistrationName: "Payroll <API>",
 				Detail: `Rotated into the Key Vault secret "payroll" & more.`, URL: "javascript:alert(1)",
+			}, {
+				What: "Rotation failed", At: end.Add(-2 * time.Hour), AppRegistrationName: "Ledger Export",
+				Detail: "Key Vault answered 403.",
 			}},
 		},
 		Upcoming:    DigestSection{Counts: []DigestCount{}, Items: []DigestItem{}},
@@ -40,8 +46,10 @@ func TestDigestTemplates(t *testing.T) {
 		t.Errorf("subject = %q, want %q", msg.Subject, want)
 	}
 	for _, want := range []string{
-		"Times are in America/New_York", "Mon 9 Nov 2026, 08:00 EST", "Mon 16 Nov 2026, 07:00 EST",
-		"Rotations", "Nothing.", "and 26 more", "read 2 more event(s)", "Since the last digest", "Coming up before the next digest",
+		"Weekly digest", "Team · times in America/New_York", "Mon 9 Nov – Mon 16 Nov, 08:00 EST", "Until Mon 23 Nov, 08:00 EST",
+		"Mon 16 Nov, 07:00", "Rotations 25", "Rotation failures 1", "Nothing to report.",
+		"See all 27 in Lookout", ", including the 26 not listed here",
+		"read 2 more events, so they’re left out", "Since the last digest", "Coming up before the next digest",
 	} {
 		if !strings.Contains(msg.Text, want) || !strings.Contains(msg.HTML, want) {
 			t.Errorf("the digest doesn't say %q:\n%s", want, msg.Text)
@@ -49,6 +57,34 @@ func TestDigestTemplates(t *testing.T) {
 	}
 	if !strings.Contains(msg.Text, list) || !strings.Contains(msg.HTML, "teamId=1&amp;sort=nextExpiry") {
 		t.Errorf("no link to the master list:\n%s", msg.HTML)
+	}
+	if !strings.Contains(msg.HTML, `sort=nextExpiry" style="color:#b43b0a;text-decoration:underline;">See all 27 in Lookout</a>, including the 26 not listed here.`) {
+		t.Errorf("the link to the rest isn't \"See all 27 in Lookout\", followed by how many aren't listed:\n%s", msg.HTML)
+	}
+	// Each count is a pill of its label's tone; a label without one is
+	// neutral.
+	for _, want := range []string{
+		pillCell("success", "#e6f6ea", "#166534", "Rotations 25"),
+		pillCell("danger", "#fdecec", "#991b1b", "Rotation failures 1"),
+		pillCell("neutral", "#efede9", "#4a443e", "Something new 1"),
+		pillCell("neutral", "#efede9", "#4a443e", "Weekly digest"),
+	} {
+		if !strings.Contains(msg.HTML, want) {
+			t.Errorf("the HTML doesn't have the pill %s", want)
+		}
+	}
+	// The items are a data table, and a failure's What is in danger.
+	for _, want := range []string{
+		`<th scope="col" align="left"`, `>When</th>`, `>Event</th>`, `mso-hide:all;">Events since the last digest</caption>`,
+		`<strong class="lo-danger" style="color:#b91c1c;">Rotation failed</strong>`, "<strong>Rotated</strong>",
+	} {
+		if !strings.Contains(msg.HTML, want) {
+			t.Errorf("the item table doesn't have %q", want)
+		}
+	}
+	// The digest's settings are in the footer.
+	if !strings.Contains(msg.HTML, `href="https://lookout.contoso.example/o/contoso/teams/1" style="color:#b43b0a;text-decoration:underline;">Change this digest’s settings</a>`) {
+		t.Errorf("the footer doesn't link to the digest's settings:\n%s", msg.HTML)
 	}
 	if strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "Payroll &lt;API&gt;") ||
 		!strings.Contains(msg.HTML, "Pay&lt;ments&gt;") || !strings.Contains(msg.HTML, "&#34;payroll&#34; &amp; more") {
@@ -58,20 +94,111 @@ func TestDigestTemplates(t *testing.T) {
 		t.Errorf("a javascript: link survived:\n%s", msg.HTML)
 	}
 
-	// An Organization digest names the Organization, not a Team.
+	// An Organization digest names the Organization, not a Team, and
+	// leaves its settings to the footer's Account page link.
 	data.TeamName, data.Cadence = "", "daily"
+	data.Since.Items[0].TeamName = "Payments"
+	data.SettingsURL = sampleBaseURL + "/account"
 	raw, err = json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", "", sampleNow)
+	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", sampleBaseURL, sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "Daily Organization digest for Contoso: 27 since the last digest, 0 coming up"; msg.Subject != want {
 		t.Errorf("subject = %q, want %q", msg.Subject, want)
 	}
-	if !strings.Contains(msg.Text, "What happened across Contoso") {
-		t.Errorf("text:\n%s", msg.Text)
+	for _, want := range []string{"What happened across Contoso", "Daily digest · Contoso · times in America/New_York", "Payroll <API> (Payments Team)"} {
+		if !strings.Contains(msg.Text, want) {
+			t.Errorf("the text doesn't say %q:\n%s", want, msg.Text)
+		}
+	}
+	if !strings.Contains(msg.HTML, `<span class="lo-fg2" style="color:#5c554e;">Payments Team</span>`) {
+		t.Errorf("an item doesn't name its Team:\n%s", msg.HTML)
+	}
+	if strings.Contains(msg.HTML, "Change this digest’s settings") {
+		t.Errorf("an Organization digest's footer links to its settings twice:\n%s", msg.HTML)
+	}
+}
+
+// pillCell is a pill as a cell, as the pill-td partial draws it.
+func pillCell(tone, bg, fg, text string) string {
+	return `<td class="lo-pill-` + tone + `" style="background-color:` + bg + `;color:` + fg +
+		`;border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="` +
+		bg + `">` + text + `</td>`
+}
+
+// TestDigestSeeAll: the link to the rest of a section says how many there
+// are and, when it lists only some, how many it doesn't; without a link,
+// it says how many it leaves out.
+func TestDigestSeeAll(t *testing.T) {
+	for _, c := range []struct {
+		s    DigestSection
+		want string
+	}{
+		{DigestSection{Total: 2, ListURL: "https://x.example/l"}, "See all 2 upcoming in Lookout:\nhttps://x.example/l"},
+		{DigestSection{Total: 28, More: 26, ListURL: "https://x.example/l"},
+			"See all 28 upcoming in Lookout, including the 26 not listed here:\nhttps://x.example/l"},
+		{DigestSection{Total: 26, More: 1}, "1 more isn’t listed here."},
+		{DigestSection{Total: 27, More: 2}, "2 more aren’t listed here."},
+		{DigestSection{Total: 1, ListURL: "https://x.example/l"}, "See it in Lookout:\nhttps://x.example/l"},
+		{DigestSection{Total: 2}, ""},
+	} {
+		c.s.Items = []DigestItem{{What: "Rotation", AppRegistrationName: "Payroll API"}}
+		v, err := newDigestSection(c.s, digestClock{loc: time.UTC, year: 2026}, "h", "", "c", "See all %d upcoming in Lookout")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.SeeAllText != c.want {
+			t.Errorf("%+v: %q, want %q", c.s, v.SeeAllText, c.want)
+		}
+	}
+}
+
+// TestDigestClock: a digest's times are in its time zone, with the year
+// only when it isn't the period's, and a period names its zone once, or
+// each end's when the clocks changed in between.
+func TestDigestClock(t *testing.T) {
+	london, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := digestClock{loc: london, year: 2026}
+	for _, tc := range []struct{ got, want string }{
+		{c.at(time.Date(2026, 11, 10, 9, 46, 0, 0, time.UTC), false), "Tue 10 Nov, 09:46"},
+		{c.at(time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC), true), "Fri 1 Jan 2027, 09:00 GMT"},
+		{c.period(time.Date(2026, 11, 9, 9, 46, 0, 0, time.UTC), time.Date(2026, 11, 16, 9, 46, 0, 0, time.UTC)), "Mon 9 Nov – Mon 16 Nov, 09:46 GMT"},
+		{c.period(time.Date(2026, 11, 12, 14, 5, 0, 0, time.UTC), time.Date(2026, 11, 16, 9, 46, 0, 0, time.UTC)), "Thu 12 Nov, 14:05 – Mon 16 Nov, 09:46 GMT"},
+		// British Summer Time ended on 25 Oct 2026.
+		{c.period(time.Date(2026, 10, 19, 8, 0, 0, 0, time.UTC), time.Date(2026, 10, 26, 9, 0, 0, 0, time.UTC)), "Mon 19 Oct, 09:00 BST – Mon 26 Oct, 09:00 GMT"},
+		{c.period(time.Date(2025, 12, 28, 9, 0, 0, 0, time.UTC), time.Date(2026, 1, 4, 9, 0, 0, 0, time.UTC)), "Sun 28 Dec 2025 – Sun 4 Jan, 09:00 GMT"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%q, want %q", tc.got, tc.want)
+		}
+	}
+}
+
+// TestFullDigestFits: a digest listing MaxDigestItems items in each
+// section, each with a long detail, stays under 100 KB of HTML, so Gmail
+// doesn't clip it (at 102 KB).
+func TestFullDigestFits(t *testing.T) {
+	d := sampleDigest()
+	d.TeamName = ""
+	for _, s := range []*DigestSection{&d.Since, &d.Upcoming} {
+		s.Items = nil
+		for i := range MaxDigestItems {
+			s.Items = append(s.Items, digestItem("Rotation failed", at(-i, 0), fmt.Sprintf("Payroll API %02d with a long display name", i), "Payments",
+				strings.Repeat("Rotation into the Key Vault secret payroll-client-secret failed. ", 5)))
+		}
+		s.Total, s.More, s.ListURL = 200, 200-MaxDigestItems, sampleTeamListURL
+	}
+	msg := renderSample(t, sample{"full_digest", KindOrganizationDigest, d})
+	if n := len(msg.HTML); n >= 100*1024 {
+		t.Errorf("a full digest's HTML is %d bytes, want under 100 KB", n)
+	} else {
+		t.Logf("a full digest's HTML is %d bytes", n)
 	}
 }

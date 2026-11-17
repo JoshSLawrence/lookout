@@ -284,7 +284,7 @@ func sinceItem(k notify.Kind, raw []byte) (string, notify.DigestItem, error) {
 		}
 		item.TeamName = d.TeamName
 		item.Detail = fmt.Sprintf("Deleted in Entra, so its Rotation bindings are paused: %s. Unless it's restored, Lookout drops it on %s.",
-			strings.Join(d.Bindings, ", "), d.RestoreBy.UTC().Format("2 January 2006"))
+			strings.Join(d.Bindings, ", "), d.RestoreBy.UTC().Format("2 Jan 2006"))
 		return app(d.AppRegistrationName, d.AppRegistrationURL), item, nil
 	}
 	return "", item, fmt.Errorf("a digest doesn't list %s events", k)
@@ -297,7 +297,7 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, loc 
 	if err != nil {
 		return notify.DigestSection{}, err
 	}
-	day := func(at time.Time) string { return at.In(loc).Format("2 January 2006") }
+	day := func(at time.Time) string { return at.In(loc).Format("2 Jan 2006") }
 	team := func(name *string) string {
 		if t.teamID != nil || name == nil {
 			return ""

@@ -20,7 +20,10 @@ import (
 // their HTML in testdata/golden/component_<name>.html, the design checks
 // walk them like the samples, and `mise run email:samples` renders them
 // for screenshots in light and dark.
-var componentGalleries = []string{"eyebrow", "title", "lede", "h2", "note", "pill", "deftable", "callout", "button", "preheader"}
+var componentGalleries = []string{
+	"eyebrow", "title", "lede", "h2", "section-heading", "note", "detail", "muted", "pill", "pill-row", "deftable", "item-table",
+	"callout", "button", "preheader",
+}
 
 // galleryFS holds the galleries' templates.
 var galleryFS = os.DirFS("testdata/components")
@@ -265,8 +268,11 @@ func TestComponentArguments(t *testing.T) {
 		{`{{template "deftable" (deftable "c")}}`, `the definition table "c" has no rows`},
 		{`{{template "deftable" (deftable "c" (and "" (row "Hint" "mono" "")))}}`, `the definition table "c" has no rows`},
 		{`{{template "deftable" (deftable "c" "Key ID")}}`, `argument 1 of the definition table "c" is string Key ID, not a row`},
-		{`{{template "lede" (rich "a" 3)}}`, `argument 2 of rich is int 3: pass text, (strong …) or (rich …)`},
+		{`{{template "lede" (rich "a" 3)}}`, `argument 2 of rich is int 3: pass text, (strong …), (link …) or (rich …)`},
 		{`{{template "lede" (pill "info" "x")}}`, `a paragraph is text or (rich …), not notify.pillView`},
+		{`{{template "item-table" (itemTable "c")}}`, `the item table "c" has no rows`},
+		{`{{template "item-table" (itemTable "c" "Rotated")}}`, `argument 1 of the item table "c" is string Rotated, not a row`},
+		{`{{template "pill-row" (pills (pill "red" "x"))}}`, `pill tone "red" isn't one of`},
 	} {
 		_, err := renderContent(t, "arguments", `{{define "content"}}`+c.content+`{{end}}`, nil)
 		if err == nil || !strings.Contains(err.Error(), c.err) {

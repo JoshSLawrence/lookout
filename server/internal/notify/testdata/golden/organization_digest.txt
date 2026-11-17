@@ -1,46 +1,39 @@
 Organization digest for Contoso
+Daily digest · Contoso · times in America/New_York
 
 What happened across Contoso, and what’s due before the next digest.
-Times are in Europe/London.
 
 Since the last digest
 ---------------------
-Mon 9 Nov 2026, 09:46 GMT to Mon 16 Nov 2026, 09:46 GMT
+Sun 15 Nov – Mon 16 Nov, 04:46 EST
+Rotations 1 · Expired client secrets 1 · Broken bindings 1 · Deleted in Entra 1
 
-Rotations: 3
-Cleanups: 1
-Failures: 1
+Mon 16 Nov, 03:46 · Rotated · Payroll API (Payments Team)
+  Rotated into the Key Vault secret payroll-client-secret in https://contoso-payments.vault.azure.net/. The new client secret has key ID 5f0c0000-0000-4000-8000-000000000001.
 
-- Tue 10 Nov 2026, 09:46 GMT · Rotated · Payroll API (Payments)
-  Rotated into the Key Vault secret payroll-client-secret in contoso-payments.
-- Wed 11 Nov 2026, 09:46 GMT · Rotated · Fabrikam Connector (Payments)
-  Rotated into the Key Vault secret fabrikam-sync in contoso-payments.
-- Fri 13 Nov 2026, 09:46 GMT · Cleanup · Payroll API (Payments)
-  Deleted the superseded client secret payroll-prod (key ID 9a8b0000-0000-4000-8000-000000000002) after it expired.
-- Sun 15 Nov 2026, 07:46 GMT · Rotation failed · Ledger Export (Payments)
-  Key Vault returned 403 Forbidden: the connection lacks Set permission on the secret.
-- Mon 16 Nov 2026, 07:46 GMT · Rotated · Ledger Export (Payments)
-  Rotated into the Key Vault secret ledger-export in contoso-payments.
+Mon 16 Nov, 00:46 · Broken binding · Ledger Export (Finance Team)
+  The current client secret (key ID 9a8b0000-0000-4000-8000-000000000002) of the Key Vault secret ledger-export is gone from Entra, so the Rotation binding is broken.
 
-In Lookout: https://lookout.contoso.example/o/contoso/app-registrations?teamId=1
+Sun 15 Nov, 19:46 · Expired · Legacy Reporting
+  The unmanaged client secret reporting-2025 (key ID 9a8b0000-0000-4000-8000-000000000002) expired.
+
+Sun 15 Nov, 08:46 · Deleted in Entra · Fabrikam Connector (Payments Team)
+  Deleted in Entra, so its Rotation bindings are paused: fabrikam-sync in https://contoso-payments.vault.azure.net/. Unless it's restored, Lookout drops it on 16 Dec 2026.
+
+See all 4 in Lookout:
+https://lookout.contoso.example/o/contoso/audit
 
 Coming up before the next digest
 --------------------------------
-Until Mon 23 Nov 2026, 09:46 GMT
+Until Tue 17 Nov, 04:46 EST
+Cleanups 1
 
-Rotations: 2
-Expiries: 26
+Mon 16 Nov, 10:46 · Cleanup · Payroll API (Payments Team)
+  Cleanup deletes the superseded client secret payroll-prod (key ID 9a8b0000-0000-4000-8000-000000000002) of the Key Vault secret payroll-client-secret from Entra when it expires.
 
-- Wed 18 Nov 2026, 09:46 GMT · Rotation · Payroll API (Payments)
-  Rotates into payroll-client-secret; the current client secret expires on 2 Dec 2026.
-- Fri 20 Nov 2026, 09:46 GMT · Expiry · Fabrikam Connector (Payments)
-  The unmanaged client secret fabrikam-sync expires. Lookout won't replace it.
-
-…and 26 more: https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry
-
-Lookout couldn't read 1 more event(s), so they're left out. Check the audit log.
+See it in Lookout:
+https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry
 
 Change this digest’s settings:
-
 https://lookout.contoso.example/account
 

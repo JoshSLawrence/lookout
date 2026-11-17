@@ -17,8 +17,37 @@ after layout.html.tmpl and before its own template.
     rich argument may itself be a (rich …), so an optional part can be
     (or (and .RotatesAt (rich "on " (strong (date .RotatesAt)))) "soon").
 
+  {{template "lede" (rich "Read it on " (link "your Account page" .AccountURL) ".")}}
+    A (link …) part is a link in a paragraph, or plain text without a URL.
+
   {{template "h2" "What happens next"}}
     A section heading, 15/22.
+
+  {{template "section-heading" (sectionHeading "Since the last digest" "Mon 9 Nov – Mon 16 Nov, 09:46 GMT")}}
+    An h2 with an aside on its right in fg-3, such as a period. On a phone,
+    the aside drops under the heading. The aside may be "".
+
+  {{template "pill-row" (pills (pill "success" "Rotations 3") (pill "neutral" "Cleanups 1"))}}
+    Pills as cells, side by side, wrapping onto another line when they
+    don't fit, as in a digest section's counts.
+
+  {{template "item-table" (itemTable "Events since the last digest"
+      (item "Tue 10 Nov, 09:46" "Rotated" "Payroll API" .URL "Payments Team" "Rotated into …")
+      (danger (item "Sun 15 Nov, 07:46" "Rotation failed" "Ledger Export" .URL "" "Key Vault returned …")))}}
+    A digest's list: a data table with a When column (12/18, fg-3) and an
+    Event column (What in bold, in danger for a failure; the app
+    registration, a link where it has a URL; its context in fg-2; then the
+    detail, 13/18 in fg-2), rules between rows, and column headers and a
+    caption that only screen readers read. On a phone, When stacks above
+    the event. An argument may also be a list of rows.
+
+  {{template "detail" (rich (link "See all 5 in Lookout" .ListURL))}}
+    A detail line, 13/18 in fg-2, such as the link under a table. Text or
+    (rich …).
+
+  {{template "muted" "Nothing to report."}}
+    A quiet line, 13/18 in fg-3: what isn't there, or an aside about a
+    section. Text or (rich …).
 
   {{template "note" "If you weren’t expecting it, you can ignore this email."}}
     A detail line, 13/18 in fg-2, with space above it: an aside, such as
@@ -109,11 +138,75 @@ above, on an element with the class whose dark rule switches it.
 {{- end}}
 
 {{- define "lede" -}}
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">{{range parts .}}{{if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
 {{- end}}
 
 {{- define "h2" -}}
 <h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">{{.}}</h2>
+{{- end}}
+
+{{- /* Under 480px the heading's cell and the aside's stack (lo-stack and
+lo-aside, in the layout's mobile block). */}}
+{{- define "section-heading" -}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:24px 0 8px;">
+  <tr>
+    <td valign="bottom" class="lo-stack"><h2 class="lo-fg" style="margin:0;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">{{.Text}}</h2></td>
+    {{- if .Aside}}
+    <td valign="bottom" align="right" class="lo-stack lo-aside lo-fg3" style="padding:0 0 3px 12px;font-size:12px;line-height:16px;color:#6f685f;text-align:right;white-space:nowrap;">{{.Aside}}</td>
+    {{- end}}
+  </tr>
+</table>
+{{- end}}
+
+{{- /* Each pill is a table of its own, aligned left, so the pills wrap
+onto another line when they don't fit; the cell around them contains
+them. */}}
+{{- define "pill-row" -}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 6px;">
+  <tr>
+    <td>
+      {{- range .}}
+      <table role="presentation" align="left" cellpadding="0" cellspacing="0" border="0" style="margin:0 6px 6px 0;border-collapse:separate;">
+        <tr>
+          {{template "pill-td" .}}
+        </tr>
+      </table>
+      {{- end}}
+    </td>
+  </tr>
+</table>
+{{- end}}
+
+{{- /* The column headers are hidden by size, like the caption: the rows
+say what they are at a glance, and screen readers still read them. Under
+480px the When cell stacks above the event and drops its rule, so a row
+keeps one (lo-when and lo-event, in the layout's mobile block). */}}
+{{- define "item-table" -}}
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-rule" style="width:100%;margin:0 0 12px;border-collapse:collapse;border-top:1px solid #e4e1dc;">
+  <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">{{.Caption}}</caption>
+  <tr>
+    <th scope="col" align="left" class="lo-stack" style="width:112px;padding:0;font-size:0;line-height:0;mso-hide:all;">When</th>
+    <th scope="col" align="left" class="lo-stack" style="padding:0;font-size:0;line-height:0;mso-hide:all;">Event</th>
+  </tr>
+  {{- range .Rows}}
+  <tr>
+    <td valign="top" class="lo-when lo-fg3 lo-rule" style="width:112px;padding:11px 10px 10px 0;border-bottom:1px solid #e4e1dc;font-size:12px;line-height:18px;color:#6f685f;white-space:nowrap;">{{.When}}</td>
+    <td valign="top" class="lo-event lo-fg lo-rule" style="padding:10px 0;border-bottom:1px solid #e4e1dc;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">
+      {{- if .Danger}}<strong class="lo-danger" style="color:#b91c1c;">{{.What}}</strong>{{else}}<strong>{{.What}}</strong>{{end}} · {{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.Name}}</a>{{else}}{{.Name}}{{end}}
+      {{- if .Context}} · <span class="lo-fg2" style="color:#5c554e;">{{.Context}}</span>{{end}}
+      {{- if .Detail}}<br><span class="lo-fg2" style="font-size:13px;line-height:18px;color:#5c554e;">{{.Detail}}</span>{{end -}}
+    </td>
+  </tr>
+  {{- end}}
+</table>
+{{- end}}
+
+{{- define "detail" -}}
+<p class="lo-fg2" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#5c554e;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+{{- end}}
+
+{{- define "muted" -}}
+<p class="lo-fg3" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#6f685f;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
 {{- end}}
 
 {{- define "note" -}}

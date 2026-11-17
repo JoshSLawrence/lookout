@@ -1,0 +1,8 @@
+{{define "content" -}}
+{{template "lede" "A detail line, such as the link to the rest of a digest section."}}
+{{template "detail" (rich (link "See all 5 in Lookout" .URL))}}
+{{template "detail" (rich (link "See all 28 upcoming in Lookout" .URL) ", including the 26 not listed here.")}}
+{{template "detail" (rich "Without a URL, a link is text: " (link "See all 5 in Lookout" .Absent) ".")}}
+{{template "detail" (rich (strong .HostileShort) " and " (link .Hostile .URL))}}
+{{template "detail" .Hostile}}
+{{- end}}

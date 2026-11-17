@@ -1,47 +1,45 @@
 Team digest for Payments
+Weekly digest · Payments Team · times in Europe/London
 
-What happened to the Payments Team’s claimed app registrations in
-Contoso, and what’s due before the next digest.
-Times are in Europe/London.
+What happened to the Payments Team’s claimed app registrations in Contoso, and what’s due before the next digest.
 
 Since the last digest
 ---------------------
-Mon 9 Nov 2026, 09:46 GMT to Mon 16 Nov 2026, 09:46 GMT
+Mon 9 Nov – Mon 16 Nov, 09:46 GMT
+Rotations 3 · Cleanups 1 · Rotation failures 1
 
-Rotations: 3
-Cleanups: 1
-Failures: 1
+Mon 16 Nov, 07:46 · Rotated · Ledger Export
+  Rotated into the Key Vault secret ledger-export in https://contoso-payments.vault.azure.net/. The new client secret has key ID 5f0c0000-0000-4000-8000-000000000001.
 
-- Tue 10 Nov 2026, 09:46 GMT · Rotated · Payroll API (Payments)
-  Rotated into the Key Vault secret payroll-client-secret in contoso-payments.
-- Wed 11 Nov 2026, 09:46 GMT · Rotated · Fabrikam Connector (Payments)
-  Rotated into the Key Vault secret fabrikam-sync in contoso-payments.
-- Fri 13 Nov 2026, 09:46 GMT · Cleanup · Payroll API (Payments)
-  Deleted the superseded client secret payroll-prod (key ID 9a8b0000-0000-4000-8000-000000000002) after it expired.
-- Sun 15 Nov 2026, 07:46 GMT · Rotation failed · Ledger Export (Payments)
-  Key Vault returned 403 Forbidden: the connection lacks Set permission on the secret.
-- Mon 16 Nov 2026, 07:46 GMT · Rotated · Ledger Export (Payments)
-  Rotated into the Key Vault secret ledger-export in contoso-payments.
+Sun 15 Nov, 07:46 · Rotation failed · Ledger Export
+  Rotation into the Key Vault secret ledger-export in https://contoso-payments.vault.azure.net/ has failed 3 times in a row, so the Rotation binding is failing: Key Vault answered 403 Forbidden: the Entra connection can't set secrets in this vault.
 
-In Lookout: https://lookout.contoso.example/o/contoso/app-registrations?teamId=1
+Fri 13 Nov, 09:46 · Cleaned up · Payroll API
+  Deleted the superseded client secret payroll-prod (key ID 9a8b0000-0000-4000-8000-000000000002) of the Key Vault secret payroll-client-secret from Entra once it expired.
+
+Wed 11 Nov, 09:46 · Rotated · Fabrikam Connector
+  Rotated into the Key Vault secret fabrikam-sync in https://contoso-payments.vault.azure.net/. The new client secret has key ID 5f0c0000-0000-4000-8000-000000000001.
+
+Tue 10 Nov, 09:46 · Rotated · Payroll API
+  Rotated into the Key Vault secret payroll-client-secret in https://contoso-payments.vault.azure.net/. The new client secret has key ID 5f0c0000-0000-4000-8000-000000000001.
+
+See all 5 in Lookout:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&managed=true&sort=nextExpiry
 
 Coming up before the next digest
 --------------------------------
-Until Mon 23 Nov 2026, 09:46 GMT
+Until Mon 23 Nov, 09:46 GMT
+Scheduled rotations 1 · Unmanaged client secrets expiring 1
 
-Rotations: 2
-Expiries: 26
+Wed 18 Nov, 09:46 · Rotation · Payroll API
+  Lookout rotates the Key Vault secret payroll-client-secret in https://contoso-payments.vault.azure.net/: its current client secret payroll-prod (key ID 5f0c0000-0000-4000-8000-000000000001) expires on 2 Dec 2026.
 
-- Wed 18 Nov 2026, 09:46 GMT · Rotation · Payroll API (Payments)
-  Rotates into payroll-client-secret; the current client secret expires on 2 Dec 2026.
-- Fri 20 Nov 2026, 09:46 GMT · Expiry · Fabrikam Connector (Payments)
-  The unmanaged client secret fabrikam-sync expires. Lookout won't replace it.
+Fri 20 Nov, 09:46 · Expiry · Fabrikam Connector
+  The unmanaged client secret fabrikam-sync (key ID 9a8b0000-0000-4000-8000-000000000002) expires. No Rotation binding manages it.
 
-…and 26 more: https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry
-
-Lookout couldn't read 1 more event(s), so they're left out. Check the audit log.
+See all 2 upcoming in Lookout:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=5&sort=nextExpiry
 
 Change this digest’s settings:
-
 https://lookout.contoso.example/o/contoso/teams/1
 

@@ -1,7 +1,12 @@
 package notify
 
 import (
+	"cmp"
+	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
+
 	// The IANA time zone database, built in, so digests render in their
 	// time zone whatever the host or image provides.
 	_ "time/tzdata"
@@ -73,21 +78,230 @@ type DigestItem struct {
 	URL string `json:"url,omitempty"`
 }
 
-// localTime formats t in the IANA time zone tz, or in UTC if tz isn't one.
-func localTime(t time.Time, tz string) string {
-	loc, err := time.LoadLocation(tz)
+// The tones of a digest section's count pills, by DigestCount.Label
+// (docs/design/email.md §3.6): what Lookout did in success, failures and
+// expired client secrets in danger, what needs attention in warning, and
+// scheduled rotations in info. A label not here is neutral.
+var digestCountTones = map[string]string{
+	"Rotations":                         "success",
+	"Cleanups":                          "neutral",
+	"Rotation failures":                 "danger",
+	"Expired client secrets":            "danger",
+	"Broken bindings":                   "danger",
+	"Deleted in Entra":                  "warning",
+	"Scheduled rotations":               "info",
+	"Unmanaged client secrets expiring": "warning",
+}
+
+// DigestCountTone is the tone of the count pill labelled label, and
+// whether the label has a tone of its own rather than the neutral default.
+func DigestCountTone(label string) (string, bool) {
+	tone, ok := digestCountTones[label]
+	if !ok {
+		return "neutral", false
+	}
+	return tone, true
+}
+
+// digestDangerWhats are the kinds of digest item that are failures, whose
+// What shows in danger.
+var digestDangerWhats = map[string]bool{"Rotation failed": true, "Broken binding": true}
+
+// digestView is what a digest's templates show: its data, laid out.
+type digestView struct {
+	// Eyebrow is the cadence's pill and Context.
+	Eyebrow eyebrowView
+	// Cadence is "Weekly digest" or "Daily digest", and Context what the
+	// digest covers and the time zone of its times.
+	Cadence, Context string
+	Title, Lede      string
+	// Preheader is the inbox preview: each section's counts.
+	Preheader string
+	Sections  []digestSectionView
+	// SettingsURL is where the digest's settings are changed.
+	SettingsURL string
+}
+
+// digestSectionView is one section of a digest, laid out.
+type digestSectionView struct {
+	// Heading is the section's h2, Rule its underline in the text part,
+	// and Aside its period, on the heading's right.
+	Heading, Rule, Aside string
+	// Any is whether the section has anything to report.
+	Any bool
+	// Pills are its counts, and Counts the same as text.
+	Pills  []pillView
+	Counts string
+	// Table lists its items, if it has any.
+	Table *itemTableView
+	// SeeAll links to the rest in Lookout, and SeeAllText says the same,
+	// with the URL, in the text part.
+	SeeAll     richText
+	SeeAllText string
+	// Skipped says how many events Lookout couldn't read, if any.
+	Skipped string
+}
+
+// footerLink is a Team digest's settings, which the footer links to. An
+// Organization digest's are on the Account page, which the footer links to
+// already.
+func (d DigestData) footerLink() buttonView {
+	if d.TeamName == "" || d.SettingsURL == "" {
+		return buttonView{}
+	}
+	return buttonView{Label: "Change this digest’s settings", URL: d.SettingsURL}
+}
+
+// newDigestView lays out a digest: an eyebrow with its cadence, what it
+// covers and its time zone; then each section, with its period, its counts
+// as pills, its items in a table and a link to the rest.
+func newDigestView(d DigestData) (digestView, error) {
+	loc, err := time.LoadLocation(d.TimeZone)
 	if err != nil {
 		loc = time.UTC
 	}
-	return t.In(loc).Format("Mon 2 Jan 2006, 15:04 MST")
+	clock := digestClock{loc: loc, year: d.PeriodEnd.In(loc).Year()}
+
+	v := digestView{Cadence: "Weekly digest", SettingsURL: d.SettingsURL}
+	if d.Cadence == "daily" {
+		v.Cadence = "Daily digest"
+	}
+	if d.TeamName != "" {
+		v.Context = d.TeamName + " Team · times in " + d.TimeZone
+		v.Title = "Team digest for " + d.TeamName
+		v.Lede = fmt.Sprintf("What happened to the %s Team’s claimed app registrations in %s, and what’s due before the next digest.",
+			d.TeamName, d.OrganizationName)
+	} else {
+		v.Context = d.OrganizationName + " · times in " + d.TimeZone
+		v.Title = "Organization digest for " + d.OrganizationName
+		v.Lede = fmt.Sprintf("What happened across %s, and what’s due before the next digest.", d.OrganizationName)
+	}
+	p, err := newPill("neutral", v.Cadence)
+	if err != nil {
+		return digestView{}, err
+	}
+	v.Eyebrow = newEyebrow(p, v.Context)
+
+	since, err := newDigestSection(d.Since, clock, "Since the last digest", clock.period(d.PeriodStart, d.PeriodEnd),
+		"Events since the last digest", "See all %d in Lookout")
+	if err != nil {
+		return digestView{}, err
+	}
+	upcoming, err := newDigestSection(d.Upcoming, clock, "Coming up before the next digest", "Until "+clock.at(d.NextDigestAt, true),
+		"Due before the next digest", "See all %d upcoming in Lookout")
+	if err != nil {
+		return digestView{}, err
+	}
+	v.Sections = []digestSectionView{since, upcoming}
+	v.Preheader = "Since the last digest: " + cmp.Or(since.Counts, "nothing to report") + ". Coming up: " + cmp.Or(upcoming.Counts, "nothing") + "."
+	return v, nil
 }
 
-// sectionView is a digest section and the time zone to show its times in.
-type sectionView struct {
-	DigestSection
-	TimeZone string
+// newDigestSection lays out the section s under heading, with aside on its
+// right. Its table has caption, and seeAll, a format taking the section's
+// total, is the link to the rest; to one thing, it's "See it in Lookout".
+func newDigestSection(s DigestSection, clock digestClock, heading, aside, caption, seeAll string) (digestSectionView, error) {
+	v := digestSectionView{
+		Heading: heading, Rule: strings.Repeat("-", utf8.RuneCountInString(heading)), Aside: aside,
+		Any: s.Total > 0 || len(s.Items) > 0,
+	}
+	var counts []string
+	for _, c := range s.Counts {
+		tone, _ := DigestCountTone(c.Label)
+		text := fmt.Sprintf("%s %d", c.Label, c.Count)
+		p, err := newPill(tone, text)
+		if err != nil {
+			return digestSectionView{}, err
+		}
+		v.Pills = append(v.Pills, p)
+		counts = append(counts, text)
+	}
+	v.Counts = strings.Join(counts, " · ")
+	if len(s.Items) > 0 {
+		rows := make([]itemRow, len(s.Items))
+		for i, it := range s.Items {
+			rows[i] = itemRow{
+				When: clock.at(it.At, false), What: it.What, Name: it.AppRegistrationName, URL: it.URL,
+				Detail: it.Detail, Danger: digestDangerWhats[it.What],
+			}
+			if it.TeamName != "" {
+				rows[i].Context = it.TeamName + " Team"
+			}
+		}
+		t, err := newItemTable(caption, rows)
+		if err != nil {
+			return digestSectionView{}, err
+		}
+		v.Table = &t
+	}
+	if v.Any {
+		label := fmt.Sprintf(seeAll, s.Total)
+		if s.Total == 1 {
+			label = "See it in Lookout"
+		}
+		switch {
+		case s.ListURL != "" && s.More > 0:
+			rest := fmt.Sprintf(", including the %d not listed here", s.More)
+			v.SeeAll = richText{Parts: []textPart{{Text: label, URL: s.ListURL}, {Text: rest + "."}}}
+			v.SeeAllText = label + rest + ":\n" + s.ListURL
+		case s.ListURL != "":
+			v.SeeAll = richText{Parts: []textPart{{Text: label, URL: s.ListURL}}}
+			v.SeeAllText = label + ":\n" + s.ListURL
+		case s.More == 1:
+			v.SeeAllText = "1 more isn’t listed here."
+		case s.More > 1:
+			v.SeeAllText = fmt.Sprintf("%d more aren’t listed here.", s.More)
+		}
+		if len(v.SeeAll.Parts) == 0 && v.SeeAllText != "" {
+			v.SeeAll = richText{Parts: []textPart{{Text: v.SeeAllText}}}
+		}
+	}
+	switch {
+	case s.Skipped == 1:
+		v.Skipped = "Lookout couldn’t read 1 more event, so it’s left out. Check the audit log."
+	case s.Skipped > 1:
+		v.Skipped = fmt.Sprintf("Lookout couldn’t read %d more events, so they’re left out. Check the audit log.", s.Skipped)
+	}
+	return v, nil
 }
 
-func digestSection(s DigestSection, tz string) sectionView {
-	return sectionView{DigestSection: s, TimeZone: tz}
+// digestClock writes a digest's times in its time zone, which its eyebrow
+// names, without the year when it's the year the digest's period ends in.
+type digestClock struct {
+	loc  *time.Location
+	year int
+}
+
+// day is a day: Mon 9 Nov, or Mon 9 Nov 2026 in another year.
+func (c digestClock) day(t time.Time) string {
+	t = t.In(c.loc)
+	if t.Year() != c.year {
+		return t.Format("Mon 2 Jan 2006")
+	}
+	return t.Format("Mon 2 Jan")
+}
+
+// at is a moment, Tue 10 Nov, 09:46, and with zone, its time zone's
+// abbreviation too: Tue 10 Nov, 09:46 GMT.
+func (c digestClock) at(t time.Time, zone bool) string {
+	s := c.day(t) + ", " + t.In(c.loc).Format("15:04")
+	if zone {
+		s += " " + t.In(c.loc).Format("MST")
+	}
+	return s
+}
+
+// period is from start to end: Mon 9 Nov – Mon 16 Nov, 09:46 GMT when both
+// are at the same time of day, otherwise each with its time, and each with
+// its own abbreviation if the clocks changed in between.
+func (c digestClock) period(start, end time.Time) string {
+	s, e := start.In(c.loc), end.In(c.loc)
+	switch {
+	case s.Format("15:04 MST") == e.Format("15:04 MST"):
+		return c.day(s) + " – " + c.at(e, true)
+	case s.Format("MST") == e.Format("MST"):
+		return c.at(s, false) + " – " + c.at(e, true)
+	default:
+		return c.at(s, true) + " – " + c.at(e, true)
+	}
 }

@@ -115,8 +115,8 @@ func TestMarkIsTheIcon(t *testing.T) {
 }
 
 // TestLayoutTablesArePresentation: every table the layout and the
-// components draw is a layout table, but for the definition table, a data
-// table with a caption.
+// components draw is a layout table, but for the definition table and the
+// item table, data tables with a caption.
 func TestLayoutTablesArePresentation(t *testing.T) {
 	tables := []string{string(msoOpen)}
 	for _, path := range htmlFiles {
@@ -136,8 +136,8 @@ func TestLayoutTablesArePresentation(t *testing.T) {
 			t.Errorf("a layout table has no role=\"presentation\": %s", table)
 		}
 	}
-	if data != 1 {
-		t.Errorf("found %d data tables, want 1, the definition table", data)
+	if data != 2 {
+		t.Errorf("found %d data tables, want 2, the definition table and the item table", data)
 	}
 }
 

@@ -1,34 +1,22 @@
-{{- define "section" -}}
-{{if .Total}}{{range .Counts}}{{.Label}}: {{.Count}}
-{{end}}
-{{range .Items}}- {{local .At $.TimeZone}} · {{.What}} · {{.AppRegistrationName}}{{if .TeamName}} ({{.TeamName}}){{end}}
-  {{.Detail}}
-{{end}}{{if .More}}
-…and {{.More}} more{{if .ListURL}}: {{.ListURL}}{{end}}
-{{else if .ListURL}}
-In Lookout: {{.ListURL}}
-{{end}}{{else}}Nothing.
-{{end}}{{if .Skipped}}
-Lookout couldn't read {{.Skipped}} more event(s), so they're left out. Check the audit log.
-{{end}}
-{{- end -}}
-{{if .TeamName}}Team digest for {{.TeamName}}{{else}}Organization digest for {{.OrganizationName}}{{end}}
+{{- $d := digest . -}}
+{{$d.Title}}
+{{$d.Cadence}} · {{$d.Context}}
 
-{{if .TeamName}}What happened to the {{.TeamName}} Team’s claimed app registrations in
-{{.OrganizationName}}{{else}}What happened across {{.OrganizationName}}{{end}}, and what’s due before the next digest.
-Times are in {{.TimeZone}}.
-
-Since the last digest
----------------------
-{{local .PeriodStart .TimeZone}} to {{local .PeriodEnd .TimeZone}}
-
-{{template "section" section .Since .TimeZone}}
-Coming up before the next digest
---------------------------------
-Until {{local .NextDigestAt .TimeZone}}
-
-{{template "section" section .Upcoming .TimeZone}}{{if .SettingsURL}}
+{{$d.Lede}}
+{{range $d.Sections}}
+{{.Heading}}
+{{.Rule}}
+{{.Aside}}
+{{if .Any}}{{with .Counts}}{{.}}
+{{end}}{{with .Table}}{{range .Rows}}
+{{.When}} · {{.What}} · {{.Name}}{{with .Context}} ({{.}}){{end}}
+{{with .Detail}}  {{.}}
+{{end}}{{end}}{{end}}{{with .SeeAllText}}
+{{.}}
+{{end}}{{else}}Nothing to report.
+{{end}}{{with .Skipped}}
+{{.}}
+{{end}}{{end}}{{with $d.SettingsURL}}
 Change this digest’s settings:
-
-{{.SettingsURL}}
+{{.}}
 {{end}}

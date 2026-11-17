@@ -333,12 +333,8 @@ var funcs = map[string]any{
 	"date": func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
 	// day is a day, for subjects and deadlines: 2 Dec 2026.
 	"day": func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
-	// local formats a time in an IANA time zone, such as a digest's: Mon 9
-	// Nov 2026, 09:46 GMT.
-	"local": localTime,
-	// section pairs a digest section with the digest's time zone, for the
-	// section template.
-	"section": digestSection,
+	// digest is what a digest's templates show, built from its data.
+	"digest": newDigestView,
 }
 
 func parse(name string, data func() any) kind {
@@ -442,6 +438,9 @@ func render(k Kind, raw []byte, to, baseURL string, now time.Time) (mail.Message
 		return mail.Message{}, fmt.Errorf("render the %s text: %w", k, err)
 	}
 	view := emailView{Subject: subj, To: to, OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data}
+	if f, ok := data.(footerLinker); ok {
+		view.FooterLink = f.footerLink()
+	}
 	html, err := executeHTML(spec.html, now, view)
 	if err != nil {
 		return mail.Message{}, fmt.Errorf("render the %s HTML: %w", k, err)
