@@ -78,6 +78,7 @@ describe("clientSecretBadge", () => {
     endAt: null,
     managed: false,
     superseded: false,
+    orphaned: false,
   };
   const app = (sr: AppRegistration["selfRotation"]) => ({ selfRotation: sr }) as AppRegistration;
 
@@ -150,6 +151,76 @@ describe("Membership request labels", () => {
         entry("team.member_added", { ...dana, role: "member", via: "membership_request" }),
       ),
     ).toBe("Added Dana Invitee to Payments as Team member, by approving their Membership request");
+  });
+});
+
+describe("overrides a Lock cleared", () => {
+  const entry = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-16T09:46:00Z",
+    action,
+    actor: { type: "system", account: null },
+    actingRole: "system",
+    target: { type: "organization", id: "c0c0c0c0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: null,
+    entraTenantId: null,
+    details,
+  });
+  const cleared = [
+    {
+      kind: "rotation_binding",
+      id: "b1b1b1b1-0000-4000-8000-000000000001",
+      appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+      appRegistration: "Contoso Payroll API",
+      keyVaultSecretName: "payroll-client-secret",
+      field: "rotationThresholdDays",
+      old: 21,
+    },
+    {
+      kind: "app_registration_default",
+      id: "c1c1c1c1-0000-4000-8000-000000000001",
+      appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+      appRegistration: "Contoso Payroll API",
+      field: "lifetimeDays",
+      old: 90,
+    },
+  ];
+  const list =
+    "rotation threshold 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API; Lifetime 90 days on the app registration default of Contoso Payroll API";
+
+  it("lists each with its old value, so it can be set again", () => {
+    const from = { rotationThreshold: { days: 30, locked: false } };
+    const to = { rotationThreshold: { days: 30, locked: true } };
+    expect(describeAuditEntry(entry("organization_defaults.changed", { from, to }))).toBe(
+      "Changed the Organization defaults: rotation threshold",
+    );
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.changed", { from, to, clearedOverrides: cleared }),
+      ),
+    ).toBe(
+      `Changed the Organization defaults: rotation threshold. Locking cleared 2 overrides: ${list}`,
+    );
+    expect(
+      describeAuditEntry(
+        entry("app_registration.overrides_cleared", {
+          appRegistration: "Contoso Payroll API",
+          cleared,
+        }),
+      ),
+    ).toBe(`Cleared overrides of Locked Organization defaults on Contoso Payroll API: ${list}`);
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.overrides_cleared", { clearedOverrides: cleared }),
+      ),
+    ).toBe(
+      `Cleared overrides of Locked Organization defaults, kept from before a Lock cleared them: ${list}`,
+    );
+    expect(auditActionLabel("app_registration.overrides_cleared")).toBe(
+      "Overrides cleared by a Lock",
+    );
   });
 });
 

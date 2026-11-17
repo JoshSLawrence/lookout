@@ -19,6 +19,7 @@ import {
   type MailConnection,
   type RegisterEntraTenantRequest,
   type OrganizationDefaults,
+  type OrphanHandling,
   type Role,
   type SetMailConnectionRequest,
   type SubscriptionRequest,
@@ -1065,6 +1066,24 @@ export const orgDefaultsQuery = (orgSlug: string) =>
     retry: retryTransient,
   });
 
+/**
+ * Every override of the Organization defaults that Rotation bindings and
+ * app registration defaults keep: what locking a default would clear.
+ * Organization admins only.
+ */
+export const rotationOverridesQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "defaults", "overrides"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the overrides of the Organization defaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/defaults/overrides", {
+          params: { path: { orgSlug } },
+        }),
+      ).overrides,
+    retry: retryTransient,
+  });
+
 /** Saves the Organization defaults. Broken rules throw ValidationFailedError. */
 export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefaults) {
   return unwrap(
@@ -1099,6 +1118,34 @@ export async function setOrgTimeZone(orgSlug: string, timeZone: string) {
       body: { timeZone },
     }),
   ).timeZone;
+}
+
+// --- Orphan handling ----------------------------------------------------------
+
+/**
+ * What Lookout does with an orphaned client secret it finds: delete it, or
+ * report it only. Any member reads it.
+ */
+export const orphanHandlingQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "orphan-handling"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Organization’s Orphan handling",
+        await api.GET("/api/v1/orgs/{orgSlug}/orphan-handling", { params: { path: { orgSlug } } }),
+      ).handling,
+    retry: retryTransient,
+  });
+
+/** Changes the Organization's Orphan handling. Organization admins only. */
+export async function setOrphanHandling(orgSlug: string, handling: OrphanHandling) {
+  return unwrap(
+    "Saving the Organization’s Orphan handling",
+    await api.PUT("/api/v1/orgs/{orgSlug}/orphan-handling", {
+      params: { path: { orgSlug } },
+      body: { handling },
+    }),
+  ).handling;
 }
 
 export const teamDigestQuery = (orgSlug: string, teamId: string) =>
