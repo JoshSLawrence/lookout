@@ -20,8 +20,11 @@ async function axeViolations(page: Page, selector: string) {
   const out: { theme: string; rule: string; targets: string[] }[] = [];
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
+    // Spinners and skeletons loop for good, so they're left out.
     await page.waitForFunction(() =>
-      document.getAnimations().every((a) => a.playState !== "running"),
+      document
+        .getAnimations()
+        .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
     );
     const { violations } = await new AxeBuilder({ page })
       .include(selector)
