@@ -304,7 +304,8 @@ var templateFS embed.FS
 
 // kind is how one Kind of event is rendered. Each has three templates in
 // templates/: <kind>.subject.tmpl and <kind>.txt.tmpl (text/template) and
-// <kind>.html.tmpl (html/template, inside layout.html.tmpl).
+// <kind>.html.tmpl (html/template), which defines "content", and may define
+// "preheader", for layout.html.tmpl's frame.
 type kind struct {
 	// data returns a pointer to a new value of the Kind's data type.
 	data    func() any
@@ -314,9 +315,12 @@ type kind struct {
 }
 
 var funcs = map[string]any{
-	"date": func(t time.Time) string { return t.UTC().Format("2 January 2006 at 15:04 UTC") },
-	"day":  func(t time.Time) string { return t.UTC().Format("2 January 2006") },
-	// local formats a time in an IANA time zone, such as a digest's.
+	// date is a moment: 2 Dec 2026, 09:30 UTC.
+	"date": func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
+	// day is a day, for subjects and deadlines: 2 Dec 2026.
+	"day": func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
+	// local formats a time in an IANA time zone, such as a digest's: Mon 9
+	// Nov 2026, 09:46 GMT.
 	"local": localTime,
 	// section pairs a digest section with the digest's time zone, for the
 	// section template.
@@ -328,7 +332,9 @@ func parse(name string, data func() any) kind {
 		data:    data,
 		subject: texttemplate.Must(texttemplate.New(name+".subject.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/"+name+".subject.tmpl")),
 		text:    texttemplate.Must(texttemplate.New(name+".txt.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/"+name+".txt.tmpl")),
-		html: htmltemplate.Must(htmltemplate.New(name+".html.tmpl").Funcs(funcs).
+		// The layout first, so that a kind's "preheader" replaces the
+		// layout's empty one.
+		html: htmltemplate.Must(htmltemplate.New(name+".html.tmpl").Funcs(htmlFuncs()).
 			ParseFS(templateFS, "templates/layout.html.tmpl", "templates/"+name+".html.tmpl")),
 	}
 }
@@ -363,7 +369,9 @@ var kinds = map[Kind]kind{
 }
 
 // render renders an event of kind k, whose data is raw, for one recipient.
-func render(k Kind, raw []byte, to string) (mail.Message, error) {
+// baseURL is LOOKOUT_PUBLIC_BASE_URL, which the footer links to; without
+// it, the footer has no links.
+func render(k Kind, raw []byte, to, baseURL string) (mail.Message, error) {
 	spec, ok := kinds[k]
 	if !ok {
 		return mail.Message{}, fmt.Errorf("notification kind %q has no templates", k)
@@ -372,19 +380,28 @@ func render(k Kind, raw []byte, to string) (mail.Message, error) {
 	if err := json.Unmarshal(raw, data); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
 	}
+	// Every kind's data names its Organization, which the frame shows.
+	var org struct {
+		OrganizationName string `json:"organizationName"`
+	}
+	if err := json.Unmarshal(raw, &org); err != nil {
+		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
+	}
 	var subject, text, html bytes.Buffer
 	if err := spec.subject.Execute(&subject, data); err != nil {
 		return mail.Message{}, fmt.Errorf("render the %s subject: %w", k, err)
 	}
+	subj := strings.Join(strings.Fields(subject.String()), " ")
 	if err := spec.text.Execute(&text, data); err != nil {
 		return mail.Message{}, fmt.Errorf("render the %s text: %w", k, err)
 	}
-	if err := spec.html.Execute(&html, data); err != nil {
+	view := emailView{Subject: subj, To: to, OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data}
+	if err := spec.html.ExecuteTemplate(&html, "layout", view); err != nil {
 		return mail.Message{}, fmt.Errorf("render the %s HTML: %w", k, err)
 	}
 	return mail.Message{
 		To:      to,
-		Subject: strings.Join(strings.Fields(subject.String()), " "),
+		Subject: subj,
 		Text:    text.String(),
 		HTML:    html.String(),
 	}, nil

@@ -37,13 +37,13 @@ func TestLifecycleTemplates(t *testing.T) {
 		subject string
 		says    []string
 	}{
-		{KindHeadsUp, headsUp, "Heads-up: a client secret of Payroll <API> rotates on 2 November 2026",
-			[]string{"2 November 2026 at 09:30 UTC", "payroll-client-secret", "superseded"}},
-		{KindDeletionWarning, managed, "Deletion warning: a superseded client secret of Payroll <API> is deleted on 2 December 2026",
+		{KindHeadsUp, headsUp, "Heads-up: a client secret of Payroll <API> rotates on 2 Nov 2026",
+			[]string{"2 Nov 2026, 09:30 UTC", "payroll-client-secret", "superseded"}},
+		{KindDeletionWarning, managed, "Deletion warning: a superseded client secret of Payroll <API> is deleted on 2 Dec 2026",
 			[]string{"cleanup deletes it", "payroll-client-secret"}},
-		{KindExpiryWarning, unmanaged, "Expiry warning: a client secret of Payroll <API> expires on 2 December 2026",
+		{KindExpiryWarning, unmanaged, "Expiry warning: a client secret of Payroll <API> expires on 2 Dec 2026",
 			[]string{"unmanaged", "A Team owner of"}},
-		{KindExpiryWarning, unclaimed, "Expiry warning: a client secret of Payroll <API> expires on 2 December 2026",
+		{KindExpiryWarning, unclaimed, "Expiry warning: a client secret of Payroll <API> expires on 2 Dec 2026",
 			[]string{"unmanaged", "is unclaimed"}},
 		{KindExpired, unmanaged, "Expired: a client secret of Payroll <API>",
 			[]string{"never deletes unmanaged client secrets"}},
@@ -53,14 +53,14 @@ func TestLifecycleTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "blake@contoso.example")
+			msg, err := render(c.kind, raw, "blake@contoso.example", "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if msg.Subject != c.subject {
 				t.Errorf("subject = %q, want %q", msg.Subject, c.subject)
 			}
-			for _, want := range append([]string{"payroll-prod", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "2 December 2026 at 09:30 UTC", url}, c.says...) {
+			for _, want := range append([]string{"payroll-prod", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "2 Dec 2026, 09:30 UTC", url}, c.says...) {
 				if !strings.Contains(msg.Text, want) {
 					t.Errorf("text doesn't say %q:\n%s", want, msg.Text)
 				}
@@ -92,7 +92,7 @@ func TestOrphanReportedTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg, err := render(KindOrphanReported, raw, "blake@contoso.example")
+		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func TestOrphanReportedTemplate(t *testing.T) {
 			t.Errorf("subject = %q", msg.Subject)
 		}
 		for _, want := range []string{
-			"Lookout: payroll 2026-11-14", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "14 November 2026 at 08:00 UTC", url,
+			"Lookout: payroll 2026-11-14", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "14 Nov 2026, 08:00 UTC", url,
 			"az ad app credential delete --id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d --key-id 5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
 			"Report only", "email about this client secret again", "Payments",
 		} {

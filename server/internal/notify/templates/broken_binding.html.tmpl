@@ -3,10 +3,7 @@
 <p>The current client secret (key ID <code>{{.MissingKeyID}}</code>) of the Rotation binding <strong>{{.KeyVaultSecretName}}</strong> in <code>{{.VaultURI}}</code>, on the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}, for the <strong>{{.TeamName}}</strong> Team, no longer exists in Entra. Something outside Lookout removed it, so the value in that Key Vault secret no longer works.</p>
 <p>Lookout has stopped rotating this binding and cleaning up its superseded client secrets until a Team owner repairs it, from the app registration’s page: either rotate now, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds.</p>
 {{if .AppRegistrationURL -}}
-<p style="margin:24px 0;">
-  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
-</p>
-<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{template "button" (button "Open the app registration" .AppRegistrationURL)}}
+<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="{{.AppRegistrationURL}}" style="color:#b43b0a;">{{.AppRegistrationURL}}</a></p>
 {{- end}}
 {{- end}}
-{{template "layout" .}}

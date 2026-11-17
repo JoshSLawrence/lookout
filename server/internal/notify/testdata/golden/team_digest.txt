@@ -1,0 +1,47 @@
+Team digest for Payments
+
+What happened to the Payments Team’s claimed app registrations in
+Contoso, and what’s due before the next digest.
+Times are in Europe/London.
+
+Since the last digest
+---------------------
+Mon 9 Nov 2026, 09:46 GMT to Mon 16 Nov 2026, 09:46 GMT
+
+Rotations: 3
+Cleanups: 1
+Failures: 1
+
+- Tue 10 Nov 2026, 09:46 GMT · Rotated · Payroll API (Payments)
+  Rotated into the Key Vault secret payroll-client-secret in contoso-payments.
+- Wed 11 Nov 2026, 09:46 GMT · Rotated · Fabrikam Connector (Payments)
+  Rotated into the Key Vault secret fabrikam-sync in contoso-payments.
+- Fri 13 Nov 2026, 09:46 GMT · Cleanup · Payroll API (Payments)
+  Deleted the superseded client secret payroll-prod (key ID 9a8b0000-0000-4000-8000-000000000002) after it expired.
+- Sun 15 Nov 2026, 07:46 GMT · Rotation failed · Ledger Export (Payments)
+  Key Vault returned 403 Forbidden: the connection lacks Set permission on the secret.
+- Mon 16 Nov 2026, 07:46 GMT · Rotated · Ledger Export (Payments)
+  Rotated into the Key Vault secret ledger-export in contoso-payments.
+
+In Lookout: https://lookout.contoso.example/o/contoso/app-registrations?teamId=1
+
+Coming up before the next digest
+--------------------------------
+Until Mon 23 Nov 2026, 09:46 GMT
+
+Rotations: 2
+Expiries: 26
+
+- Wed 18 Nov 2026, 09:46 GMT · Rotation · Payroll API (Payments)
+  Rotates into payroll-client-secret; the current client secret expires on 2 Dec 2026.
+- Fri 20 Nov 2026, 09:46 GMT · Expiry · Fabrikam Connector (Payments)
+  The unmanaged client secret fabrikam-sync expires. Lookout won't replace it.
+
+…and 26 more: https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry
+
+Lookout couldn't read 1 more event(s), so they're left out. Check the audit log.
+
+Change this digest’s settings:
+
+https://lookout.contoso.example/o/contoso/teams/1
+

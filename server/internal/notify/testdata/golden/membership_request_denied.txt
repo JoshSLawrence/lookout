@@ -1,0 +1,9 @@
+Alex Morgan denied your request to join the Payments Team in
+Contoso. You can ask one of its Team owners why, or ask again.
+
+Reason:
+The Payments Team is full for this quarter; ask again in January.
+
+Open the Team:
+
+https://lookout.contoso.example/o/contoso/teams/1

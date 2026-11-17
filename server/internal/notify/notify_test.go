@@ -399,12 +399,12 @@ func TestInvitationEmail(t *testing.T) {
 	if m.To != "dana@fabrikam.example" || m.Subject != "You're invited to join Contoso <Labs> on Lookout" {
 		t.Errorf("To %q, Subject %q", m.To, m.Subject)
 	}
-	for _, want := range []string{"Avery Operator invited you to join Contoso <Labs>", "https://lookout.contoso.example/account", "29 November 2026 at 09:30 UTC"} {
+	for _, want := range []string{"Avery Operator invited you to join Contoso <Labs>", "https://lookout.contoso.example/account", "29 Nov 2026, 09:30 UTC"} {
 		if !strings.Contains(m.Text, want) {
 			t.Errorf("text lacks %q:\n%s", want, m.Text)
 		}
 	}
-	for _, want := range []string{`href="https://lookout.contoso.example/account"`, "Contoso &lt;Labs&gt;", "29 November 2026 at 09:30 UTC"} {
+	for _, want := range []string{`href="https://lookout.contoso.example/account"`, "Contoso &lt;Labs&gt;", "29 Nov 2026, 09:30 UTC"} {
 		if !strings.Contains(m.HTML, want) {
 			t.Errorf("HTML lacks %q:\n%s", want, m.HTML)
 		}

@@ -32,7 +32,7 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(KindTeamDigest, raw, "blake@contoso.example")
+	msg, err := render(KindTeamDigest, raw, "blake@contoso.example", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestDigestTemplates(t *testing.T) {
 		t.Errorf("subject = %q, want %q", msg.Subject, want)
 	}
 	for _, want := range []string{
-		"Times are in America/New_York", "Mon 9 November 2026, 08:00 EST", "Mon 16 November 2026, 07:00 EST",
+		"Times are in America/New_York", "Mon 9 Nov 2026, 08:00 EST", "Mon 16 Nov 2026, 07:00 EST",
 		"Rotations", "Nothing.", "and 26 more", "read 2 more event(s)", "Since the last digest", "Coming up before the next digest",
 	} {
 		if !strings.Contains(msg.Text, want) || !strings.Contains(msg.HTML, want) {
@@ -64,7 +64,7 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example")
+	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", "")
 	if err != nil {
 		t.Fatal(err)
 	}

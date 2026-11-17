@@ -1,0 +1,9 @@
+Alex Morgan denied the Payments Team's request to claim the app
+registration Fabrikam Connector in Contoso.
+
+Reason:
+Platform owns this one; ask them to add you as an Entra owner instead.
+
+Open the app registration:
+
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
