@@ -1,0 +1,245 @@
+package httpapi_test
+
+import (
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+)
+
+// leakSweep collects every place a credential could end up while a test
+// runs, then searches all of them for the test's canary values: every row
+// of every table in the database, River's jobs (their arguments, metadata
+// and errors) included; every line Lookout logged, at every level; every
+// HTTP response, headers included; every email, as sent; and any error
+// the test saw. Each value is searched for as is and in the encodings a
+// store might hold it in, so a value written to a bytea column shows up
+// in the dump's hex as well.
+type leakSweep struct {
+	h *harness
+	// texts are the captured places, by name, other than the database and
+	// the harness's logs, which check reads itself.
+	texts map[string]*strings.Builder
+	// logs are log buffers besides the harness's, by name.
+	logs map[string]*lockedBuffer
+}
+
+func newLeakSweep(h *harness) *leakSweep {
+	return &leakSweep{h: h, texts: map[string]*strings.Builder{}, logs: map[string]*lockedBuffer{}}
+}
+
+// note adds text to the place called where.
+func (s *leakSweep) note(where string, text ...string) {
+	b := s.texts[where]
+	if b == nil {
+		b = &strings.Builder{}
+		s.texts[where] = b
+	}
+	for _, t := range text {
+		b.WriteString(t)
+		b.WriteByte('\n')
+	}
+}
+
+// keep adds a response, its status, headers and body, to the HTTP
+// responses, and returns it.
+func (s *leakSweep) keep(res *response) *response {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s -> %d\n", res.method, res.path, res.StatusCode)
+	for k, vs := range res.Header {
+		for _, v := range vs {
+			fmt.Fprintf(&b, "%s: %s\n", k, v)
+		}
+	}
+	b.Write(res.Body)
+	s.note("the HTTP responses", b.String())
+	return res
+}
+
+// err adds an error the test saw, as the job queue and logs would print
+// it.
+func (s *leakSweep) err(what string, err error) {
+	if err != nil {
+		s.note("the errors returned", fmt.Sprintf("%s: %v | %+v | %#v", what, err, err, err))
+	}
+}
+
+// log adds a log buffer besides the harness's.
+func (s *leakSweep) log(name string, buf *lockedBuffer) { s.logs[name] = buf }
+
+// knownLeak is a leak a test expects, because it's a confirmed finding not
+// yet fixed: the canary called value appears in the place called where.
+// The sweep reports it as an expected failure instead of failing, and
+// fails if it no longer happens, so the entry is removed once it's fixed.
+type knownLeak struct {
+	value, where string
+	// reason says what leaks and why, and names the finding.
+	reason string
+}
+
+// finding is one canary value found in one place, in one encoding.
+type finding struct{ value, encoding, where string }
+
+func (f finding) String() string {
+	return fmt.Sprintf("canary %q (%s) appears in %s", f.value, f.encoding, f.where)
+}
+
+// encodings are the forms a value may be stored or printed in.
+func encodings(v string) map[string]string {
+	j, _ := json.Marshal(v)
+	return map[string]string{
+		"as is":       v,
+		"hex":         hex.EncodeToString([]byte(v)),
+		"base64":      base64.StdEncoding.EncodeToString([]byte(v)),
+		"base64url":   base64.RawURLEncoding.EncodeToString([]byte(v)),
+		"JSON string": strings.Trim(string(j), `"`),
+		"URL-encoded": url.QueryEscape(v),
+	}
+}
+
+// minCanaryLength keeps canaries long enough that a match isn't chance.
+const minCanaryLength = 16
+
+// places captures every place, by name.
+func (s *leakSweep) places() map[string]string {
+	s.h.t.Helper()
+	out := dumpTables(s.h.t, s.ownerPool())
+	out["Lookout's logs"] = s.h.logs.String()
+	for name, buf := range s.logs {
+		out[name] = buf.String()
+	}
+	var emails strings.Builder
+	for _, sent := range s.h.mail.Sent() {
+		raw, err := mail.Compose(sent.Connection.Sender, sent.Message, time.Now())
+		if err != nil {
+			s.h.t.Fatalf("compose a sent email to sweep it: %v", err)
+		}
+		for _, part := range []string{sent.Message.To, sent.Message.Subject, sent.Message.Text, sent.Message.HTML, string(raw)} {
+			emails.WriteString(part)
+			emails.WriteByte('\n')
+		}
+	}
+	out["the emails"] = emails.String()
+	for name, b := range s.texts {
+		out[name] = b.String()
+	}
+	return out
+}
+
+// find returns every place each value appears, in any encoding.
+func (s *leakSweep) find(values map[string]string) []finding {
+	s.h.t.Helper()
+	places := s.places()
+	var out []finding
+	for _, name := range sortedKeys(values) {
+		v := values[name]
+		if len(v) < minCanaryLength {
+			s.h.t.Fatalf("canary %q is %d characters: too short to search for", name, len(v))
+		}
+		encs := encodings(v)
+		for _, where := range sortedKeys(places) {
+			for _, enc := range sortedKeys(encs) {
+				if strings.Contains(places[where], encs[enc]) {
+					out = append(out, finding{value: name, encoding: enc, where: where})
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// check fails the test for each place a value appears, apart from the
+// known leaks, which it reports as expected failures. A known leak that
+// no longer happens fails the test too, so its entry is removed.
+func (s *leakSweep) check(values map[string]string, known ...knownLeak) {
+	t := s.h.t
+	t.Helper()
+	seen := make([]bool, len(known))
+	for _, f := range s.find(values) {
+		i := slices.IndexFunc(known, func(k knownLeak) bool { return k.value == f.value && k.where == f.where })
+		if i < 0 {
+			t.Errorf("leak: %s", f)
+			continue
+		}
+		seen[i] = true
+		t.Logf("expected failure (known leak): %s: %s", f, known[i].reason)
+	}
+	for i, k := range known {
+		if !seen[i] {
+			t.Errorf("the known leak of canary %q in %s no longer happens: remove it from the test's known leaks (%s)", k.value, k.where, k.reason)
+		}
+	}
+}
+
+func (s *leakSweep) ownerPool() *pgxpool.Pool {
+	if s.h.db != nil {
+		return s.h.db.Owner
+	}
+	return s.h.pool
+}
+
+// dumpTables returns every row of every table outside Postgres's own
+// schemas, as JSON, by table. bytea columns come out as hex. It fails the
+// test if any table can't be read, so no table is skipped silently.
+func dumpTables(t *testing.T, pool *pgxpool.Pool) map[string]string {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `SELECT schemaname, tablename FROM pg_catalog.pg_tables
+		WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type table struct{ schema, name string }
+	tables, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (table, error) {
+		var x table
+		err := r.Scan(&x.schema, &x.name)
+		return x, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, x := range tables {
+		var dump *string
+		if err := pool.QueryRow(t.Context(), `SELECT jsonb_agg(x)::text FROM `+pgx.Identifier{x.schema, x.name}.Sanitize()+` x`).Scan(&dump); err != nil {
+			t.Fatalf("dump %s.%s: %v", x.schema, x.name, err)
+		}
+		if dump != nil {
+			out["table "+x.name] = *dump
+		}
+	}
+	for _, want := range []string{"river_job", "entra_tenants", "mail_connections", "audit_entries"} {
+		if _, ok := out["table "+want]; !ok && !slices.ContainsFunc(tables, func(x table) bool { return x.name == want }) {
+			t.Fatalf("the dump has no table %s: it isn't reading every table", want)
+		}
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// leakProbeArgs is a River job that carries a canary, for the sweep's
+// self-test.
+type leakProbeArgs struct {
+	Probe string `json:"probe"`
+}
+
+func (leakProbeArgs) Kind() string { return "leak_probe" }
