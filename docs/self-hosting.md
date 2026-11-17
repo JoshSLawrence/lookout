@@ -104,7 +104,7 @@ and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 | `LOOKOUT_WORKER_LISTEN_ADDR`       | `worker`               | No                                               | `:8082`                                              | No      | The `host:port` the worker's health checks and metrics listen on. |
 | `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | `api`, `worker`        | No                                               | none                                                 | No      | Comma-separated Key Vault DNS suffixes, besides `vault.azure.net`, that Rotation bindings may use, for sovereign clouds, such as `vault.azure.cn,vault.usgovcloudapi.net`. Lookout calls no other Key Vault hosts. |
 | `LOOKOUT_PUBLIC_BASE_URL`          | `api`, `worker`        | `api`, in real mode                              | none; `http://localhost:8080` in fake mode           | No      | The URL people open Lookout on, with no path, such as `https://lookout.contoso.example`. It must be `https`, except for `localhost`, because Lookout's cookies are Secure. `api` builds the sign-in redirect URI from it, and sign-in only works there: opened at any other address, the web app moves to this URL. `worker` uses it, if set, to link its emails back to Lookout: set it for both. |
-| `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`                  | In real mode                                     | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). |
+| `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`, `worker`        | `api`, in real mode                              | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). `worker` uses it, if set, to check which Entra tenants have [approved Lookout's sign-in](#sign-in-from-other-entra-tenants): set it for both. |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
 | `LOOKOUT_PLATFORM_OPERATORS`       | `api`                  | No, but without one nobody can create an Organization | none; the fake sign-in page's seeded Platform operator in fake mode | No | Comma-separated `<tenant ID>:<object ID>` pairs: each [Platform operator](#3-name-the-first-platform-operator)'s home Entra tenant ID and object ID. |
 | `LOOKOUT_TRUSTED_PROXIES`          | `api`                  | No                                               | none; the Compose network's subnet in Compose        | No      | Comma-separated CIDRs, such as `172.16.123.0/24`, of the proxies in front of `api`: the `web` container's nginx, and any reverse proxy in front of `web`. `api` takes a request's client IP from `X-Forwarded-For` only when the request comes from one of them; see [Client IPs](#client-ips). |
@@ -343,8 +343,8 @@ printf '%s' "$secret" > secrets/signin_client_secret; unset secret
 
 People from other tenants consent to these permissions for themselves the
 first time they sign in, unless their tenant blocks user consent; then one of
-their admins grants it once, at
-`https://login.microsoftonline.com/<their tenant ID>/adminconsent?client_id=<client-id>`.
+their admins approves it once. See
+[Sign-in from other Entra tenants](#sign-in-from-other-entra-tenants).
 
 Lookout doesn't rotate the sign-in app registration's client secret, because
 it reads it only from deployment config. Note its expiry. Once the app
@@ -452,6 +452,56 @@ creating it and registering the tenant. In short:
 - As an Organization admin, open **Entra tenants → Register an Entra tenant**,
   enter the tenant ID, client ID and client secret, and choose **Test
   connection**. The worker then syncs the tenant every 60 seconds.
+
+#### Sign-in from other Entra tenants
+
+The sign-in app registration lives in your tenant, but it's multi-tenant, so
+people from any Entra tenant can sign in with it
+([ADR-0009](adr/0009-entra-only-sign-in.md)). The first time someone from a
+tenant signs in, Entra asks them to consent to its `openid`, `profile` and
+`email` permissions. Many tenants let people consent only to apps from a
+[verified publisher](https://learn.microsoft.com/entra/identity-platform/publisher-verification-overview),
+and a self-hosted Lookout's sign-in app registration isn't one. Then people
+see **Need admin approval** ("needs permission to access resources in your
+organization that only an admin can grant") and can't sign in until one of
+that tenant's admins approves Lookout once, for everyone there.
+
+Each Entra tenant's card on the **Entra tenants** page shows Organization
+admins what they need:
+
+- The note "People from this tenant may need an admin to approve Lookout's
+  sign-in first."
+- A **Sign-in approval** status: **Sign-in approved** when the tenant has a
+  service principal (enterprise app) for the sign-in app registration,
+  **Not yet approved** when it has none, and **Unknown** when Lookout hasn't
+  checked yet or Graph refused the check, such as when the Entra connection
+  has lost `Application.Read.All` or its client secret no longer works. A
+  check that may pass on its own, such as throttling, keeps the last status. The
+  worker checks through the tenant's Entra connection, with the
+  `Application.Read.All` it already has, every few minutes as it syncs. It
+  needs `LOOKOUT_SIGNIN_CLIENT_ID` for that: without it, every tenant shows
+  **Unknown**.
+- The tenant's **admin-consent link**, to send to one of its admins, such as
+  a Cloud Application Administrator or Global Administrator:
+
+  ```text
+  https://login.microsoftonline.com/<tenant ID>/v2.0/adminconsent?client_id=<sign-in client ID>&redirect_uri=<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback&scope=openid%20profile%20email
+  ```
+
+The link uses Entra's v2.0 admin-consent endpoint, which needs a redirect URI
+registered on the sign-in app registration. It uses the sign-in redirect URI,
+`<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback`, which
+[step 1](#1-create-the-sign-in-app-registration) already registered, so
+there's nothing to add. After approving, Entra returns the admin to Lookout's
+sign-in page, which says the approval went through; it doesn't sign them in.
+If they decline, the page says sign-in was cancelled.
+
+A tenant can also have a service principal because someone there consented
+for themselves, before the tenant restricted user consent. It then shows as
+**Sign-in approved**, though other people there may still be asked; the
+admin-consent link fixes that for everyone. Approving Lookout's sign-in
+doesn't let anyone in by itself: people still need an Invitation, or their
+Entra tenant registered with **Users may sign in**.
 
 ### 7. Set up the Mail connection
 
@@ -1090,6 +1140,23 @@ older backup does lose what Lookout did since: a rotation it made after the
 backup looks like a change made outside Lookout, so its binding may show as
 broken, to be repaired from the app registration's page.
 
+A backup, or a snapshot you clone, taken in the middle of a rotation can hold
+that rotation's attempt to create a client secret without the record that it
+succeeded. The restored database then sees an attempt that never resolved,
+and its first cleanup run's sweep would take the client secret that rotation
+created, which the original deployment may be using, for an orphaned client
+secret. So when you restore, or clone, set every Organization's **Orphan
+handling** to **Report only** in the restored database before you start the
+worker:
+
+```sql
+UPDATE organizations SET orphan_handling = 'report_only';
+```
+
+After the first cleanup run, ten minutes after the worker starts, check what
+it reported, and set Orphan handling back to Delete, on each Organization's
+defaults page, where you want it.
+
 ## Troubleshooting
 
 **A command exits at start-up with `invalid configuration:`.** It lists every
@@ -1212,7 +1279,7 @@ reason and Entra's error code.
 | ---------------------------------------------------------------- | --- |
 | Entra: `AADSTS50011`, the redirect URI doesn't match             | Register exactly `<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback` as a **Web** redirect URI. `api` logs the one it uses at start-up. |
 | Entra: `AADSTS50194` (not configured as multi-tenant) or `AADSTS700016` (application not found) | The sign-in app registration must accept accounts in any organizational directory, and `LOOKOUT_SIGNIN_CLIENT_ID` must be its client ID. |
-| Entra: "Need admin approval"                                     | The person's tenant blocks user consent. One of its admins grants it at `https://login.microsoftonline.com/<tenant ID>/adminconsent?client_id=<client-id>`. |
+| Entra: "Need admin approval"                                     | The person's tenant lets people consent only to apps from verified publishers, or not at all. Send one of its admins the tenant's admin-consent link from its card on the **Entra tenants** page, or, for a tenant no Organization registers, build it with the tenant's ID; see [Sign-in from other Entra tenants](#sign-in-from-other-entra-tenants). |
 | Lookout: sign-in failed, with `AADSTS7000215` in the log         | The sign-in client secret is wrong or expired. Use its **Value**, not its Secret ID. |
 | Lookout: couldn't reach Microsoft Entra                          | `api` can't reach `login.microsoftonline.com`. Check its egress and DNS. |
 | Lookout: doesn't know you yet                                    | The person isn't a Platform operator or Organization member, has no pending Invitation to their UPN, and their Entra tenant isn't registered with **Users may sign in**. For the first operator, check `LOOKOUT_PLATFORM_OPERATORS` against [step 3](#3-name-the-first-platform-operator). |

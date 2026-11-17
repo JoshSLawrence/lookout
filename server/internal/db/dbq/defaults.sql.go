@@ -11,6 +11,100 @@ import (
 	"github.com/google/uuid"
 )
 
+const clearLockedAppRegistrationDefaultOverrides = `-- name: ClearLockedAppRegistrationDefaultOverrides :execrows
+UPDATE app_registration_rotation_defaults SET
+    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE lifetime_days END,
+    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE rotation_threshold_days END,
+    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE heads_up_offset_days END,
+    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE deletion_warning_offset_days END
+WHERE organization_id = $5
+  AND (($1::boolean AND lifetime_days IS NOT NULL)
+    OR ($2::boolean AND rotation_threshold_days IS NOT NULL)
+    OR ($3::boolean AND heads_up_offset_days IS NOT NULL)
+    OR ($4::boolean AND deletion_warning_offset_days IS NOT NULL))
+`
+
+type ClearLockedAppRegistrationDefaultOverridesParams struct {
+	LifetimeLocked              bool
+	RotationThresholdLocked     bool
+	HeadsUpOffsetLocked         bool
+	DeletionWarningOffsetLocked bool
+	OrganizationID              uuid.UUID
+}
+
+// Clears the Organization's app registration defaults' overrides of the
+// defaults that are Locked, as ClearLockedBindingOverrides does for
+// Rotation bindings.
+func (q *Queries) ClearLockedAppRegistrationDefaultOverrides(ctx context.Context, arg ClearLockedAppRegistrationDefaultOverridesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearLockedAppRegistrationDefaultOverrides,
+		arg.LifetimeLocked,
+		arg.RotationThresholdLocked,
+		arg.HeadsUpOffsetLocked,
+		arg.DeletionWarningOffsetLocked,
+		arg.OrganizationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const clearLockedBindingOverrides = `-- name: ClearLockedBindingOverrides :execrows
+UPDATE rotation_bindings SET
+    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE lifetime_days END,
+    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE rotation_threshold_days END,
+    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE heads_up_offset_days END,
+    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE deletion_warning_offset_days END
+WHERE organization_id = $5
+  AND (($1::boolean AND lifetime_days IS NOT NULL)
+    OR ($2::boolean AND rotation_threshold_days IS NOT NULL)
+    OR ($3::boolean AND heads_up_offset_days IS NOT NULL)
+    OR ($4::boolean AND deletion_warning_offset_days IS NOT NULL))
+`
+
+type ClearLockedBindingOverridesParams struct {
+	LifetimeLocked              bool
+	RotationThresholdLocked     bool
+	HeadsUpOffsetLocked         bool
+	DeletionWarningOffsetLocked bool
+	OrganizationID              uuid.UUID
+}
+
+// Clears the Organization's Rotation bindings' overrides of the defaults
+// that are Locked: a Locked default is what every binding uses, so Lookout
+// keeps no override of one.
+func (q *Queries) ClearLockedBindingOverrides(ctx context.Context, arg ClearLockedBindingOverridesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearLockedBindingOverrides,
+		arg.LifetimeLocked,
+		arg.RotationThresholdLocked,
+		arg.HeadsUpOffsetLocked,
+		arg.DeletionWarningOffsetLocked,
+		arg.OrganizationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteEmptyAppRegistrationRotationDefaults = `-- name: DeleteEmptyAppRegistrationRotationDefaults :execrows
+DELETE FROM app_registration_rotation_defaults
+WHERE organization_id = $1
+  AND vault_uri IS NULL AND cardinality(extra_recipients) = 0
+  AND lifetime_days IS NULL AND rotation_threshold_days IS NULL
+  AND heads_up_offset_days IS NULL AND deletion_warning_offset_days IS NULL
+`
+
+// Deletes the Organization's app registration defaults that set nothing,
+// as saving an empty one does.
+func (q *Queries) DeleteEmptyAppRegistrationRotationDefaults(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEmptyAppRegistrationRotationDefaults, organizationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getOrganizationDefaults = `-- name: GetOrganizationDefaults :one
 SELECT organization_id, lifetime_days, lifetime_locked, allowed_lifetime_days, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days, updated_at FROM organization_defaults WHERE organization_id = $1
 `
@@ -75,6 +169,77 @@ func (q *Queries) ListEntraTenantPasswordLifetimes(ctx context.Context, organiza
 	for rows.Next() {
 		var i ListEntraTenantPasswordLifetimesRow
 		if err := rows.Scan(&i.DisplayName, &i.PasswordLifetimeDays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRotationOverrides = `-- name: ListRotationOverrides :many
+SELECT o.kind::text AS kind, o.id, o.app_registration_id, a.display_name AS app_registration_name,
+    a.team_id, a.entra_tenant_id, o.key_vault_secret_name, f.field::text AS field, f.days::integer AS days
+FROM (
+    SELECT 'rotation_binding' AS kind, b.id, b.app_registration_id, b.organization_id, b.key_vault_secret_name::text AS key_vault_secret_name,
+        b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days
+    FROM rotation_bindings b
+    WHERE b.organization_id = $1
+    UNION ALL
+    SELECT 'app_registration_default', d.app_registration_id, d.app_registration_id, d.organization_id, '',
+        d.lifetime_days, d.rotation_threshold_days, d.heads_up_offset_days, d.deletion_warning_offset_days
+    FROM app_registration_rotation_defaults d
+    WHERE d.organization_id = $1
+) o
+JOIN app_registration_view a ON a.id = o.app_registration_id AND a.organization_id = o.organization_id
+CROSS JOIN LATERAL (VALUES
+    (1, 'lifetimeDays', o.lifetime_days),
+    (2, 'rotationThresholdDays', o.rotation_threshold_days),
+    (3, 'headsUpOffsetDays', o.heads_up_offset_days),
+    (4, 'deletionWarningOffsetDays', o.deletion_warning_offset_days)
+) f (n, field, days)
+WHERE f.days IS NOT NULL
+ORDER BY lower(a.display_name), a.id, kind DESC, key_vault_secret_name, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field)
+`
+
+type ListRotationOverridesRow struct {
+	Kind                string
+	ID                  uuid.UUID
+	AppRegistrationID   uuid.UUID
+	AppRegistrationName string
+	TeamID              *uuid.UUID
+	EntraTenantID       uuid.UUID
+	KeyVaultSecretName  string
+	Field               string
+	Days                int32
+}
+
+// Every override the Organization's Rotation bindings and app registration
+// defaults keep, one row per value: what locking a default would clear.
+// An app registration default's id is its app registration's, and it has
+// no Key Vault secret name.
+func (q *Queries) ListRotationOverrides(ctx context.Context, organizationID uuid.UUID) ([]ListRotationOverridesRow, error) {
+	rows, err := q.db.Query(ctx, listRotationOverrides, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRotationOverridesRow
+	for rows.Next() {
+		var i ListRotationOverridesRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ID,
+			&i.AppRegistrationID,
+			&i.AppRegistrationName,
+			&i.TeamID,
+			&i.EntraTenantID,
+			&i.KeyVaultSecretName,
+			&i.Field,
+			&i.Days,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

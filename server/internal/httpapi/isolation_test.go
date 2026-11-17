@@ -317,6 +317,10 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.DecideClaimRequestRequest{Reason: new("Hijacked")}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/orphan-handling", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/orphan-handling", func(*orgFixture) any {
+		return api.OrphanHandling{Handling: api.ReportOnly}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", func(*orgFixture) any {
 		return api.CreateMembershipRequestRequest{Message: new("Hijacked")}
 	}),
@@ -353,6 +357,7 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-digest", func(*orgFixture) any {
 		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, TimeZone: "Asia/Tokyo"}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults/overrides", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
 		// Valid, within every fixture Entra tenant's passwordLifetime
@@ -484,7 +489,7 @@ var isolationEndpoints = []isolationEndpoint{
 var notOrgScoped = map[string]string{
 	"GET /api/v1/meta":                "deployment metadata",
 	"GET /api/v1/auth/login":          "starts sign-in; no session or Organization",
-	"GET /api/v1/auth/callback":       "finishes sign-in; lands in the Account's own Default Organization",
+	"GET /api/v1/auth/callback":       "finishes sign-in; lands on the page it started from, which the web app checks like any other, or in the Account's own Default Organization",
 	"GET /api/v1/auth/fake/authorize": "the fake identity provider's page",
 	"POST /api/v1/auth/logout":        "ends the caller's own session",
 	// The operator console is platform-level by design: it lists every
