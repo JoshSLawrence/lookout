@@ -185,13 +185,14 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
-		Version:         version.Version,
-		Log:             log,
-		PublicBaseURL:   cfg.PublicBaseURL,
-		Identity:        set.Identity,
-		Sessions:        sessions,
-		SignIn:          signIn,
-		Tenancy:         tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc)),
+		Version:       version.Version,
+		Log:           log,
+		PublicBaseURL: cfg.PublicBaseURL,
+		Identity:      set.Identity,
+		Sessions:      sessions,
+		SignIn:        signIn,
+		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
+			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL})),
 		Entra:           entraTenants,
 		MailConnections: conns,
 		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...), conns),

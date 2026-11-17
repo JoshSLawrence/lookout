@@ -26,7 +26,9 @@ import (
 //     checks the Team role (TeamRoutes); likewise routes that edit Notes,
 //     which package notes authorizes (NoteRoutes), and those that claim,
 //     release and request app registrations, which package claims
-//     authorizes (ClaimRoutes), and those that configure rotation, which
+//     authorizes (ClaimRoutes), those for Membership requests, which
+//     package tenancy authorizes (MembershipRequestRoutes), and those
+//     that configure rotation, which
 //     package bindings authorizes (BindingRoutes), those for
 //     Subscriptions, which package subscriptions scopes to the Account's
 //     own or authorizes for the Team (SubscriptionRoutes), and those of a
@@ -134,6 +136,22 @@ var ClaimRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":               true,
 }
 
+// MembershipRequestRoutes are the Organization-scoped routes, as ServeMux
+// patterns, for Membership requests. Any Organization member may reach
+// them: any member who isn't on a Team may ask to join it, Team owners
+// needn't be Organization admins to decide requests to join their Team,
+// and only the requester cancels one. Package tenancy authorizes each,
+// reading the Account's Organization role and Team role inside the
+// transaction that makes the change, under the Organization's lock, and
+// scopes the list to what the Account may see.
+var MembershipRequestRoutes = map[string]bool{
+	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/membership-requests":                true,
+	"GET " + OrgPrefix + "{orgSlug}/membership-requests":                                true,
+	"POST " + OrgPrefix + "{orgSlug}/membership-requests/{membershipRequestId}/approve": true,
+	"POST " + OrgPrefix + "{orgSlug}/membership-requests/{membershipRequestId}/deny":    true,
+	"POST " + OrgPrefix + "{orgSlug}/membership-requests/{membershipRequestId}/cancel":  true,
+}
+
 // DigestRoutes are the Organization-scoped routes, as ServeMux patterns,
 // of a member's own Organization digest. Any Organization member may reach
 // them: package digest reads and changes only the acting member's own.
@@ -213,8 +231,8 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
-			!BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] && !DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] &&
-			!m.IsAdmin() {
+			!MembershipRequestRoutes[r.Pattern] && !BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] &&
+			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

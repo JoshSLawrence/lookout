@@ -62,6 +62,8 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   mail_connection_test: "Test email",
   claim_request_submitted: "Claim request",
   claim_request_decided: "Claim request decided",
+  membership_request_submitted: "Membership request",
+  membership_request_decided: "Membership request decided",
   rotated: "Rotated",
   rotation_failed: "Rotation failed",
   deleted: "Deleted",
@@ -140,6 +142,7 @@ const auditGroupLabels: Record<string, string> = {
   platform_operators: "Platform operators",
   membership: "Membership",
   teams: "Teams",
+  membership_requests: "Membership requests",
   connections: "Connections",
   settings: "Settings",
   notifications: "Notifications",
@@ -175,6 +178,10 @@ const auditActionLabels: Record<string, string> = {
   "team.ownership_transferred": "Team ownership transferred",
   "team.created": "Team created",
   "team.deleted": "Team deleted",
+  "membership_request.submitted": "Membership request submitted",
+  "membership_request.approved": "Membership request approved",
+  "membership_request.denied": "Membership request denied",
+  "membership_request.cancelled": "Membership request cancelled",
   "entra_tenant.registered": "Entra tenant registered",
   "entra_tenant.updated": "Entra tenant changed",
   "entra_tenant.removed": "Entra tenant removed",
@@ -288,7 +295,21 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "team.deleted":
       return `Deleted the Team ${text(d, "team")}`;
     case "team.member_added":
-      return `Added ${text(d, "displayName")} to ${text(d, "team")} as ${teamRoleName(text(d, "role"))}${replacing(d)}`;
+      return text(d, "via") === "membership_request"
+        ? `Added ${text(d, "displayName")} to ${text(d, "team")} as ${teamRoleName(text(d, "role"))}, by approving their Membership request`
+        : `Added ${text(d, "displayName")} to ${text(d, "team")} as ${teamRoleName(text(d, "role"))}${replacing(d)}`;
+    case "membership_request.submitted":
+      return `Asked to join ${text(d, "team")}`;
+    case "membership_request.approved":
+      return d.automatic === true
+        ? `Approved ${text(d, "displayName")}’s request to join ${text(d, "team")} automatically: they were added to it`
+        : `Approved ${text(d, "displayName")}’s request to join ${text(d, "team")}`;
+    case "membership_request.denied":
+      return `Denied ${text(d, "displayName")}’s request to join ${text(d, "team")}`;
+    case "membership_request.cancelled":
+      return d.automatic === true
+        ? `Cancelled ${text(d, "displayName")}’s request to join ${text(d, "team")} automatically`
+        : `Cancelled their request to join ${text(d, "team")}`;
     case "team.member_role_changed":
       return `Changed ${text(d, "displayName")} in ${text(d, "team")} from ${teamRoleName(text(d, "from"))} to ${teamRoleName(text(d, "to"))}${replacing(d)}`;
     case "team.member_removed":

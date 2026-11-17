@@ -130,12 +130,13 @@ func (s *Service) SetMemberRole(ctx context.Context, m Membership, accountID uui
 // Every Team keeps at least one Team owner, so replacements must name, by
 // Team ID, who becomes a Team owner of each Team where the member is the
 // last one; otherwise it fails with a *TeamsNeedOwnerError. The
-// replacements and the removal happen in one transaction.
+// replacements and the removal happen in one transaction, which also
+// cancels the member's pending Membership requests.
 func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid.UUID, replacements map[uuid.UUID]uuid.UUID) error {
 	if !m.IsAdmin() {
 		return ErrForbidden
 	}
-	return s.inTx(ctx, func(q *dbq.Queries) error {
+	return s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		target, err := s.lockedMember(ctx, q, m, accountID)
 		if err != nil {
 			return err
@@ -145,8 +146,15 @@ func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid
 				return err
 			}
 		}
+		if err := s.cancelMemberRequests(ctx, tx, q, m, m.actor(), accountID); err != nil {
+			return err
+		}
 		teams, err := leaveTeams(ctx, q, m, target, replacements)
 		if err != nil {
+			return err
+		}
+		// A replacement may have joined a Team to take over.
+		if err := s.approveJoined(ctx, tx, q, m, m.actor()); err != nil {
 			return err
 		}
 		if _, err := q.RemoveMember(ctx, dbq.RemoveMemberParams{OrganizationID: m.OrgID, AccountID: accountID}); err != nil {

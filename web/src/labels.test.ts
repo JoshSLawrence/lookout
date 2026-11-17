@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { AppRegistration } from "./api/client";
-import { clientSecretBadge, describeCleanup, describeExpiry, expiryTone } from "./labels";
+import type { AppRegistration, AuditEntry } from "./api/client";
+import {
+  auditActionLabel,
+  auditGroupLabel,
+  clientSecretBadge,
+  describeAuditEntry,
+  describeCleanup,
+  describeExpiry,
+  eventKindLabel,
+  expiryTone,
+} from "./labels";
 import { selfRotation } from "./test/handlers";
 
 const now = Date.parse("2026-11-16T12:00:00Z");
@@ -86,5 +95,61 @@ describe("clientSecretBadge", () => {
   it("says managed or unmanaged otherwise", () => {
     expect(clientSecretBadge(secret, app(null))).toBe("Unmanaged");
     expect(clientSecretBadge({ ...secret, managed: true }, app(null))).toBe("Managed");
+  });
+});
+
+describe("Membership request labels", () => {
+  const entry = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-16T09:46:00Z",
+    action,
+    actor: {
+      type: "account",
+      account: { id: "b0b0b0b0-0000-4000-8000-000000000001", displayName: "Blake Member" },
+    },
+    actingRole: "team_owner",
+    target: { type: "membership_request", id: "x" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: "a0a0a0a0-0000-4000-8000-000000000001",
+    entraTenantId: null,
+    details,
+  });
+  const dana = { team: "Payments", displayName: "Dana Invitee" };
+
+  it("names the audit group, actions and delivery kinds", () => {
+    expect(auditGroupLabel("membership_requests")).toBe("Membership requests");
+    expect(auditActionLabel("membership_request.submitted")).toBe("Membership request submitted");
+    expect(auditActionLabel("membership_request.approved")).toBe("Membership request approved");
+    expect(auditActionLabel("membership_request.denied")).toBe("Membership request denied");
+    expect(auditActionLabel("membership_request.cancelled")).toBe("Membership request cancelled");
+    expect(eventKindLabel.membership_request_submitted).toBe("Membership request");
+    expect(eventKindLabel.membership_request_decided).toBe("Membership request decided");
+  });
+
+  it("describes each entry, saying when Lookout decided", () => {
+    expect(describeAuditEntry(entry("membership_request.submitted", dana))).toBe(
+      "Asked to join Payments",
+    );
+    expect(
+      describeAuditEntry(entry("membership_request.approved", { ...dana, automatic: false })),
+    ).toBe("Approved Dana Invitee’s request to join Payments");
+    expect(
+      describeAuditEntry(entry("membership_request.approved", { ...dana, automatic: true })),
+    ).toBe("Approved Dana Invitee’s request to join Payments automatically: they were added to it");
+    expect(describeAuditEntry(entry("membership_request.denied", dana))).toBe(
+      "Denied Dana Invitee’s request to join Payments",
+    );
+    expect(
+      describeAuditEntry(entry("membership_request.cancelled", { ...dana, automatic: false })),
+    ).toBe("Cancelled their request to join Payments");
+    expect(
+      describeAuditEntry(entry("membership_request.cancelled", { ...dana, automatic: true })),
+    ).toBe("Cancelled Dana Invitee’s request to join Payments automatically");
+    expect(
+      describeAuditEntry(
+        entry("team.member_added", { ...dana, role: "member", via: "membership_request" }),
+      ),
+    ).toBe("Added Dana Invitee to Payments as Team member, by approving their Membership request");
   });
 });

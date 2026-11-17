@@ -55,6 +55,13 @@ const (
 	// approving or denying a claim request. It goes to the requesting
 	// Team's Team owners.
 	KindClaimRequestDecided Kind = "claim_request_decided"
+	// KindMembershipRequestSubmitted is an Organization member asking to
+	// join a Team. It goes to the Team's Team owners.
+	KindMembershipRequestSubmitted Kind = "membership_request_submitted"
+	// KindMembershipRequestDecided is a Team owner, an Organization admin
+	// or Lookout itself approving or denying a Membership request. It goes
+	// to the requester.
+	KindMembershipRequestDecided Kind = "membership_request_decided"
 	// KindRotated is a Rotation binding's client secret being rotated. It
 	// goes to the owning Team's members and the binding's extra
 	// recipients.
@@ -137,8 +144,8 @@ var digestOnlyKinds = map[Kind]bool{KindOrphanDeleted: true}
 // SubscribableKinds are the kinds a Subscription can choose: the events
 // about an app registration's client secrets and Rotation bindings. Each
 // also goes to the Subscribers whose Subscriptions match it (Subscribers).
-// Events about connections, claim requests and Invitations go only to
-// their own recipients.
+// Events about connections, claim requests, Membership requests and
+// Invitations go only to their own recipients.
 var SubscribableKinds = []Kind{
 	KindHeadsUp, KindRotated, KindRotationFailed, KindDeletionWarning, KindDeleted,
 	KindBrokenBinding, KindDeletedInEntra, KindExpiryWarning, KindExpired,
