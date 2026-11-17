@@ -143,7 +143,6 @@ An element whose inline style (or `bgcolor`) uses a token carries the class that
 | `lo-card` | background `surface`, border `border` |
 | `lo-fg`, `lo-fg2`, `lo-fg3` | text `fg`, `fg-2`, `fg-3` |
 | `lo-link` | text `link` |
-| `lo-rule` | border `border` (the quote bar beside a Reason, Error or Justification, until callouts replace it) |
 | `lo-btn` / `lo-btn-label` | background and border `accent` on the button's `<td>` / text `accent-fg` on its `<a>` |
 | `lo-mark` | background `mark-tile` |
 | `lo-surface2` | background `surface-2`, border `border` (the definition table) |
@@ -241,6 +240,8 @@ Tone map (the web app's rule: red for < 7 days, destructive and errors; amber fo
 | `connection_expiry_unknown` | `Expiry unknown` | warning |
 | `claim_request_submitted` | `Request pending` | accent |
 | `claim_request_decided` | `Approved` / `Denied` | success / neutral |
+| `membership_request_submitted` | `Request pending` | accent |
+| `membership_request_decided` | `Approved` / `Denied` | success / neutral |
 | `invitation` | `Invitation` | accent |
 | `mail_connection_test` | `Test email` | info |
 | digests | `Weekly digest` / `Daily digest`; count pills per section (Rotations success, Cleanups neutral, Failures danger, Expiries warning, Rotations-upcoming info) | neutral |
@@ -371,6 +372,12 @@ The partials in `templates/components.html.tmpl`, which every kind's HTML is par
 <h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">What happens next</h2>
 ```
 
+**Note**: `{{template "note" "If you weren’t expecting it, …"}}`, a detail line (§3.2) with space above it, for an aside such as the Invitation's last line under the button.
+
+```html
+<p class="lo-fg2" style="margin:16px 0 0;font-size:13px;line-height:18px;color:#5c554e;">If you weren’t expecting it, …</p>
+```
+
 **Definition table**: `{{template "deftable" (deftable "Client secret" (row "Client secret" "text" .DisplayName) (row "Key ID" "mono" .KeyID) (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}`. The caption names the table for screen readers and is hidden by size, not `display:none`, which they skip too. The first and last rows get 10 px of padding outside them, the others 4 px. An optional row is `(and .Hint (row "Hint" "mono" .Hint))`: `and` returns the empty `.Hint` without making the row, and `deftable` leaves an empty argument out (anything else that isn't a row fails the render). An argument may also be a list of rows: `(bindingRows "Rotation binding" .Bindings)` makes a strong-with-sub row per Rotation binding, splitting each `<Key Vault secret name> in <vault URI>` as `deleted_in_entra` carries them.
 
 ```html
@@ -445,6 +452,7 @@ All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.
 | `connection_expiry_unknown` | Pill `Expiry unknown` (warning); warning callout for `.Reason` with a title ("Why"). |
 | `claim_request_submitted` | Pill `Request pending` (accent); neutral callout "Justification" quoting Sam Rivera; definition rows: Team, App registration, Requested by. Text: add a title line. |
 | `claim_request_decided` | Pill `Approved` (success) / `Denied` (neutral); neutral callout "Reason" when present; text title line. |
+| `membership_request_submitted`, `membership_request_decided` | As the claim-request pair: pill `Request pending` (accent) / `Approved` (success) / `Denied` (neutral); definition rows Team, Requested by; neutral callouts "Message" and "Reason". |
 | `invitation` | Pill `Invitation` (accent); definition rows: Organization, Invited by, Expires; the UPN sentence as its own short paragraph; "If you weren't expecting it…" stays in the footer area of the card. |
 | `mail_connection_test` | Pill `Test email` (info); keep it short; this is the email admins judge the design by, so it should show the header, a pill, a button ("Open the Mail connection's settings") and the footer. |
 | `digest` (Team and Organization) | §3.7 list and count pills; eyebrow `Weekly digest · Payments Team · times in Europe/London`; period and "Until" on the section header line; "See all N …" link text; "Nothing." becomes "Nothing to report." in `fg-3`; settings link moves to the footer; the Skipped note stays under the section it applies to. Text part gets the same section frame. |

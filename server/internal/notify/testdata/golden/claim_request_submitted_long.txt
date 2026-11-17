@@ -1,0 +1,25 @@
+Claim request: Payments wants Fabrikam Connector
+
+Sam Rivera asked for the Payments Team to claim the app
+registration Fabrikam Connector in Contoso. They aren't
+one of its Entra owners, so an Organization admin must approve or deny the
+request.
+
+Team: Payments
+App registration: Fabrikam Connector
+Requested by: Sam Rivera
+
+Justification:
+Payments runs the nightly Fabrikam reconciliation job that signs in with this app registration, and has done since the Fabrikam migration last spring.
+
+No Team claims it today, so no Team hears about it before its client secret expires on 2 December.
+
+We'd create a Rotation binding that writes to payments-fabrikam in contoso-payments, which the job already reads.
+
+Our Team owners are Sam Rivera and Blake Chen, and the on-call rota covers it out of hours.
+
+We need it rotated into our vault before the January audit.
+
+Approve or deny it on the Requests page:
+
+https://lookout.contoso.example/o/contoso/requests

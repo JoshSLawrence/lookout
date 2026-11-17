@@ -1,5 +1,10 @@
+Claim request denied: Fabrikam Connector
+
 The Payments Team's request to claim the app registration
 Fabrikam Connector in Contoso was denied automatically.
+
+Reason:
+The Ledger Team claimed this app registration.
 
 Open the app registration:
 

@@ -99,9 +99,6 @@ var emailClasses = append([]emailClass{
 	{"lo-fg2", []emailDecl{{propColor, "fg-2"}}},
 	{"lo-fg3", []emailDecl{{propColor, "fg-3"}}},
 	{"lo-link", []emailDecl{{propColor, "link"}}},
-	// A quote bar beside a Reason, Error or Justification, until callouts
-	// replace it.
-	{"lo-rule", []emailDecl{{propBorder, "border"}}},
 	// The button's <td> and its <a>.
 	{"lo-btn", []emailDecl{{propBackground, "accent"}, {propBorder, "accent"}}},
 	{"lo-btn-label", []emailDecl{{propColor, "accent-fg"}}},

@@ -20,6 +20,10 @@ after layout.html.tmpl and before its own template.
   {{template "h2" "What happens next"}}
     A section heading, 15/22.
 
+  {{template "note" "If you weren’t expecting it, you can ignore this email."}}
+    A detail line, 13/18 in fg-2, with space above it: an aside, such as
+    the card's last line under the button.
+
   (pill "danger" "Broken")
     A pill's argument. The tone is info, success, warning, danger,
     neutral or accent, and the text says what the colour does.
@@ -110,6 +114,10 @@ above, on an element with the class whose dark rule switches it.
 
 {{- define "h2" -}}
 <h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">{{.}}</h2>
+{{- end}}
+
+{{- define "note" -}}
+<p class="lo-fg2" style="margin:16px 0 0;font-size:13px;line-height:18px;color:#5c554e;">{{.}}</p>
 {{- end}}
 
 {{- /* The caption is hidden by size rather than display:none, which

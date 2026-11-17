@@ -1,3 +1,5 @@
+Claim request {{if .Approved}}approved{{else}}denied{{end}}: {{.AppRegistrationName}}
+
 {{if .Approved -}}
 {{.DecidedBy}} approved the {{.TeamName}} Team's request to claim the app
 registration {{.AppRegistrationName}} in {{.OrganizationName}}. The Team now
