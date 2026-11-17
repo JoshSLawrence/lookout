@@ -246,7 +246,7 @@ Tone map (the web app's rule: red for < 7 days, destructive and errors; amber fo
 | `membership_request_decided` | `Approved` / `Denied` | success / neutral |
 | `invitation` | `Invitation` | accent |
 | `mail_connection_test` | `Test email` | info |
-| digests | `Weekly digest` / `Daily digest`; a count pill per count of a section, by its label: Rotations success; Cleanups neutral; Rotation failures, Expired client secrets and Broken bindings danger; Deleted in Entra and Unmanaged client secrets expiring warning; Scheduled rotations info; any other label neutral (`digestCountTones` in `digest.go`) | neutral |
+| digests | `Weekly digest` / `Daily digest`; a count pill per count of a section, by its label: Rotations success; Cleanups and Orphaned client secrets deleted neutral; Rotation failures, Expired client secrets and Broken bindings danger; Deleted in Entra, Unmanaged client secrets expiring and Orphaned client secrets found warning; Scheduled rotations info; any other label neutral (`digestCountTones` in `digest.go`) | neutral |
 
 "Expires in N days" needs a reference time, so `render(kind, raw, to, baseURL, now)` takes one: the Deliverer passes `time.Now()` when it sends, and tests a fixed clock. Templates read it through two funcs: `expiryPill .ExpiresAt` makes the pill, with the web app's wording and rounding ("Expires in 12 days", "Expires in 36 hours" under two days, "Expired") and its tone (danger once expired or under 7 days by the days it shows, so "Expires in 7 days" is never danger; warning otherwise), and `daysUntil .ExpiresAt` is the whole days to a time. A template run without render's clock fails rather than counting from year one.
 

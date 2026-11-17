@@ -204,7 +204,10 @@ describe("a Team's Activity", () => {
     );
     renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
     const table = await screen.findByRole("table", { name: "Activity of Payments" });
-    expect(within(table).getByRole("row", { name: /Claimed Payroll API/ })).toBeInTheDocument();
+    // The table shows skeleton rows until its entries load.
+    expect(
+      await within(table).findByRole("row", { name: /Claimed Payroll API/ }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   });
 

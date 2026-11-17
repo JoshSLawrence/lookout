@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { UnauthorizedError } from "./api/client";
 import { ToastProvider } from "./components/ui";
 import { createAppRouter } from "./router";
-import { signedOutHere } from "./signIn";
+import { returnToPath, signedOutHere } from "./signIn";
 
 export function App({ queryClient }: { queryClient: QueryClient }) {
   const [router] = useState(() => createAppRouter(queryClient));
@@ -14,6 +14,7 @@ export function App({ queryClient }: { queryClient: QueryClient }) {
   // revoked, sends the browser to the sign-in page. Not when it's already
   // there: that would start sign-in again after Sign out. During and after
   // Sign out, it's the signed-out page, which doesn't sign straight back in.
+  // Either way, signing in again returns to the page.
   useEffect(
     () =>
       queryClient.getQueryCache().subscribe((event) => {
@@ -22,9 +23,13 @@ export function App({ queryClient }: { queryClient: QueryClient }) {
             event.action.error instanceof UnauthorizedError &&
             router.state.location.pathname !== "/sign-in"
           ) {
+            const { pathname, searchStr } = router.state.location;
             void router.navigate({
               to: "/sign-in",
-              search: signedOutHere() ? { signedOut: true } : {},
+              search: {
+                signedOut: signedOutHere() ? true : undefined,
+                returnTo: returnToPath(pathname + searchStr),
+              },
             });
           }
         }

@@ -1,9 +1,13 @@
 name: CI
 
+# Only pull requests run CI. The ruleset merges a pull request only by
+# squashing it once it's up to date with main and every check has passed, so
+# main always gets the exact tree its pull request tested, and running CI
+# again after the merge would catch nothing new. Run it by hand on main
+# ("Run workflow") to refresh the caches that pull requests restore from main.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,7 +23,8 @@ env:
 jobs:
   # Decides whether the code jobs run. A pull request that only touches docs
   # skips them; skipped jobs still satisfy required checks, where
-  # `paths-ignore` would leave them pending. Pushes to main run everything.
+  # `paths-ignore` would leave them pending. A run started by hand runs
+  # everything.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5

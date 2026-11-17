@@ -58,6 +58,9 @@ const (
 type Error struct {
 	Reason Reason
 	Err    error
+	// ReturnTo is the page the failed attempt would have returned to,
+	// checked with ReturnTo, or "".
+	ReturnTo string
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("sign-in failed (%s): %v", e.Reason, e.Err) }
@@ -172,7 +175,11 @@ type Attempt struct {
 // PKCE verifier server-side, under the hash of a token for the browser's
 // cookie, so none of them is ever exposed to the browser except as the
 // identity provider needs.
-func (s *Service) Begin(ctx context.Context) (Attempt, error) {
+//
+// returnTo is the page of the web app to return to once signed in. It's
+// stored with the attempt only if ReturnTo accepts it; otherwise sign-in
+// lands in the Default Organization, as it does without one.
+func (s *Service) Begin(ctx context.Context, returnTo string) (Attempt, error) {
 	a := Attempt{Token: session.RandomToken()}
 	state, nonce, verifier := session.RandomToken(), session.RandomToken(), oauth2.GenerateVerifier()
 
@@ -189,11 +196,16 @@ func (s *Service) Begin(ctx context.Context) (Attempt, error) {
 	if _, err := s.q.DeleteExpiredSignInAttempts(ctx); err != nil {
 		return Attempt{}, &Error{Reason: ReasonFailed, Err: fmt.Errorf("delete expired sign-in attempts: %w", err)}
 	}
+	if returnTo != "" && returnTo != "/" && ReturnTo(returnTo) == "" {
+		// Its length only: the rest is whatever the request said.
+		s.log.InfoContext(ctx, "ignored a return-to path that isn't a page of the web app: sign-in will land in the Default Organization", "return_to_length", len(returnTo))
+	}
 	err = s.q.CreateSignInAttempt(ctx, dbq.CreateSignInAttemptParams{
 		TokenHash:       session.Hash(a.Token),
 		State:           state,
 		Nonce:           nonce,
 		CodeVerifier:    verifier,
+		ReturnTo:        optional(ReturnTo(returnTo)),
 		LifetimeSeconds: int32(AttemptLifetime / time.Second),
 	})
 	if err != nil {
@@ -202,10 +214,30 @@ func (s *Service) Begin(ctx context.Context) (Attempt, error) {
 	return a, nil
 }
 
+// Abandon ends the sign-in attempt that attemptToken refers to, as when the
+// identity provider returns an error instead of a code, and returns the
+// page it would have returned to, checked with ReturnTo, or "".
+func (s *Service) Abandon(ctx context.Context, attemptToken string) string {
+	if attemptToken == "" {
+		return ""
+	}
+	attempt, err := s.q.TakeSignInAttempt(ctx, session.Hash(attemptToken))
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			s.log.WarnContext(ctx, "end the abandoned sign-in attempt", "error", err)
+		}
+		return ""
+	}
+	return ReturnTo(deref(attempt.ReturnTo))
+}
+
 // Completed is a successful sign-in.
 type Completed struct {
 	Account dbq.Account
 	Session session.New
+	// ReturnTo is the page of the web app to return to, checked again with
+	// ReturnTo, or "" to land in the Default Organization.
+	ReturnTo string
 }
 
 // Complete finishes the sign-in attempt that attemptToken refers to, with
@@ -222,6 +254,18 @@ func (s *Service) Complete(ctx context.Context, attemptToken, state, code string
 	if err != nil {
 		return Completed{}, &Error{Reason: ReasonFailed, Err: fmt.Errorf("read sign-in attempt: %w", err)}
 	}
+	done, err := s.finish(ctx, attempt, state, code)
+	// A failure keeps the page to return to, so signing in again from the
+	// sign-in page still returns there.
+	var se *Error
+	if errors.As(err, &se) {
+		se.ReturnTo = ReturnTo(deref(attempt.ReturnTo))
+	}
+	return done, err
+}
+
+// finish is Complete once it has taken the sign-in attempt.
+func (s *Service) finish(ctx context.Context, attempt dbq.TakeSignInAttemptRow, state, code string) (Completed, error) {
 	// The state must come back to the browser that started the attempt.
 	// Without this check an attacker could sign a victim in as the attacker.
 	if state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(attempt.State)) != 1 {
@@ -267,7 +311,7 @@ func (s *Service) Complete(ctx context.Context, attemptToken, state, code string
 	if err != nil {
 		return Completed{}, &Error{Reason: ReasonFailed, Err: err}
 	}
-	return Completed{Account: acct, Session: sess}, nil
+	return Completed{Account: acct, Session: sess, ReturnTo: ReturnTo(deref(attempt.ReturnTo))}, nil
 }
 
 // revokeDelistedOperator takes the config-derived Platform operator role
@@ -376,4 +420,11 @@ func optional(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

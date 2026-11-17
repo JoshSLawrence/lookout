@@ -1,0 +1,37 @@
+Lookout · Contoso
+
+Orphaned client secret: Payroll API
+===================================
+
+Lookout found an orphaned client secret on the app registration Payroll
+API in Contoso, claimed by the Payments Team. Lookout created it, but
+never received its value, so no Key Vault secret holds it: it’s a
+working credential that nothing uses.
+
+  Client secret  Lookout: payroll-client-secret 2026-11-14
+  Key ID         5f0c0000-0000-4000-8000-000000000001
+  Hint           Ab1
+  Created        14 Nov 2026, 09:46 UTC
+  Expiry         13 May 2027, 09:46 UTC
+
+Your Organization’s Orphan handling is Report only, so Lookout left it
+in Entra. Lookout won’t email about this client secret again.
+
+Delete it in Entra, for example with the Azure CLI:
+
+  az ad app credential delete \
+    --id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d \
+    --key-id 5f0c0000-0000-4000-8000-000000000001
+
+Or ask an Organization admin to set Orphan handling to Delete, on the
+Organization defaults page, and Lookout deletes it on its next cleanup
+run.
+
+Open the app registration:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection.
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example

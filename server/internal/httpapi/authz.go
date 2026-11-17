@@ -80,6 +80,9 @@ var OrgMemberRoutes = map[string]bool{
 	// Organization admins change the time zone.
 	"GET " + OrgPrefix + "{orgSlug}/time-zone":             true,
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest": true,
+	// Members see what Lookout does with orphaned client secrets. Only
+	// Organization admins change it.
+	"GET " + OrgPrefix + "{orgSlug}/orphan-handling": true,
 	// The audit log's action groups are the same for everyone, and Team
 	// activity filters by them too. Only Organization admins read the
 	// Organization's audit log.

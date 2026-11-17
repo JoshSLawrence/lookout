@@ -348,3 +348,51 @@ func TestRequestTemplates(t *testing.T) {
 		})
 	}
 }
+
+// TestOrphanReportedTemplate renders the one-time email about an orphaned
+// client secret left in Entra: it names it by display name, key ID and
+// hint, says how to delete it and that Lookout won't email again, and
+// escapes what Entra or people chose in HTML.
+func TestOrphanReportedTemplate(t *testing.T) {
+	created := time.Date(2026, 11, 14, 8, 0, 0, 0, time.UTC)
+	expires := created.AddDate(0, 6, 0)
+	const url = "https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e"
+	for _, connection := range []bool{false, true} {
+		raw, err := json.Marshal(OrphanData{
+			OrganizationName: "Contoso", AppRegistrationName: "Payroll <API>", AppID: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+			TeamName: "Payments", KeyID: "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", DisplayName: "Lookout: payroll 2026-11-14", Hint: "Ab1",
+			CreatedAt: &created, ExpiresAt: &expires, Connection: connection, AppRegistrationURL: url,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", "", sampleNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.Subject != "Orphaned client secret: Payroll <API>" {
+			t.Errorf("subject = %q", msg.Subject)
+		}
+		// The text part is wrapped at 72 columns, and the command continued
+		// over lines with a backslash, as a shell reads it.
+		text := strings.Join(strings.Fields(strings.ReplaceAll(msg.Text, " \\\n", " ")), " ")
+		if !strings.Contains(msg.Text, "  az ad app credential delete \\\n") {
+			t.Errorf("connection %v: the text part doesn't continue the command over lines:\n%s", connection, msg.Text)
+		}
+		for _, want := range []string{
+			"Lookout: payroll 2026-11-14", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "14 Nov 2026, 08:00 UTC", url,
+			"az ad app credential delete --id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d --key-id 5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+			"Report only", "email about this client secret again", "Payments",
+		} {
+			if !strings.Contains(text, want) || !strings.Contains(msg.HTML, want) {
+				t.Errorf("connection %v: the email doesn't say %q:\n%s", connection, want, msg.Text)
+			}
+		}
+		if got := strings.Contains(text, "Lookout connection"); got != connection {
+			t.Errorf("connection %v: mentions a Lookout connection: %v", connection, got)
+		}
+		if strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "Payroll &lt;API&gt;") {
+			t.Errorf("the app registration's name isn't escaped in HTML:\n%s", msg.HTML)
+		}
+	}
+}
