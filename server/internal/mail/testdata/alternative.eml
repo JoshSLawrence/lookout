@@ -1,0 +1,23 @@
+From: "Lookout" <lookout@contoso.example>
+To: <dana@fabrikam.example>
+Subject: =?utf-8?q?You're_invited_to_Contoso_=E2=80=94_on_Lookout_Bcc:_evil@exampl?= =?utf-8?q?e.com?=
+Date: Sun, 15 Nov 2026 09:00:00 +0000
+Message-ID: <golden@contoso.example>
+Auto-Submitted: auto-generated
+X-Auto-Response-Suppress: OOF, AutoReply
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="BOUNDARY-1"
+
+--BOUNDARY-1
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/plain; charset=utf-8
+
+Hello Dana,
+Open https://lookout.contoso.example/account to accept.
+--BOUNDARY-1
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/html; charset=utf-8
+
+<p>Hello Dana, <a href=3D"https://lookout.contoso.example/account">accept</=
+a>.</p>
+--BOUNDARY-1--

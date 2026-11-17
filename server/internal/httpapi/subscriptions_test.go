@@ -213,6 +213,10 @@ func TestTeamSubscriptionsNeedATeamOwner(t *testing.T) {
 	}
 }
 
+// subscribableApps are the app registrations a Subscription's rule can
+// match: all but connection app registrations.
+const subscribableApps = `FROM app_registration_view WHERE NOT is_entra_connection AND NOT is_mail_connection`
+
 // TestSubscriptionRules covers checking rules, and what patterns match:
 // only * is a wildcard, case is ignored, and LIKE's own wildcards and
 // escape character match themselves.
@@ -233,8 +237,8 @@ func TestSubscriptionRules(t *testing.T) {
 		{"contoso hr portal", 1},
 		{"CONTOSO HR*", 1},
 		{"*hr*", 1},
-		{"*", h.count(`SELECT count(*) FROM app_registrations`)},
-		{"contoso*", h.count(`SELECT count(*) FROM app_registrations WHERE display_name ILIKE 'contoso%'`)},
+		{"*", h.count(`SELECT count(*) ` + subscribableApps)},
+		{"contoso*", h.count(`SELECT count(*) ` + subscribableApps + ` AND display_name ILIKE 'contoso%'`)},
 		{"*100%*", 1},
 		{"*100*", 2},
 		{"%", 0},
@@ -259,18 +263,25 @@ func TestSubscriptionRules(t *testing.T) {
 			t.Errorf("Team pattern %q matches %d, want %d", pattern, got, want)
 		}
 	}
-	all := h.count(`SELECT count(*) FROM app_registrations`)
+	all := h.count(`SELECT count(*) ` + subscribableApps)
+	if all == h.count(`SELECT count(*) FROM app_registrations`) {
+		t.Fatal("the Organization has no connection app registration for the counts to leave out")
+	}
 	for name, tc := range map[string]struct {
 		rule api.SubscriptionRule
 		want int
 	}{
-		"Entra tenant":  {api.SubscriptionRule{EntraTenantIds: ids(o.fabr)}, h.count(`SELECT count(*) FROM app_registrations WHERE entra_tenant_id = $1`, o.fabr)},
-		"Team":          {api.SubscriptionRule{TeamIds: ids(o.payments.Id, o.ops.Id)}, 1},
-		"managed":       {api.SubscriptionRule{Managed: new(true)}, 1},
-		"unmanaged":     {api.SubscriptionRule{Managed: new(false)}, all - 1},
-		"apps":          {api.SubscriptionRule{AppRegistrationIds: ids(o.hr.Id, o.payroll.Id)}, 2},
-		"apps, managed": {api.SubscriptionRule{AppRegistrationIds: ids(o.hr.Id, o.payroll.Id), Managed: new(false)}, 1},
-		"nothing":       {api.SubscriptionRule{}, all},
+		"Entra tenant": {api.SubscriptionRule{EntraTenantIds: ids(o.fabr)}, h.count(`SELECT count(*) `+subscribableApps+` AND entra_tenant_id = $1`, o.fabr)},
+		// A connection app registration matches no rule: emails about it
+		// go to Organization admins, never to Subscriptions.
+		"connection app":         {api.SubscriptionRule{AppRegistrationIds: ids(o.conn.Id)}, 0},
+		"connection app by name": {api.SubscriptionRule{AppRegistrationNamePattern: new(azure.FakeConnectionAppName)}, 0},
+		"Team":                   {api.SubscriptionRule{TeamIds: ids(o.payments.Id, o.ops.Id)}, 1},
+		"managed":                {api.SubscriptionRule{Managed: new(true)}, 1},
+		"unmanaged":              {api.SubscriptionRule{Managed: new(false)}, all - 1},
+		"apps":                   {api.SubscriptionRule{AppRegistrationIds: ids(o.hr.Id, o.payroll.Id)}, 2},
+		"apps, managed":          {api.SubscriptionRule{AppRegistrationIds: ids(o.hr.Id, o.payroll.Id), Managed: new(false)}, 1},
+		"nothing":                {api.SubscriptionRule{}, all},
 	} {
 		if got := h.preview(o.dana, tc.rule).MatchCount; got != tc.want {
 			t.Errorf("%s matches %d, want %d", name, got, tc.want)

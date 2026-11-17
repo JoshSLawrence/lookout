@@ -17,6 +17,9 @@ x-server: &server
     # or the audit log. migrate, below, connects as the owner role instead.
     LOOKOUT_DATABASE_URL: postgres://lookout_app:${POSTGRES_APP_PASSWORD:-lookout}@postgres:5432/lookout?sslmode=disable
     LOOKOUT_AZURE: ${LOOKOUT_AZURE:-fake}
+    # Fake mode refuses a public base URL other than localhost unless this
+    # is true: only for a throwaway demo, since anyone can sign in.
+    LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST: ${LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST:-}
     LOOKOUT_LOG_LEVEL: ${LOOKOUT_LOG_LEVEL:-info}
     # Where the browser opens Lookout: the web container's published port.
     LOOKOUT_PUBLIC_BASE_URL: ${LOOKOUT_PUBLIC_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT:-8080}}

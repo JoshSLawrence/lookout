@@ -219,7 +219,7 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 	if len(texts) != 1 {
 		t.Fatalf("%d Expiry unknown emails after a day of temporary Graph failures, want 1", len(texts))
 	}
-	if !strings.Contains(texts[0], "kept failing for more than 24 hours") || !strings.Contains(texts[0], "throttling Lookout") {
+	if text := flatText(texts[0]); !strings.Contains(text, "kept failing for more than 24 hours") || !strings.Contains(text, "throttling Lookout") {
 		t.Errorf("the Expiry unknown email doesn't say why or what to do:\n%s", texts[0])
 	}
 	if sr := h.mailSelfRotation(o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "kept failing for more than 24 hours") {
@@ -334,7 +334,7 @@ func TestSelfRotationAmbiguousWarnsAboutSoonest(t *testing.T) {
 	for _, s := range h.mail.Sent() {
 		if strings.Contains(s.Message.Subject, "Expiry warning: the Mail connection") {
 			warnings++
-			if !strings.Contains(s.Message.Text, "soonest of them to expire") {
+			if !strings.Contains(flatText(s.Message.Text), "soonest of them to expire") {
 				t.Errorf("the Expiry warning doesn't say it's ambiguous:\n%s", s.Message.Text)
 			}
 		}

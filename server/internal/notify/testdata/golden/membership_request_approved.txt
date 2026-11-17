@@ -1,0 +1,18 @@
+Lookout · Contoso
+
+You’ve joined the Payments Team
+===============================
+
+Alex Morgan approved your request to join the Payments Team. You’re a
+Team member now: you can edit the Notes on the Team’s app registrations,
+and you receive its notification emails.
+
+Open the Team:
+https://lookout.contoso.example/o/contoso/teams/1
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you asked to join the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

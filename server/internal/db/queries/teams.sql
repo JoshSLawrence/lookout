@@ -9,14 +9,21 @@ RETURNING *;
 
 -- name: ListTeams :many
 -- The Organization's Teams, each with its member count and the given
--- Account's role in it, if any.
+-- Account's role in it, if any. name_contains keeps those whose name
+-- contains it, ignoring case (strpos, not LIKE, so % and _ match
+-- themselves); only_mine keeps those the Account is on. total counts every
+-- Team that matches, before the limit.
 SELECT teams.id, teams.name, teams.created_at,
     (SELECT count(*) FROM team_members tm WHERE tm.team_id = teams.id)::bigint AS member_count,
-    mine.role AS my_role
+    mine.role AS my_role,
+    count(*) OVER ()::bigint AS total
 FROM teams
 LEFT JOIN team_members mine ON mine.team_id = teams.id AND mine.account_id = sqlc.arg(account_id)::uuid
-WHERE teams.organization_id = $1
-ORDER BY lower(teams.name), teams.id;
+WHERE teams.organization_id = sqlc.arg(organization_id)::uuid
+    AND strpos(lower(teams.name), lower(sqlc.arg(name_contains)::text)) > 0
+    AND (NOT sqlc.arg(only_mine)::boolean OR mine.account_id IS NOT NULL)
+ORDER BY lower(teams.name), teams.id
+LIMIT sqlc.arg(row_limit)::integer;
 
 -- name: GetTeam :one
 SELECT teams.id, teams.name, teams.created_at,
