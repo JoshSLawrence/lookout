@@ -151,9 +151,10 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 	}
 }
 
-// TestWriteSamples renders the sample set and the component galleries into
-// the existing directory LOOKOUT_EMAIL_SAMPLES names, for `mise run
-// email:samples`. Without it, it's skipped.
+// TestWriteSamples renders the sample set, the component galleries and the
+// gallery page that shows them all (galleryIndexFile) into the existing
+// directory LOOKOUT_EMAIL_SAMPLES names, for `mise run email:samples`.
+// Without it, it's skipped.
 func TestWriteSamples(t *testing.T) {
 	dir := os.Getenv(samplesEnv)
 	if dir == "" {
@@ -166,6 +167,7 @@ func TestWriteSamples(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = root.Close() })
 	files := goldenFiles(t)
+	files[galleryIndexFile] = galleryIndex(t)
 	for name, content := range files {
 		if err := root.WriteFile(name, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
