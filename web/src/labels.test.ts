@@ -69,6 +69,7 @@ describe("clientSecretBadge", () => {
     endAt: null,
     managed: false,
     superseded: false,
+    orphaned: false,
   };
   const app = (sr: AppRegistration["selfRotation"]) => ({ selfRotation: sr }) as AppRegistration;
 

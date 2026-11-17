@@ -43,6 +43,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -251,6 +252,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
+		Orphans:         orphans.New(pool),
 		SignInStarts:    opts.signInStarts,
 		ClientIP:        opts.clientIP,
 		SignIn: signin.New(signin.Options{

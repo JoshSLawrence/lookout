@@ -369,6 +369,17 @@ export const handlers = {
       return HttpResponse.json(body as object, { status: 200 });
     }),
 
+  orphanHandling: (handling: "delete" | "report_only") =>
+    json("get", "/api/v1/orgs/{orgSlug}/orphan-handling", 200, { handling }),
+
+  /** Answers each PUT with the Orphan handling it was sent. */
+  setOrphanHandling: (onRequest: (body: unknown) => void = () => undefined) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/orphan-handling"), async ({ request }) => {
+      const body: unknown = await request.clone().json();
+      onRequest(body);
+      return HttpResponse.json(body as object, { status: 200 });
+    }),
+
   teamDigest: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", 200, body),
 

@@ -162,6 +162,7 @@ type ClientSecretView struct {
 	FirstSyncedAt     time.Time
 	Managed           *bool
 	Superseded        bool
+	Orphaned          *bool
 }
 
 type ConnectionSelfRotation struct {
@@ -348,6 +349,7 @@ type Organization struct {
 	CreatedAt           time.Time
 	SyncIntervalSeconds int32
 	TimeZone            string
+	OrphanHandling      string
 }
 
 type OrganizationDefault struct {
@@ -381,6 +383,16 @@ type OrganizationMember struct {
 	AccountID      uuid.UUID
 	Role           string
 	JoinedAt       time.Time
+}
+
+type OrphanedClientSecret struct {
+	AppRegistrationID uuid.UUID
+	OrganizationID    uuid.UUID
+	KeyID             uuid.UUID
+	DisplayName       *string
+	EndAt             *time.Time
+	FoundAt           time.Time
+	ReportedAt        *time.Time
 }
 
 type PlatformOperatorGrant struct {

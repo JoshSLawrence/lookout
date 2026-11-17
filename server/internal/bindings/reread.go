@@ -21,7 +21,8 @@ const RereadTimeout = ScheduleCleanupsInterval
 
 // RereadArgs are the arguments of the job that re-reads, live from Graph,
 // the client secrets of one Entra tenant's app registrations that have a
-// Rotation binding: only the Entra tenant's ID.
+// Rotation binding, and sweeps them and the connections' own app
+// registrations for orphaned client secrets: only the Entra tenant's ID.
 type RereadArgs struct {
 	TenantID uuid.UUID `json:"tenantId"`
 }
@@ -72,6 +73,10 @@ func (w *RereadWorker) Work(ctx context.Context, job *river.Job[RereadArgs]) err
 // delta sync never reports the deletion. Each Broken binding is announced
 // once, however many syncs and re-reads reconcile it. It reconciles even
 // when the re-read stopped part way, since what it did write still counts.
+//
+// It then sweeps the Entra tenant for orphaned client secrets
+// (Rotator.SweepOrphans), from what the re-read read, so the sweep reads
+// Graph again only for the connections' own app registrations.
 func Reread(ctx context.Context, syncer *entra.Syncer, rotator *Rotator, log *slog.Logger, tenantID uuid.UUID) error {
 	res, rereadErr := syncer.RereadClientSecrets(ctx, tenantID)
 	if rereadErr != nil {
@@ -82,5 +87,11 @@ func Reread(ctx context.Context, syncer *entra.Syncer, rotator *Rotator, log *sl
 	if err := rotator.Reconcile(ctx, tenantID); err != nil {
 		return errors.Join(rereadErr, fmt.Errorf("reconcile after re-reading: %w", err))
 	}
+	swept, err := rotator.SweepOrphans(ctx, tenantID, res.Live)
+	if err != nil {
+		return errors.Join(rereadErr, fmt.Errorf("sweep for orphaned client secrets: %w", err))
+	}
+	log.DebugContext(ctx, "swept for orphaned client secrets", "tenant_id", tenantID,
+		"deleted", swept.Deleted, "reported", swept.Reported, "failed", swept.Failed)
 	return rereadErr
 }

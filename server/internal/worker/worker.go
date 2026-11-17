@@ -26,8 +26,10 @@
 //     tenant's app registrations that have a Rotation binding, which reads
 //     their client secrets live, drops those gone from Entra from the
 //     mirror and reconciles the bindings, so a Broken binding is found
-//     within a cleanup run even when delta sync misses the deletion
-//     (bindings.RereadWorker);
+//     within a cleanup run even when delta sync misses the deletion, and
+//     then sweeps those app registrations, and the connections' own, for
+//     orphaned client secrets, as the Organization's Orphan handling says
+//     (bindings.RereadWorker, package orphans);
 //   - after each sync of an Entra tenant, reconciling its Rotation
 //     bindings' states with the mirror: Broken bindings, and pausing and
 //     resuming those whose app registration is deleted in Entra or

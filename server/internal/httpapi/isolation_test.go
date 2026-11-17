@@ -287,6 +287,10 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.DecideClaimRequestRequest{Reason: new("Hijacked")}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/orphan-handling", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/orphan-handling", func(*orgFixture) any {
+		return api.OrphanHandling{Handling: api.ReportOnly}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/time-zone", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/time-zone", func(*orgFixture) any {
 		return api.OrganizationTimeZone{TimeZone: "Asia/Tokyo"}

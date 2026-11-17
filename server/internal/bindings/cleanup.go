@@ -433,7 +433,8 @@ func (ScheduleCleanupsArgs) Kind() string { return "schedule_cleanups" }
 // ScheduleCleanupsWorker queues a CleanupArgs job for each binding with a
 // superseded client secret that has expired, or that someone forced. With
 // Reread, it also queues a RereadArgs job for each Entra tenant with a
-// Rotation binding, so every cleanup run re-reads their client secrets.
+// Rotation binding or a connection's app registration, so every cleanup
+// run re-reads their client secrets and sweeps them for orphaned ones.
 type ScheduleCleanupsWorker struct {
 	river.WorkerDefaults[ScheduleCleanupsArgs]
 	Queries *dbq.Queries
@@ -453,8 +454,8 @@ func (w *ScheduleCleanupsWorker) Work(ctx context.Context, _ *river.Job[Schedule
 	}
 	var tenants []uuid.UUID
 	if w.Reread {
-		if tenants, err = w.Queries.ListEntraTenantsWithBindings(ctx); err != nil {
-			return fmt.Errorf("list the Entra tenants with Rotation bindings: %w", err)
+		if tenants, err = w.Queries.ListEntraTenantsToReread(ctx); err != nil {
+			return fmt.Errorf("list the Entra tenants to re-read: %w", err)
 		}
 		for _, id := range tenants {
 			params = append(params, river.InsertManyParams{Args: RereadArgs{TenantID: id}})

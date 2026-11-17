@@ -221,6 +221,7 @@ describe("self-rotation", () => {
       endAt: "2027-05-01T00:00:00Z",
       managed: false,
       superseded: false,
+      orphaned: false,
     });
     server.use(
       handlers.appRegistration(

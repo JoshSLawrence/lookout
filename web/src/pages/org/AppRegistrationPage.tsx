@@ -21,7 +21,11 @@ import {
   pageWidth,
 } from "../../components/ui";
 import { clientSecretBadge, describeExpiry, writeAccessLabel, writeModeLabel } from "../../labels";
-import { AppRegistrationBadges, ClientSecretExpiry } from "../../components/AppRegistrationParts";
+import {
+  AppRegistrationBadges,
+  ClientSecretExpiry,
+  OrphanedPill,
+} from "../../components/AppRegistrationParts";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -282,6 +286,7 @@ export function AppRegistrationPage() {
                     <span className="font-medium text-stone-900">{name}</span>
                     {s.hint && <code className="text-stone-600">{s.hint}…</code>}
                     <Badge>{clientSecretBadge(s, app)}</Badge>
+                    <OrphanedPill secret={s} />
                     <ClientSecretExpiry secret={s} className="ml-auto" />
                     <Link
                       to="/o/$orgSlug/subscriptions"

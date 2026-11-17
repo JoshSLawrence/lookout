@@ -407,6 +407,17 @@ function activeFilters(search: MasterListSearch, tenants: EntraTenant[], teams: 
       { hasExpiredClientSecrets: undefined },
     );
   }
+  if (search.hasOrphanedClientSecrets !== undefined) {
+    add(
+      "hasOrphanedClientSecrets",
+      yesNo(
+        search.hasOrphanedClientSecrets,
+        "Has orphaned client secrets",
+        "No orphaned client secrets",
+      ),
+      { hasOrphanedClientSecrets: undefined },
+    );
+  }
   if (search.writeAccess !== undefined) {
     add("writeAccess", yesNo(search.writeAccess, "Lookout can rotate", "Lookout can’t rotate"), {
       writeAccess: undefined,
@@ -549,6 +560,7 @@ const moreFilterKeys = [
   "minClientSecrets",
   "maxClientSecrets",
   "hasExpiredClientSecrets",
+  "hasOrphanedClientSecrets",
   "writeAccess",
 ] as const;
 
@@ -770,6 +782,15 @@ function Filters({
           no="Has none"
           onChange={(hasExpiredClientSecrets) => {
             set({ hasExpiredClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Orphaned client secrets"
+          value={search.hasOrphanedClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasOrphanedClientSecrets) => {
+            set({ hasOrphanedClientSecrets });
           }}
         />
         <YesNoFilter

@@ -169,15 +169,30 @@ RETURNING app_registrations.id, app_registrations.organization_id, app_registrat
     app_registrations.deleted_in_entra_at, coalesce(doomed_bindings.bindings, '[]'::jsonb)::jsonb AS bindings,
     array_remove(ARRAY[doomed_claims.team_id], NULL)::uuid[] AS team_ids;
 
--- name: ListEntraTenantsWithBindings :many
--- The Entra tenants with at least one Rotation binding on an app
--- registration that isn't deleted in Entra: those a cleanup run re-reads
--- the client secrets of.
+-- name: ListEntraTenantsToReread :many
+-- The Entra tenants with at least one app registration, not deleted in
+-- Entra, that has a Rotation binding or is a connection's own: those a
+-- cleanup run re-reads the client secrets of, and sweeps for orphaned
+-- client secrets.
 SELECT DISTINCT a.entra_tenant_id
-FROM rotation_bindings b
-JOIN app_registrations a ON a.id = b.app_registration_id
+FROM app_registration_view a
 WHERE a.deleted_in_entra_at IS NULL
+  AND (a.is_entra_connection OR a.is_mail_connection
+    OR EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id))
 ORDER BY a.entra_tenant_id;
+
+-- name: ListConnectionAppRegistrations :many
+-- The Entra tenant's app registrations, not deleted in Entra, that are a
+-- connection's own: its Entra connection's, and any Mail connection's of
+-- its Organization. An orphan sweep reads their client secrets live.
+SELECT a.id, a.object_id
+FROM app_registration_view a
+WHERE a.entra_tenant_id = @entra_tenant_id
+  AND a.deleted_in_entra_at IS NULL
+  AND (a.is_entra_connection OR EXISTS (
+      SELECT 1 FROM mail_connections mc
+      WHERE mc.organization_id = a.organization_id AND mc.tenant_id = a.entra_tenant_id AND mc.client_id = a.app_id))
+ORDER BY a.id;
 
 -- name: ListAppRegistrationsWithBindings :many
 -- Up to max_rows of the Entra tenant's app registrations that have a

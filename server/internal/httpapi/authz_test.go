@@ -40,11 +40,12 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		t.Error("members may change the Organization defaults")
 	}
 	// Only Organization admins decide claim requests, and change the
-	// Organization's time zone.
+	// Organization's time zone and Orphan handling.
 	for _, route := range []string{
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
 		"PUT /api/v1/orgs/{orgSlug}/time-zone",
+		"PUT /api/v1/orgs/{orgSlug}/orphan-handling",
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
 			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route] {
