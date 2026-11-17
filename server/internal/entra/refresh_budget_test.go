@@ -1,6 +1,7 @@
 package entra_test
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -172,6 +173,80 @@ func TestRefreshBudgetUnderConcurrency(t *testing.T) {
 				t.Errorf("%d of %d concurrent refreshes were allowed, want %d", allowed, tries, b.n)
 			}
 		})
+	}
+}
+
+// TestTenantAndAccountBudgetsUnderConcurrency covers many refreshes at
+// once by several Accounts in one Entra tenant, each taking from both
+// budgets in one transaction, as a refresh does: the tenant's budget caps
+// them all, each Account's caps its own, and a refresh one budget refuses
+// takes nothing from the other.
+func TestTenantAndAccountBudgetsUnderConcurrency(t *testing.T) {
+	pool := dbtest.Pool(t)
+	tenant := uuid.New()
+	accounts := make([]uuid.UUID, 4)
+	for i := range accounts {
+		accounts[i] = uuid.New()
+	}
+	// 4 Accounts × 15 tries: each Account's budget would allow 40, but the
+	// tenant's allows 30.
+	const triesEach = 15
+	var (
+		wg      sync.WaitGroup
+		start   = make(chan struct{})
+		mu      sync.Mutex
+		allowed = map[uuid.UUID]int{}
+		total   int
+	)
+	for _, account := range accounts {
+		for range triesEach {
+			wg.Go(func() {
+				<-start
+				err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+					return entra.TakeRefreshBudgets(t.Context(), dbq.New(tx), tenant, account)
+				})
+				if _, ok := errors.AsType[*entra.RefreshLimitedError](err); ok {
+					return
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				mu.Lock()
+				allowed[account]++
+				total++
+				mu.Unlock()
+			})
+		}
+	}
+	close(start)
+	wg.Wait()
+	if total != entra.RefreshesPerTenant {
+		t.Errorf("%d concurrent refreshes were allowed, want the Entra tenant's %d", total, entra.RefreshesPerTenant)
+	}
+	for _, account := range accounts {
+		if allowed[account] > entra.RefreshesPerAccount {
+			t.Errorf("an Account had %d refreshes, over its %d", allowed[account], entra.RefreshesPerAccount)
+		}
+	}
+	// What each budget lacks is what was allowed: refused refreshes took
+	// nothing.
+	lacks := func(scope string, subject uuid.UUID, budget int) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(t.Context(), `SELECT coalesce((SELECT round(greatest(extract(epoch FROM full_at - now()), 0) / (60.0 / $3))
+			FROM refresh_budgets WHERE scope = $1 AND subject_id = $2), 0)::integer`, scope, subject, budget).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := lacks("entra_tenant", tenant, entra.RefreshesPerTenant); got != total {
+		t.Errorf("the Entra tenant's budget lacks %d, want %d", got, total)
+	}
+	for _, account := range accounts {
+		if got := lacks("account", account, entra.RefreshesPerAccount); got != allowed[account] {
+			t.Errorf("an Account's budget lacks %d, want the %d it was allowed", got, allowed[account])
+		}
 	}
 }
 

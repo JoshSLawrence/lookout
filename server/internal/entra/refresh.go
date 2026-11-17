@@ -181,28 +181,38 @@ func (s *Service) claimRefresh(ctx context.Context, m tenancy.Membership, row db
 			}
 			return &RefreshLimitedError{Limit: LimitAppRegistration, RetryAfter: time.Duration(wait) * time.Second}
 		}
-		// Always the Entra tenant's, then the Account's, so concurrent
-		// refreshes lock them in the same order.
-		for _, b := range []struct {
-			limit   RefreshLimit
-			subject uuid.UUID
-		}{
-			{LimitEntraTenant, row.EntraTenantID},
-			{LimitAccount, m.AccountID},
-		} {
-			wait, err := takeRefreshBudget(ctx, q, b.limit, b.subject)
-			if err != nil {
-				return err
-			}
-			if wait == 0 {
-				continue
-			}
-			s.log.WarnContext(ctx, "refused a refresh over budget", "limit", b.limit, "organization_id", m.OrgID,
+		err = takeRefreshBudgets(ctx, q, row.EntraTenantID, m.AccountID)
+		if limited, ok := errors.AsType[*RefreshLimitedError](err); ok {
+			s.log.WarnContext(ctx, "refused a refresh over budget", "limit", limited.Limit, "organization_id", m.OrgID,
 				"account_id", m.AccountID, "tenant_id", row.EntraTenantID)
+		}
+		return err
+	})
+}
+
+// takeRefreshBudgets takes one refresh from an Entra tenant's and then an
+// Account's refresh budget, in q's transaction, or fails with
+// *RefreshLimitedError for the first that's spent. The caller rolls the
+// transaction back then, so it takes from neither.
+func takeRefreshBudgets(ctx context.Context, q *dbq.Queries, tenantID, accountID uuid.UUID) error {
+	// Always the Entra tenant's, then the Account's, so concurrent
+	// refreshes lock them in the same order.
+	for _, b := range []struct {
+		limit   RefreshLimit
+		subject uuid.UUID
+	}{
+		{LimitEntraTenant, tenantID},
+		{LimitAccount, accountID},
+	} {
+		wait, err := takeRefreshBudget(ctx, q, b.limit, b.subject)
+		if err != nil {
+			return err
+		}
+		if wait != 0 {
 			return &RefreshLimitedError{Limit: b.limit, RetryAfter: wait}
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // takeRefreshBudget takes one refresh from an Entra tenant's or an

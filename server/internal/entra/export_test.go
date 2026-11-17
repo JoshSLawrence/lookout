@@ -15,6 +15,11 @@ func TakeRefreshBudget(ctx context.Context, q *dbq.Queries, limit RefreshLimit, 
 	return takeRefreshBudget(ctx, q, limit, subject)
 }
 
+// TakeRefreshBudgets is takeRefreshBudgets, for tests.
+func TakeRefreshBudgets(ctx context.Context, q *dbq.Queries, tenantID, accountID uuid.UUID) error {
+	return takeRefreshBudgets(ctx, q, tenantID, accountID)
+}
+
 // ListSQL returns the master list's page and count queries for o in the
 // Organization, as of now, with their arguments, so tests can EXPLAIN them.
 func ListSQL(orgID uuid.UUID, now time.Time, o ListOptions) (page, count string, args pgx.NamedArgs) {
