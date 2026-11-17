@@ -274,7 +274,7 @@ func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
 	switch {
 	case !ok:
 		f.g.mu.Unlock()
-		return nil, &ConnectionError{ProblemTenantNotFound, errors.New("fake: no such tenant")}
+		return nil, &ConnectionError{Problem: ProblemTenantNotFound, Err: errors.New("fake: no such tenant")}
 	}
 	if err := t.accepts(f.creds); err != nil {
 		f.g.mu.Unlock()
@@ -284,10 +284,10 @@ func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
 	case needRead && f.creds.ClientID != t.seed.ClientID:
 		// Only the connection is granted Microsoft Graph permissions.
 		f.g.mu.Unlock()
-		return nil, &ConnectionError{ProblemConsentMissing, errors.New("fake: only the connection may read app registrations")}
+		return nil, &ConnectionError{Problem: ProblemConsentMissing, Err: errors.New("fake: only the connection may read app registrations")}
 	case needRead && t.seed.WriteMode == WriteModeInsufficient:
 		f.g.mu.Unlock()
-		return nil, &ConnectionError{ProblemConsentMissing, errors.New("fake: no Application.Read.All")}
+		return nil, &ConnectionError{Problem: ProblemConsentMissing, Err: errors.New("fake: no Application.Read.All")}
 	}
 	if t.throttle > 0 {
 		t.throttle--
@@ -310,7 +310,7 @@ func (t *fakeTenant) accepts(c Credentials) error {
 			return s.KeyID == created.keyID
 		}) {
 			if created.rejected {
-				return &ConnectionError{ProblemInvalidSecret, errors.New("fake: the new client secret hasn't propagated")}
+				return &ConnectionError{Problem: ProblemInvalidSecret, Err: errors.New("fake: the new client secret hasn't propagated")}
 			}
 			return nil
 		}
@@ -318,9 +318,9 @@ func (t *fakeTenant) accepts(c Credentials) error {
 	if c.ClientID != t.seed.ClientID && !slices.ContainsFunc(sortedIDs(t.apps), func(id uuid.UUID) bool {
 		return !t.apps[id].deleted && t.apps[id].app.AppID == c.ClientID
 	}) {
-		return &ConnectionError{ProblemAppNotFound, errors.New("fake: no such client ID in this tenant")}
+		return &ConnectionError{Problem: ProblemAppNotFound, Err: errors.New("fake: no such client ID in this tenant")}
 	}
-	return &ConnectionError{ProblemInvalidSecret, errors.New("fake: wrong client secret")}
+	return &ConnectionError{Problem: ProblemInvalidSecret, Err: errors.New("fake: wrong client secret")}
 }
 
 // copyTenant makes any other tenant ID work with a seeded tenant's
@@ -427,7 +427,7 @@ func (f *fakeTenantGraph) Application(_ context.Context, objectID uuid.UUID) (Ap
 		return Application{}, ErrNotFound
 	}
 	if a.failReads {
-		return Application{}, &ConnectionError{ProblemUnreachable, &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: reading the app registration failed"}}
+		return Application{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: reading the app registration failed"}}
 	}
 	return cloneApp(a.app), nil
 }
@@ -728,7 +728,7 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 	}
 	if t.failAdd > 0 {
 		t.failAdd--
-		return NewClientSecret{}, &ConnectionError{ProblemUnreachable, &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: addPassword failed"}}
+		return NewClientSecret{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: addPassword failed"}}
 	}
 	raw := make([]byte, 30)
 	if _, err := rand.Read(raw); err != nil {
@@ -744,7 +744,7 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 	t.added++
 	if t.lostAdd > 0 {
 		t.lostAdd--
-		return NewClientSecret{}, &ConnectionError{ProblemUnreachable, &GraphError{Status: 504, Code: "gatewayTimeout", Message: "fake: addPassword acted, but its answer was lost"}}
+		return NewClientSecret{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 504, Code: "gatewayTimeout", Message: "fake: addPassword acted, but its answer was lost"}}
 	}
 	return NewClientSecret{ClientSecret: s, Value: logging.Secret(value)}, nil
 }
@@ -768,7 +768,7 @@ func (f *fakeTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uu
 	}
 	if t.failRemove > 0 {
 		t.failRemove--
-		return &ConnectionError{ProblemUnreachable, &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: removePassword failed"}}
+		return &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: removePassword failed"}}
 	}
 	if !slices.ContainsFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID }) {
 		// As Graph answers for a key ID it doesn't know.
@@ -789,9 +789,10 @@ func (t *fakeTenant) mayWrite(a *fakeApp) error {
 	case t.seed.WriteMode == WriteModeOwnedOnly && slices.Contains(a.owners, t.spID):
 		return nil
 	}
-	return &ConnectionError{ProblemConsentMissing, &GraphError{
+	return &ConnectionError{Problem: ProblemConsentMissing, Err: &GraphError{
 		Status: 403, Code: "Authorization_RequestDenied", Message: "fake: Insufficient privileges to complete the operation.",
 	}}
+
 }
 
 // RejectNewClientSecrets makes Entra refuse tokens for the client secrets

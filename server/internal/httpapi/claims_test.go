@@ -221,21 +221,21 @@ func TestClaimFallsBackToFreshMirroredOwners(t *testing.T) {
 func TestClaimPastAnAccountOrTenantBudgetIsRefused(t *testing.T) {
 	o := newClaimsOrg(t)
 	h := o.h
-	spend := func(scope string, subject uuid.UUID, used int) {
-		h.exec(`INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used) VALUES ($1, $2, now(), $3)
-			ON CONFLICT (scope, subject_id) DO UPDATE SET window_started_at = now(), used = $3`, scope, subject, used)
+	// A budget a minute from full has none left.
+	spend := func(scope string, subject uuid.UUID) {
+		h.exec(`INSERT INTO refresh_budgets (scope, subject_id, full_at) VALUES ($1, $2, now() + interval '1 minute')
+			ON CONFLICT (scope, subject_id) DO UPDATE SET full_at = now() + interval '1 minute'`, scope, subject)
 	}
 	for _, tc := range []struct {
 		name, scope string
 		subject     uuid.UUID
-		used        int
 		says        string
 	}{
-		{"Account", "account", o.blake.accountID, 10, "you've checked or refreshed 10"},
-		{"Entra tenant", "entra_tenant", o.contoso, 30, "this Entra tenant has had its 30"},
+		{"Account", "account", o.blake.accountID, "you've checked or refreshed 10"},
+		{"Entra tenant", "entra_tenant", o.contoso, "this Entra tenant has had its 30"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spend(tc.scope, tc.subject, tc.used)
+			spend(tc.scope, tc.subject)
 			// Blake is an Entra owner of HR Portal, in Entra and the mirror.
 			res := h.claim(o.blake, o.hr.Id, o.payments.Id)
 			wantError(t, res, http.StatusTooManyRequests, "rate_limited")

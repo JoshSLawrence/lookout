@@ -24,6 +24,8 @@ import {
   cx,
   linkStyles,
   pageWidth,
+  stickyActions,
+  stickyActionsHead,
   type Column,
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
@@ -140,16 +142,8 @@ const columns: Column[] = [
   { label: "Client secrets", kind: "num", className: "whitespace-normal!" },
   "Next expiry",
   { label: "Write access", className: "whitespace-normal!" },
-  { label: "Actions", hidden: true, kind: "actions", className: "right-0 z-[2]" },
+  { label: "Actions", hidden: true, kind: "actions", className: stickyActionsHead },
 ];
-
-/**
- * The actions cell stays in view at the right when a wide table scrolls
- * sideways. It's opaque, so the cells scrolling under it don't show
- * through, and on hover takes the colour the row's other cells do.
- */
-const stickyActions =
-  "sticky right-0 bg-surface [tr:hover>&]:bg-[color-mix(in_srgb,var(--surface-2)_60%,var(--surface))]!";
 
 /**
  * A page at a time of the master list, filtered: the master list itself,

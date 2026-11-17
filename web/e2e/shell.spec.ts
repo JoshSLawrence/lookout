@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
@@ -37,6 +38,7 @@ test("every Organization page fits a phone without scrolling sideways, under one
   await form.getByLabel("Client secret").fill(fakeContoso.clientSecret);
   await form.getByRole("button", { name: "Register" }).click();
   await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
   await page.getByRole("textbox", { name: "Team name" }).fill(team);
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
@@ -117,3 +119,74 @@ test("on a phone the sidebar is a drawer", async ({ page }) => {
   await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/members$`));
   await expect(drawer).toBeHidden();
 });
+
+// A pending Claim request, as the API lists it. The sidebar shows only the
+// count.
+const pendingClaimRequest = {
+  id: "5e5e5e5e-0000-4000-8000-000000000001",
+  appRegistration: {
+    id: "c1c1c1c1-0000-4000-8000-000000000001",
+    displayName: "Contoso Orders",
+    appId: "e1e1e1e1-0000-4000-8000-000000000001",
+    entraTenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+  },
+  team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
+  requestedBy: { id: "d0d0d0d0-0000-4000-8000-000000000001", displayName: "Dana Invitee" },
+  justification: "Payments runs it.",
+  status: "pending",
+  createdAt: "2026-11-15T12:00:00Z",
+  decidedAt: null,
+  decidedBy: null,
+  reason: null,
+  automatic: false,
+};
+
+const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+/** The axe violations inside selector, as each rule and its targets. */
+async function axeViolations(page: Page, selector: string) {
+  // Mid-animation, the sliding drawer's text has too little contrast.
+  await page.waitForFunction(() =>
+    document.getAnimations().every((a) => a.playState !== "running"),
+  );
+  const results = [
+    await new AxeBuilder({ page }).include(selector).withTags(wcag).analyze(),
+    // Experimental, so it runs only when named: a name made from an
+    // element's content must contain its visible text.
+    await new AxeBuilder({ page })
+      .include(selector)
+      .withRules(["label-content-name-mismatch"])
+      .analyze(),
+  ];
+  return results.flatMap(({ violations }) =>
+    violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) })),
+  );
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`in the ${colorScheme} theme`, () => {
+    test.use({ colorScheme });
+
+    test("the sidebar has no accessibility violations, beside the page or in the drawer", async ({
+      page,
+    }) => {
+      const org = unique("E2E Sidebar");
+      await signIn(page, /Avery Operator/);
+      await createOrganization(page, org);
+      // A pending Claim request, so Requests shows its count.
+      await page.route("**/api/v1/orgs/*/claim-requests?status=pending*", (route) =>
+        route.fulfill({ json: { claimRequests: [pendingClaimRequest] } }),
+      );
+      await page.reload();
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(orgTab(page, "Requests, 1 pending")).toBeVisible();
+      expect(await axeViolations(page, 'nav[aria-label="Main"]')).toEqual([]);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Open navigation" }).click();
+      await expect(orgTab(page, "Requests, 1 pending")).toBeVisible();
+      expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
+    });
+  });
+}

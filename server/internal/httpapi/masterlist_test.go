@@ -13,6 +13,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 )
 
 // masterListOrg is an Organization with the fake Contoso (Tenant-wide) and
@@ -474,9 +475,13 @@ func TestRefreshBudgets(t *testing.T) {
 		t.Helper()
 		return h.call(b, http.MethodPost, "/api/v1/orgs/contoso/app-registrations/"+a.Id.String()+"/refresh", nil)
 	}
+	// How many refreshes a budget lacks: one for every minute / budget
+	// until it's full.
 	used := func(scope string, subject uuid.UUID) int {
 		t.Helper()
-		return h.count(`SELECT coalesce(sum(used), 0) FROM refresh_budgets WHERE scope = $1 AND subject_id = $2`, scope, subject)
+		budget := map[string]int{"account": entra.RefreshesPerAccount, "entra_tenant": entra.RefreshesPerTenant}[scope]
+		return h.count(`SELECT coalesce(sum(ceil(greatest(extract(epoch FROM full_at - now()), 0) / (60.0 / $3))), 0)::integer
+			FROM refresh_budgets WHERE scope = $1 AND subject_id = $2`, scope, subject, budget)
 	}
 	tenants := func() int {
 		t.Helper()
@@ -486,10 +491,10 @@ func TestRefreshBudgets(t *testing.T) {
 		t.Fatalf("%d app registrations, want 9", len(o.apps))
 	}
 
-	// Blake has refreshed twice this minute; 8 more spend his budget, and
-	// the 11th is refused, taking nothing from the Entra tenant's or the
-	// app registration's.
-	h.exec(`INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used) VALUES ('account', $1, now(), 2)`, o.blake.accountID)
+	// Blake has refreshed twice just now; 8 more spend his budget, and the
+	// 11th is refused, taking nothing from the Entra tenant's or the app
+	// registration's.
+	h.exec(`INSERT INTO refresh_budgets (scope, subject_id, full_at) VALUES ('account', $1, now() + interval '12 seconds')`, o.blake.accountID)
 	for _, a := range o.apps[:8] {
 		wantStatus(t, refresh(o.blake, a), http.StatusOK)
 	}
@@ -503,8 +508,9 @@ func TestRefreshBudgets(t *testing.T) {
 	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "at most 10 app registrations a minute") {
 		t.Errorf("message = %q", msg)
 	}
-	if ra, err := strconv.Atoi(res.Header.Get("Retry-After")); err != nil || ra < 1 || ra > 60 {
-		t.Errorf("Retry-After = %q", res.Header.Get("Retry-After"))
+	// One of Blake's refreshes comes back every 6 seconds.
+	if ra, err := strconv.Atoi(res.Header.Get("Retry-After")); err != nil || ra < 1 || ra > 6 {
+		t.Errorf("Retry-After = %q, want at most 6", res.Header.Get("Retry-After"))
 	}
 	if after := tenants(); after != before {
 		t.Errorf("a refused refresh took from the Entra tenants' budgets: %d, then %d", before, after)
@@ -515,20 +521,29 @@ func TestRefreshBudgets(t *testing.T) {
 	// Avery, another Account, still can.
 	wantStatus(t, refresh(o.avery, last), http.StatusOK)
 
-	// An Entra tenant that has had 30 this minute takes no more, from
-	// anyone, until the minute is up; its neighbour still does.
+	// An Entra tenant that has just had 30 takes no more, from anyone,
+	// until one comes back 2 seconds later; its neighbour still does.
 	h.exec(`UPDATE app_registrations SET refreshed_at = NULL`)
-	h.exec(`UPDATE refresh_budgets SET used = 30 WHERE scope = 'entra_tenant' AND subject_id = $1`, o.fabr)
+	h.exec(`UPDATE refresh_budgets SET full_at = now() + interval '1 minute' WHERE scope = 'entra_tenant' AND subject_id = $1`, o.fabr)
 	orders, hr := findApp(o.apps, "Fabrikam Orders"), findApp(o.apps, "Contoso HR Portal")
 	res = refresh(o.avery, *orders)
 	wantError(t, res, http.StatusTooManyRequests, "rate_limited")
-	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "30 app registrations a minute in each Entra tenant") {
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "30 app registrations a minute in each Entra tenant") ||
+		!strings.Contains(msg, "Try again in 2 seconds") {
 		t.Errorf("message = %q", msg)
 	}
+	if ra := res.Header.Get("Retry-After"); ra != "2" {
+		t.Errorf("Retry-After = %q, want 2", ra)
+	}
 	wantStatus(t, refresh(o.avery, *hr), http.StatusOK)
-	h.exec(`UPDATE refresh_budgets SET window_started_at = now() - interval '61 seconds' WHERE scope = 'entra_tenant' AND subject_id = $1`, o.fabr)
+	// 2 seconds on, one is back, and only one.
+	h.exec(`UPDATE refresh_budgets SET full_at = full_at - interval '2 seconds' WHERE scope = 'entra_tenant' AND subject_id = $1`, o.fabr)
 	wantStatus(t, refresh(o.avery, *orders), http.StatusOK)
+	wantError(t, refresh(o.avery, *findApp(o.apps, "Fabrikam Website")), http.StatusTooManyRequests, "rate_limited")
+	// A minute on, it's full again.
+	h.exec(`UPDATE refresh_budgets SET full_at = now() WHERE scope = 'entra_tenant' AND subject_id = $1`, o.fabr)
+	wantStatus(t, refresh(o.avery, *findApp(o.apps, "Fabrikam Website")), http.StatusOK)
 	if n := used("entra_tenant", o.fabr); n != 1 {
-		t.Errorf("a new minute's budget has %d used, want 1", n)
+		t.Errorf("a full budget has %d used after one refresh, want 1", n)
 	}
 }

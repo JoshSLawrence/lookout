@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
 
-import type { MemberDetail, OwnershipTransfer } from "../../api/client";
+import { ApiError, type MemberDetail, type OwnershipTransfer } from "../../api/client";
 import {
   memberQuery,
   membersQuery,
@@ -12,17 +12,23 @@ import {
   transferOwnership,
 } from "../../api/queries";
 import {
-  Badge,
+  Avatar,
   Button,
+  Card,
+  Checkbox,
   Cell,
   ConfirmDialog,
+  EmptyState,
   ErrorAlert,
+  Field,
   Loading,
   Notice,
+  PageHeader,
+  Pill,
   Section,
+  Select,
   Table,
   Time,
-  inputStyles,
   pageWidth,
 } from "../../components/ui";
 import { describeTransferTeam, roleLabel, teamRoleLabel } from "../../labels";
@@ -52,8 +58,10 @@ export function MemberPage() {
     );
   }
   if (detail.isError) {
+    const notFound = detail.error instanceof ApiError && detail.error.status === 404;
     return (
       <main className={`${pageWidth} py-8`}>
+        <PageHeader title={notFound ? "Member not found" : "Couldn’t load the member"} />
         <ErrorAlert error={detail.error} />
       </main>
     );
@@ -66,18 +74,33 @@ export function MemberPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <div className="flex items-center gap-3">
-        <h1 className="text-title">{member.account.displayName}</h1>
-        <Badge>{roleLabel[member.role]}</Badge>
-      </div>
-      <p className="mt-1 text-sm text-stone-600">
-        {member.account.email ?? member.account.username} · Last signed in{" "}
-        <Time at={member.lastSignInAt} />
-      </p>
+      <PageHeader
+        title={
+          <span className="inline-flex items-center gap-3">
+            <Avatar name={member.account.displayName} />
+            {member.account.displayName}
+          </span>
+        }
+        pills={
+          <Pill tone={member.role === "admin" ? "accent" : "neutral"}>
+            {roleLabel[member.role]}
+          </Pill>
+        }
+        description={
+          <>
+            {(member.account.email ?? member.account.username) && (
+              <>{member.account.email ?? member.account.username} · </>
+            )}
+            Last signed in <Time at={member.lastSignInAt} />
+          </>
+        }
+      />
 
-      <Section title="Teams">
+      <Section title="Teams" className="mt-0">
         {teams.length === 0 ? (
-          <p className="text-sm text-stone-500">Not on any Team.</p>
+          <EmptyState title="Not on any Team">
+            {member.account.displayName} isn’t a Team member or Team owner of any Team.
+          </EmptyState>
         ) : (
           <Table head={["Team", "Team role"]}>
             {teams.map((t) => (
@@ -86,16 +109,18 @@ export function MemberPage() {
                   <Link
                     to="/o/$orgSlug/teams/$teamId"
                     params={{ orgSlug, teamId: t.team.id }}
-                    className="font-medium text-orange-700 hover:underline"
+                    className="font-medium text-fg hover:text-link hover:underline"
                   >
                     {t.team.name}
                   </Link>
                 </Cell>
                 <Cell>
-                  {teamRoleLabel[t.role]}
-                  {t.lastTeamOwner && (
-                    <span className="block text-xs text-stone-500">Last Team owner</span>
-                  )}
+                  <span className="inline-flex flex-wrap gap-1.5">
+                    <Pill tone={t.role === "owner" ? "accent" : "neutral"}>
+                      {teamRoleLabel[t.role]}
+                    </Pill>
+                    {t.lastTeamOwner && <Pill tone="warning">Last Team owner</Pill>}
+                  </span>
                 </Cell>
               </tr>
             ))}
@@ -104,7 +129,7 @@ export function MemberPage() {
       </Section>
 
       {isAdmin && (
-        <>
+        <div className="mt-7 flex flex-col gap-5">
           <TransferSection
             orgSlug={orgSlug}
             detail={detail.data}
@@ -117,7 +142,7 @@ export function MemberPage() {
             candidates={candidates}
             key={`remove-${accountId}`}
           />
-        </>
+        </div>
       )}
     </main>
   );
@@ -140,15 +165,13 @@ function CandidateSelect({
   onChange: (id: string) => void;
 }) {
   return (
-    <label className="flex flex-col gap-1 text-sm text-stone-700">
-      {label}
-      <select
+    <Field label={label} className="w-64 max-w-full">
+      <Select
         required
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
         }}
-        className={`${inputStyles} w-64`}
       >
         <option value="">Choose a member…</option>
         {candidates.map((c) => (
@@ -156,8 +179,8 @@ function CandidateSelect({
             {c.name}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </Field>
   );
 }
 
@@ -210,7 +233,8 @@ function TransferSection({
   const name = detail.member.account.displayName;
 
   return (
-    <Section
+    <Card
+      region
       title="Transfer Team ownership"
       description={`Make another member Team owner of every Team ${name} is a Team owner of. ${name} then becomes a Team member there, or leaves those Teams.`}
     >
@@ -230,18 +254,21 @@ function TransferSection({
             reset();
           }}
         />
-        <label className="flex items-center gap-2 text-sm text-stone-700">
-          <input
-            type="checkbox"
-            checked={removeSource}
-            onChange={(e) => {
-              setRemoveSource(e.target.checked);
-              reset();
-            }}
-          />
-          Remove {name} from those Teams
-        </label>
-        <Button type="submit" disabled={plan.isPending || target === ""}>
+        <Checkbox
+          className="pb-2"
+          label={`Remove ${name} from those Teams`}
+          checked={removeSource}
+          onChange={(e) => {
+            setRemoveSource(e.target.checked);
+            reset();
+          }}
+        />
+        <Button
+          type="submit"
+          disabled={target === ""}
+          loading={plan.isPending}
+          loadingLabel="Previewing…"
+        >
           Preview
         </Button>
       </form>
@@ -256,7 +283,8 @@ function TransferSection({
               <div className="mt-3">
                 <Button
                   variant="primary"
-                  disabled={apply.isPending}
+                  loading={apply.isPending}
+                  loadingLabel="Transferring…"
                   onClick={() => {
                     apply.mutate(preview);
                   }}
@@ -270,14 +298,14 @@ function TransferSection({
       )}
       {done && (
         <div className="mt-4">
-          <p role="status" className="text-sm text-stone-700">
+          <p role="status" className="mb-3 text-sm text-fg">
             Transferred Team ownership of {done.teams.length}{" "}
             {done.teams.length === 1 ? "Team" : "Teams"} to {done.target.displayName}.
           </p>
           {done.teams.length > 0 && <TransferTable transfer={done} />}
         </div>
       )}
-    </Section>
+    </Card>
   );
 }
 
@@ -324,13 +352,15 @@ function RemoveSection({
   });
 
   return (
-    <Section
+    <Card
+      region
       title="Remove from the Organization"
+      tone="danger"
       description={`${name} also leaves every Team they’re on.`}
     >
       {needOwner.length > 0 && (
         <div className="mb-4 flex flex-col gap-3">
-          <p className="text-sm text-stone-600">
+          <p className="text-sm text-fg-2">
             {name} is the last Team owner of {needOwner.length === 1 ? "this Team" : "these Teams"}.
             Choose who takes over each one; they join the Team if they aren’t on it.
           </p>
@@ -357,6 +387,6 @@ function RemoveSection({
         }}
       />
       <ErrorAlert error={remove.error} />
-    </Section>
+    </Card>
   );
 }

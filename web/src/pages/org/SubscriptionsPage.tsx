@@ -9,7 +9,7 @@ import {
   validateSubscriptionDraft,
 } from "../../subscriptions";
 import { useOrgSlug } from "./useOrgSlug";
-import { pageWidth } from "../../components/ui";
+import { PageHeader, pageWidth } from "../../components/ui";
 
 /**
  * The signed-in Account's own Subscriptions in this Organization: the same
@@ -33,12 +33,10 @@ export function SubscriptionsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h1 className="text-title">My Subscriptions</h1>
-      <p className="mt-1 text-sm text-stone-600">
-        Subscriptions email you about notification events in this Organization, as they happen, by
-        Entra tenant, Team, app registration, client secret and whether something is managed. You
-        get each event once, however many Subscriptions, Teams and recipient lists include you.
-      </p>
+      <PageHeader
+        title="My Subscriptions"
+        description="Subscriptions email you about notification events in this Organization, as they happen, by Entra tenant, Team, app registration, client secret and whether something is managed. You get each event once, however many Subscriptions, Teams and recipient lists include you."
+      />
       <SubscriptionsPanel
         orgSlug={orgSlug}
         start={start}

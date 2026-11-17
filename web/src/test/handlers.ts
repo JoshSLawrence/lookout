@@ -243,6 +243,17 @@ export const handlers = {
       onRequest,
     ),
 
+  addTeamMember: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/members", 201, body, onRequest),
+
+  removeTeamMember: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("delete", "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", onRequest),
+
+  deleteTeam: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", onRequest),
+
   invitations: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/invitations", 200, body),
 
@@ -592,6 +603,24 @@ export const handlers = {
       body,
       onRequest,
     ),
+
+  /**
+   * Answers the Organization audit log a page at a time: pages[0] for no
+   * cursor, and pages[n] for cursor n. onRequest sees each request's URL.
+   */
+  orgAudit: (
+    pages: ResponseBody<"/api/v1/orgs/{orgSlug}/audit", "get", 200>[],
+    onRequest: (url: URL) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/audit"), ({ request }) => {
+      const url = new URL(request.url);
+      onRequest(url);
+      const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
+      return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
+    }),
+
+  auditActions: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/audit/actions", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/audit/actions", 200, body),
 
   /** Answers each PUT of the app registration's Note with it saved, or 409 if conflict. */
   setAppRegistrationNote: (

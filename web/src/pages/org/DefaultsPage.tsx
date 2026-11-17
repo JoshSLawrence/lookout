@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 
 import {
@@ -6,9 +6,25 @@ import {
   type EntraTenant,
   type OrganizationDefaults,
 } from "../../api/client";
-import { entraTenantsQuery, orgDefaultsQuery, setOrgDefaults } from "../../api/queries";
-import { OrganizationTimeZoneSection } from "../../components/Digests";
-import { Button, ErrorAlert, Loading, inputStyles, pageWidth } from "../../components/ui";
+import {
+  entraTenantsQuery,
+  orgDefaultsQuery,
+  orgTimeZoneQuery,
+  setOrgDefaults,
+  setOrgTimeZone,
+} from "../../api/queries";
+import { timeZoneOptions } from "../../timeZones";
+import {
+  Button,
+  Callout,
+  Card,
+  ErrorAlert,
+  Input,
+  PageHeader,
+  Select,
+  Skeleton,
+  pageWidth,
+} from "../../components/ui";
 import {
   ALLOWED_LIFETIMES_FIELD,
   LIFETIMES,
@@ -20,35 +36,51 @@ import {
 } from "../../rotationPolicy";
 import { useOrgSlug } from "./useOrgSlug";
 
-/** The Organization defaults and their locks, for Organization admins. */
+/**
+ * The Organization defaults and their locks, and the Organization's time
+ * zone, for Organization admins: one form, with one save bar.
+ */
 export function DefaultsPage() {
   const orgSlug = useOrgSlug();
   const defaults = useQuery(orgDefaultsQuery(orgSlug));
+  const timeZone = useQuery(orgTimeZoneQuery(orgSlug));
   // For checking the Lifetimes as people type. If they don't load, the API
   // still checks them on save.
   const tenants = useQuery(entraTenantsQuery(orgSlug));
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h1 className="text-title">Organization defaults</h1>
-      <p className="mt-1 text-sm text-stone-600">
-        These apply to every Rotation binding that doesn’t set its own. Lock one and every Rotation
-        binding uses it. The Lifetime, and the Lifetimes a Rotation binding may choose, must meet
-        the passwordLifetime policy of each of the Organization’s Entra tenants, where Lookout knows
-        it.
-      </p>
-      {defaults.isPending && <Loading />}
+      <PageHeader
+        title="Organization defaults"
+        description="These apply to every Rotation binding that doesn’t set its own. Lock one and every Rotation binding uses it. The Lifetime, and the Lifetimes a Rotation binding may choose, must meet the passwordLifetime policy of each of the Organization’s Entra tenants, where Lookout knows it."
+      />
+      {defaults.isPending && <FormSkeleton />}
       <ErrorAlert error={defaults.error} />
       {defaults.data && (
         <DefaultsForm
           key={orgSlug}
           orgSlug={orgSlug}
           saved={defaults.data}
+          timeZone={timeZone}
           policies={policiesOf(tenants.data ?? [])}
         />
       )}
-      <OrganizationTimeZoneSection orgSlug={orgSlug} />
     </main>
+  );
+}
+
+function FormSkeleton() {
+  return (
+    <div className="max-w-3xl rounded-lg border border-border bg-surface p-[18px] shadow-sm">
+      <span className="sr-only">Loading the Organization defaults…</span>
+      <Skeleton className="h-5 w-1/4" />
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="mt-5">
+          <Skeleton className="h-3 w-1/5" />
+          <Skeleton className="mt-2 h-[34px] w-40" />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -143,28 +175,43 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
 function DefaultsForm({
   orgSlug,
   saved,
+  timeZone,
   policies,
 }: {
   orgSlug: string;
   saved: OrganizationDefaults;
+  /** The Organization's time zone, saved with the defaults. */
+  timeZone: UseQueryResult<string>;
   policies: TenantPolicy[];
 }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(() => draftOf(saved));
-  const [justSaved, setJustSaved] = useState(false);
-  const save = useMutation({
+  // Unset until the person chooses one; until then it's the saved one.
+  const [timeZoneDraft, setTimeZoneDraft] = useState<string>();
+  // What the last save did, half by half, until the next change.
+  const [outcome, setOutcome] = useState<SaveHalf[] | null>(null);
+  const saveDefaults = useMutation({
     mutationFn: (d: OrganizationDefaults) => setOrgDefaults(orgSlug, d),
     onSuccess: (d) => {
       setDraft(draftOf(d));
-      setJustSaved(true);
       queryClient.setQueryData(orgDefaultsQuery(orgSlug).queryKey, d);
     },
   });
+  const saveTimeZone = useMutation({
+    mutationFn: (tz: string) => setOrgTimeZone(orgSlug, tz),
+    onSuccess: async (tz) => {
+      setTimeZoneDraft(undefined);
+      queryClient.setQueryData(orgTimeZoneQuery(orgSlug).queryKey, tz);
+      // Team digests' next send times move with it.
+      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
+    },
+  });
+  const saving = saveDefaults.isPending || saveTimeZone.isPending;
 
   const update = (change: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...change }));
-    setJustSaved(false);
-    save.reset();
+    setOutcome(null);
+    saveDefaults.reset();
   };
 
   // Inline validation: the same rules the API applies, as people type.
@@ -185,163 +232,299 @@ function DefaultsForm({
     }
   }
   // The API has the last word, in case it knows a rule this page doesn't.
-  if (save.error instanceof ValidationFailedError) {
-    for (const v of save.error.violations) {
+  if (saveDefaults.error instanceof ValidationFailedError) {
+    for (const v of saveDefaults.error.violations) {
       const list = (errors[v.field] ??= []);
       if (!list.includes(v.message)) list.push(v.message);
     }
   }
   const invalid = Object.keys(errors).length > 0;
-  const unchanged = JSON.stringify(draft) === JSON.stringify(draftOf(saved));
+  const defaultsChanged = JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
+  const timeZoneChanged = timeZoneDraft !== undefined && timeZoneDraft !== timeZone.data;
+  const changed = defaultsChanged || timeZoneChanged;
+
+  // The defaults and the time zone save separately, so either can fail
+  // alone. The half that saved resets its draft; the other stays unsaved.
+  const submit = async () => {
+    if (invalid || !changed) return;
+    const halves: [SaveHalf["name"], Promise<unknown>][] = [];
+    if (defaultsChanged && defaults) halves.push(["defaults", saveDefaults.mutateAsync(defaults)]);
+    if (timeZoneChanged) halves.push(["time zone", saveTimeZone.mutateAsync(timeZoneDraft)]);
+    const results = await Promise.allSettled(halves.map(([, saving]) => saving));
+    setOutcome(
+      halves.map(([name], i) => {
+        const r = results[i];
+        return {
+          name,
+          error:
+            r?.status === "rejected"
+              ? r.reason instanceof Error
+                ? r.reason
+                : new Error(String(r.reason))
+              : null,
+        };
+      }),
+    );
+  };
 
   return (
     <form
       noValidate
-      className="mt-6 space-y-6"
+      aria-label="Organization defaults"
+      className="max-w-3xl"
       onSubmit={(e) => {
         e.preventDefault();
-        if (defaults && !invalid) save.mutate(defaults);
+        void submit();
       }}
     >
-      <Setting
-        label="Lifetime"
-        help="How long a new client secret stays valid. Never more than 730 days (24 months)."
-        errors={[...(errors["lifetime.days"] ?? []), ...(errors[ALLOWED_LIFETIMES_FIELD] ?? [])]}
-        warnings={lifetimeWarnings}
-        lock={{
-          locked: draft.lifetimeLocked,
-          label: "Lock the Lifetime",
-          onChange: (lifetimeLocked) => {
-            update({ lifetimeLocked });
-          },
-        }}
-        input={(props) => (
-          <select
-            {...props}
-            value={draft.lifetimeDays}
-            onChange={(e) => {
-              update({ lifetimeDays: Number(e.target.value) as LifetimeDays });
+      <div className="flex flex-col gap-4">
+        <Card
+          title="Client secrets"
+          description="How long a new client secret lasts, and when Lookout replaces it."
+        >
+          <Setting
+            label="Lifetime"
+            help="How long a new client secret stays valid. Never more than 730 days (24 months)."
+            errors={[
+              ...(errors["lifetime.days"] ?? []),
+              ...(errors[ALLOWED_LIFETIMES_FIELD] ?? []),
+            ]}
+            warnings={lifetimeWarnings}
+            lock={{
+              locked: draft.lifetimeLocked,
+              label: "Lock the Lifetime",
+              onChange: (lifetimeLocked) => {
+                update({ lifetimeLocked });
+              },
             }}
-            className={`${inputStyles} w-40`}
+            input={(props) => (
+              <Select
+                {...props}
+                className="max-w-40"
+                value={draft.lifetimeDays}
+                onChange={(e) => {
+                  update({ lifetimeDays: Number(e.target.value) as LifetimeDays });
+                }}
+              >
+                {LIFETIMES.map((days) => (
+                  <option key={days} value={days}>
+                    {days} days
+                  </option>
+                ))}
+              </Select>
+            )}
           >
-            {LIFETIMES.map((days) => (
-              <option key={days} value={days}>
-                {days} days
-              </option>
-            ))}
-          </select>
-        )}
-      >
-        <fieldset className="mt-3">
-          <legend className="text-sm text-stone-700">
-            Lifetimes a Rotation binding may choose
-          </legend>
-          <p className="text-sm text-stone-500">
-            {draft.lifetimeLocked
-              ? "Ignored while the Lifetime is Locked: every Rotation binding uses the default."
-              : "Include the default. Lock the Lifetime instead to allow only the default."}
-          </p>
-          <div className="mt-1 flex flex-wrap gap-4">
-            {LIFETIMES.map((days) => (
-              <label key={days} className="flex items-center gap-1.5 text-sm text-stone-700">
-                <input
-                  type="checkbox"
-                  checked={draft.allowedDays.includes(days)}
-                  onChange={(e) => {
-                    update({
-                      allowedDays: e.target.checked
-                        ? [...draft.allowedDays, days].sort((a, b) => a - b)
-                        : draft.allowedDays.filter((x) => x !== days),
-                    });
-                  }}
-                />
-                {days} days
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      </Setting>
+            <fieldset className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
+              <legend className="float-left w-full text-xs font-medium text-fg-2">
+                Lifetimes a Rotation binding may choose
+              </legend>
+              <p className="clear-left pt-0.5 text-xs text-fg-3">
+                {draft.lifetimeLocked
+                  ? "Ignored while the Lifetime is Locked: every Rotation binding uses the default."
+                  : "Include the default. Lock the Lifetime instead to allow only the default."}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+                {LIFETIMES.map((days) => (
+                  <label
+                    key={days}
+                    className="flex cursor-pointer items-center gap-1.5 text-[13.5px] text-fg"
+                  >
+                    <input
+                      type="checkbox"
+                      className="size-4 cursor-pointer accent-accent"
+                      checked={draft.allowedDays.includes(days)}
+                      onChange={(e) => {
+                        update({
+                          allowedDays: e.target.checked
+                            ? [...draft.allowedDays, days].sort((a, b) => a - b)
+                            : draft.allowedDays.filter((x) => x !== days),
+                        });
+                      }}
+                    />
+                    {days} days
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </Setting>
+          <DaysSetting
+            label="Rotation threshold (days)"
+            help="How many days before a managed client secret expires its replacement is created. Less than the Lifetime."
+            value={draft.threshold}
+            errors={errors["rotationThreshold.days"]}
+            onChange={(threshold) => {
+              update({ threshold });
+            }}
+            lock={{
+              locked: draft.thresholdLocked,
+              label: "Lock the rotation threshold",
+              onChange: (thresholdLocked) => {
+                update({ thresholdLocked });
+              },
+            }}
+          />
+        </Card>
 
-      <DaysSetting
-        label="Rotation threshold (days)"
-        help="How many days before a managed client secret expires its replacement is created. Less than the Lifetime."
-        value={draft.threshold}
-        errors={errors["rotationThreshold.days"]}
-        onChange={(threshold) => {
-          update({ threshold });
-        }}
-        lock={{
-          locked: draft.thresholdLocked,
-          label: "Lock the rotation threshold",
-          onChange: (thresholdLocked) => {
-            update({ thresholdLocked });
-          },
-        }}
-      />
-      <DaysSetting
-        label="Heads-up offset (days)"
-        help="How many days before a managed client secret expires the Heads-up goes out. More than the rotation threshold, and less than the Lifetime."
-        value={draft.headsUp}
-        errors={errors["headsUpOffset.days"]}
-        onChange={(headsUp) => {
-          update({ headsUp });
-        }}
-        lock={{
-          locked: draft.headsUpLocked,
-          label: "Lock the heads-up offset",
-          onChange: (headsUpLocked) => {
-            update({ headsUpLocked });
-          },
-        }}
-      />
-      <DaysSetting
-        label="Deletion-warning offset (days)"
-        help="How many days before a superseded client secret expires, and is deleted, the Deletion warning goes out. Less than the rotation threshold."
-        value={draft.deletionWarning}
-        errors={errors["deletionWarningOffset.days"]}
-        onChange={(deletionWarning) => {
-          update({ deletionWarning });
-        }}
-        lock={{
-          locked: draft.deletionWarningLocked,
-          label: "Lock the deletion-warning offset",
-          onChange: (deletionWarningLocked) => {
-            update({ deletionWarningLocked });
-          },
-        }}
-      />
-      <DaysSetting
-        label="Expiry warning offsets for unmanaged client secrets (days)"
-        help="How many days before an unmanaged client secret expires each Expiry warning goes out, such as 30, 14, 7. Each 1 to 730 days, once. They apply to the whole Organization, so they have no lock."
-        value={draft.offsets}
-        inputMode="text"
-        errors={errors["unmanagedExpiryWarningOffsets.days"]}
-        onChange={(offsets) => {
-          update({ offsets });
-        }}
-      />
-      <DaysSetting
-        label="Sync interval (seconds)"
-        help={`How often Lookout checks each Entra tenant for changes: ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)} seconds. A full sync still runs nightly. It applies to the whole Organization, so it has no lock.`}
-        value={draft.syncInterval}
-        errors={errors[SYNC_INTERVAL_FIELD]}
-        onChange={(syncInterval) => {
-          update({ syncInterval });
-        }}
-      />
+        <Card
+          title="Notifications"
+          description="When Lookout emails about a client secret before it expires."
+        >
+          <DaysSetting
+            label="Heads-up offset (days)"
+            help="How many days before a managed client secret expires the Heads-up goes out. More than the rotation threshold, and less than the Lifetime."
+            value={draft.headsUp}
+            errors={errors["headsUpOffset.days"]}
+            onChange={(headsUp) => {
+              update({ headsUp });
+            }}
+            lock={{
+              locked: draft.headsUpLocked,
+              label: "Lock the heads-up offset",
+              onChange: (headsUpLocked) => {
+                update({ headsUpLocked });
+              },
+            }}
+          />
+          <DaysSetting
+            label="Deletion-warning offset (days)"
+            help="How many days before a superseded client secret expires, and is deleted, the Deletion warning goes out. Less than the rotation threshold."
+            value={draft.deletionWarning}
+            errors={errors["deletionWarningOffset.days"]}
+            onChange={(deletionWarning) => {
+              update({ deletionWarning });
+            }}
+            lock={{
+              locked: draft.deletionWarningLocked,
+              label: "Lock the deletion-warning offset",
+              onChange: (deletionWarningLocked) => {
+                update({ deletionWarningLocked });
+              },
+            }}
+          />
+          <DaysSetting
+            label="Expiry warning offsets for unmanaged client secrets (days)"
+            help="How many days before an unmanaged client secret expires each Expiry warning goes out, such as 30, 14, 7. Each 1 to 730 days, once. They apply to the whole Organization, so they have no lock."
+            value={draft.offsets}
+            inputMode="text"
+            errors={errors["unmanagedExpiryWarningOffsets.days"]}
+            onChange={(offsets) => {
+              update({ offsets });
+            }}
+          />
+        </Card>
 
-      <div className="flex items-center gap-3">
-        <Button type="submit" variant="primary" disabled={invalid || unchanged || save.isPending}>
+        <Card title="Sync and schedule" description="These apply to the whole Organization.">
+          <DaysSetting
+            label="Sync interval (seconds)"
+            help={`How often Lookout checks each Entra tenant for changes: ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)} seconds. A full sync still runs nightly. It applies to the whole Organization, so it has no lock.`}
+            value={draft.syncInterval}
+            errors={errors[SYNC_INTERVAL_FIELD]}
+            onChange={(syncInterval) => {
+              update({ syncInterval });
+            }}
+          />
+          <TimeZoneSetting
+            query={timeZone}
+            value={timeZoneDraft ?? timeZone.data}
+            disabled={saving}
+            error={saveTimeZone.error}
+            onChange={(tz) => {
+              setTimeZoneDraft(tz);
+              setOutcome(null);
+              saveTimeZone.reset();
+            }}
+          />
+        </Card>
+      </div>
+
+      <SaveBar changed={changed} invalid={invalid} saving={saving} outcome={outcome} />
+    </form>
+  );
+}
+
+/** One of the two things the save bar saves, and why it failed, if it did. */
+interface SaveHalf {
+  name: "defaults" | "time zone";
+  error: Error | null;
+}
+
+/**
+ * What a save that failed, in whole or in part, did: which half saved and
+ * why the other didn't. Nothing when all of it saved, or when only the
+ * defaults were saved and the API refused them, as its reasons are shown
+ * against their settings.
+ */
+function describeFailure(outcome: SaveHalf[]): string | null {
+  const failed = outcome.filter((h) => h.error);
+  const [only] = outcome;
+  if (failed.length === 0) return null;
+  if (outcome.length === 1 && only?.error instanceof ValidationFailedError) return null;
+  const why = (h: SaveHalf) =>
+    `the ${h.name} didn’t save: ${
+      h.error instanceof ValidationFailedError
+        ? "fix the settings marked above."
+        : (h.error?.message ?? "")
+    }`;
+  const saved = outcome.find((h) => !h.error);
+  if (saved && failed[0]) return `${capitalize(saved.name)} saved; ${why(failed[0])}`;
+  return failed.map((h) => capitalize(why(h))).join(" ");
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/**
+ * The page's one save bar. It sticks to the bottom of the window, so Save
+ * defaults is in reach from every setting, and says whether anything is
+ * waiting to be saved, and what the last save did.
+ */
+function SaveBar({
+  changed,
+  invalid,
+  saving,
+  outcome,
+}: {
+  changed: boolean;
+  invalid: boolean;
+  saving: boolean;
+  outcome: SaveHalf[] | null;
+}) {
+  const saved = outcome !== null && outcome.every((h) => !h.error);
+  const failure = outcome && describeFailure(outcome);
+  return (
+    <div className="sticky bottom-4 z-20 mt-5 rounded-lg border border-border bg-surface px-4 py-3 shadow-md">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={invalid || !changed}
+          loading={saving}
+          loadingLabel="Saving…"
+          className="max-[480px]:flex-1"
+        >
           Save defaults
         </Button>
-        {justSaved && (
-          <p role="status" className="text-sm text-stone-600">
+        {saved ? (
+          <p role="status" className="text-sm text-fg-2">
             Saved.
+          </p>
+        ) : (
+          <p className="text-sm text-fg-3">
+            {!changed
+              ? "No unsaved changes."
+              : invalid
+                ? "Fix the settings marked above to save."
+                : "You have unsaved changes."}
           </p>
         )}
       </div>
-      {!(save.error instanceof ValidationFailedError) && <ErrorAlert error={save.error} />}
-    </form>
+      {failure && (
+        <Callout tone="danger" className="mt-3">
+          <p>{failure}</p>
+        </Callout>
+      )}
+    </div>
   );
 }
 
@@ -359,8 +542,9 @@ interface InputProps {
 }
 
 /**
- * One Organization default: its input, its lock, help, any errors and any
- * warnings, which don't block saving.
+ * One setting: its input, its lock, help, any errors and any warnings,
+ * which don't block saving. Every lock sits in one column at the right of
+ * its card, so they line up whether or not a setting has one.
  */
 function Setting({
   label,
@@ -372,7 +556,7 @@ function Setting({
   children,
 }: {
   label: string;
-  help: string;
+  help: ReactNode;
   errors?: string[];
   warnings?: string[];
   lock?: Lock;
@@ -381,23 +565,44 @@ function Setting({
 }) {
   const id = useId();
   return (
-    <div className="border-b border-stone-200 pb-6">
-      <div className="flex flex-wrap items-end gap-6">
-        {/* A fixed width where there's a lock, so every Locked checkbox lines up. */}
-        <div className={`flex flex-col gap-1 ${lock ? "w-64" : ""}`}>
-          <label htmlFor={id} className="text-sm font-medium text-stone-900">
-            {label}
-          </label>
-          {input({
-            id,
-            "aria-describedby": `${id}-help ${id}-errors`,
-            "aria-invalid": errors.length > 0,
-          })}
+    <div className="grid grid-cols-[minmax(0,1fr)_76px] gap-x-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
+      <div className="flex min-w-0 flex-col gap-1">
+        <label htmlFor={id} className="text-xs font-medium text-fg-2">
+          {label}
+        </label>
+        {input({
+          id,
+          "aria-describedby": `${id}-help ${id}-errors`,
+          "aria-invalid": errors.length > 0,
+        })}
+        <p id={`${id}-help`} className="text-xs text-fg-3">
+          {help}
+        </p>
+        {children}
+        <div id={`${id}-errors`}>
+          {errors.map((message) => (
+            <p key={message} className="mt-1 text-xs text-danger">
+              {message}
+            </p>
+          ))}
+          {warnings.map((message) => (
+            <p
+              key={message}
+              className="mt-1.5 rounded-sm bg-warning-soft px-2 py-1.5 text-xs text-warning-soft-fg"
+            >
+              Warning: {message} Until then, Rotation bindings in that Entra tenant can’t use the
+              longer Lifetimes.
+            </p>
+          ))}
         </div>
+      </div>
+      {/* Level with the input: under the label's 16px line and 4px gap. */}
+      <div className="mt-5 flex h-[34px] items-center self-start">
         {lock && (
-          <label className="flex items-center gap-1.5 pb-1.5 text-sm text-stone-700">
+          <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-2">
             <input
               type="checkbox"
+              className="size-4 cursor-pointer accent-accent"
               checked={lock.locked}
               aria-label={lock.label}
               onChange={(e) => {
@@ -407,23 +612,6 @@ function Setting({
             Locked
           </label>
         )}
-      </div>
-      <p id={`${id}-help`} className="mt-1 text-sm text-stone-500">
-        {help}
-      </p>
-      {children}
-      <div id={`${id}-errors`}>
-        {errors.map((message) => (
-          <p key={message} className="mt-1 text-sm text-red-700">
-            {message}
-          </p>
-        ))}
-        {warnings.map((message) => (
-          <p key={message} className="mt-1 text-sm text-amber-800">
-            Warning: {message} Until then, Rotation bindings in that Entra tenant can’t use the
-            longer Lifetimes.
-          </p>
-        ))}
       </div>
     </div>
   );
@@ -447,7 +635,7 @@ function DaysSetting({
     <Setting
       {...setting}
       input={(props) => (
-        <input
+        <Input
           {...props}
           type="text"
           inputMode={inputMode}
@@ -455,9 +643,56 @@ function DaysSetting({
           onChange={(e) => {
             onChange(e.target.value);
           }}
-          className={`${inputStyles} ${inputMode === "numeric" ? "w-40" : "w-64"}`}
+          className={inputMode === "numeric" ? "max-w-40" : "max-w-64"}
         />
       )}
+    />
+  );
+}
+
+/**
+ * The Organization's time zone, which Team digests are scheduled in. It
+ * saves with the defaults.
+ */
+function TimeZoneSetting({
+  query,
+  value,
+  disabled,
+  error,
+  onChange,
+}: {
+  query: UseQueryResult<string>;
+  value: string | undefined;
+  disabled: boolean;
+  error: Error | null;
+  onChange: (tz: string) => void;
+}) {
+  return (
+    <Setting
+      label="Organization time zone"
+      help="Team digests go out at their time of day in this time zone. Each member chooses their own for their Organization digest."
+      errors={error ? [error.message] : query.error ? [query.error.message] : []}
+      input={(props) =>
+        value === undefined ? (
+          query.isPending && <Skeleton className="h-[34px] w-64 max-w-full" />
+        ) : (
+          <Select
+            {...props}
+            className="max-w-64"
+            value={value}
+            disabled={disabled}
+            onChange={(e) => {
+              onChange(e.target.value);
+            }}
+          >
+            {timeZoneOptions(value).map((tz) => (
+              <option key={tz} value={tz}>
+                {tz}
+              </option>
+            ))}
+          </Select>
+        )
+      }
     />
   );
 }

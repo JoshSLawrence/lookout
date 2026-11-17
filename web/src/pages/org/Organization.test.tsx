@@ -51,7 +51,7 @@ describe("Organizations", () => {
     );
     renderApp("/o/contoso/members");
     const switcher = await screen.findByRole("button", {
-      name: "Organization: Contoso, Organization admin",
+      name: "Contoso, Organization admin. Switch Organization",
     });
     await userEvent.click(switcher);
     const menu = await screen.findByRole("menu", { name: "Organizations" });
@@ -69,7 +69,9 @@ describe("Organizations", () => {
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Fabrikam" }));
     expect(await screen.findByRole("heading", { name: "Fabrikam" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/o/fabrikam");
-    expect(screen.getByRole("button", { name: "Organization: Fabrikam, Member" })).toHaveFocus();
+    expect(
+      screen.getByRole("button", { name: "Fabrikam, Member. Switch Organization" }),
+    ).toHaveFocus();
     // Fabrikam's members don't get the admin pages.
     expect(screen.queryByRole("link", { name: "Invitations" })).not.toBeInTheDocument();
   });
@@ -146,12 +148,11 @@ describe("Organizations", () => {
       ),
     );
     renderApp("/o/contoso/members");
-    const dana = (await screen.findByText("Dana Invitee")).closest("tr");
-    if (!dana) throw new Error("no row for Dana");
+    const dana = await screen.findByRole("row", { name: /Dana Invitee/ });
     expect(within(dana).getByText("Member")).toBeInTheDocument();
     expect(within(dana).getByRole("time")).toHaveAttribute("datetime", "2026-11-14T08:30:00Z");
 
-    await userEvent.click(screen.getByRole("button", { name: "Demote Avery Operator" }));
+    await userEvent.click(screen.getByRole("button", { name: "Make member: Avery Operator" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "must keep at least one Organization admin",
     );
@@ -185,6 +186,7 @@ describe("Organizations", () => {
       ),
     );
     renderApp("/o/contoso/invitations");
+    await userEvent.click(await screen.findByRole("button", { name: "Invite" }));
     await userEvent.type(
       await screen.findByRole("textbox", { name: "Email address" }),
       "dana@fabrikam.example",

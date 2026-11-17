@@ -73,6 +73,7 @@ test("subscribe to a master list filter, and get emailed when a matching event h
   await register.getByRole("button", { name: "Register" }).click();
 
   await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
   await page.getByRole("textbox", { name: "Team name" }).fill(team);
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();

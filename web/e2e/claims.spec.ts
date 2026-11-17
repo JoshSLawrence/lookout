@@ -81,6 +81,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     // She invites Dana, who joins and creates a Team, so she's its Team
     // owner.
     await orgTab(page, "Invitations").click();
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
     await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
     await page.getByRole("button", { name: "Send Invitation" }).click();
     await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText(
@@ -93,6 +94,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
     await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
     await orgTab(dana, "Teams").click();
+    await dana.getByRole("button", { name: "Create a Team" }).click();
     await dana.getByRole("textbox", { name: "Team name" }).fill(team);
     await dana.getByRole("button", { name: "Create Team" }).click();
     await expect(dana.getByRole("heading", { name: team })).toBeVisible();

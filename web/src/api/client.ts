@@ -16,6 +16,12 @@ export type MyTeam = Schemas["MyTeam"];
 export type PlatformOperator = Schemas["PlatformOperator"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type AuditPage = Schemas["AuditPage"];
+export type AuditActionGroup = Schemas["AuditActionGroup"];
+/** The audit log's filters, as GET .../audit takes them. */
+export type AuditQuery = Omit<
+  NonNullable<paths["/api/v1/orgs/{orgSlug}/audit"]["get"]["parameters"]["query"]>,
+  "cursor" | "limit"
+>;
 export type EntraTenant = Schemas["EntraTenant"];
 export type RegisterEntraTenantRequest = Schemas["RegisterEntraTenantRequest"];
 export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
