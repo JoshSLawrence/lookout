@@ -125,6 +125,9 @@ func samples() []sample {
 	rotationFailedOnce.Error = "Key Vault couldn't be reached at " + sampleVaultURI + ": the connection timed out.\n\n" +
 		"Check that the vault exists and that its firewall lets Lookout's worker in.\n" +
 		"Then force a rotation from the app registration's page."
+	// Failing by the count, with its expiry weeks away.
+	rotationFailedFive := rotationFailed
+	rotationFailedFive.Failures, rotationFailedFive.CurrentExpiresAt = FailingAfter, &expiry
 	connRotatedMail := ConnectionRotatedData{ConnectionData: mailConn, NewKeyID: sampleKeyID, ExpiresAt: renewed}
 
 	claimDecided := ClaimRequestDecidedData{
@@ -191,6 +194,7 @@ func samples() []sample {
 		{"rotated_forced", KindRotated, rotatedForced},
 		{"rotation_failed", KindRotationFailed, rotationFailed},
 		{"rotation_failed_once", KindRotationFailed, rotationFailedOnce},
+		{"rotation_failed_five_times", KindRotationFailed, rotationFailedFive},
 		{"broken_binding", KindBrokenBinding, BrokenBindingData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, MissingKeyID: sampleKeyID,
