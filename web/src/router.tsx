@@ -4,6 +4,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
 } from "@tanstack/react-router";
 
@@ -259,7 +260,22 @@ const platformAuditRoute = createRoute({
   component: PlatformAuditPage,
 });
 
+// In development only: every UI component in every variant, for visual
+// checks (e2e/components.spec.ts). The production build drops it: Vite
+// replaces import.meta.env.DEV with false, so the route and the gallery's
+// chunk go.
+const devRoutes = import.meta.env.DEV
+  ? [
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/components",
+        component: lazyRouteComponent(() => import("./dev/ComponentGallery"), "ComponentGallery"),
+      }),
+    ]
+  : [];
+
 export const routeTree = rootRoute.addChildren([
+  ...devRoutes,
   signInRoute,
   signedInRoute.addChildren([
     indexRoute,

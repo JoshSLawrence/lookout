@@ -17,6 +17,7 @@ import {
   Notice,
   Table,
   Time,
+  linkStyles,
   pageWidth,
 } from "../../components/ui";
 import { clientSecretBadge, describeExpiry, writeAccessLabel, writeModeLabel } from "../../labels";
@@ -53,7 +54,7 @@ export function AppRegistrationPage() {
     <Link
       to="/o/$orgSlug/app-registrations"
       params={{ orgSlug }}
-      className="text-sm text-orange-700 hover:underline"
+      className={`text-sm ${linkStyles}`}
     >
       ← App registrations
     </Link>
@@ -166,7 +167,7 @@ export function AppRegistrationPage() {
               <Link
                 to="/o/$orgSlug/teams/$teamId"
                 params={{ orgSlug, teamId: app.teamId }}
-                className="text-orange-700 hover:underline"
+                className={linkStyles}
               >
                 {app.teamName ?? "A Team"}
               </Link>

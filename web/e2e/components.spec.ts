@@ -1,0 +1,92 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+// The component gallery, /dev/components, on the Vite dev server (see the
+// components project in playwright.config.ts): every UI component in every
+// variant, in both themes.
+
+const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+async function openGallery(page: Page) {
+  await page.goto("/dev/components");
+  await expect(page.getByRole("heading", { name: "Component gallery" })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function axeViolations(page: Page) {
+  // Mid-animation, a fading-in overlay's text has too little contrast. The
+  // spinners and skeletons loop for good, so they're left out.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
+  );
+  const { violations } = await new AxeBuilder({ page }).withTags(wcag).analyze();
+  return violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`in the ${theme} theme`, () => {
+    test.use({ colorScheme: theme });
+
+    test("looks as it did", async ({ page }) => {
+      // Screenshots differ by platform, and only macOS baselines are
+      // committed so far; #71 adds Linux ones, rendered in a pinned
+      // container, for CI. Elsewhere a missing baseline would fail.
+      test.skip(process.platform !== "darwin", "Linux baselines come with #71");
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await openGallery(page);
+      await expect(page).toHaveScreenshot(`gallery-${theme}.png`, { fullPage: true });
+    });
+
+    test("has no accessibility violations", async ({ page }) => {
+      await openGallery(page);
+      expect(await axeViolations(page)).toEqual([]);
+
+      // Nor with the overlays open.
+      await page.getByRole("button", { name: "Claim…" }).click();
+      await expect(page.getByRole("dialog", { name: "Claim Payroll API" })).toBeVisible();
+      expect(await axeViolations(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+
+      await page.getByRole("button", { name: "Account" }).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      expect(await axeViolations(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+
+      await page.getByRole("button", { name: "Toast: danger" }).click();
+      await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
+        "A danger toast",
+      );
+      expect(await axeViolations(page)).toEqual([]);
+    });
+
+    test("fits a phone without scrolling sideways", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await openGallery(page);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    });
+  });
+}
+
+test("a loading button keeps its width", async ({ page }) => {
+  await openGallery(page);
+  const claim = page.getByTestId("loading-demo");
+  const before = await claim.boundingBox();
+
+  await page.getByRole("button", { name: "Start loading" }).click();
+  await expect(claim).toHaveAttribute("aria-busy", "true");
+  await expect(claim).toHaveAccessibleName("Claiming…");
+  const during = await claim.boundingBox();
+
+  expect(during?.width).toBe(before?.width);
+  expect(during?.height).toBe(before?.height);
+});
+
+test("a link in running text is underlined", async ({ page }) => {
+  await openGallery(page);
+  const link = page.getByRole("link", { name: "Members page" });
+  await expect(link).toHaveCSS("text-decoration-line", "underline");
+  const { violations } = await new AxeBuilder({ page }).withRules(["link-in-text-block"]).analyze();
+  expect(violations).toEqual([]);
+});

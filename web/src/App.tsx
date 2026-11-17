@@ -3,6 +3,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { UnauthorizedError } from "./api/client";
+import { ToastProvider } from "./components/ui";
 import { createAppRouter } from "./router";
 import { signedOutHere } from "./signIn";
 
@@ -33,7 +34,9 @@ export function App({ queryClient }: { queryClient: QueryClient }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <ToastProvider>
+        <RouterProvider router={router} />
+      </ToastProvider>
     </QueryClientProvider>
   );
 }

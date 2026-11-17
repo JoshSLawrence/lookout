@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 
 import { orgQuery } from "../../api/queries";
 import { useOrgSlug } from "./useOrgSlug";
-import { pageWidth } from "../../components/ui";
+import { linkStyles, pageWidth } from "../../components/ui";
 
 /** An Organization's overview. */
 export function OrgHomePage() {
@@ -19,22 +19,14 @@ export function OrgHomePage() {
       </p>
       <p className="mt-2">
         Browse every app registration in its Entra tenants, and their client secrets, on the{" "}
-        <Link
-          to="/o/$orgSlug/app-registrations"
-          params={{ orgSlug }}
-          className="text-orange-700 hover:underline"
-        >
+        <Link to="/o/$orgSlug/app-registrations" params={{ orgSlug }} className={linkStyles}>
           App registrations
         </Link>{" "}
         page.
       </p>
       <p className="mt-2">
         See who else is here on the{" "}
-        <Link
-          to="/o/$orgSlug/members"
-          params={{ orgSlug }}
-          className="text-orange-700 hover:underline"
-        >
+        <Link to="/o/$orgSlug/members" params={{ orgSlug }} className={linkStyles}>
           Members
         </Link>{" "}
         page.

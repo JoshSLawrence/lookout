@@ -13,6 +13,9 @@ const rawPaletteClass =
 
 // The files that use only the design tokens, where the rule above is on.
 const migratedToTokens = [
+  "src/App.tsx",
+  "src/components/ui/**",
+  "src/dev/**",
   "src/components/AppShell.tsx",
   "src/components/ThemeToggle.tsx",
   "src/components/ThemeToggle.test.tsx",

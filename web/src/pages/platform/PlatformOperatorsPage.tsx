@@ -11,7 +11,7 @@ import {
 import {
   Button,
   Cell,
-  ConfirmButton,
+  ConfirmDialog,
   ErrorAlert,
   Loading,
   Section,
@@ -118,9 +118,10 @@ function OperatorRow({
     );
   } else {
     action = (
-      <ConfirmButton
+      <ConfirmDialog
         label="Revoke"
         confirmLabel={`Revoke ${account.displayName}`}
+        description={`${account.displayName} stops being a Platform operator. They keep their Organizations.`}
         disabled={busy}
         onConfirm={onRevoke}
       />
