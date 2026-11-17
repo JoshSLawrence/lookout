@@ -32,11 +32,8 @@ func (s *Server) ListTeamActivity(ctx context.Context, req api.ListTeamActivityR
 	if bad != nil {
 		return *bad, nil
 	}
-	f, bad := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action,
+	f := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action,
 		AppRegistration: p.AppRegistrationId, EntraTenant: p.EntraTenantId})
-	if bad != nil {
-		return *bad, nil
-	}
 	page, err := s.Tenancy.TeamActivity(ctx, m, req.TeamId, f, before, size)
 	if err != nil {
 		return activityFailure(err, teamNotFound, noTeamActivity)
@@ -60,10 +57,7 @@ func (s *Server) ListAppRegistrationActivity(ctx context.Context, req api.ListAp
 	if bad != nil {
 		return *bad, nil
 	}
-	f, bad := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action, Team: p.TeamId})
-	if bad != nil {
-		return *bad, nil
-	}
+	f := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action, Team: p.TeamId})
 	page, err := s.Tenancy.AppRegistrationActivity(ctx, m, req.AppRegistrationId, f, before, size)
 	if err != nil {
 		return activityFailure(err, appRegistrationNotFound, noAppRegistrationActivity)

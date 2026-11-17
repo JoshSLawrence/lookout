@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, inviteDana, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
 
 /** The Team role cell of the Team member whose row matches who. */
 function teamRole(page: Page, who: RegExp) {
@@ -28,10 +28,7 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
 
   // She finds Dana by name and adds her as a Team member.
   await page.getByRole("button", { name: "Add a member" }).click();
-  await page.getByRole("searchbox", { name: "Search members" }).fill("dana");
-  const member = page.getByRole("combobox", { name: "Organization member" });
-  await expect(member.getByRole("option", { name: /^Dana Invitee/ })).toBeAttached();
-  await member.selectOption({ label: "Dana Invitee (Dana@Fabrikam.example)" });
+  await pickMember(page, "Organization member", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
 
@@ -51,9 +48,7 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   await orgTab(page, "Members").click();
   await page.getByRole("link", { name: "Avery Operator" }).click();
   await expect(page.getByRole("heading", { name: "Avery Operator" })).toBeVisible();
-  await page.getByRole("combobox", { name: "New Team owner" }).selectOption({
-    label: "Dana Invitee",
-  });
+  await pickMember(page, "New Team owner", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(
     page.getByRole("cell", {
@@ -73,9 +68,7 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   // A second transfer has nothing left to do.
   await orgTab(page, "Members").click();
   await page.getByRole("link", { name: "Avery Operator" }).click();
-  await page.getByRole("combobox", { name: "New Team owner" }).selectOption({
-    label: "Dana Invitee",
-  });
+  await pickMember(page, "New Team owner", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByText("isn’t a Team owner of any Team")).toBeVisible();
 
@@ -168,4 +161,100 @@ test("search the Teams, and switch between Your Teams and All Teams", async ({ p
   await main.getByRole("button", { name: "Clear filters" }).click();
   await expect(status).toHaveText("2 Teams · All Teams");
   await expect(search).toHaveValue("");
+});
+
+test("request to join a Team from the Teams page, and join once a Team owner approves", async ({
+  page,
+  browser,
+}) => {
+  const org = unique("E2E Join Teams");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await inviteDana(page, browser, org);
+
+  // Avery creates a Team, and is its only Team owner.
+  await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
+  await page.getByRole("textbox", { name: "Team name" }).fill("Payments");
+  await page.getByRole("button", { name: "Create Team" }).click();
+  await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
+
+  // Dana, on no Team, asks to join it from the Teams page.
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+  await dana.goto(`/o/${org.slug}/teams`);
+  const row = dana.getByRole("main").getByRole("row", { name: /Payments/ });
+  await row.getByRole("button", { name: "Request to join Payments", exact: true }).click();
+  const dialog = dana.getByRole("dialog", { name: "Request to join Payments" });
+  await dialog
+    .getByRole("textbox", { name: "Message (optional)" })
+    .fill("I'm on call for the payments services.");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await dana.emulateMedia({ colorScheme });
+    expect(await axeViolations(dana)).toEqual([]);
+  }
+  await dialog.getByRole("button", { name: "Send request" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(dana.getByRole("region", { name: "Notifications" })).toContainText(
+    "Asked to join Payments",
+  );
+  await expect(row.getByText("Request pending")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Cancel request to join Payments" })).toBeFocused();
+  await expect(
+    row.getByRole("button", { name: "Request to join Payments", exact: true }),
+  ).toBeHidden();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await dana.emulateMedia({ colorScheme });
+    expect(await axeViolations(dana)).toEqual([]);
+  }
+
+  // Her Team page says so too, with nothing more to ask.
+  await row.getByRole("link", { name: "Payments" }).click();
+  await expect(dana.getByRole("heading", { name: "Payments" })).toBeVisible();
+  await expect(dana.getByRole("main").getByText("Request pending")).toBeVisible();
+  await expect(dana.getByRole("button", { name: "Cancel request to join Payments" })).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await dana.emulateMedia({ colorScheme });
+    expect(await axeViolations(dana)).toEqual([]);
+  }
+
+  // Avery, Payments' Team owner, approves it through the API.
+  const me = (await (await page.request.get("/api/v1/me")).json()) as { csrfToken: string };
+  const listed = await page.request.get(
+    `/api/v1/orgs/${org.slug}/membership-requests?status=pending`,
+  );
+  const { membershipRequests } = (await listed.json()) as {
+    membershipRequests: {
+      id: string;
+      team: { name: string };
+      requestedBy: { displayName: string } | null;
+      message: string | null;
+    }[];
+  };
+  expect(
+    membershipRequests.map((r) => [r.team.name, r.requestedBy?.displayName, r.message]),
+  ).toEqual([["Payments", "Dana Invitee", "I'm on call for the payments services."]]);
+  const approved = await page.request.post(
+    `/api/v1/orgs/${org.slug}/membership-requests/${membershipRequests[0]?.id ?? ""}/approve`,
+    { headers: { "X-Lookout-CSRF": me.csrfToken }, data: { reason: "Welcome aboard." } },
+  );
+  expect(approved.status()).toBe(200);
+
+  // Dana is now a Team member, and sees who else is on it.
+  await dana.reload();
+  await expect(teamRole(dana, /Dana Invitee/)).toHaveText("Team member");
+  await expect(teamRole(dana, /Avery Operator/)).toHaveText("Team owner");
+  await expect(dana.getByRole("main").getByText("Request pending")).toBeHidden();
+  await expect(dana.getByRole("button", { name: /^Request to join/ })).toBeHidden();
+
+  // The Teams list shows her role, and no action.
+  await dana.goto(`/o/${org.slug}/teams`);
+  await expect(row.getByText("Team member")).toBeVisible();
+  await expect(row.getByRole("button")).toHaveCount(0);
+  await danaContext.close();
+
+  // Avery sees her among the Team's members.
+  await page.reload();
+  await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
 });

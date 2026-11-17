@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
-import { createOrganization, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, openInvitations, orgTab, signIn, unique } from "./helpers";
 
 // In fake mode, Lookout delivers email to the Compose stack's Mailpit
 // instead of Graph. These tests read it back through Mailpit's API.
@@ -68,7 +68,7 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
 
   // The worker delivers the Invitation email through the pipeline.
   const invitee = `invitee-${org.suffix}@fabrikam.example`;
-  await orgTab(page, "Invitations").click();
+  await openInvitations(page);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByRole("textbox", { name: "Email address" }).fill(invitee);
   await page.getByRole("button", { name: "Send Invitation" }).click();

@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, Search, SearchX, Users } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState } from "react";
 
 import type { Team } from "../../api/client";
 import { createTeam, teamCountQuery, teamListQuery } from "../../api/queries";
+import { RequestToJoin } from "../../components/RequestToJoin";
 import {
   Button,
   Callout,
@@ -22,6 +23,8 @@ import {
   Table,
   cx,
   pageWidth,
+  stickyActions,
+  stickyActionsHead,
   type Column,
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
@@ -29,7 +32,13 @@ import { teamRoleLabel } from "../../labels";
 import { MAX_TEAM_QUERY_LENGTH, validateTeamsSearch, type TeamsSearch } from "./teamsSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
-const head: Column[] = ["Team", "Team owners", { label: "Members", kind: "num" }, "Your role"];
+const head: Column[] = [
+  "Team",
+  "Team owners",
+  { label: "Members", kind: "num" },
+  "Your role",
+  { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
+];
 
 /** How long the search waits for typing to pause. */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -198,39 +207,42 @@ function Filters({
           onClick={() => {
             onChange({ ...search, mine: true });
           }}
-        >
-          Your Teams
-        </ToggleChip>
+          label="Your Teams"
+        />
         <ToggleChip
           pressed={mine === false}
           count={counts.all}
           onClick={() => {
             onChange({ ...search, mine: false });
           }}
-        >
-          All Teams
-        </ToggleChip>
+          label="All Teams"
+        />
       </div>
     </form>
   );
 }
 
-/** One side of the toggle: a filter chip, accent-filled while it's on, with its count. */
+/**
+ * One side of the toggle: a filter chip, accent-filled while it's on, with
+ * its count. Its name says the count after a comma, "All Teams, 3", as a
+ * tab's does (TabCount).
+ */
 function ToggleChip({
   pressed,
   count,
   onClick,
-  children,
+  label,
 }: {
   pressed: boolean;
   count: number | undefined;
   onClick: () => void;
-  children: ReactNode;
+  label: string;
 }) {
   return (
     <button
       type="button"
       aria-pressed={pressed}
+      aria-label={count === undefined ? undefined : `${label}, ${String(count)}`}
       onClick={onClick}
       className={cx(
         "inline-flex h-[30px] cursor-pointer items-center rounded-pill border px-3 text-[13px] whitespace-nowrap",
@@ -241,7 +253,7 @@ function ToggleChip({
           : "border-border-strong bg-surface text-fg hover:bg-surface-2",
       )}
     >
-      {children}
+      {label}
       {count !== undefined && <TabCount>{count}</TabCount>}
     </button>
   );
@@ -323,6 +335,9 @@ function TeamTable({ orgSlug, teams }: { orgSlug: string; teams: Team[] }) {
             ) : (
               <span className="text-fg-3">—</span>
             )}
+          </Cell>
+          <Cell actions className={stickyActions}>
+            <RequestToJoin orgSlug={orgSlug} team={team} placement="row" />
           </Cell>
         </tr>
       ))}
