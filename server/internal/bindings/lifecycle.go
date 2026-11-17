@@ -104,6 +104,7 @@ func (s *Service) ForceCleanup(ctx context.Context, m tenancy.Membership, appReg
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.CleanupForced,
 			TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: d,
+			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
 		}); err != nil {
 			return err
 		}
@@ -209,6 +210,7 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 		return audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.BindingRepaired,
 			TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: d,
+			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
 		})
 	})
 	if err != nil {

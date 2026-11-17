@@ -402,12 +402,14 @@ func count(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, sub subscriber)
 
 func record(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, sub subscriber, action audit.Action, id uuid.UUID, d map[string]any) error {
 	d["subscriber"] = "account"
+	var related audit.Related
 	if sub.teamID != nil {
 		d["subscriber"], d["teamId"], d["team"] = "team", sub.teamID.String(), sub.teamName
+		related = audit.ForTeam(*sub.teamID)
 	}
 	return audit.Record(ctx, q, audit.Entry{
 		Organization: &orgID, Actor: sub.actor, Action: action,
-		TargetType: audit.TargetSubscription, TargetID: id.String(), Details: d,
+		TargetType: audit.TargetSubscription, TargetID: id.String(), Related: related, Details: d,
 	})
 }
 

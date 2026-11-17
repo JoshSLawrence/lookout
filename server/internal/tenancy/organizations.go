@@ -235,11 +235,11 @@ func lastAdminCheck(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) error 
 	return nil
 }
 
-// OrganizationAudit returns a page of the Organization's audit log. Only
-// Organization admins can read it.
-func (s *Service) OrganizationAudit(ctx context.Context, m Membership, before int64, size int32) (audit.Page, error) {
+// OrganizationAudit returns a page of the Organization's audit log that f
+// keeps. Only Organization admins can read it.
+func (s *Service) OrganizationAudit(ctx context.Context, m Membership, f audit.Filter, before int64, size int32) (audit.Page, error) {
 	if !m.IsAdmin() {
 		return audit.Page{}, ErrForbidden
 	}
-	return audit.ListOrganization(ctx, s.q, m.OrgID, before, size)
+	return audit.ListOrganization(ctx, s.pool, m.OrgID, f, before, size)
 }

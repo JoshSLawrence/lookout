@@ -62,8 +62,10 @@ func (q *Queries) GetNoteForUpdate(ctx context.Context, arg GetNoteForUpdatePara
 
 const getNoteTarget = `-- name: GetNoteTarget :one
 SELECT a.display_name AS app_registration_name, s.display_name AS client_secret_name, s.key_id AS client_secret_key_id,
-    b.vault_uri AS binding_vault_uri, b.key_vault_secret_name AS binding_key_vault_secret_name
+    b.vault_uri AS binding_vault_uri, b.key_vault_secret_name AS binding_key_vault_secret_name,
+    a.entra_tenant_id, c.team_id
 FROM app_registrations a
+LEFT JOIN claims c ON c.app_registration_id = a.id
 LEFT JOIN client_secrets s ON s.app_registration_id = a.id AND s.id = $1::uuid
 LEFT JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.id = $2::uuid
 WHERE a.organization_id = $3 AND a.id = $4
@@ -84,12 +86,15 @@ type GetNoteTargetRow struct {
 	ClientSecretKeyID         *uuid.UUID
 	BindingVaultUri           *string
 	BindingKeyVaultSecretName *string
+	EntraTenantID             uuid.UUID
+	TeamID                    *uuid.UUID
 }
 
 // The app registration, or one of its client secrets or Rotation
 // bindings, that a Note is on, named as the audit log records it. No row
 // means the Organization has no such app registration, client secret or
-// binding.
+// binding. team_id is the Team that claims the app registration, if one
+// does.
 func (q *Queries) GetNoteTarget(ctx context.Context, arg GetNoteTargetParams) (GetNoteTargetRow, error) {
 	row := q.db.QueryRow(ctx, getNoteTarget,
 		arg.ClientSecretID,
@@ -104,6 +109,8 @@ func (q *Queries) GetNoteTarget(ctx context.Context, arg GetNoteTargetParams) (G
 		&i.ClientSecretKeyID,
 		&i.BindingVaultUri,
 		&i.BindingKeyVaultSecretName,
+		&i.EntraTenantID,
+		&i.TeamID,
 	)
 	return i, err
 }

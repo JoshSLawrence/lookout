@@ -9,9 +9,14 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
@@ -104,6 +109,33 @@ func System() Actor { return Actor{Role: RoleSystem} }
 // Account is an Account acting in a role.
 func Account(id uuid.UUID, role Role) Actor { return Actor{AccountID: &id, Role: role} }
 
+// Related names the objects an entry relates to besides its target, which
+// the audit log can be filtered by. Each action's entries must name the
+// ones it requires (specs), and should name any other that applies.
+type Related struct {
+	AppRegistration *uuid.UUID
+	Team            *uuid.UUID
+	// EntraTenant is the Entra tenant's tenant ID.
+	EntraTenant *uuid.UUID
+}
+
+// ForAppRegistration relates an entry to an app registration, its Entra
+// tenant and, if team isn't nil, the Team that claims it.
+func ForAppRegistration(id, entraTenant uuid.UUID, team *uuid.UUID) Related {
+	r := Related{AppRegistration: &id, EntraTenant: &entraTenant}
+	if team != nil {
+		t := *team
+		r.Team = &t
+	}
+	return r
+}
+
+// ForTeam relates an entry to a Team.
+func ForTeam(id uuid.UUID) Related { return Related{Team: &id} }
+
+// ForEntraTenant relates an entry to an Entra tenant, by its tenant ID.
+func ForEntraTenant(tenantID uuid.UUID) Related { return Related{EntraTenant: &tenantID} }
+
 // Entry is one audit log entry.
 type Entry struct {
 	// Organization is nil for platform-level actions.
@@ -112,15 +144,22 @@ type Entry struct {
 	Action       Action
 	TargetType   string
 	TargetID     string
+	// Related is what else the entry relates to.
+	Related Related
 	// Details must never hold secrets.
 	Details map[string]any
 }
 
 // Record appends e to the audit log, through q, which is normally the
-// transaction that makes the change e records.
+// transaction that makes the change e records. It refuses an action that
+// specs doesn't list, and an entry that leaves out a related object its
+// action requires.
 func Record(ctx context.Context, q *dbq.Queries, e Entry) error {
 	if (e.Actor.Role == RoleSystem) != (e.Actor.AccountID == nil) {
 		return fmt.Errorf("audit %s: the system acts with no Account, and an Account never acts as the system", e.Action)
+	}
+	if err := e.Related.check(e.Action); err != nil {
+		return err
 	}
 	details := e.Details
 	if details == nil {
@@ -131,13 +170,16 @@ func Record(ctx context.Context, q *dbq.Queries, e Entry) error {
 		return fmt.Errorf("audit %s: encode details: %w", e.Action, err)
 	}
 	err = q.InsertAuditEntry(ctx, dbq.InsertAuditEntryParams{
-		OrganizationID: e.Organization,
-		ActorAccountID: e.Actor.AccountID,
-		ActingRole:     string(e.Actor.Role),
-		Action:         string(e.Action),
-		TargetType:     e.TargetType,
-		TargetID:       e.TargetID,
-		Details:        raw,
+		OrganizationID:    e.Organization,
+		ActorAccountID:    e.Actor.AccountID,
+		ActingRole:        string(e.Actor.Role),
+		Action:            string(e.Action),
+		TargetType:        e.TargetType,
+		TargetID:          e.TargetID,
+		Details:           raw,
+		AppRegistrationID: e.Related.AppRegistration,
+		TeamID:            e.Related.Team,
+		EntraTenantID:     e.Related.EntraTenant,
 	})
 	if err != nil {
 		return fmt.Errorf("audit %s: %w", e.Action, err)
@@ -151,25 +193,169 @@ const (
 	MaxPageSize     = 100
 )
 
+// Row is one audit entry as the audit log reads it, with its actor's
+// display name.
+type Row = dbq.ListPlatformAuditEntriesRow
+
 // Page is one page of audit entries, newest first.
 type Page struct {
-	Entries []dbq.ListOrganizationAuditEntriesRow
+	Entries []Row
 	// Next is the cursor for the next, older page, or 0 on the last page.
 	Next int64
 }
 
-// ListOrganization returns a page of an Organization's audit log: the
-// entries older than before (or the newest, if before is 0).
-func ListOrganization(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, before int64, size int32) (Page, error) {
-	rows, err := q.ListOrganizationAuditEntries(ctx, dbq.ListOrganizationAuditEntriesParams{
-		OrganizationID: orgID,
-		Before:         cursor(before),
-		PageSize:       size + 1,
-	})
+// ErrInvalidFilter means a Filter can't be applied, such as one naming an
+// action Lookout doesn't record.
+var ErrInvalidFilter = errors.New("invalid audit log filter")
+
+// Filter narrows an Organization's audit log. An entry is kept only if it
+// matches every field set; the zero Filter keeps every entry. There's no
+// search inside details.
+type Filter struct {
+	// From and To bound when the entry was written: from From, inclusive,
+	// to To, exclusive.
+	From, To *time.Time
+	// Actor keeps the entries an Account wrote; System, those the system
+	// wrote. Set at most one.
+	Actor  *uuid.UUID
+	System bool
+	// Action keeps one action's entries; Group, its group's. Both may be
+	// set, and both must then match.
+	Action Action
+	Group  Group
+	// Team, AppRegistration and EntraTenant keep the entries related to
+	// them (Entry.Related). EntraTenant is a tenant ID.
+	Team, AppRegistration, EntraTenant *uuid.UUID
+}
+
+func (f Filter) validate() error {
+	switch {
+	case f.From != nil && f.To != nil && !f.From.Before(*f.To):
+		return fmt.Errorf("%w: from must be before to", ErrInvalidFilter)
+	case f.Actor != nil && f.System:
+		return fmt.Errorf("%w: the actor is either an Account or the system, not both", ErrInvalidFilter)
+	case f.Action != "" && !Known(f.Action):
+		return fmt.Errorf("%w: %q isn't an action Lookout records; the audit actions endpoint lists them", ErrInvalidFilter, f.Action)
+	case f.Group != "" && !KnownGroup(f.Group):
+		return fmt.Errorf("%w: %q isn't an action group; the audit actions endpoint lists them", ErrInvalidFilter, f.Group)
+	}
+	return nil
+}
+
+// listSQL is the query for a page of orgID's audit log: up to limit entries
+// older than before that f keeps, newest first.
+//
+// Each filter is a plain condition on one column, and migration 00024 gives
+// each an index that leads with the Organization and is in ID order once
+// the filter's value is fixed, so Postgres reads only this Organization's
+// entries, newest first, and stops after a page. The conditions are built
+// per filter, rather than written once with "IS NULL OR", so that a cached
+// generic plan can't fall back to scanning the whole log.
+//
+// Postgres would otherwise often rather walk the primary key newest first,
+// expecting this Organization's entries to be spread evenly among the
+// others', and so skip every other Organization's newer entries, however
+// many, to find a page of an Organization that's been quiet. Three things
+// keep it on the Organization's indexes:
+//
+//   - It finds the page's IDs first, from the indexes alone where it can,
+//     and only then reads their rows.
+//   - It sorts the IDs by Organization, then ID, and names the
+//     Organization as "= ANY" of a one-element array, which Postgres
+//     doesn't treat as fixing it to one value. Only an index that leads
+//     with the Organization yields that order; the primary key can't.
+//   - An action group's actions each get their own branch, read from the
+//     action index in ID order and merged, since one index scan for several
+//     actions returns them action by action.
+//
+// TestAuditLogPerformance checks the plans.
+func (f Filter) listSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.NamedArgs) {
+	where := []string{"e.organization_id = ANY (@organization_ids::uuid[])", "e.id < @before"}
+	args := pgx.NamedArgs{"organization_ids": []uuid.UUID{orgID}, "before": cursor(before), "limit": limit}
+	add := func(cond, name string, v any) {
+		where = append(where, cond)
+		if name != "" {
+			args[name] = v
+		}
+	}
+	if f.From != nil {
+		add("e.created_at >= @from", "from", *f.From)
+	}
+	if f.To != nil {
+		add("e.created_at < @to", "to", *f.To)
+	}
+	if f.Actor != nil {
+		add("e.actor_account_id = @actor", "actor", *f.Actor)
+	}
+	if f.System {
+		add("e.actor_account_id IS NULL", "", nil)
+	}
+	if f.Team != nil {
+		add("e.team_id = @team_id", "team_id", *f.Team)
+	}
+	if f.AppRegistration != nil {
+		add("e.app_registration_id = @app_registration_id", "app_registration_id", *f.AppRegistration)
+	}
+	if f.EntraTenant != nil {
+		add("e.entra_tenant_id = @entra_tenant_id", "entra_tenant_id", *f.EntraTenant)
+	}
+
+	var actions []Action
+	switch {
+	case f.Action != "" && (f.Group == "" || GroupOf(f.Action) == f.Group):
+		actions = []Action{f.Action}
+	case f.Action != "":
+		// An action outside the group: nothing matches.
+		add("false", "", nil)
+	case f.Group != "":
+		actions = ActionsIn(f.Group)
+	}
+	pageIDs := func(more ...string) string {
+		return "SELECT e.id FROM audit_entries e\n    WHERE " + strings.Join(append(slices.Clip(where), more...), "\n      AND ") +
+			"\n    ORDER BY e.organization_id, e.id DESC\n    LIMIT @limit"
+	}
+	var ids string
+	switch len(actions) {
+	case 0:
+		ids = pageIDs()
+	case 1:
+		args["action"] = string(actions[0])
+		ids = pageIDs("e.action = @action")
+	default:
+		branches := make([]string, len(actions))
+		for i, a := range actions {
+			name := fmt.Sprintf("action_%d", i)
+			args[name] = string(a)
+			branches[i] = "(" + pageIDs("e.action = @"+name) + ")"
+		}
+		ids = "SELECT id FROM (\n    " + strings.Join(branches, "\n    UNION ALL\n    ") + "\n    ) branches\n    ORDER BY id DESC\n    LIMIT @limit"
+	}
+	return `SELECT a.*, actor.display_name AS actor_name
+FROM (
+    ` + ids + `
+) page
+JOIN audit_entries a ON a.id = page.id
+LEFT JOIN accounts actor ON actor.id = a.actor_account_id
+ORDER BY a.id DESC`, args
+}
+
+// ListOrganization returns a page of an Organization's audit log that f
+// keeps: the entries older than before (or the newest, if before is 0),
+// through db. A page's cursor works with the same filter for the next page.
+func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filter, before int64, size int32) (Page, error) {
+	if err := f.validate(); err != nil {
+		return Page{}, err
+	}
+	query, args := f.listSQL(orgID, before, size+1)
+	rows, err := db.Query(ctx, query, args)
 	if err != nil {
 		return Page{}, fmt.Errorf("read the audit log: %w", err)
 	}
-	return page(rows, size), nil
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Row])
+	if err != nil {
+		return Page{}, fmt.Errorf("read the audit log: %w", err)
+	}
+	return page(entries, size), nil
 }
 
 // ListPlatform returns a page of the platform audit log: the entries for
@@ -187,11 +373,7 @@ func ListPlatform(ctx context.Context, q *dbq.Queries, before int64, size int32)
 	if err != nil {
 		return Page{}, fmt.Errorf("read the platform audit log: %w", err)
 	}
-	entries := make([]dbq.ListOrganizationAuditEntriesRow, len(rows))
-	for i, r := range rows {
-		entries[i] = dbq.ListOrganizationAuditEntriesRow(r)
-	}
-	return page(entries, size), nil
+	return page(rows, size), nil
 }
 
 func cursor(before int64) int64 {
@@ -203,7 +385,7 @@ func cursor(before int64) int64 {
 
 // page trims the one extra row fetched to learn whether another page
 // follows.
-func page(rows []dbq.ListOrganizationAuditEntriesRow, size int32) Page {
+func page(rows []Row, size int32) Page {
 	var p Page
 	if len(rows) > int(size) {
 		rows = rows[:size]

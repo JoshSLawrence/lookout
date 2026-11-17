@@ -229,6 +229,7 @@ func (s *Service) Save(ctx context.Context, m tenancy.Membership, t Target, body
 			Action:       audit.NoteEdited,
 			TargetType:   audit.TargetAppRegistration,
 			TargetID:     t.AppRegistrationID.String(),
+			Related:      audit.ForAppRegistration(t.AppRegistrationID, target.EntraTenantID, target.TeamID),
 			Details: map[string]any{
 				"appRegistrationId": t.AppRegistrationID.String(),
 				"appRegistration":   target.AppRegistrationName,

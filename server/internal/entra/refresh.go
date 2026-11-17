@@ -227,12 +227,17 @@ func (s *Syncer) DropDeleted(ctx context.Context) (int, error) {
 				return fmt.Errorf("drop app registrations deleted in Entra: %w", err)
 			}
 			for _, r := range rows {
+				var team *uuid.UUID
+				if len(r.TeamIds) > 0 {
+					team = &r.TeamIds[0]
+				}
 				err := audit.Record(ctx, q, audit.Entry{
 					Organization: &r.OrganizationID,
 					Actor:        audit.System(),
 					Action:       audit.AppRegistrationDropped,
 					TargetType:   audit.TargetAppRegistration,
 					TargetID:     r.ID.String(),
+					Related:      audit.ForAppRegistration(r.ID, r.EntraTenantID, team),
 					Details: map[string]any{
 						"displayName":      r.DisplayName,
 						"entraTenantId":    r.EntraTenantID.String(),

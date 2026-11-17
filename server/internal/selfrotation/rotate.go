@@ -633,7 +633,7 @@ func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, super
 			targetType, targetID := r.auditTarget(t)
 			return audit.Record(ctx, q, audit.Entry{
 				Organization: &t.row.OrganizationID, Actor: audit.System(), Action: audit.ConnectionCleanedUp,
-				TargetType: targetType, TargetID: targetID,
+				TargetType: targetType, TargetID: targetID, Related: auditRelated(t),
 				Details: auditDetails(t, map[string]any{"keyId": s.KeyID.String(), "expiredAt": s.EndAt}),
 			})
 		})
@@ -682,7 +682,7 @@ func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 		targetType, targetID := r.auditTarget(t)
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &t.row.OrganizationID, Actor: audit.System(), Action: audit.ConnectionRotationFailed,
-			TargetType: targetType, TargetID: targetID,
+			TargetType: targetType, TargetID: targetID, Related: auditRelated(t),
 			Details: auditDetails(t, map[string]any{"error": message, "failures": failures, "failing": true}),
 		}); err != nil {
 			return err
@@ -1063,7 +1063,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 		targetType, targetID := r.auditTarget(t)
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &t.row.OrganizationID, Actor: audit.System(), Action: audit.ConnectionRotated,
-			TargetType: targetType, TargetID: targetID, Details: d,
+			TargetType: targetType, TargetID: targetID, Related: auditRelated(t), Details: d,
 		}); err != nil {
 			return err
 		}
@@ -1121,7 +1121,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 		targetType, targetID := r.auditTarget(t)
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &t.row.OrganizationID, Actor: audit.System(), Action: audit.ConnectionRotationFailed,
-			TargetType: targetType, TargetID: targetID,
+			TargetType: targetType, TargetID: targetID, Related: auditRelated(t),
 			Details: auditDetails(t, map[string]any{"error": message, "failures": updated.ConsecutiveFailures, "failing": failure.Failing}),
 		}); err != nil {
 			return err
@@ -1159,6 +1159,15 @@ func (r *Rotator) auditTarget(t target) (string, string) {
 		return audit.TargetMailConnection, t.row.OrganizationID.String()
 	}
 	return audit.TargetEntraTenant, t.tenantID.String()
+}
+
+// auditRelated is what an audit entry about the connection relates to: its
+// Entra tenant and, if Lookout mirrors it, its app registration.
+func auditRelated(t target) audit.Related {
+	if t.app != nil {
+		return audit.ForAppRegistration(t.app.ID, t.app.EntraTenantID, nil)
+	}
+	return audit.ForEntraTenant(t.tenantID)
 }
 
 // auditDetails is d with what names the connection in an audit entry: its

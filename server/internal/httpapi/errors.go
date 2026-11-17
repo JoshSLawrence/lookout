@@ -158,6 +158,9 @@ func (e apiError) VisitCreateInvitationResponse(w http.ResponseWriter) error    
 func (e apiError) VisitResendInvitationResponse(w http.ResponseWriter) error       { return e.visit(w) }
 func (e apiError) VisitRevokeInvitationResponse(w http.ResponseWriter) error       { return e.visit(w) }
 func (e apiError) VisitListOrganizationAuditResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitListOrganizationAuditActionsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
 func (e apiError) VisitListAllOrganizationsResponse(w http.ResponseWriter) error   { return e.visit(w) }
 func (e apiError) VisitCreateOrganizationResponse(w http.ResponseWriter) error     { return e.visit(w) }
 func (e apiError) VisitListPlatformOperatorsResponse(w http.ResponseWriter) error  { return e.visit(w) }

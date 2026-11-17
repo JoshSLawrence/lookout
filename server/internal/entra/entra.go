@@ -376,6 +376,7 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 			Action:       audit.EntraTenantRegistered,
 			TargetType:   audit.TargetEntraTenant,
 			TargetID:     row.TenantID.String(),
+			Related:      audit.ForEntraTenant(row.TenantID),
 			Details: map[string]any{
 				"displayName":    row.DisplayName,
 				"usersMaySignIn": row.UsersMaySignIn,
@@ -552,6 +553,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 			Action:       audit.EntraTenantUpdated,
 			TargetType:   audit.TargetEntraTenant,
 			TargetID:     tenantID.String(),
+			Related:      audit.ForEntraTenant(tenantID),
 			Details:      map[string]any{"displayName": row.DisplayName, "changes": changes},
 		})
 	})
@@ -601,6 +603,7 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 			Action:       audit.EntraTenantRemoved,
 			TargetType:   audit.TargetEntraTenant,
 			TargetID:     tenantID.String(),
+			Related:      audit.ForEntraTenant(tenantID),
 			Details:      map[string]any{"displayName": row.DisplayName, "appRegistrations": mirrored},
 		})
 	})

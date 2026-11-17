@@ -13,18 +13,23 @@ import (
 )
 
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
-INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details,
+    app_registration_id, team_id, entra_tenant_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+    $8, $9, $10)
 `
 
 type InsertAuditEntryParams struct {
-	OrganizationID *uuid.UUID
-	ActorAccountID *uuid.UUID
-	ActingRole     string
-	Action         string
-	TargetType     string
-	TargetID       string
-	Details        []byte
+	OrganizationID    *uuid.UUID
+	ActorAccountID    *uuid.UUID
+	ActingRole        string
+	Action            string
+	TargetType        string
+	TargetID          string
+	Details           []byte
+	AppRegistrationID *uuid.UUID
+	TeamID            *uuid.UUID
+	EntraTenantID     *uuid.UUID
 }
 
 // The only way rows reach audit_entries: it's append-only.
@@ -37,73 +42,15 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 		arg.TargetType,
 		arg.TargetID,
 		arg.Details,
+		arg.AppRegistrationID,
+		arg.TeamID,
+		arg.EntraTenantID,
 	)
 	return err
 }
 
-const listOrganizationAuditEntries = `-- name: ListOrganizationAuditEntries :many
-SELECT audit_entries.id, audit_entries.organization_id, audit_entries.actor_account_id, audit_entries.acting_role, audit_entries.action, audit_entries.target_type, audit_entries.target_id, audit_entries.details, audit_entries.created_at, actor.display_name AS actor_name
-FROM audit_entries
-LEFT JOIN accounts actor ON actor.id = audit_entries.actor_account_id
-WHERE audit_entries.organization_id = $1::uuid
-  AND audit_entries.id < $2::bigint
-ORDER BY audit_entries.id DESC
-LIMIT $3::integer
-`
-
-type ListOrganizationAuditEntriesParams struct {
-	OrganizationID uuid.UUID
-	Before         int64
-	PageSize       int32
-}
-
-type ListOrganizationAuditEntriesRow struct {
-	ID             int64
-	OrganizationID *uuid.UUID
-	ActorAccountID *uuid.UUID
-	ActingRole     string
-	Action         string
-	TargetType     string
-	TargetID       string
-	Details        []byte
-	CreatedAt      time.Time
-	ActorName      *string
-}
-
-// One page of an Organization's audit log, newest first, before the cursor.
-func (q *Queries) ListOrganizationAuditEntries(ctx context.Context, arg ListOrganizationAuditEntriesParams) ([]ListOrganizationAuditEntriesRow, error) {
-	rows, err := q.db.Query(ctx, listOrganizationAuditEntries, arg.OrganizationID, arg.Before, arg.PageSize)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListOrganizationAuditEntriesRow
-	for rows.Next() {
-		var i ListOrganizationAuditEntriesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.OrganizationID,
-			&i.ActorAccountID,
-			&i.ActingRole,
-			&i.Action,
-			&i.TargetType,
-			&i.TargetID,
-			&i.Details,
-			&i.CreatedAt,
-			&i.ActorName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPlatformAuditEntries = `-- name: ListPlatformAuditEntries :many
-SELECT audit_entries.id, audit_entries.organization_id, audit_entries.actor_account_id, audit_entries.acting_role, audit_entries.action, audit_entries.target_type, audit_entries.target_id, audit_entries.details, audit_entries.created_at, actor.display_name AS actor_name
+SELECT audit_entries.id, audit_entries.organization_id, audit_entries.actor_account_id, audit_entries.acting_role, audit_entries.action, audit_entries.target_type, audit_entries.target_id, audit_entries.details, audit_entries.created_at, audit_entries.app_registration_id, audit_entries.team_id, audit_entries.entra_tenant_id, actor.display_name AS actor_name
 FROM audit_entries
 LEFT JOIN accounts actor ON actor.id = audit_entries.actor_account_id
 WHERE audit_entries.action = ANY ($1::text[])
@@ -119,20 +66,25 @@ type ListPlatformAuditEntriesParams struct {
 }
 
 type ListPlatformAuditEntriesRow struct {
-	ID             int64
-	OrganizationID *uuid.UUID
-	ActorAccountID *uuid.UUID
-	ActingRole     string
-	Action         string
-	TargetType     string
-	TargetID       string
-	Details        []byte
-	CreatedAt      time.Time
-	ActorName      *string
+	ID                int64
+	OrganizationID    *uuid.UUID
+	ActorAccountID    *uuid.UUID
+	ActingRole        string
+	Action            string
+	TargetType        string
+	TargetID          string
+	Details           []byte
+	CreatedAt         time.Time
+	AppRegistrationID *uuid.UUID
+	TeamID            *uuid.UUID
+	EntraTenantID     *uuid.UUID
+	ActorName         *string
 }
 
 // One page of the platform audit log, newest first: the actions given, such
 // as creating Organizations and granting the Platform operator role.
+// Package audit reads an Organization's audit log with its own query, which
+// adds its filters.
 func (q *Queries) ListPlatformAuditEntries(ctx context.Context, arg ListPlatformAuditEntriesParams) ([]ListPlatformAuditEntriesRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformAuditEntries, arg.Actions, arg.Before, arg.PageSize)
 	if err != nil {
@@ -152,6 +104,9 @@ func (q *Queries) ListPlatformAuditEntries(ctx context.Context, arg ListPlatform
 			&i.TargetID,
 			&i.Details,
 			&i.CreatedAt,
+			&i.AppRegistrationID,
+			&i.TeamID,
+			&i.EntraTenantID,
 			&i.ActorName,
 		); err != nil {
 			return nil, err
