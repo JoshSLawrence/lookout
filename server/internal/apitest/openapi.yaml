@@ -116,6 +116,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Meta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/auth/login:
     get:
       operationId: startSignIn
@@ -168,6 +170,8 @@ paths:
               description: The short-lived `__Host-lookout_signin` cookie, unless the redirect is to the public base URL.
               schema:
                 type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "429":
           description: |
             This client IP started signing in too often, and the request asked
@@ -321,6 +325,8 @@ paths:
       responses:
         "204":
           description: Signed out.
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -338,6 +344,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/default-organization:
@@ -367,6 +375,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/me/invitations:
     get:
       operationId: listMyInvitations
@@ -383,6 +393,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MyInvitationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/teams:
@@ -402,6 +414,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MyTeamList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/invitations/{invitationId}/accept:
@@ -688,6 +702,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer:
     get:
       operationId: previewOwnershipTransfer
@@ -780,18 +796,44 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams:
     get:
       operationId: listTeams
       summary: List the Organization's Teams
-      description: Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+      description: |
+        Any member. Each Team with its Team owners, its member count and the
+        signed-in Account's role in it, by name. `q` and `mine` filter the
+        list, and `limit` bounds it; `total` counts every Team that matches
+        the filters, so a page can say when the list was cut short.
       tags:
         - teams
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
+        - name: q
+          in: query
+          description: Only Teams whose name contains this, ignoring case.
+          schema:
+            type: string
+            maxLength: 100
+        - name: mine
+          in: query
+          description: Only Teams the signed-in Account is on.
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          description: How many Teams to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
       responses:
         "200":
-          description: The Teams, by name.
+          description: The Teams that match the filters, by name.
           content:
             application/json:
               schema:
@@ -836,6 +878,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}:
     get:
       operationId: getTeam
@@ -938,6 +982,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/members:
     get:
       operationId: listTeamMembers
@@ -1002,6 +1048,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}:
     delete:
       operationId: removeTeamMember
@@ -1076,6 +1124,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests:
     post:
       operationId: createMembershipRequest
@@ -1123,6 +1173,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/digest:
@@ -1189,6 +1241,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/invitations:
     get:
       operationId: listInvitations
@@ -1253,6 +1307,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend:
     post:
       operationId: resendInvitation
@@ -1371,6 +1427,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuditActions"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -1467,6 +1525,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
   /api/v1/orgs/{orgSlug}/time-zone:
@@ -1528,6 +1588,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/organization-digest:
     get:
       operationId: getOrganizationDigest
@@ -1591,6 +1653,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/entra-tenants:
     get:
       operationId: listEntraTenants
@@ -1668,6 +1732,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}:
     get:
       operationId: getEntraTenant
@@ -1734,6 +1800,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
     delete:
       operationId: removeEntraTenant
       summary: Remove an Entra tenant
@@ -1844,6 +1912,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations:
     get:
       operationId: listAppRegistrations
@@ -2147,6 +2217,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note:
     put:
       operationId: setClientSecretNote
@@ -2186,6 +2258,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim:
     post:
       operationId: claimAppRegistration
@@ -2243,6 +2317,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "502":
@@ -2332,6 +2408,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings:
@@ -2410,6 +2488,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "502":
@@ -2456,6 +2536,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "502":
@@ -2554,6 +2636,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair:
     post:
       operationId: repairRotationBinding
@@ -2607,6 +2691,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note:
     put:
       operationId: setRotationBindingNote
@@ -2646,6 +2732,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default:
     put:
       operationId: setAppRegistrationDefault
@@ -2688,6 +2776,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
   /api/v1/orgs/{orgSlug}/claim-requests:
@@ -2780,6 +2870,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny:
     post:
       operationId: denyClaimRequest
@@ -2819,6 +2911,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel:
     post:
       operationId: cancelClaimRequest
@@ -2943,6 +3037,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny:
     post:
       operationId: denyMembershipRequest
@@ -2983,6 +3079,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel:
     post:
       operationId: cancelMembershipRequest
@@ -3087,6 +3185,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/mail-connection/self-rotation:
     put:
       operationId: setMailSelfRotation
@@ -3127,6 +3227,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/mail-connection/test:
     post:
       operationId: sendTestEmail
@@ -3165,6 +3267,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/notification-deliveries:
@@ -3263,6 +3367,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}:
     put:
       operationId: updateMySubscription
@@ -3300,6 +3406,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
     delete:
       operationId: deleteMySubscription
       summary: Unsubscribe
@@ -3360,6 +3468,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions:
     get:
       operationId: listTeamSubscriptions
@@ -3426,6 +3536,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}:
     put:
       operationId: updateTeamSubscription
@@ -3461,6 +3573,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
     delete:
       operationId: deleteTeamSubscription
       summary: Unsubscribe a Team
@@ -3499,6 +3613,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrganizationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3536,6 +3652,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/platform/operators:
     get:
       operationId: listPlatformOperators
@@ -3550,6 +3668,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PlatformOperatorList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3588,6 +3708,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/platform/operators/{accountId}:
     delete:
       operationId: revokePlatformOperator
@@ -3834,7 +3956,10 @@ components:
         type: string
   responses:
     BadRequest:
-      description: The request doesn't match this API.
+      description: >-
+        The request doesn't match this API. Every operation answers this
+        when its path, query string or JSON body has text that isn't valid
+        UTF-8 or that contains a NUL character.
       content:
         application/json:
           schema:
@@ -3871,6 +3996,14 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ValidationError"
+    PayloadTooLarge:
+      description: >-
+        The request body is larger than 1 MiB, the most the API accepts. Any
+        request with a larger body gets this, before it's authenticated.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     TooManyRequests:
       description: Too many requests of this kind in a short time. The message says when to try again.
       headers:
@@ -4320,11 +4453,16 @@ components:
       additionalProperties: false
       required:
         - teams
+        - total
       properties:
         teams:
           type: array
           items:
             $ref: "#/components/schemas/Team"
+        total:
+          type: integer
+          minimum: 0
+          description: How many Teams match the filters. It's more than the number listed when `limit` cut the list short.
     CreateTeamRequest:
       type: object
       additionalProperties: false

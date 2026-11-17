@@ -38,6 +38,7 @@ import { RequestsPage } from "./pages/org/RequestsPage";
 import { SubscriptionsPage } from "./pages/org/SubscriptionsPage";
 import { OrgLayout } from "./pages/org/OrgLayout";
 import { TeamPage } from "./pages/org/TeamPage";
+import { validateTeamsSearch, type TeamsSearch } from "./pages/org/teamsSearch";
 import { TeamsPage } from "./pages/org/TeamsPage";
 import { PlatformAuditPage } from "./pages/platform/PlatformAuditPage";
 import { PlatformLayout } from "./pages/platform/PlatformLayout";
@@ -186,10 +187,13 @@ const memberRoute = createRoute({
   component: MemberPage,
 });
 
+// The Teams page. Its search and Your Teams / All Teams toggle live in the
+// URL, so a reload keeps them.
 const teamsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/teams",
   staticData: { crumb: "Teams" },
+  validateSearch: (search: Record<string, unknown>): TeamsSearch => validateTeamsSearch(search),
   component: TeamsPage,
 });
 

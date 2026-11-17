@@ -411,14 +411,57 @@ export async function deleteSubscription(orgSlug: string, subscriptionId: string
 
 // --- Teams --------------------------------------------------------------------
 
+/** The most Teams the API lists at once. */
+const MAX_TEAMS = 500;
+
+/** How many Teams the Teams page lists before it asks for a narrower search. */
+export const TEAMS_PAGE_LIMIT = 200;
+
+/** Every Team, up to the API's limit, for pickers and filters. */
 export const teamsQuery = (orgSlug: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams"],
     queryFn: async () =>
       unwrap(
         "Loading Teams",
-        await api.GET("/api/v1/orgs/{orgSlug}/teams", { params: { path: { orgSlug } } }),
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { limit: MAX_TEAMS } },
+        }),
       ).teams,
+    retry: retryTransient,
+  });
+
+/** The Teams page's filters, as GET .../teams takes them. */
+export interface TeamFilters {
+  q?: string;
+  mine?: boolean;
+}
+
+/** The Teams page's list: the Teams that match, up to TEAMS_PAGE_LIMIT, and how many match. */
+export const teamListQuery = (orgSlug: string, filters: TeamFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "list", filters],
+    queryFn: async () =>
+      unwrap(
+        "Loading Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { ...filters, limit: TEAMS_PAGE_LIMIT } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** How many Teams match the filters. */
+export const teamCountQuery = (orgSlug: string, filters: TeamFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "count", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { ...filters, limit: 1 } },
+        }),
+      ).total,
     retry: retryTransient,
   });
 

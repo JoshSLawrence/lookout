@@ -65,6 +65,135 @@ function teamPageExtras() {
   ];
 }
 
+describe("The Teams list", () => {
+  const billing: Team = {
+    ...payments,
+    id: "a0a0a0a0-0000-4000-8000-000000000011",
+    name: "Billing",
+    owners: [blake],
+    myRole: null,
+    canManage: false,
+  };
+  const payroll: Team = {
+    ...billing,
+    id: "a0a0a0a0-0000-4000-8000-000000000012",
+    name: "Payroll",
+  };
+
+  function useTeams(teams: Team[], asked: URLSearchParams[] = []) {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.teams({ teams }, (r) => asked.push(new URL(r.url).searchParams)),
+    );
+  }
+
+  const toggle = (name: RegExp) =>
+    within(screen.getByRole("group", { name: "Which Teams" })).getByRole("button", { name });
+
+  it("shows Your Teams by default for an Account on a Team", async () => {
+    useTeams([billing, payments, payroll]);
+    renderApp("/o/contoso/teams");
+    expect(await screen.findByRole("status")).toHaveTextContent("1 Team · Your Teams");
+    expect(screen.getByRole("link", { name: "Payments" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
+    expect(toggle(/^Your Teams/)).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "false");
+    // Each side counts its Teams.
+    await waitFor(() => {
+      expect(toggle(/^All Teams/)).toHaveAccessibleName(/^All Teams, ?3$/);
+    });
+    expect(toggle(/^Your Teams/)).toHaveAccessibleName(/^Your Teams, ?1$/);
+
+    await userEvent.click(toggle(/^All Teams/));
+    expect(await screen.findByRole("link", { name: "Billing" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("3 Teams · All Teams");
+    expect(new URLSearchParams(window.location.search).get("mine")).toBe("false");
+  });
+
+  it("shows All Teams by default for an Account on no Team", async () => {
+    useTeams([billing, payroll]);
+    renderApp("/o/contoso/teams");
+    expect(await screen.findByRole("status")).toHaveTextContent("2 Teams · All Teams");
+    expect(screen.getByRole("link", { name: "Billing" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Payroll" })).toBeInTheDocument();
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => {
+      expect(toggle(/^Your Teams/)).toHaveAccessibleName(/^Your Teams, ?0$/);
+    });
+
+    await userEvent.click(toggle(/^Your Teams/));
+    expect(await screen.findByText("You aren’t on a Team")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all Teams" }));
+    expect(await screen.findByRole("link", { name: "Billing" })).toBeInTheDocument();
+  });
+
+  it("restores the search and toggle from the URL, and asks the API for them", async () => {
+    const asked: URLSearchParams[] = [];
+    useTeams([billing, payments, payroll], asked);
+    renderApp("/o/contoso/teams?mine=false&q=pay");
+    expect(await screen.findByRole("status")).toHaveTextContent("2 Teams · All Teams · “pay”");
+    expect(screen.getByRole("searchbox", { name: "Team name contains" })).toHaveValue("pay");
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("link", { name: "Payroll" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
+    expect(
+      asked.some(
+        (p) => p.get("q") === "pay" && p.get("mine") === "false" && p.get("limit") === "200",
+      ),
+    ).toBe(true);
+  });
+
+  it("puts the search in the URL, and offers Clear filters when nothing matches", async () => {
+    const asked: URLSearchParams[] = [];
+    useTeams([billing, payments, payroll], asked);
+    renderApp("/o/contoso/teams?mine=true");
+    expect(await screen.findByRole("status")).toHaveTextContent("1 Team · Your Teams");
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Team name contains" }), "roll");
+    expect(await screen.findByText("Nothing matches")).toBeInTheDocument();
+    expect(
+      screen.getByText("None of your Teams has a name containing “roll”."),
+    ).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("roll");
+    expect(asked.at(-1)?.get("q")).toBe("roll");
+
+    // Clear filters clears the search, and keeps the toggle on Your Teams.
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 Team · Your Teams$/);
+    });
+    expect(screen.getByRole("link", { name: "Payments" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Team name contains" })).toHaveValue("");
+    expect(new URLSearchParams(window.location.search).get("mine")).toBe("true");
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+  });
+
+  it("says when the list is cut short", async () => {
+    const many = Array.from({ length: 205 }, (_, i) => ({
+      ...billing,
+      id: `a0a0a0a0-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      name: `Team ${String(i).padStart(3, "0")}`,
+    }));
+    useTeams(many);
+    renderApp("/o/contoso/teams");
+    expect(await screen.findByRole("status")).toHaveTextContent("205 Teams · All Teams");
+    expect(
+      screen.getByText("Showing 200 of 205 Teams. Search by name to narrow the list."),
+    ).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Teams" })).getAllByRole("link")).toHaveLength(
+      200,
+    );
+  });
+
+  it("doesn't say so when every Team is listed", async () => {
+    useTeams([billing, payroll]);
+    renderApp("/o/contoso/teams");
+    expect(await screen.findByRole("status")).toHaveTextContent("2 Teams · All Teams");
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+  });
+});
+
 describe("Teams", () => {
   it("lists Teams and creates one", async () => {
     const sent: unknown[] = [];
