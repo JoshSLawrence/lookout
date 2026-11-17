@@ -456,7 +456,8 @@ func TestGraphSendsMIMEAsTheSender(t *testing.T) {
 
 // TestGraphCachesTokens: a run of emails through one connection asks
 // Entra for one token; a changed client secret, a token near its expiry
-// and a token Graph refuses each get a new one.
+// and a token Graph refuses (401) or that lacks a role (403) each get a
+// new one.
 func TestGraphCachesTokens(t *testing.T) {
 	f := &fakeEntraAndGraph{}
 	g := newGraph(t, f)
@@ -489,6 +490,19 @@ func TestGraphCachesTokens(t *testing.T) {
 	send(conn)
 	if len(f.tokenForms) != 3 {
 		t.Fatalf("after Graph refused a token, %d token requests in all, want 3", len(f.tokenForms))
+	}
+
+	// Graph forbids the send, as before an admin grants Mail.Send: once
+	// they have, the next email gets a new token, with the role, rather
+	// than reusing the one without it until it expires.
+	f.sendCode, f.sendBody = http.StatusForbidden, `{"error":{"code":"ErrorAccessDenied","message":"Access is denied."}}`
+	if err := g.Send(t.Context(), conn, msg); err == nil {
+		t.Fatal("Send succeeded")
+	}
+	f.sendCode, f.sendBody = 0, ""
+	send(conn)
+	if len(f.tokenForms) != 4 {
+		t.Fatalf("after Graph forbade a send, %d token requests in all, want 4", len(f.tokenForms))
 	}
 
 	// A token with less than five minutes left isn't reused.
