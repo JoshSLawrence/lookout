@@ -458,7 +458,7 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 
 	// 1. Which client secret is the stored one?
 	keyID, endAt, status := t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus
-	unsureSince := t.row.ExpiryUnsureSince
+	unsureSince, byOutage := t.row.ExpiryUnsureSince, t.row.ExpiryUnseenByOutage
 	unsureExpiry := false
 	var outage error
 	if status == ExpiryKnown && keyID != nil && t.app != nil && !slices.ContainsFunc(t.secrets, func(s dbq.ClientSecretView) bool { return s.KeyID == *keyID }) {
@@ -481,12 +481,12 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 			switch secrets, sees, err := r.candidates(ctx, log, t, since); sees {
 			case seen:
 				found, st, soonest := match(value.Reveal(), secrets, since, keys)
-				keyID, endAt, status, unsureSince = nil, soonest, st, nil
+				keyID, endAt, status, unsureSince, byOutage = nil, soonest, st, nil, false
 				if found != nil {
 					keyID, endAt = &found.KeyID, found.End
 				}
 			case unseen:
-				keyID, endAt, status, unsureSince = nil, nil, ExpiryUnseen, nil
+				keyID, endAt, status, unsureSince, byOutage = nil, nil, ExpiryUnseen, nil, false
 			case unsure:
 				if unsureSince == nil {
 					unsureSince = &now
@@ -499,15 +499,19 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 				} else {
 					// It has kept failing for too long to wait any more.
 					log.WarnContext(ctx, "reading the connection's app registration has failed for too long: counting it as unseen", "unsure_since", *unsureSince)
-					keyID, endAt, status, outage = nil, nil, ExpiryUnseen, err
+					keyID, endAt, status, byOutage, outage = nil, nil, ExpiryUnseen, true, err
 				}
 			}
 		}
+	} else {
+		// Lookout knows it without reading the app registration: any run
+		// of failures is over.
+		unsureSince, byOutage = nil, false
 	}
 	blocked := t.blocked()
 	n, err := r.q.RecordSelfRotationCheck(ctx, dbq.RecordSelfRotationCheckParams{
 		ID: t.row.ID, Generation: t.row.Generation, KeyID: keyID, EndAt: endAt, ExpiryStatus: status, Blocked: (*string)(blocked),
-		ExpiryUnsureSince: unsureSince,
+		ExpiryUnsureSince: unsureSince, ExpiryUnseenByOutage: byOutage,
 	})
 	if err != nil {
 		return OutcomeSkipped, fmt.Errorf("record the check: %w", err)
@@ -517,7 +521,7 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 		return OutcomeSkipped, nil
 	}
 	t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus, t.row.Blocked = keyID, endAt, status, (*string)(blocked)
-	t.row.ExpiryUnsureSince = unsureSince
+	t.row.ExpiryUnsureSince, t.row.ExpiryUnseenByOutage = unsureSince, byOutage
 	if !unsureExpiry {
 		if err := r.noticeExpiryUnknown(ctx, t, outage); err != nil {
 			return OutcomeSkipped, err
@@ -585,7 +589,7 @@ func (r *Rotator) noticeExpiryUnknown(ctx context.Context, t target, outage erro
 	}
 	reason := expiryAdvice(t.row.ExpiryStatus, outage != nil, t.advice())
 	if outage != nil {
-		reason += " " + azure.ProblemOf(outage).Advice()
+		reason += " " + azure.Advice(outage)
 	}
 	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		n, err := q.RecordExpiryUnknownNotified(ctx, params)

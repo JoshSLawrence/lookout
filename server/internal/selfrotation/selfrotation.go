@@ -165,12 +165,11 @@ func upper(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// unseenByOutage reports whether the row is unseen because its last look
-// came after UnsureFor of failures that may pass, rather than a definite
-// answer.
+// unseenByOutage reports whether the row is unseen because reading its
+// app registration kept failing for UnsureFor in a way that may pass,
+// rather than because of a definite answer.
 func unseenByOutage(row dbq.ConnectionSelfRotation) bool {
-	return row.ExpiryStatus == ExpiryUnseen && row.ExpiryUnsureSince != nil && row.LastCheckedAt != nil &&
-		!row.LastCheckedAt.Before(row.ExpiryUnsureSince.Add(UnsureFor))
+	return row.ExpiryStatus == ExpiryUnseen && row.ExpiryUnseenByOutage
 }
 
 // expiryAdvice says why Lookout doesn't know when the stored client secret

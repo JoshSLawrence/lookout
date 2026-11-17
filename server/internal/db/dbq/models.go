@@ -194,6 +194,7 @@ type ConnectionSelfRotation struct {
 	LastCheckedAt           *time.Time
 	UpdatedAt               time.Time
 	ExpiryUnsureSince       *time.Time
+	ExpiryUnseenByOutage    bool
 }
 
 type ConnectionSupersededClientSecret struct {

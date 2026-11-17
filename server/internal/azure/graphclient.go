@@ -158,6 +158,22 @@ func (t *graphTenant) token() (*oauth2.Token, error) {
 	return tok, nil
 }
 
+// retryableTokenCodes are the AADSTS codes of token request failures that
+// Microsoft documents as transient, so a retry later may succeed, although
+// Entra often answers them with a 400. With the OAuth error
+// temporarily_unavailable, they're the token failures Temporary counts as
+// temporary whatever the status. See
+// https://learn.microsoft.com/entra/identity-platform/reference-error-codes.
+var retryableTokenCodes = map[string]string{
+	"50033": "RetryableError",
+	"50196": "LoopDetected",
+	"90006": "ExternalServerRetryableError",
+	"90024": "RequestBudgetExceededError",
+	"90033": "MsodsServiceUnavailable",
+	"90055": "TenantThrottlingError",
+	"90090": "GraphRetryableError",
+}
+
 // tokenError turns a failed token request into a *ConnectionError.
 func tokenError(err error) error {
 	if err == nil {
@@ -175,6 +191,10 @@ func tokenError(err error) error {
 		status := 0
 		if re.Response != nil {
 			status = re.Response.StatusCode
+		}
+		if _, ok := retryableTokenCodes[code]; ok || re.ErrorCode == "temporarily_unavailable" {
+			// Entra says to try again later, often with a 400.
+			return &ConnectionError{Problem: ProblemFailed, Err: detail, Status: status, Retryable: true}
 		}
 		switch code {
 		case "7000215":

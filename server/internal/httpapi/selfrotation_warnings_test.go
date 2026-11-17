@@ -213,13 +213,13 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 
 	// After a day of them in a row, Lookout can't see it, and says why.
 	h.exec(`UPDATE connection_self_rotations SET expiry_unsure_since = now() - interval '25 hours' WHERE id = $1`, id)
-	fail = temporary[0]
+	fail = temporary[1] // Graph throttled the last read.
 	check(selfrotation.ExpiryUnseen)
 	texts := unknownMail()
 	if len(texts) != 1 {
 		t.Fatalf("%d Expiry unknown emails after a day of temporary Graph failures, want 1", len(texts))
 	}
-	if !strings.Contains(texts[0], "kept failing for more than 24 hours") || !strings.Contains(texts[0], azure.ProblemUnreachable.Advice()) {
+	if !strings.Contains(texts[0], "kept failing for more than 24 hours") || !strings.Contains(texts[0], "throttling Lookout") {
 		t.Errorf("the Expiry unknown email doesn't say why or what to do:\n%s", texts[0])
 	}
 	if sr := h.mailSelfRotation(o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "kept failing for more than 24 hours") {
@@ -263,6 +263,14 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 	check(selfrotation.ExpiryKnown)
 	if sr := h.mailSelfRotation(o.avery); sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != created.KeyID {
 		t.Fatalf("self-rotation once Graph answers = %+v", sr)
+	}
+
+	// A look that knows the expiry without reading the app registration
+	// ends any run of failures left over.
+	h.exec(`UPDATE connection_self_rotations SET expiry_unsure_since = now() - interval '1 hour' WHERE id = $1`, id)
+	check(selfrotation.ExpiryKnown)
+	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND expiry_unsure_since IS NULL AND NOT expiry_unseen_by_outage`, id); n != 1 {
+		t.Error("a look that knew the expiry left a run of failures in place")
 	}
 }
 

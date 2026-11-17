@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"golang.org/x/oauth2"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
@@ -510,6 +511,50 @@ func TestTemporary(t *testing.T) {
 	} {
 		if got := Temporary(tc.err); got != tc.want {
 			t.Errorf("%s: Temporary(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+		}
+	}
+	// Token failures Microsoft documents as transient, answered with a 400.
+	refusal := func(errorCode, description string) error {
+		return tokenError(&oauth2.RetrieveError{
+			Response: &http.Response{StatusCode: http.StatusBadRequest}, ErrorCode: errorCode, ErrorDescription: description,
+		})
+	}
+	for _, code := range []string{"50033", "50196", "90006", "90024", "90033", "90055", "90090"} {
+		if _, ok := retryableTokenCodes[code]; !ok {
+			t.Errorf("AADSTS%s isn't in retryableTokenCodes", code)
+		}
+		err := refusal("invalid_request", "AADSTS"+code+": try again later.")
+		if !Temporary(err) {
+			t.Errorf("AADSTS%s with a 400: Temporary(%v) = false, want true", code, err)
+		}
+		if got := Advice(err); got != throttledAdvice {
+			t.Errorf("AADSTS%s: Advice = %q, want the throttling advice", code, got)
+		}
+	}
+	if err := refusal("temporarily_unavailable", "The server is temporarily unavailable."); !Temporary(err) {
+		t.Errorf("temporarily_unavailable with a 400: Temporary(%v) = false, want true", err)
+	}
+	if err := refusal("invalid_grant", "AADSTS53003: Access has been blocked by Conditional Access policies."); Temporary(err) {
+		t.Errorf("AADSTS53003 with a 400: Temporary(%v) = true, want false", err)
+	}
+}
+
+// TestAdvice covers what Lookout says to do about a failure: throttling
+// gets advice of its own.
+func TestAdvice(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"Graph throttled", fmt.Errorf("read: %w", graphError(http.StatusTooManyRequests, nil)), throttledAdvice},
+		{"token throttled", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS50196"), Status: http.StatusTooManyRequests}, throttledAdvice},
+		{"unreachable", graphError(http.StatusServiceUnavailable, nil), ProblemUnreachable.Advice()},
+		{"consent missing", graphError(http.StatusForbidden, nil), ProblemConsentMissing.Advice()},
+		{"timeout", context.DeadlineExceeded, ProblemFailed.Advice()},
+	} {
+		if got := Advice(tc.err); got != tc.want {
+			t.Errorf("%s: Advice = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
