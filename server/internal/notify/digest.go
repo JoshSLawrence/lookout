@@ -49,6 +49,12 @@ type DigestSection struct {
 	// Skipped is how many events the section leaves out because Lookout
 	// couldn't read them.
 	Skipped int `json:"skipped,omitempty"`
+	// SkippedURL, if set, is where the recipients can see what happened
+	// instead: the Team's Activity, in a Team digest, whose recipients are
+	// all its Team members, or the audit log, in an Organization admin's
+	// Organization digest. It's empty for anyone who can't open either, and
+	// then the digest doesn't point anywhere.
+	SkippedURL string `json:"skippedUrl,omitempty"`
 	// ListURL is where in Lookout to look further: the master list,
 	// filtered as closely as it fits what the section covers, or a page
 	// ListLabel names.
@@ -144,8 +150,11 @@ type digestSectionView struct {
 	// SeeAllText says the same, with the URL, in the text part.
 	SeeAll     richText
 	SeeAllText string
-	// Skipped says how many events Lookout couldn't read, if any.
-	Skipped string
+	// Skipped says how many events Lookout couldn't read, if any, and
+	// where to look instead, if the recipient can; SkippedText says the
+	// same, with the URL, in the text part.
+	Skipped     richText
+	SkippedText string
 }
 
 // listed implements itemLimiter: the most items a section lists.
@@ -205,13 +214,19 @@ func newDigestView(d DigestData) (digestView, error) {
 	}
 	v.Eyebrow = newEyebrow(p, v.Context)
 
+	// Where to see events a digest couldn't read: a Team's Activity, or
+	// the audit log.
+	look := "Check the audit log"
+	if d.TeamName != "" {
+		look = "Check the " + d.TeamName + " Team’s Activity"
+	}
 	since, err := newDigestSection(d.Since, clock, "Since the last digest", clock.period(d.PeriodStart, d.PeriodEnd),
-		"Events since the last digest")
+		"Events since the last digest", look)
 	if err != nil {
 		return digestView{}, err
 	}
 	upcoming, err := newDigestSection(d.Upcoming, clock, "Coming up before the next digest", "Until "+clock.at(d.NextDigestAt, true),
-		"Due before the next digest")
+		"Due before the next digest", look)
 	if err != nil {
 		return digestView{}, err
 	}
@@ -243,8 +258,9 @@ func truncate(s string, n int) string {
 }
 
 // newDigestSection lays out the section s under heading, with aside on its
-// right. Its table has caption.
-func newDigestSection(s DigestSection, clock digestClock, heading, aside, caption string) (digestSectionView, error) {
+// right. Its table has caption. look is the text of the link to
+// s.SkippedURL.
+func newDigestSection(s DigestSection, clock digestClock, heading, aside, caption, look string) (digestSectionView, error) {
 	v := digestSectionView{
 		Heading: heading, Rule: strings.Repeat("-", utf8.RuneCountInString(heading)), Aside: aside,
 		Any: s.Total > 0 || len(s.Items) > 0,
@@ -307,11 +323,16 @@ func newDigestSection(s DigestSection, clock digestClock, heading, aside, captio
 		}
 		v.SeeAll, v.SeeAllText = richText{Parts: parts}, strings.Join(text, "\n")
 	}
-	switch {
-	case s.Skipped == 1:
-		v.Skipped = "Lookout couldn’t read 1 more event, so it’s left out. Check the audit log."
-	case s.Skipped > 1:
-		v.Skipped = fmt.Sprintf("Lookout couldn’t read %d more events, so they’re left out. Check the audit log.", s.Skipped)
+	if s.Skipped > 0 {
+		text := fmt.Sprintf("Lookout couldn’t read %d more events, so they’re left out.", s.Skipped)
+		if s.Skipped == 1 {
+			text = "Lookout couldn’t read 1 more event, so it’s left out."
+		}
+		v.Skipped, v.SkippedText = richText{Parts: []textPart{{Text: text}}}, text
+		if s.SkippedURL != "" {
+			v.Skipped.Parts = append(v.Skipped.Parts, textPart{Text: " "}, textPart{Text: look, URL: s.SkippedURL}, textPart{Text: "."})
+			v.SkippedText += " " + look + ":\n" + s.SkippedURL
+		}
 	}
 	return v, nil
 }

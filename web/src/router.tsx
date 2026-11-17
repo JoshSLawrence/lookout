@@ -39,6 +39,7 @@ import { SubscriptionsPage } from "./pages/org/SubscriptionsPage";
 import { OrgLayout } from "./pages/org/OrgLayout";
 import { TeamPage } from "./pages/org/TeamPage";
 import { validateTeamsSearch, type TeamsSearch } from "./pages/org/teamsSearch";
+import { validateTeamSearch, type TeamSearch } from "./teamSearch";
 import { TeamsPage } from "./pages/org/TeamsPage";
 import { PlatformAuditPage } from "./pages/platform/PlatformAuditPage";
 import { PlatformLayout } from "./pages/platform/PlatformLayout";
@@ -210,6 +211,7 @@ const teamRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/teams/$teamId",
   staticData: { crumb: TeamCrumb, crumbParent: teamsRoute },
+  validateSearch: (search: Record<string, unknown>): TeamSearch => validateTeamSearch(search),
   component: TeamPage,
 });
 

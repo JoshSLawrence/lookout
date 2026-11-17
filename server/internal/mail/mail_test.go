@@ -376,6 +376,8 @@ type fakeEntraAndGraph struct {
 	gotPath    string
 	gotAuth    string
 	tokenForms []string
+	// expiresIn is the tokens' lifetime in seconds; 0 means an hour.
+	expiresIn int
 }
 
 func (f *fakeEntraAndGraph) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -389,7 +391,11 @@ func (f *fakeEntraAndGraph) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided.\r\nTrace ID: x"}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"access_token":"graph-access-token","token_type":"Bearer","expires_in":3600}`)
+		expiresIn := f.expiresIn
+		if expiresIn == 0 {
+			expiresIn = 3600
+		}
+		_, _ = fmt.Fprintf(w, `{"access_token":"graph-access-token","token_type":"Bearer","expires_in":%d}`, expiresIn)
 	case strings.HasSuffix(r.URL.Path, "/sendMail"):
 		f.gotPath = r.URL.EscapedPath()
 		f.gotAuth = r.Header.Get("Authorization")
@@ -445,6 +451,70 @@ func TestGraphSendsMIMEAsTheSender(t *testing.T) {
 	_, body := parts(t, f.sentMIME)
 	if body["text/html"] != msg.HTML {
 		t.Errorf("sent HTML = %q", body["text/html"])
+	}
+}
+
+// TestGraphCachesTokens: a run of emails through one connection asks
+// Entra for one token; a changed client secret, a token near its expiry
+// and a token Graph refuses (401) or that lacks a role (403) each get a
+// new one.
+func TestGraphCachesTokens(t *testing.T) {
+	f := &fakeEntraAndGraph{}
+	g := newGraph(t, f)
+	send := func(c lmail.Connection) {
+		t.Helper()
+		if err := g.Send(t.Context(), c, msg); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+	}
+	send(conn)
+	send(conn)
+	send(conn)
+	if len(f.tokenForms) != 1 {
+		t.Fatalf("three emails asked for %d tokens, want 1", len(f.tokenForms))
+	}
+
+	rotated := conn
+	rotated.ClientSecret = logging.Secret(canary + "-rotated")
+	send(rotated)
+	if len(f.tokenForms) != 2 {
+		t.Fatalf("a new client secret asked for %d tokens in all, want 2", len(f.tokenForms))
+	}
+
+	// Graph refuses the token: the next email gets a new one.
+	f.sendCode, f.sendBody = http.StatusUnauthorized, `{"error":{"code":"InvalidAuthenticationToken","message":"Access token has expired."}}`
+	if err := g.Send(t.Context(), conn, msg); err == nil {
+		t.Fatal("Send succeeded")
+	}
+	f.sendCode, f.sendBody = 0, ""
+	send(conn)
+	if len(f.tokenForms) != 3 {
+		t.Fatalf("after Graph refused a token, %d token requests in all, want 3", len(f.tokenForms))
+	}
+
+	// Graph forbids the send, as before an admin grants Mail.Send: once
+	// they have, the next email gets a new token, with the role, rather
+	// than reusing the one without it until it expires.
+	f.sendCode, f.sendBody = http.StatusForbidden, `{"error":{"code":"ErrorAccessDenied","message":"Access is denied."}}`
+	if err := g.Send(t.Context(), conn, msg); err == nil {
+		t.Fatal("Send succeeded")
+	}
+	f.sendCode, f.sendBody = 0, ""
+	send(conn)
+	if len(f.tokenForms) != 4 {
+		t.Fatalf("after Graph forbade a send, %d token requests in all, want 4", len(f.tokenForms))
+	}
+
+	// A token with less than five minutes left isn't reused.
+	short := &fakeEntraAndGraph{expiresIn: 240}
+	gs := newGraph(t, short)
+	for range 2 {
+		if err := gs.Send(t.Context(), conn, msg); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+	}
+	if len(short.tokenForms) != 2 {
+		t.Errorf("tokens about to expire were reused: %d token requests, want 2", len(short.tokenForms))
 	}
 }
 

@@ -3749,7 +3749,7 @@ export interface components {
             /** @description One of these Teams claims the app registration. Not with `teamNamePattern`. */
             teamIds?: string[];
             /**
-             * @description The name of the Team that claims the app registration matches this, such as `payments-*`. Not with `teamIds`.
+             * @description The name of the Team that claimed the app registration when the event happened matches this, such as `payments-*`. It's matched against the Team's name when the email is delivered, so renaming a Team changes what the pattern matches from then on. Not with `teamIds`.
              * @example payments-*
              */
             teamNamePattern?: string;

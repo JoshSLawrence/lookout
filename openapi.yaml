@@ -7312,7 +7312,12 @@ components:
         teamNamePattern:
           type: string
           maxLength: 100
-          description: The name of the Team that claims the app registration matches this, such as `payments-*`. Not with `teamIds`.
+          description: >-
+            The name of the Team that claimed the app registration when the
+            event happened matches this, such as `payments-*`. It's matched
+            against the Team's name when the email is delivered, so renaming
+            a Team changes what the pattern matches from then on. Not with
+            `teamIds`.
           example: payments-*
         appRegistrationIds:
           type: array

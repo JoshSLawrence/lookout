@@ -117,6 +117,11 @@ type Filter struct {
 	// ClientSecret keeps the app registration with this client secret, by
 	// app registration and key ID.
 	ClientSecret *ClientSecretRef
+	// WithoutConnectionApps leaves out connection app registrations, an
+	// Entra connection's or the Mail connection's: Lookout rotates their
+	// client secrets itself, and emails about them go to Organization
+	// admins, never to Subscriptions.
+	WithoutConnectionApps bool
 }
 
 // ClientSecretRef names one client secret: its app registration's ID in
@@ -352,6 +357,9 @@ func (f Filter) buildRule(q *listQuery) {
 	}
 	if f.NamePattern != "" {
 		q.add(`a.sort_name LIKE subscription_like_pattern(@name_pattern::text) ESCAPE '\'`, "name_pattern", f.NamePattern)
+	}
+	if f.WithoutConnectionApps {
+		q.add("NOT a.is_entra_connection AND NOT a.is_mail_connection")
 	}
 	if f.ClientSecret != nil {
 		q.add(`a.id = @client_secret_app_registration_id AND EXISTS (SELECT 1 FROM client_secrets x
