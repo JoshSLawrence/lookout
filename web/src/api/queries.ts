@@ -466,6 +466,23 @@ export const teamCountQuery = (orgSlug: string, filters: TeamFilters) =>
     retry: retryTransient,
   });
 
+/** How many of the Account's Teams the Overview lists. */
+export const YOUR_TEAMS_LIMIT = 10;
+
+/** The Overview's Your Teams: the first of the Account's Teams, by name, and how many it's on. */
+export const yourTeamsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "yours"],
+    queryFn: async () =>
+      unwrap(
+        "Loading your Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { mine: true, limit: YOUR_TEAMS_LIMIT } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
 export const teamQuery = (orgSlug: string, teamId: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams", teamId],

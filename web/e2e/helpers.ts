@@ -131,3 +131,29 @@ export async function inviteDana(
   await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
   await danaContext.close();
 }
+
+/**
+ * Invites Mallory to the Organization open in page, and has her accept in
+ * a browser context of her own, whose page it returns. (Mallory, not
+ * Blake: other tests rely on Blake belonging to no Organization.
+ * Invitations match only the UPN, so hers is mallory@tailspin.example.)
+ */
+export async function inviteMallory(
+  page: Page,
+  browser: Browser,
+  org: { name: string; slug: string },
+) {
+  await openInvitations(page);
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await page.getByRole("textbox", { name: "Email address" }).fill("mallory@tailspin.example");
+  await page.getByRole("button", { name: "Send Invitation" }).click();
+  await expect(page.getByRole("row", { name: /mallory@tailspin\.example/ })).toContainText(
+    "Pending",
+  );
+  const mallory = await (await browser.newContext()).newPage();
+  await signIn(mallory, /Mallory Spoofer/);
+  await openAccountPage(mallory);
+  await mallory.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
+  await expect(mallory).toHaveURL(new RegExp(`/o/${org.slug}$`));
+  return mallory;
+}
