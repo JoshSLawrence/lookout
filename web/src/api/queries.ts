@@ -1063,6 +1063,32 @@ export async function cancelClaimRequest(orgSlug: string, claimRequestId: string
   );
 }
 
+// --- Membership requests ------------------------------------------------------
+
+/**
+ * Asks to join a Team as a Team member, with an optional message for its
+ * Team owners.
+ */
+export async function createMembershipRequest(orgSlug: string, teamId: string, message: string) {
+  return unwrap(
+    "Asking to join the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", {
+      params: { path: { orgSlug, teamId } },
+      body: message.trim() ? { message: message.trim() } : {},
+    }),
+  );
+}
+
+/** Withdraws your own pending Membership request. */
+export async function cancelMembershipRequest(orgSlug: string, membershipRequestId: string) {
+  return unwrap(
+    "Cancelling the Membership request",
+    await api.POST("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel", {
+      params: { path: { orgSlug, membershipRequestId } },
+    }),
+  );
+}
+
 // --- Organization defaults ---------------------------------------------------
 
 export const orgDefaultsQuery = (orgSlug: string) =>

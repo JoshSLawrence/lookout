@@ -614,7 +614,7 @@ describe("Teams for members who aren't Organization admins", () => {
     expect(within(owners).getByRole("cell", { name: "Blake Member" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team owners to add you.",
+        "Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team owners to add you, or request to join.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /^Members, ?2$/ })).toBeInTheDocument();
