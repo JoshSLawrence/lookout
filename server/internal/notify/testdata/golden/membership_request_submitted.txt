@@ -1,0 +1,10 @@
+Sam Rivera asked to join the Payments Team in Contoso
+as a Team member. One of its Team owners, or an Organization admin, must
+approve or deny the request.
+
+Message:
+I'm on call for the payroll export from next month.
+
+Approve or deny it on the Requests page:
+
+https://lookout.contoso.example/o/contoso/requests?kind=membership&teamId=1

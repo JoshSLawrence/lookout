@@ -1,0 +1,7 @@
+Alex Morgan approved your request to join the Payments Team in
+Contoso. You're a Team member now: you can edit the Notes on
+the Team's app registrations, and you receive its notification emails.
+
+Open the Team:
+
+https://lookout.contoso.example/o/contoso/teams/1

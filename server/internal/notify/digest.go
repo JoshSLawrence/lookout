@@ -79,7 +79,7 @@ func localTime(t time.Time, tz string) string {
 	if err != nil {
 		loc = time.UTC
 	}
-	return t.In(loc).Format("Mon 2 January 2006, 15:04 MST")
+	return t.In(loc).Format("Mon 2 Jan 2006, 15:04 MST")
 }
 
 // sectionView is a digest section and the time zone to show its times in.

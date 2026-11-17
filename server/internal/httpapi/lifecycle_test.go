@@ -200,11 +200,11 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 	}
 	m := headsUp[0]
 	rotatesOn := end.Add(-30 * day).UTC()
-	if !strings.HasSuffix(m.Subject, "rotates on "+rotatesOn.Format("2 January 2006")) {
+	if !strings.HasSuffix(m.Subject, "rotates on "+rotatesOn.Format("2 Jan 2006")) {
 		t.Errorf("Heads-up subject = %q", m.Subject)
 	}
 	wantMentions(t, m, "hr-portal", key.String(), *cur.Hint, appURL, "contoso-hr-portal-client-secret",
-		rotatesOn.Format("2 January 2006 at 15:04 UTC"), end.UTC().Format("2 January 2006 at 15:04 UTC"))
+		rotatesOn.Format("2 Jan 2006, 15:04 UTC"), end.UTC().Format("2 Jan 2006, 15:04 UTC"))
 
 	// The rotation threshold (30 days) trips: Rotated, to the same people.
 	clock.Set(end.Add(-30*day + time.Hour))
@@ -241,7 +241,7 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 		t.Fatalf("Deletion warning went to %v, want %v", got, everyone)
 	}
 	wantMentions(t, warning[0], "hr-portal", key.String(), *cur.Hint, appURL, "cleanup deletes it",
-		end.UTC().Format("2 January 2006 at 15:04 UTC"))
+		end.UTC().Format("2 Jan 2006, 15:04 UTC"))
 
 	// It expires: cleanup deletes it, and Deleted goes out. Nothing more is
 	// due about it: it was never unmanaged, so no Expired.
@@ -369,7 +369,7 @@ func TestLifecycleEventsOfUnmanagedClientSecrets(t *testing.T) {
 		if got := recipients(warnings); !slices.Equal(got, team) {
 			t.Fatalf("the %d-day Expiry warning went to %v, want %v", offset, got, team)
 		}
-		wantMentions(t, warnings[0], "ci-next", ciNext.String(), "unmanaged", ciNextEnd.UTC().Format("2 January 2006 at 15:04 UTC"))
+		wantMentions(t, warnings[0], "ci-next", ciNext.String(), "unmanaged", ciNextEnd.UTC().Format("2 Jan 2006, 15:04 UTC"))
 	}
 	if n := h.eventsAbout(notify.KindExpiryWarning, ciNext); n != 3 {
 		t.Errorf("%d Expiry warning events about ci-next, want 3", n)

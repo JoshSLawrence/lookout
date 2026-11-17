@@ -1,0 +1,16 @@
+Rotation failed: the Mail connection
+
+Lookout couldn't rotate the client secret of the Mail connection in
+Contoso, on the app registration Lookout Mail. It has
+failed 2 times in a row.
+
+Lookout still uses the client secret it has, which keeps working until it
+expires. It expires 2 Dec 2026, 09:30 UTC: fix this before then.
+
+What went wrong, and what to do:
+Graph answered HTTP 403 (Forbidden) to addPassword: the Entra connection of Contoso isn't an owner of the Mail connection's app registration.
+Add it as an owner in Entra, then force a rotation.
+
+Lookout keeps trying.
+
+https://lookout.contoso.example/o/contoso/settings/mail

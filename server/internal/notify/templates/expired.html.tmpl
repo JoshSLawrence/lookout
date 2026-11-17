@@ -2,19 +2,16 @@
 <h1 style="margin:0 0 16px;font-size:20px;">Expired: a client secret of {{.AppRegistrationName}}</h1>
 <p>A client secret of the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}{{if .TeamName}}, claimed by the <strong>{{.TeamName}}</strong> Team,{{end}} expired on {{date .ExpiresAt}}.</p>
 <table style="border-collapse:collapse;margin:16px 0;font-size:14px;">
-  <tr><td style="padding:2px 12px 2px 0;color:#57534e;">Client secret</td><td>{{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}</td></tr>
-  <tr><td style="padding:2px 12px 2px 0;color:#57534e;">Key ID</td><td><code>{{.KeyID}}</code></td></tr>
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Client secret</td><td>{{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}</td></tr>
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Key ID</td><td><code>{{.KeyID}}</code></td></tr>
   {{- if .Hint}}
-  <tr><td style="padding:2px 12px 2px 0;color:#57534e;">Hint</td><td><code>{{.Hint}}</code></td></tr>
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Hint</td><td><code>{{.Hint}}</code></td></tr>
   {{- end}}
-  <tr><td style="padding:2px 12px 2px 0;color:#57534e;">Expiry</td><td>{{date .ExpiresAt}}</td></tr>
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Expiry</td><td>{{date .ExpiresAt}}</td></tr>
 </table>
 <p><strong>What happens next:</strong> anything still using it can no longer sign in with it. It’s unmanaged, and Lookout never deletes unmanaged client secrets: once nothing uses it, remove it from the app registration in Entra.</p>
 {{if .AppRegistrationURL -}}
-<p style="margin:24px 0;">
-  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
-</p>
-<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{template "button" (button "Open the app registration" .AppRegistrationURL)}}
+<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="{{.AppRegistrationURL}}" style="color:#b43b0a;">{{.AppRegistrationURL}}</a></p>
 {{- end}}
 {{- end}}
-{{template "layout" .}}

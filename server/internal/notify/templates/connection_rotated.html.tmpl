@@ -6,10 +6,7 @@
 <p>The client secret it replaced (key ID <code>{{.SupersededKeyID}}</code>) is superseded: it stays valid until it expires, and then Lookout removes it from the app registration.</p>
 {{- end}}
 {{if .SettingsURL -}}
-<p style="margin:24px 0;">
-  <a href="{{.SettingsURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the connection’s settings</a>
-</p>
-<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.SettingsURL}}">{{.SettingsURL}}</a></p>
+{{template "button" (button "Open the connection’s settings" .SettingsURL)}}
+<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="{{.SettingsURL}}" style="color:#b43b0a;">{{.SettingsURL}}</a></p>
 {{- end}}
 {{- end}}
-{{template "layout" .}}

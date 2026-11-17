@@ -5,13 +5,10 @@
 <p>The current client secret expires <strong>{{date .CurrentExpiresAt}}</strong>. Nothing using it breaks before then, but fix this before it does.</p>
 {{- end}}
 <p style="margin:16px 0 4px;font-weight:600;">What went wrong, and what to do</p>
-<p style="margin:0;white-space:pre-wrap;border-left:3px solid #e7e5e4;padding-left:12px;">{{.Error}}</p>
+<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">{{.Error}}</p>
 <p>Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.</p>
 {{if .AppRegistrationURL -}}
-<p style="margin:24px 0;">
-  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
-</p>
-<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{template "button" (button "Open the app registration" .AppRegistrationURL)}}
+<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="{{.AppRegistrationURL}}" style="color:#b43b0a;">{{.AppRegistrationURL}}</a></p>
 {{- end}}
 {{- end}}
-{{template "layout" .}}
