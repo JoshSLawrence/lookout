@@ -27,6 +27,7 @@ import { TeamActivity } from "../../components/Activity";
 import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
+import { RequestToJoin } from "../../components/RequestToJoin";
 import { SubscriptionsPanel } from "../../components/Subscriptions";
 import {
   Avatar,
@@ -179,6 +180,7 @@ export function TeamPage() {
         }
         actions={
           <>
+            <RequestToJoin orgSlug={orgSlug} team={t} placement="header" />
             {canManage && (
               <AddMemberDialog orgSlug={orgSlug} team={t} onTeam={onTeam} onAdded={refresh} />
             )}
@@ -352,7 +354,7 @@ function TeamOwners({ team }: { team: Team }) {
       <Callout tone="info">
         <p>
           Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team
-          owners to add you.
+          owners to add you, or request to join.
         </p>
       </Callout>
       <Table head={["Team owner"]} label={`Team owners of ${team.name}`} className="mt-4">

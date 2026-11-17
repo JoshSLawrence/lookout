@@ -1162,6 +1162,20 @@ export async function decideMembershipRequest(
       );
 }
 
+/**
+ * Asks to join a Team as a Team member, with an optional message for its
+ * Team owners.
+ */
+export async function createMembershipRequest(orgSlug: string, teamId: string, message: string) {
+  return unwrap(
+    "Asking to join the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", {
+      params: { path: { orgSlug, teamId } },
+      body: message.trim() ? { message: message.trim() } : {},
+    }),
+  );
+}
+
 /** Withdraws your own pending Membership request. */
 export async function cancelMembershipRequest(orgSlug: string, membershipRequestId: string) {
   return unwrap(

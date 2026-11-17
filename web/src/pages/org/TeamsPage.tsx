@@ -5,6 +5,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 
 import type { Team } from "../../api/client";
 import { createTeam, teamCountQuery, teamListQuery } from "../../api/queries";
+import { RequestToJoin } from "../../components/RequestToJoin";
 import {
   Button,
   Callout,
@@ -22,6 +23,8 @@ import {
   Table,
   cx,
   pageWidth,
+  stickyActions,
+  stickyActionsHead,
   type Column,
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
@@ -29,7 +32,13 @@ import { teamRoleLabel } from "../../labels";
 import { MAX_TEAM_QUERY_LENGTH, validateTeamsSearch, type TeamsSearch } from "./teamsSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
-const head: Column[] = ["Team", "Team owners", { label: "Members", kind: "num" }, "Your role"];
+const head: Column[] = [
+  "Team",
+  "Team owners",
+  { label: "Members", kind: "num" },
+  "Your role",
+  { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
+];
 
 /** How long the search waits for typing to pause. */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -323,6 +332,9 @@ function TeamTable({ orgSlug, teams }: { orgSlug: string; teams: Team[] }) {
             ) : (
               <span className="text-fg-3">—</span>
             )}
+          </Cell>
+          <Cell actions className={stickyActions}>
+            <RequestToJoin orgSlug={orgSlug} team={team} placement="row" />
           </Cell>
         </tr>
       ))}

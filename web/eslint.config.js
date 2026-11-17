@@ -36,6 +36,7 @@ const migratedToTokens = [
   "src/components/ClientSecretUnreadable.tsx",
   "src/components/Digests.tsx",
   "src/components/NoteEditor.tsx",
+  "src/components/RequestToJoin.tsx",
   "src/components/SelfRotation.tsx",
   "src/components/Subscriptions.tsx",
   "src/pages/AccountPage.tsx",
