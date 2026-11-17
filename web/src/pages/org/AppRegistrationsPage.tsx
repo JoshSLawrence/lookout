@@ -47,7 +47,7 @@ export function AppRegistrationsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">App registrations</h2>
+      <h1 className="text-title">App registrations</h1>
       <p className="mt-1 text-sm text-stone-600">
         Every app registration in this Organization’s Entra tenants, as Lookout last synced them.
         Expand one to see its client secrets and certificates, or open it for its Entra owners and

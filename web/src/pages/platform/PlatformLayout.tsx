@@ -21,16 +21,15 @@ export function PlatformLayout() {
       </Page>
     );
   }
+  // Its pages are the main column's content, under the console's header.
   return (
-    <>
-      <div className={`${pageWidth} pt-8`}>
-        <PageHeader
-          title="Operator console"
-          description="Platform operators create Organizations and manage who else is a Platform operator. Being one gives no access to Organizations you aren’t a member of."
-          className="mb-0"
-        />
-      </div>
+    <main className={`${pageWidth} py-8`}>
+      <PageHeader
+        title="Operator console"
+        description="Platform operators create Organizations and manage who else is a Platform operator. Being one gives no access to Organizations you aren’t a member of."
+        className="mb-0"
+      />
       <Outlet />
-    </>
+    </main>
   );
 }

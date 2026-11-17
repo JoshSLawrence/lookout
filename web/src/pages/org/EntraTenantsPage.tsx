@@ -40,7 +40,7 @@ export function EntraTenantsPage() {
   return (
     <main className={`${pageWidth} py-8`}>
       <div className="flex items-center justify-between gap-4">
-        <h2 className="text-lg font-semibold text-stone-900">Entra tenants</h2>
+        <h1 className="text-title">Entra tenants</h1>
         {isAdmin && !adding && (
           <Button
             variant="primary"

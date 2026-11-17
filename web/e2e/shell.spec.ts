@@ -17,7 +17,9 @@ function scrollWidth(page: Page) {
   return page.evaluate(() => document.documentElement.scrollWidth);
 }
 
-test("every Organization page fits a phone without scrolling sideways", async ({ page }) => {
+test("every Organization page fits a phone without scrolling sideways, under one title", async ({
+  page,
+}) => {
   test.setTimeout(120_000);
   const org = unique("E2E Shell");
   const team = `Shell ${org.suffix.slice(-6)}`;
@@ -70,6 +72,10 @@ test("every Organization page fits a phone without scrolling sideways", async ({
     `${base}/deliveries`,
     `${base}/requests`,
     `${base}/audit`,
+    // The operator console's pages, in the same shell.
+    "/platform",
+    "/platform/operators",
+    "/platform/audit",
   ];
   for (const path of pages) {
     await test.step(path, async () => {
@@ -77,6 +83,11 @@ test("every Organization page fits a phone without scrolling sideways", async ({
       await expect(page.getByRole("main")).toBeVisible();
       await page.waitForLoadState("networkidle");
       expect(await scrollWidth(page)).toBe(390);
+      // Each page has one title, inside main, and the shell's top bar is
+      // the one banner.
+      await expect(page.locator("h1")).toHaveCount(1);
+      await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.getByRole("banner")).toHaveCount(1);
     });
   }
 });
