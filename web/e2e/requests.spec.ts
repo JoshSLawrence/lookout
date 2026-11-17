@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, inviteDana, openAccountPage, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, inviteDana, inviteMallory, orgTab, signIn, unique } from "./helpers";
 
 // Three people in one Organization: Avery, its Organization admin; Dana,
 // who creates a Team and so is its Team owner; and Mallory, a plain member.
@@ -41,26 +41,6 @@ async function axeViolations(page: Page, selector: string) {
 /** Where the toasts that confirm an action appear. */
 function notifications(page: Page) {
   return page.getByRole("region", { name: "Notifications" });
-}
-
-/**
- * Invites Mallory to the Organization open in page, and has her accept in
- * a browser context of her own, whose page it returns.
- */
-async function inviteMallory(page: Page, browser: Browser, org: { name: string; slug: string }) {
-  await orgTab(page, "Invitations").click();
-  await page.getByRole("button", { name: "Invite", exact: true }).click();
-  await page.getByRole("textbox", { name: "Email address" }).fill("mallory@tailspin.example");
-  await page.getByRole("button", { name: "Send Invitation" }).click();
-  await expect(page.getByRole("row", { name: /mallory@tailspin\.example/ })).toContainText(
-    "Pending",
-  );
-  const mallory = await (await browser.newContext()).newPage();
-  await signIn(mallory, /Mallory Spoofer/);
-  await openAccountPage(mallory);
-  await mallory.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
-  await expect(mallory).toHaveURL(new RegExp(`/o/${org.slug}$`));
-  return mallory;
 }
 
 test("a member asks to join a Team, and its Team owner approves it in Requests", async ({
