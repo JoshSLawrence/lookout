@@ -73,6 +73,7 @@ describe("claimAutoSignIn", () => {
   it("doesn't after Sign out, or with an error to show", () => {
     expect(claimAutoSignIn({ signedOut: true })).toBe(false);
     expect(claimAutoSignIn({ error: "expired" })).toBe(false);
+    expect(claimAutoSignIn({ notice: "sign_in_approved" })).toBe(false);
     // Neither used up the attempt.
     expect(claimAutoSignIn({})).toBe(true);
   });

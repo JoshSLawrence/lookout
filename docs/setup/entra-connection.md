@@ -217,16 +217,18 @@ registrations. It changes nothing in Entra.
 With `LOOKOUT_AZURE=fake`, an in-memory Graph stands in for Entra. It knows
 three Entra tenants, the home tenants of the fake sign-in page's people:
 
-| Tenant        | Tenant ID                              | Client ID                              | Client secret                     | Write mode  |
-| ------------- | -------------------------------------- | -------------------------------------- | --------------------------------- | ----------- |
-| Contoso       | `ec843c53-e1e9-48c9-92cf-65c23f43a754` | `5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2` | `fake-contoso-connection-secret`  | Tenant-wide |
-| Fabrikam      | `2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f` | `6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3` | `fake-fabrikam-connection-secret` | Owned-only  |
-| Tailspin Toys | `7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c` | `7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4` | `fake-tailspin-connection-secret` | Read-only   |
+| Tenant        | Tenant ID                              | Client ID                              | Client secret                     | Write mode  | Sign-in approval |
+| ------------- | -------------------------------------- | -------------------------------------- | --------------------------------- | ----------- | ---------------- |
+| Contoso       | `ec843c53-e1e9-48c9-92cf-65c23f43a754` | `5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2` | `fake-contoso-connection-secret`  | Tenant-wide | Sign-in approved |
+| Fabrikam      | `2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f` | `6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3` | `fake-fabrikam-connection-secret` | Owned-only  | Unknown          |
+| Tailspin Toys | `7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c` | `7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4` | `fake-tailspin-connection-secret` | Read-only   | Not yet approved |
 
 Any other tenant ID also works with one of these connections, as a copy of
 that tenant whose connection is homed there, so several Organizations can
 each register one. Registering
 Contoso with "users may sign in" lets the fake sign-in page's Blake Member
-sign in. Tests control the fake through `azure.FakeGraph`: they add and remove
-app registrations and client secrets, change owners, and change a tenant's
-write mode.
+sign in. The sign-in approval column is what each tenant's card shows for
+the fake sign-in app registration: Fabrikam's connection can't read service
+principals, so Lookout can't tell. Tests control the fake through
+`azure.FakeGraph`: they add and remove app registrations and client secrets,
+change owners, change a tenant's write mode, and add service principals.

@@ -22,6 +22,10 @@ import (
 // signin.Reason.
 const signInPagePath = "/sign-in"
 
+// signInApprovedNotice is the notice the sign-in page shows after Entra
+// returns from an Entra tenant's admin-consent link.
+const signInApprovedNotice = "sign_in_approved"
+
 // signInPath is GET /api/v1/auth/login, which starts signing in.
 const signInPath = "/api/v1/auth/login"
 
@@ -96,6 +100,13 @@ func (s *Server) CompleteSignIn(ctx context.Context, req api.CompleteSignInReque
 			reason = signin.ReasonCancelled
 		}
 		return s.signInFailed(ctx, &signin.Error{Reason: reason, Err: errors.New("the identity provider returned " + *p.Error + ": " + deref(p.ErrorDescription))}), nil
+	}
+	// Entra returns here from an Entra tenant's admin-consent link, too,
+	// with no code: nobody signs in, and the sign-in page says the approval
+	// went through. Anyone can open this URL, so it changes nothing else.
+	if p.AdminConsent != nil && p.Code == nil {
+		s.Log.InfoContext(ctx, "returned from Entra's admin-consent endpoint")
+		return redirect{location: s.PublicBaseURL + signInPagePath + "?" + url.Values{"notice": {signInApprovedNotice}}.Encode()}, nil
 	}
 
 	done, err := s.SignIn.Complete(ctx, deref(p.UnderscoreUnderscoreHostLookoutSignin), deref(p.State), deref(p.Code))

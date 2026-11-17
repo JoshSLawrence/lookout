@@ -122,7 +122,30 @@ type Syncer struct {
 	// running sync of the same Entra tenant to finish before it stops; tests
 	// shorten it. Zero means rereadSyncWait.
 	RereadSyncWait time.Duration
+	// SignInClientID is the client ID of the deployment's sign-in app
+	// registration, whose approval each sync that checks the write mode
+	// checks too. uuid.Nil, when the worker isn't told it, records every
+	// Entra tenant's as unknown.
+	SignInClientID uuid.UUID
 }
+
+// SignInApproval is whether an Entra tenant has approved the deployment's
+// sign-in app registration, so that its people can sign in without an
+// admin's approval.
+type SignInApproval string
+
+// Sign-in approvals.
+const (
+	// SignInApproved means the tenant has a service principal for the
+	// sign-in app registration.
+	SignInApproved SignInApproval = "approved"
+	// SignInNotApproved means it has none, so people from it may see
+	// "Need admin approval" when they first sign in.
+	SignInNotApproved SignInApproval = "not_approved"
+	// SignInApprovalUnknown means Lookout hasn't checked, or the Entra
+	// connection can't read service principals.
+	SignInApprovalUnknown SignInApproval = "unknown"
+)
 
 // NewSyncer returns a Syncer. metrics may be nil.
 func NewSyncer(pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, metrics *SyncMetrics, log *slog.Logger) *Syncer {
@@ -270,6 +293,9 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		if err := recordWriteMode(ctx, s.q, row.TenantID, row.ClientSecretSetAt, s.Now(), perms); err != nil {
 			return SyncResult{}, err
 		}
+		if err := s.checkSignInApproval(ctx, tg, row, perms.WriteMode); err != nil {
+			return SyncResult{}, err
+		}
 		if perms.WriteMode == azure.WriteModeInsufficient {
 			return SyncResult{}, &azure.ConnectionError{Problem: azure.ProblemConsentMissing}
 		}
@@ -374,6 +400,43 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 	}
 	s.log.DebugContext(ctx, "synced Entra tenant", "tenant_id", row.TenantID, "kind", kind, "upserted", res.Upserted, "deleted", res.Deleted)
 	return res, nil
+}
+
+// checkSignInApproval records whether the Entra tenant has approved the
+// deployment's sign-in app registration: whether it has a service principal
+// for SignInClientID, read through the Entra connection. It's unknown when
+// the worker doesn't know the sign-in client ID, or the connection can't
+// read service principals. A failure that may pass keeps what was recorded
+// before, and doesn't fail the sync.
+func (s *Syncer) checkSignInApproval(ctx context.Context, tg azure.TenantGraph, row dbq.GetEntraTenantForSyncRow, mode azure.WriteMode) error {
+	status := SignInApprovalUnknown
+	var clientID *uuid.UUID
+	if s.SignInClientID != uuid.Nil {
+		id := s.SignInClientID
+		clientID = &id
+	}
+	if clientID != nil && mode != azure.WriteModeInsufficient {
+		ok, err := tg.HasServicePrincipal(ctx, *clientID)
+		switch {
+		case err != nil && azure.ProblemOf(err) == azure.ProblemConsentMissing:
+			s.log.InfoContext(ctx, "the Entra connection can't read service principals, so the sign-in approval is unknown", "tenant_id", row.TenantID)
+		case err != nil:
+			s.log.WarnContext(ctx, "couldn't check whether the Entra tenant has approved the sign-in app registration; Lookout tries again within a few minutes",
+				"tenant_id", row.TenantID, "error", err)
+			return nil
+		case ok:
+			status = SignInApproved
+		default:
+			status = SignInNotApproved
+		}
+	}
+	if err := s.q.RecordSignInApproval(ctx, dbq.RecordSignInApprovalParams{
+		TenantID: row.TenantID, ConnectionSetAt: row.ClientSecretSetAt, CheckedAt: s.Now(),
+		Status: string(status), ClientID: clientID,
+	}); err != nil {
+		return fmt.Errorf("store the sign-in approval: %w", err)
+	}
+	return nil
 }
 
 func (s *Syncer) recordPasswordLifetime(ctx context.Context, row dbq.GetEntraTenantForSyncRow, pl azure.PasswordLifetime) error {

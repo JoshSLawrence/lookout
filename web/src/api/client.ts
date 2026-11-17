@@ -28,6 +28,7 @@ export type RegisterEntraTenantRequest = Schemas["RegisterEntraTenantRequest"];
 export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
 export type ConnectionTest = Schemas["ConnectionTest"];
 export type SelfRotation = Schemas["SelfRotation"];
+export type SignInApproval = Schemas["SignInApproval"];
 export type WriteMode = NonNullable<Schemas["WriteMode"]>;
 export type AppRegistration = Schemas["AppRegistration"];
 export type AppRegistrationPage = Schemas["AppRegistrationPage"];

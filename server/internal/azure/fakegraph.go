@@ -117,6 +117,11 @@ type fakeTenant struct {
 	// rejectNew makes Entra refuse tokens for the client secrets
 	// AddPassword creates, as if they never finished propagating.
 	rejectNew bool
+	// servicePrincipals are the client IDs of the apps from elsewhere,
+	// such as the sign-in app registration, that have a service principal
+	// in the tenant. denySPReads makes reading them fail with a 403.
+	servicePrincipals map[uuid.UUID]bool
+	denySPReads       bool
 }
 
 // fakeValue is a client secret AddPassword created. rejected is whether
@@ -179,6 +184,8 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 		policy: PasswordLifetime{Status: PasswordLifetimeNotSet},
 		home:   s.TenantID,
 		values: map[string]fakeValue{},
+
+		servicePrincipals: map[uuid.UUID]bool{},
 	}
 	g.tenants[s.TenantID] = t
 	// The seeded app registrations' dates are whole days, so every process
@@ -196,6 +203,15 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 	hint := s.ClientSecret[:min(3, len(s.ClientSecret))]
 	conn.app.ClientSecrets[0].Hint = &hint
 	name := s.DisplayName
+	// Each write mode's tenant shows one sign-in approval: Contoso has
+	// approved the fake sign-in app registration, Tailspin hasn't, and
+	// Fabrikam's connection can't tell.
+	switch s.WriteMode {
+	case WriteModeTenantWide:
+		t.servicePrincipals[uuid.MustParse(config.FakeSignInClientID)] = true
+	case WriteModeOwnedOnly:
+		t.denySPReads = true
+	}
 	switch s.WriteMode {
 	case WriteModeTenantWide:
 		add(name+" Payroll API", []uuid.UUID{fakeAvery}, []FakeCredential{{"payroll-prod", 20 * day}, {"payroll-old", -3 * day}}, nil)
@@ -487,6 +503,22 @@ func (f *fakeTenantGraph) PasswordLifetime(context.Context) (PasswordLifetime, e
 	return t.policy, nil
 }
 
+// HasServicePrincipal implements TenantGraph. The connection's own app
+// registration always has one.
+func (f *fakeTenantGraph) HasServicePrincipal(_ context.Context, appID uuid.UUID) (bool, error) {
+	t, err := f.tenant(true)
+	if err != nil {
+		return false, err
+	}
+	defer f.g.mu.Unlock()
+	if t.denySPReads {
+		return false, &ConnectionError{Problem: ProblemConsentMissing, Err: &GraphError{
+			Status: 403, Code: "Authorization_RequestDenied", Message: "fake: Insufficient privileges to complete the operation.",
+		}}
+	}
+	return appID == t.seed.ClientID || t.servicePrincipals[appID], nil
+}
+
 // --- Test controls -----------------------------------------------------------
 
 func (g *FakeGraph) mustTenant(tenantID uuid.UUID) *fakeTenant {
@@ -641,6 +673,28 @@ func (g *FakeGraph) SetWriteMode(tenantID uuid.UUID, m WriteMode) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.mustTenant(tenantID).seed.WriteMode = m
+}
+
+// SetServicePrincipal gives a tenant a service principal for the app with
+// client ID appID, as approving it there would, or with false removes it.
+func (g *FakeGraph) SetServicePrincipal(tenantID, appID uuid.UUID, exists bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	if exists {
+		t.servicePrincipals[appID] = true
+	} else {
+		delete(t.servicePrincipals, appID)
+	}
+}
+
+// DenyServicePrincipalReads makes reading a tenant's service principals
+// fail with a 403, as if the connection lacked Application.Read.All, or
+// with false lets it read them.
+func (g *FakeGraph) DenyServicePrincipalReads(tenantID uuid.UUID, deny bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).denySPReads = deny
 }
 
 // SetPasswordLifetime changes a tenant's app management policy.
