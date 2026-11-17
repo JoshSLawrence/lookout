@@ -1,13 +1,17 @@
 package notify
 
 import (
+	"bytes"
 	"fmt"
 	"html"
+	"image/png"
 	"io/fs"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 )
 
 // TestEmailFrame checks every sample's and component gallery's HTML has
@@ -52,6 +56,60 @@ func TestEmailFrame(t *testing.T) {
 				t.Error("html/template rejected a value: ZgotmplZ in the HTML")
 			}
 		})
+	}
+}
+
+// markBudget is how much the brand mark may add to an email's MIME
+// message, base64 and part headers included (docs/design/email.md §3.4).
+const markBudget = 6 << 10
+
+// TestEveryEmailCarriesTheMark: each sample's HTML shows the mark once, as
+// cid:lookout-mark with alt text, and render attaches it as the one inline
+// part, which adds under markBudget to the message.
+func TestEveryEmailCarriesTheMark(t *testing.T) {
+	img := regexp.MustCompile(`<img [^>]*>`)
+	for _, s := range samples() {
+		t.Run(s.name, func(t *testing.T) {
+			msg := renderSample(t, s)
+			imgs := img.FindAllString(msg.HTML, -1)
+			if len(imgs) != 1 || !strings.Contains(imgs[0], `src="cid:`+markContentID+`"`) || !strings.Contains(imgs[0], `alt="Lookout"`) {
+				t.Errorf("images = %q, want one, cid:%s with alt=\"Lookout\"", imgs, markContentID)
+			}
+			if n := strings.Count(msg.HTML, "cid:"+markContentID); n != 1 {
+				t.Errorf("the HTML references cid:%s %d times, want once", markContentID, n)
+			}
+			if len(msg.Inline) != 1 {
+				t.Fatalf("inline parts = %d, want 1, the mark", len(msg.Inline))
+			}
+			if in := msg.Inline[0]; in.ContentID != markContentID || in.ContentType != "image/png" || !bytes.Equal(in.Data, markPNG) {
+				t.Errorf("inline part = %s %s, %d bytes, want the mark", in.ContentID, in.ContentType, len(in.Data))
+			}
+			conn := mail.Connection{Sender: "lookout@contoso.example"}
+			with, err := mail.Compose(conn, msg, sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg.Inline = nil
+			without, err := mail.Compose(conn, msg, sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if grew := len(with) - len(without); grew >= markBudget {
+				t.Errorf("the mark adds %d bytes to the message, over its budget of %d: shrink templates/mark-56.png", grew, markBudget)
+			}
+		})
+	}
+}
+
+// TestMarkIsTheIcon: the embedded mark is a 56 px square PNG, 2x its 28 px
+// slot, as `mise run icons` renders it.
+func TestMarkIsTheIcon(t *testing.T) {
+	cfg, err := png.DecodeConfig(bytes.NewReader(markPNG))
+	if err != nil {
+		t.Fatalf("templates/mark-56.png isn't a PNG: %v: run `mise run icons`", err)
+	}
+	if cfg.Width != 56 || cfg.Height != 56 {
+		t.Errorf("templates/mark-56.png is %dx%d, want 56x56: run `mise run icons`", cfg.Width, cfg.Height)
 	}
 }
 

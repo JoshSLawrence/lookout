@@ -211,6 +211,38 @@ func TestOneEmailPerPersonPerEvent(t *testing.T) {
 	}
 }
 
+// TestDeliveredEmailCarriesTheMarkAndHeaders: what the Deliverer sends has
+// the brand mark as an inline part, From's display name and the headers
+// that stop automatic replies.
+func TestDeliveredEmailCarriesTheMarkAndHeaders(t *testing.T) {
+	e := newEnv(t)
+	e.setMailConnection()
+	id := e.record(notify.Event{
+		Kind:      notify.KindMailConnectionTest,
+		Addresses: []string{"dana@fabrikam.example"},
+		Data:      notify.TestData{OrganizationName: "Contoso", SentBy: "Avery"},
+	})
+	if err := e.deliverer(notify.ExplicitAddresses{}).Deliver(t.Context(), id, false); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	sent := e.mailer.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d emails, want 1", len(sent))
+	}
+	if in := sent[0].Message.Inline; len(in) != 1 || in[0].ContentID != "lookout-mark" || in[0].ContentType != "image/png" || len(in[0].Data) == 0 {
+		t.Errorf("inline parts = %+v, want the mark", in)
+	}
+	raw := string(sent[0].MIME)
+	for _, want := range []string{
+		`From: "Lookout" <`, "Auto-Submitted: auto-generated\r\n", "X-Auto-Response-Suppress: OOF, AutoReply\r\n",
+		"Content-Type: multipart/related;", "Content-ID: <lookout-mark>\r\n", `src=3D"cid:lookout-mark"`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("the sent message lacks %q", want)
+		}
+	}
+}
+
 func TestDedupe(t *testing.T) {
 	a, b := uuid.New(), uuid.New()
 	got := notify.Dedupe([]notify.Recipient{
