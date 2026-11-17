@@ -59,6 +59,9 @@ func (s *Server) SearchMembers(ctx context.Context, req api.SearchMembersRequest
 	if err != nil {
 		return nil, err
 	}
+	if limited := s.allowMemberSearch(ctx, m); limited != nil {
+		return *limited, nil
+	}
 	limit := tenancy.MaxMemberSearchLimit
 	if req.Params.Limit != nil {
 		limit = *req.Params.Limit

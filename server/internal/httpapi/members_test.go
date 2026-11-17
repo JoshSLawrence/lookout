@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 )
 
@@ -79,7 +81,12 @@ type memberDirectoryOrg struct {
 
 func newMemberDirectoryOrg(t *testing.T) *memberDirectoryOrg {
 	t.Helper()
-	h := newHarness(t, harnessOptions{})
+	return newMemberDirectoryOrgWith(t, harnessOptions{})
+}
+
+func newMemberDirectoryOrgWith(t *testing.T, opts harnessOptions) *memberDirectoryOrg {
+	t.Helper()
+	h := newHarness(t, opts)
 	o := &memberDirectoryOrg{h: h, avery: h.signedIn("operator")}
 	h.createOrg(o.avery, "Contoso", "contoso")
 	o.blake = h.join(o.avery, "contoso", "member")
@@ -271,5 +278,60 @@ func TestMemberSearch(t *testing.T) {
 	erin := raw.browserFor(o.erin.accountID)
 	for _, query := range []string{"q=b", "q=", "", "q=" + strings.Repeat("x", 101), "q=bulk&limit=21", "q=bulk&limit=0"} {
 		wantStatus(t, raw.get(erin.Client, "/api/v1/orgs/contoso/members/search?"+query), http.StatusBadRequest)
+	}
+}
+
+// TestMemberSearchIsRateLimited bounds how fast a member who isn't an
+// Organization admin can sweep the member directory through search: about
+// 30 searches a minute per Account, in bursts of 10. Organization admins,
+// who can list every member anyway, aren't limited.
+func TestMemberSearchIsRateLimited(t *testing.T) {
+	clock := signInClock()
+	o := newMemberDirectoryOrgWith(t, harnessOptions{memberSearches: httpapi.NewMemberSearchLimiter(clock.Now)})
+	h := o.h
+	search := func(b *browser) *response {
+		return h.get(b.Client, "/api/v1/orgs/contoso/members/search?q=blake")
+	}
+
+	for range 10 {
+		wantStatus(t, search(o.blake), http.StatusOK)
+	}
+	res := search(o.blake)
+	wantError(t, res, http.StatusTooManyRequests, "member_search_rate_limited")
+	if got := res.Header.Get("Retry-After"); got != "2" {
+		t.Errorf("Retry-After = %q, want 2: one search every 2 seconds", got)
+	}
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "Wait 2 seconds") {
+		t.Errorf("the message doesn't say how long to wait: %q", msg)
+	}
+
+	// Each Account has its own budget, and Organization admins have none.
+	wantStatus(t, search(o.dana), http.StatusOK)
+	for range 20 {
+		wantStatus(t, search(o.avery), http.StatusOK)
+	}
+	wantStatus(t, h.get(o.frank.Client, "/api/v1/orgs/fabrikam/members/search?q=frank"), http.StatusOK)
+
+	// One more every 2 seconds, and a whole burst after a quiet spell.
+	clock.advance(time.Second)
+	wantError(t, search(o.blake), http.StatusTooManyRequests, "member_search_rate_limited")
+	clock.advance(time.Second)
+	wantStatus(t, search(o.blake), http.StatusOK)
+	wantError(t, search(o.blake), http.StatusTooManyRequests, "member_search_rate_limited")
+	clock.advance(20 * time.Second)
+	for range 10 {
+		wantStatus(t, search(o.blake), http.StatusOK)
+	}
+	wantError(t, search(o.blake), http.StatusTooManyRequests, "member_search_rate_limited")
+
+	// Promoted to Organization admin, Blake isn't limited; demoted, he is
+	// again.
+	wantStatus(t, h.setRole(o.avery, "contoso", o.blake.accountID, api.RoleAdmin), http.StatusOK)
+	wantStatus(t, search(o.blake), http.StatusOK)
+	wantStatus(t, h.setRole(o.avery, "contoso", o.blake.accountID, api.RoleMember), http.StatusOK)
+	wantError(t, search(o.blake), http.StatusTooManyRequests, "member_search_rate_limited")
+
+	if !strings.Contains(h.logs.String(), "rate-limited a member search") {
+		t.Error("the refused member searches weren't logged")
 	}
 }

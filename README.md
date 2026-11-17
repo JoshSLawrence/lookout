@@ -138,7 +138,8 @@ Organization admin; being a Platform operator gives no access to any other
 Organization. Organization admins invite people by email, promote, demote and
 remove members, and read the Organization's audit log. The member directory,
 with each member's role, last sign-in and Teams, is theirs too; other members
-search members by name, email or username, at most 20 at a time
+search members by name, email or username, at most 20 at a time and about
+30 searches a minute
 ([ADR-0012](docs/adr/0012-member-directory-for-organization-admins.md)).
 Invitations expire
 after 14 days and can be resent or revoked. Lookout emails each one, with a

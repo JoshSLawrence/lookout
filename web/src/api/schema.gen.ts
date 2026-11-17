@@ -339,6 +339,12 @@ export interface paths {
          *     Teams (ADR-0012). Members whose display name starts with `q` come
          *     first, then by display name. Only this Organization's members are
          *     ever returned.
+         *
+         *     Each Account that isn't an Organization admin may search about 30
+         *     times a minute, in bursts of up to 10, so the search can't rebuild
+         *     the member directory; past that it answers 429
+         *     `member_search_rate_limited` with `Retry-After`. Organization admins
+         *     aren't limited.
          */
         get: operations["searchMembers"];
         put?: never;
@@ -3845,6 +3851,17 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            /** @description This Account searched members too often. The message says when to try again. */
+            429: {
+                headers: {
+                    /** @description Seconds until this Account can search again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getMember: {

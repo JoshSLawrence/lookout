@@ -512,6 +512,12 @@ paths:
         Teams (ADR-0012). Members whose display name starts with `q` come
         first, then by display name. Only this Organization's members are
         ever returned.
+
+        Each Account that isn't an Organization admin may search about 30
+        times a minute, in bursts of up to 10, so the search can't rebuild
+        the member directory; past that it answers 429
+        `member_search_rate_limited` with `Retry-After`. Organization admins
+        aren't limited.
       tags:
         - organizations
       parameters:
@@ -548,6 +554,19 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          description: This Account searched members too often. The message says when to try again.
+          headers:
+            Retry-After:
+              description: Seconds until this Account can search again.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/orgs/{orgSlug}/members/{accountId}:
     get:
       operationId: getMember

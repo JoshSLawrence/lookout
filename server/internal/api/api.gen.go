@@ -10887,6 +10887,28 @@ func (response SearchMembers404JSONResponse) VisitSearchMembersResponse(w http.R
 	return err
 }
 
+type SearchMembers429ResponseHeaders struct {
+	RetryAfter int
+}
+
+type SearchMembers429JSONResponse struct {
+	Body    Error
+	Headers SearchMembers429ResponseHeaders
+}
+
+func (response SearchMembers429JSONResponse) VisitSearchMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RemoveMemberRequestObject struct {
 	OrgSlug   OrgSlug   `json:"orgSlug"`
 	AccountId AccountId `json:"accountId"`
