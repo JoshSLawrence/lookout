@@ -35,8 +35,9 @@
 //
 //	active  → failing  MaxFailures rotations fail in a row, or one does with
 //	                   the current client secret within FailingWithin of
-//	                   expiry, or one is refused because the Key Vault
-//	                   secret's latest version is another app registration's
+//	                   expiry, or one is refused because something else
+//	                   wrote the Key Vault secret's latest version
+//	                   (checkVaultSecret)
 //	failing → active   a rotation succeeds
 //	any     → broken   a sync, or a cleanup run's re-read (Reread), no
 //	                   longer finds the current client secret in Entra
@@ -790,11 +791,13 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 
 // checkOwner is the overwrite-tag check, which every write to a Key Vault
 // secret must pass: creating or moving a binding (precheck), and each
-// rotation before it writes (Rotator.checkVaultSecret). It refuses a Key
-// Vault secret whose latest version's lookout-app-id tag names another app
+// rotation before it writes (checkVaultSecret). It refuses a Key Vault
+// secret whose latest version's lookout-app-id tag names another app
 // registration than appID, so Lookout never writes over that app
-// registration's credential. A latest version with no lookout-app-id tag,
-// or none at all, passes.
+// registration's credential. A latest version with no lookout-app-id tag
+// passes here: precheck asks the person to confirm overwriting it, and a
+// rotation refuses it once the binding has written to the Key Vault
+// secret.
 func checkOwner(state azure.SecretState, appID uuid.UUID) *SecretInUseError {
 	if !state.Exists {
 		return nil

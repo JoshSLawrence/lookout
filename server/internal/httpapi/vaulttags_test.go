@@ -114,9 +114,10 @@ func TestRotationRefusesAnotherAppsKeyVaultSecret(t *testing.T) {
 		t.Error("a refused binding is due again at once")
 	}
 
-	// Someone writes a version that's no longer Export's: the binding may
-	// write again, and a forced rotation succeeds.
-	h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, map[string]string{"owner": "payroll"})
+	// Someone writes a version tagged for this app registration, as the
+	// error says: the binding may write again, and a forced rotation
+	// succeeds.
+	h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, map[string]string{azure.TagAppID: o.hr.AppId.String()})
 	o.forceRotation(o.hr.Id, b.Id)
 	o.mustRotate()
 	got = o.binding(o.hr.Id, b.Id)
@@ -283,26 +284,31 @@ func TestRotationRechecksKeyVaultTagsAfterCreating(t *testing.T) {
 }
 
 // TestRotationWritesOverItsOwnKeyVaultSecret covers the Key Vault secrets
-// the tag check lets a rotation write over: one whose latest version is
-// this app registration's, by its lookout-app-id tag in any case, as
-// another Lookout deployment or a restore might leave it, and one with no
-// lookout-app-id tag, which creating the binding confirmed. Each rotates
-// as normal.
+// the tag check lets a rotation write over: at the binding's first write,
+// one with no lookout-app-id tag, which the person confirmed overwriting
+// when they created the binding; and, at every write, one whose latest
+// version is this app registration's, by its lookout-app-id tag in any
+// case, as another Lookout deployment or a restore might leave it. Each
+// rotates as normal.
 func TestRotationWritesOverItsOwnKeyVaultSecret(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
-	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	h.keyVault.SeedSecret(vault, "hand-made", map[string]string{"owner": "payroll"})
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+		KeyVaultSecretName: "hand-made", AdoptCurrentValue: new(true), OverwriteExisting: new(true),
+	})
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 
 	for i, tags := range []map[string]string{
+		nil, // the confirmed version, untagged, at the first write
 		{azure.TagAppID: o.hr.AppId.String(), azure.TagKeyID: uuid.NewString()},
 		{azure.TagAppID: " " + strings.ToUpper(o.hr.AppId.String()) + " "},
-		{"owner": "payroll"},
-		nil,
 	} {
-		h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, tags)
+		if tags != nil {
+			h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, tags)
+		}
 		o.forceRotation(o.hr.Id, b.Id)
 		o.mustRotate()
 		got := o.binding(o.hr.Id, b.Id)
@@ -315,6 +321,74 @@ func TestRotationWritesOverItsOwnKeyVaultSecret(t *testing.T) {
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action IN ('rotation_binding.rotation_refused', 'rotation_binding.rotation_failed')`); n != 0 {
 		t.Errorf("%d failed or refused rotations", n)
+	}
+}
+
+// TestRotationRefusesAnUntaggedKeyVaultSecret covers a version with no
+// lookout-app-id tag written after the binding exists. Every version a
+// binding writes carries one, so once it has written to its Key Vault
+// secret, an untagged latest version means something else wrote it: the
+// rotation refuses to write over it, with or without other tags, as for
+// another app registration's. Moving the binding to a Key Vault secret
+// whose untagged value the person confirms overwriting allows the first
+// write there again.
+func TestRotationRefusesAnUntaggedKeyVaultSecret(t *testing.T) {
+	o := newBindingsOrg(t)
+	o.addDana()
+	h := o.h
+	vault := vaultURI(t, testVault)
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"}})
+	before := o.binding(o.hr.Id, b.Id)
+
+	for i, tags := range []map[string]string{nil, {"owner": "payroll"}, {azure.TagAppID: "  "}} {
+		h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, tags)
+		versions := len(h.keyVault.Versions(vault, b.KeyVaultSecretName))
+		added := h.graph.PasswordsAdded(o.contoso)
+		o.forceRotation(o.hr.Id, b.Id)
+		err := h.rotateAll()[b.Id]
+		var failure *bindings.RotationError
+		if !errors.As(err, &failure) || !failure.Failing || !strings.Contains(failure.Message, "has no lookout-app-id tag") ||
+			!strings.Contains(failure.Message, o.hr.AppId.String()) {
+			t.Fatalf("over tags %v: rotation = %v, want a refusal saying how to free the Key Vault secret", tags, err)
+		}
+		if got := h.keyVault.Versions(vault, b.KeyVaultSecretName); len(got) != versions || got[len(got)-1].Tags[azure.TagAppID] == o.hr.AppId.String() {
+			t.Errorf("over tags %v: the rotation wrote to the Key Vault secret", tags)
+		}
+		if n := h.graph.PasswordsAdded(o.contoso) - added; n != 0 {
+			t.Errorf("over tags %v: addPassword called %d times", tags, n)
+		}
+		if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_refused' AND acting_role = 'system'
+			AND target_id = $1 AND (details->>'untagged')::boolean AND NOT details ? 'keyVaultSecretAppId'`, b.Id.String()); n != i+1 {
+			t.Errorf("over tags %v: %d untagged refusals audited, want %d", tags, n, i+1)
+		}
+	}
+	got := o.binding(o.hr.Id, b.Id)
+	if got.State != api.Failing || got.CurrentClientSecret.KeyId != before.CurrentClientSecret.KeyId || len(got.SupersededClientSecrets) != 1 {
+		t.Errorf("after the refusals: %+v", got)
+	}
+	// Rotation failed goes out once, as it became failing.
+	if to := h.mailTo("Rotation failed: Contoso HR Portal"); !slices.Equal(to, []string{
+		"avery@contoso.example", "blake@contoso.example", "dana@fabrikam.example", "oncall@contoso.example",
+	}) {
+		t.Errorf("Rotation failed went to %v", to)
+	}
+
+	// Moved to a Key Vault secret Lookout didn't write, the person
+	// confirming, the first write there goes ahead; a later untagged
+	// version is refused again.
+	h.keyVault.SeedSecret(vault, "hand-made", nil)
+	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+		VaultUri: testVault, KeyVaultSecretName: "hand-made", OverwriteExisting: new(true),
+	}), http.StatusOK)
+	o.mustRotate()
+	if got := o.binding(o.hr.Id, b.Id); got.State != api.Active {
+		t.Fatalf("the first write after moving: %+v", got)
+	}
+	h.keyVault.SeedSecret(vault, "hand-made", nil)
+	o.forceRotation(o.hr.Id, b.Id)
+	var failure *bindings.RotationError
+	if err := h.rotateAll()[b.Id]; !errors.As(err, &failure) || !strings.Contains(failure.Message, "has no lookout-app-id tag") {
+		t.Errorf("an untagged version after the first write there: %v, want a refusal", err)
 	}
 }
 

@@ -367,6 +367,9 @@ export function describeAuditEntry(e: AuditEntry): string {
         ? `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed; the binding is failing`
         : `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed`;
     case "rotation_binding.rotation_refused":
+      if (d.untagged === true) {
+        return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: something other than Lookout wrote its latest version; the binding is failing`;
+      }
       return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: its latest version is ${
         text(d, "keyVaultSecretAppId")
           ? `app ${text(d, "keyVaultSecretAppId")}’s`
