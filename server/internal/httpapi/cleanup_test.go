@@ -164,7 +164,7 @@ func TestCleanupTouchesOnlySupersededExpiredClientSecrets(t *testing.T) {
 	}
 	body := lastMail(h, "Deleted:")
 	for _, want := range []string{ci.KeyId.String(), "ci", "now that it has expired", b.KeyVaultSecretName} {
-		if !strings.Contains(body, want) {
+		if !strings.Contains(flatText(body), want) {
 			t.Errorf("the Deleted email doesn't say %q:\n%s", want, body)
 		}
 	}
@@ -364,7 +364,7 @@ func TestForcedCleanup(t *testing.T) {
 	}
 	body := lastMail(h, "Deleted: a superseded client secret of Contoso HR Portal")
 	for _, want := range []string{"as someone asked", old.KeyId.String(), "hr-portal"} {
-		if !strings.Contains(body, want) {
+		if !strings.Contains(flatText(body), want) {
 			t.Errorf("the Deleted email doesn't say %q:\n%s", want, body)
 		}
 	}

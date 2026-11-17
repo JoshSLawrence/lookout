@@ -1,5 +1,31 @@
 # Rendered to /etc/nginx/conf.d/default.conf at container start, with
 # ${LOOKOUT_API_UPSTREAM} and ${LOOKOUT_DNS_RESOLVER} substituted.
+
+# The API sets its own security headers on every response (package
+# httpapi). For /api/, nginx adds each only when the response lacks it, as
+# nginx's own 502 does, so none is ever doubled and the API's always win:
+# add_header adds nothing for an empty value.
+map $upstream_http_content_security_policy $lookout_api_csp {
+    "" "default-src 'none'; frame-ancestors 'none'";
+    default "";
+}
+map $upstream_http_x_content_type_options $lookout_api_nosniff {
+    "" "nosniff";
+    default "";
+}
+map $upstream_http_referrer_policy $lookout_api_referrer_policy {
+    "" "no-referrer";
+    default "";
+}
+map $upstream_http_cross_origin_resource_policy $lookout_api_corp {
+    "" "same-origin";
+    default "";
+}
+map $upstream_http_cache_control $lookout_api_cache_control {
+    "" "no-store";
+    default "";
+}
+
 server {
     listen 8080;
     server_name _;
@@ -14,6 +40,11 @@ server {
 
     # The API. The browser only ever talks to this origin.
     location /api/ {
+        # The same limit as the API's MaxRequestBody (server/internal/
+        # httpapi/body.go), answered in the API's error shape.
+        client_max_body_size 1m;
+        error_page 413 = @payload_too_large;
+
         # A variable makes nginx resolve the name per request. With no path
         # in it, the request URI is passed on unchanged.
         set $lookout_api ${LOOKOUT_API_UPSTREAM};
@@ -29,6 +60,18 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header Connection "";
+
+        add_header Content-Security-Policy $lookout_api_csp always;
+        add_header X-Content-Type-Options $lookout_api_nosniff always;
+        add_header Referrer-Policy $lookout_api_referrer_policy always;
+        add_header Cross-Origin-Resource-Policy $lookout_api_corp always;
+        add_header Cache-Control $lookout_api_cache_control always;
+    }
+
+    location @payload_too_large {
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        return 413 '{"code":"payload_too_large","message":"The request body is larger than 1 MiB, the most the Lookout API accepts. Send less: no field the API takes needs more."}';
     }
 
     # Hashed build assets never change, so browsers may cache them for good.

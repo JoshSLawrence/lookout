@@ -13,7 +13,10 @@
 // so an app registration that starts matching later, such as one newly
 // synced whose name fits a pattern, is covered without editing anything,
 // and each person still gets one email per event, however many paths reach
-// them.
+// them. A Team name pattern matches the name, as it is at delivery, of the
+// Team that claimed the app registration when the event was recorded: a
+// Team renamed in between is matched by its new name. Connection app
+// registrations match no rule, and the rule's match count leaves them out.
 //
 // Who may do what:
 //
@@ -652,7 +655,7 @@ func (r Rule) Filter() entra.Filter {
 	return entra.Filter{
 		EntraTenantIDs: r.EntraTenantIDs, TeamIDs: r.TeamIDs, TeamNamePattern: r.TeamNamePattern,
 		AppRegistrationIDs: r.AppRegistrationIDs, NamePattern: r.AppRegistrationNamePattern,
-		Managed: r.Managed, ClientSecret: r.ClientSecret,
+		Managed: r.Managed, ClientSecret: r.ClientSecret, WithoutConnectionApps: true,
 	}
 }
 

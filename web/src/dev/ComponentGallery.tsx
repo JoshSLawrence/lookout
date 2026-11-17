@@ -357,7 +357,7 @@ function TabsDemo() {
           <a href="#members" className={tabStyles}>
             Members
           </a>
-          <a href="#requests" className={tabStyles}>
+          <a href="#requests" className={tabStyles} aria-label="Requests, 2">
             Requests
             <TabCount>2</TabCount>
           </a>

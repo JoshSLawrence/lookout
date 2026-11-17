@@ -25,6 +25,9 @@ type Recipient struct {
 	// recipients with the same Account are the same person, whatever
 	// their addresses.
 	AccountID *uuid.UUID
+	// Reason is why the path that found them reaches them, which the
+	// email's footer says.
+	Reason Reason
 }
 
 // Resolver finds some of an event's recipients. Each recipient path, such
@@ -35,14 +38,18 @@ type Resolver interface {
 }
 
 // ExplicitAddresses resolves the addresses an event names, such as an
-// Invitation's.
+// Invitation's, with the reason its kind names them for (explicitReason).
 type ExplicitAddresses struct{}
 
 // Resolve implements Resolver.
 func (ExplicitAddresses) Resolve(_ context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
+	reason := Reason{Kind: explicitReason(Kind(ev.Kind))}
+	if reason.Kind == ReasonTeamRecipient || reason.Kind == ReasonRequester {
+		reason.TeamName = explicitTeamName(ev.Data)
+	}
 	out := make([]Recipient, 0, len(ev.Addresses))
 	for _, a := range ev.Addresses {
-		out = append(out, Recipient{Address: a})
+		out = append(out, Recipient{Address: a, Reason: reason})
 	}
 	return out, nil
 }
@@ -64,7 +71,7 @@ func (r OrganizationAdmins) Resolve(ctx context.Context, ev dbq.NotificationEven
 	}
 	out := make([]Recipient, len(rows))
 	for i, row := range rows {
-		out[i] = Recipient{Address: row.Address, AccountID: &row.ID}
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: Reason{Kind: ReasonOrganizationAdmin}}
 	}
 	return out, nil
 }
@@ -87,7 +94,7 @@ func (r TeamOwners) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Re
 	}
 	out := make([]Recipient, len(rows))
 	for i, row := range rows {
-		out[i] = Recipient{Address: row.Address, AccountID: &row.ID}
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: Reason{Kind: ReasonTeamOwner, TeamName: row.TeamName}}
 	}
 	return out, nil
 }
@@ -110,7 +117,7 @@ func (r TeamMembers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]R
 	}
 	out := make([]Recipient, len(rows))
 	for i, row := range rows {
-		out[i] = Recipient{Address: row.Address, AccountID: &row.ID}
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: Reason{Kind: ReasonTeamMember, TeamName: row.TeamName}}
 	}
 	return out, nil
 }
@@ -134,16 +141,23 @@ func (r Subscribers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]R
 	if err != nil {
 		return nil, fmt.Errorf("match Subscriptions: %w", err)
 	}
+	// A person's own Subscription comes before their Teams', so Dedupe
+	// keeps it. Neither reason says what the Subscription matches.
 	out := make([]Recipient, len(rows))
 	for i, row := range rows {
-		out[i] = Recipient{Address: row.Address, AccountID: &row.ID}
+		reason := Reason{Kind: ReasonSubscription}
+		if row.TeamName != nil {
+			reason.TeamName = *row.TeamName
+		}
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: reason}
 	}
 	return out, nil
 }
 
 // Resolvers returns every recipient path Lookout has: explicit addresses,
 // Organization admins, Team owners, Team members and Subscribers. The api
-// and worker commands deliver through them.
+// and worker commands deliver through them. A person on several paths gets
+// the first one's reason.
 func Resolvers(pool *pgxpool.Pool) []Resolver {
 	q := dbq.New(pool)
 	return []Resolver{ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}, TeamMembers{Q: q}, Subscribers{Q: q}}
@@ -154,9 +168,10 @@ func addressKey(address string) string {
 	return strings.ToLower(strings.TrimSpace(address))
 }
 
-// Dedupe keeps the first recipient for each person, in order. Two
-// recipients are the same person if they share an Account or an address,
-// ignoring case, directly or through other recipients.
+// Dedupe keeps the first recipient for each person, in order, and so the
+// first path's reason. Two recipients are the same person if they share an
+// Account or an address, ignoring case, directly or through other
+// recipients.
 func Dedupe(rs []Recipient) []Recipient {
 	// Union-find over the recipients' indexes: each set is one person.
 	parent := make([]int, len(rs))
@@ -208,6 +223,11 @@ func Dedupe(rs []Recipient) []Recipient {
 
 // Deliverer delivers recorded events.
 type Deliverer struct {
+	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL. Every email's footer links
+	// to Lookout and to the Account page under it; without it, the footer
+	// has no links.
+	PublicBaseURL string
+
 	q         *dbq.Queries
 	conns     Connections
 	mailer    mail.Mailer
@@ -287,6 +307,8 @@ func (d *Deliverer) deliver(ctx context.Context, eventID uuid.UUID, final bool, 
 			OrganizationID: ev.OrganizationID,
 			Recipient:      strings.TrimSpace(r.Address),
 			RecipientKey:   addressKey(r.Address),
+			Reason:         nonEmpty(string(r.Reason.Kind)),
+			ReasonTeam:     nonEmpty(r.Reason.TeamName),
 		}); err != nil {
 			return fmt.Errorf("record a delivery of notification event %s: %w", ev.ID, err)
 		}
@@ -398,9 +420,10 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 }
 
 // send renders the event for one delivery and sends it, returning the
-// subject it rendered. Its Message-ID comes from the delivery's ID.
+// subject it rendered. Its Message-ID comes from the delivery's ID, and its
+// footer's reason from the delivery's.
 func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, dl dbq.NotificationDelivery) (string, error) {
-	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient)
+	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient, deliveryReason(dl), d.PublicBaseURL, time.Now())
 	if err != nil {
 		return "", mail.Permanent(err)
 	}
@@ -409,4 +432,24 @@ func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr erro
 	}
 	msg.ID = "lookout-delivery-" + dl.ID.String()
 	return msg.Subject, d.mailer.Send(ctx, conn, msg)
+}
+
+// deliveryReason is the reason recorded with a delivery.
+func deliveryReason(dl dbq.NotificationDelivery) Reason {
+	var r Reason
+	if dl.Reason != nil {
+		r.Kind = ReasonKind(*dl.Reason)
+	}
+	if dl.ReasonTeam != nil {
+		r.TeamName = *dl.ReasonTeam
+	}
+	return r
+}
+
+// nonEmpty is s, or nil if it's empty.
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

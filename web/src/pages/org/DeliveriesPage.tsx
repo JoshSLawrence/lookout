@@ -16,7 +16,7 @@ import {
   pageWidth,
   type PillTone,
 } from "../../components/ui";
-import { deliveryStatusLabel, eventKindLabel } from "../../labels";
+import { deliveryReasonLabel, deliveryStatusLabel, eventKindLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
 const statusTones: Record<NotificationDelivery["status"], PillTone> = {
@@ -79,7 +79,14 @@ export function DeliveriesPage() {
                 <div className="font-medium">{eventKindLabel[d.eventKind]}</div>
                 <div className="text-fg-2">{d.subject}</div>
               </Cell>
-              <Cell className="min-w-48 [overflow-wrap:anywhere]">{d.recipient}</Cell>
+              <Cell className="min-w-48 [overflow-wrap:anywhere]">
+                <div>{d.recipient}</div>
+                {d.reason && (
+                  <div className="mt-1">
+                    <Pill tone="neutral">{deliveryReasonLabel[d.reason]}</Pill>
+                  </div>
+                )}
+              </Cell>
               <Cell className="min-w-40">
                 <Pill tone={statusTones[d.status]} dot>
                   {deliveryStatusLabel[d.status]}

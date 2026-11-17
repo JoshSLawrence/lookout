@@ -232,6 +232,27 @@ export function ClientSecretExpiry({
   );
 }
 
+/** The Orphaned pill's full label, its tooltip and accessible name. */
+export const orphanedLabel =
+  "Orphaned client secret: Lookout created it but never received its value, so nothing holds it. Delete it in Entra.";
+
+/**
+ * Marks a client secret Lookout found orphaned and left in Entra: a short
+ * word that never shrinks, with the full label on hover and as what a
+ * screen reader reads.
+ */
+export function OrphanedPill({ secret }: { secret: ClientSecret }) {
+  if (!secret.orphaned) return null;
+  return (
+    <Pill tone="warning" dot className="shrink-0">
+      <span aria-hidden title={orphanedLabel}>
+        Orphaned
+      </span>
+      <span className="sr-only">{orphanedLabel}</span>
+    </Pill>
+  );
+}
+
 const clientSecretBadgeTone: Record<string, PillTone> = {
   Managed: "success",
   "Self-rotated": "success",
@@ -273,7 +294,10 @@ export function Credentials({ app }: { app: AppRegistration }) {
                 <ClientSecretExpiry secret={s} />
               </Cell>
               <Cell>
-                <ClientSecretBadge secret={s} app={app} />
+                <span className="inline-flex items-center gap-1.5">
+                  <ClientSecretBadge secret={s} app={app} />
+                  <OrphanedPill secret={s} />
+                </span>
               </Cell>
             </tr>
           ))}

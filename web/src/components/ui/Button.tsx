@@ -15,6 +15,13 @@ export type ButtonProps = ComponentProps<"button"> & {
   loading?: boolean;
   /** The label while loading, present-progressive: "Claiming…". */
   loadingLabel?: ReactNode;
+  /**
+   * Keeps the button focusable while loading, marked aria-disabled rather
+   * than disabled, for a button focus returns to as its action starts,
+   * such as a menu's trigger. A disabled button would drop focus to the
+   * page. Its click handler, or the menu, must then ignore it meanwhile.
+   */
+  keepFocus?: boolean;
 };
 
 /**
@@ -27,11 +34,13 @@ export function Button({
   icon: Icon,
   loading,
   loadingLabel,
+  keepFocus = false,
   disabled,
   className,
   children,
   ...props
 }: ButtonProps) {
+  const busy = loading === true;
   const iconOnly = children === undefined || children === null || children === false;
   const idle = (
     <>
@@ -44,8 +53,9 @@ export function Button({
       type="button"
       data-variant={variant}
       className={cx(buttonStyles(variant, size, { iconOnly }), className)}
-      disabled={disabled === true || loading === true}
-      aria-busy={loading === true ? true : undefined}
+      disabled={disabled === true || (busy && !keepFocus)}
+      aria-disabled={busy && keepFocus ? true : undefined}
+      aria-busy={busy ? true : undefined}
       {...props}
     >
       {loading === undefined ? (

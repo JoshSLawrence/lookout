@@ -14,7 +14,7 @@ describe("Tabs", () => {
   it("shows the first tab's panel", () => {
     render(<Tabs label="Team" tabs={tabs} />);
     expect(screen.getByRole("tablist", { name: "Team" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^Members, ?4$/ })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Members, 4" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -24,7 +24,7 @@ describe("Tabs", () => {
   it("moves the selection with the arrow keys", async () => {
     render(<Tabs label="Team" tabs={tabs} />);
     await userEvent.tab();
-    expect(screen.getByRole("tab", { name: /^Members, ?4$/ })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Members, 4" })).toHaveFocus();
 
     await userEvent.keyboard("{ArrowRight}");
     const apps = screen.getByRole("tab", { name: "App registrations" });
@@ -33,7 +33,7 @@ describe("Tabs", () => {
     expect(screen.getByRole("tabpanel")).toHaveTextContent("Twelve app registrations.");
 
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
-    expect(screen.getByRole("tab", { name: /^Members, ?4$/ })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Members, 4" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
