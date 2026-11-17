@@ -1,0 +1,13 @@
+Expired: the Entra connection of Contoso
+
+The client secret of the Entra connection of Contoso in Contoso, on the app
+registration Lookout (Contoso), expired 16 Nov 2026, 07:46 UTC.
+Lookout can't use the connection until an Organization admin enters a
+new client secret.
+
+Why Lookout isn't rotating it:
+Self-rotation is off for this connection. Enter a new client secret.
+
+Open the connection's settings:
+
+https://lookout.contoso.example/o/contoso/settings/entra-tenants

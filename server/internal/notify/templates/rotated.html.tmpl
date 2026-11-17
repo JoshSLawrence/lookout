@@ -6,10 +6,7 @@
 <p>The client secret it replaced (key ID <code>{{.SupersededKeyID}}</code>) is superseded: it stays valid until it expires, so anything still using it keeps working until then. Make sure everything reads the new value from Key Vault.</p>
 {{- end}}
 {{if .AppRegistrationURL -}}
-<p style="margin:24px 0;">
-  <a href="{{.AppRegistrationURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the app registration</a>
-</p>
-<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.AppRegistrationURL}}">{{.AppRegistrationURL}}</a></p>
+{{template "button" (button "Open the app registration" .AppRegistrationURL)}}
+<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="{{.AppRegistrationURL}}" style="color:#b43b0a;">{{.AppRegistrationURL}}</a></p>
 {{- end}}
 {{- end}}
-{{template "layout" .}}

@@ -17,6 +17,14 @@
 //
 // Recipient addresses aren't secrets and are stored. Client secrets never
 // reach events, deliveries, jobs or logs.
+//
+// Each Kind's email is rendered from templates/: a subject, a text part,
+// and an HTML part inside layout.html.tmpl's frame. The HTML follows the
+// email design system in docs/design/email.md, whose colours are
+// emailTokens (tokens.go), tested against the web app's. Golden files in
+// testdata/golden hold every sample in samples_test.go as rendered: after
+// changing a template, run `go test ./internal/notify -update` and review
+// the diff. `mise run email:samples` renders the samples for viewing.
 package notify
 
 import (

@@ -1,0 +1,15 @@
+Rotated: the Entra connection of Contoso
+
+Lookout rotated the client secret of the Entra connection of Contoso in
+Contoso, on the app registration Lookout (Contoso).
+
+Lookout now uses the new client secret (key ID 5f0c0000-0000-4000-8000-000000000001), which it
+keeps encrypted. It expires 31 May 2027, 09:30 UTC.
+
+The client secret it replaced (key ID 9a8b0000-0000-4000-8000-000000000002) is superseded: it
+stays valid until it expires, and then Lookout removes it from the app
+registration.
+
+Open the connection's settings:
+
+https://lookout.contoso.example/o/contoso/settings/entra-tenants

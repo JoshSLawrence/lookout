@@ -227,6 +227,10 @@ Not adding:
 
 Keep `assets/icon.svg` and `favicon.svg`. Changes: express the sky gradient and ink through CSS variables when the mark is inlined in the sidebar so dark mode can soften it; use the 32-grid variant at 26px in the sidebar with a 7px radius and `--shadow-sm`. Wordmark is Inter 600 15px, `-0.01em`, next to the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
 
-## 8. What stays the same
+## 8. Email
+
+Notification emails follow their own design system, [`email.md`](email.md): an email-safe subset of the §2.1 colour tokens as inline hex with a dark-mode `<style>` block, the type scale with a 15px body, a table frame that survives Outlook for Windows, and one button per email. Its token table is tested against `index.css`, so a colour change here must also change `email.md` and `server/internal/notify/tokens.go`.
+
+## 9. What stays the same
 
 Glossary terms and all copy; TanStack routing and query structure; the `aria-label` conventions in `Claims.tsx` and the master list (the e2e tests depend on them); the API contract. The migration is in `web/src/components` and `web/src/pages` only.

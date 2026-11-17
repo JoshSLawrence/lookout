@@ -182,6 +182,8 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	recorder := notify.NewRecorder(jobs)
 	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
 	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
+	deliverer := notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...)
+	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
 		Version:         version.Version,
@@ -193,7 +195,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Tenancy:         tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc)),
 		Entra:           entraTenants,
 		MailConnections: conns,
-		Notifications:   notify.NewService(pool, notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...), conns),
+		Notifications:   notify.NewService(pool, deliverer, conns),
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
@@ -241,6 +243,7 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	syncer := entra.NewSyncer(pool, cfg.MasterKey, set.Azure.Graph, syncMetrics, log)
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log, notify.Resolvers(pool)...)
+	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	// Rotations and scheduled notification events record notification
 	// events through an insert-only client, in their own transactions.
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: log})

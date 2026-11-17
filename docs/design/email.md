@@ -1,6 +1,10 @@
 > **Decided (2026-11-17):** body text at 15px; the `From` display name is `Lookout`; the footer ships first and the "why you got this" line follows in its own issue; expiry pill tone takes a clock and turns red under 7 days, as on the web.
 
-# Lookout email design review
+# Lookout email design
+
+The design system for Lookout's notification emails, and the review that led to it. **§3 is the design system**: the email counterpart of [`direction.md`](direction.md), which it derives its colours from. §1, §2, §4 and §6 record what the review found, the per-template work and the prototypes; §7 the decisions taken on it; §8 says how the emails are tested.
+
+The code lives in `server/internal/notify`: the token table in `tokens.go`, the frame in `templates/layout.html.tmpl`, and the sample set in `samples_test.go`. Tests keep §3.1 in step with `tokens.go` and with the web app's `web/src/index.css`, so a colour can't change in one place only.
 
 Reviewed against `docs/design/direction.md` (the approved web design system), `docs/design/mockup.html` and `GLOSSARY.md`, on 16 Nov 2026. The notify package is identical in the worktree and in `the demo checkout` (commit `842a0d2`), so the findings apply to the deployed demo.
 
@@ -73,13 +77,13 @@ Each kind hand-wraps its own text at roughly 76 columns, so substitutions overfl
 
 Good: `lang="en"`, `charset`, a single `<h1>`, descriptive button text, pre-wrapped multi-line reasons. Gaps: the button fails AA (3.56:1); the footer is 4.40:1; the key-value tables use `<td>` for labels with no `<th scope="row">`; the digest's `h2`s are fine but the list items pack four facts into one line; link text "See them in Lookout" and the raw URL links are non-descriptive; no `<title>`; no `role="article"` wrapper; no alt text question yet because there is no image.
 
-## 3. Proposed email design system
-
-Put this in `docs/design/email.md`, referenced from `direction.md`, with the token table tested against `web/src/index.css` the way `tokens.test.ts` already tests the web tokens.
+## 3. Email design system
 
 ### 3.1 Tokens: the email-safe subset, as inline hex
 
-Email can't use CSS variables (Gmail strips them; Outlook ignores them), so the templates inline hex values and a `<style>` block redefines them for dark mode with `!important` on classes. One Go map, `emailTokens`, holds both columns and is the single source for templates and the golden tests.
+Email can't use CSS variables (Gmail strips them; Outlook ignores them), so the templates inline hex values and a `<style>` block redefines them for dark mode with `!important` on classes. One Go map, `emailTokens` in `tokens.go`, holds both columns and is the single source for templates and the golden tests.
+
+Each token has the name and both values of a web token in `web/src/index.css` (`mark-tile` is `--ring`). `TestEmailTokensMatchWeb` checks both themes against the CSS and `TestEmailTokensMatchDoc` checks this table against `tokens.go`, so changing a colour means changing `index.css`, `direction.md`, `tokens.go` and this table together. `TestTemplateHexesAreTokens` fails a template that uses any other hex.
 
 | Token | Light | Dark | Email use |
 |---|---|---|---|
@@ -101,7 +105,49 @@ Email can't use CSS variables (Gmail strips them; Outlook ignores them), so the 
 | `accent-soft` / `-fg` | `#fdeee3` / `#9a3412` | `#3a1f0f` / `#fdba74` | Invitation and claim-request pills |
 | `mark-tile` | `#ea580c` | `#fb923c` | the brand tile behind the image (decorative only) |
 
-Not carried over: `surface-3`, `border-strong`, `ring`, shadows, `scrim` (no hover, focus or elevation in email). Every text pair above is at least 4.9:1 in both columns (computed; the lowest is `fg-3` on `surface-2` at 4.92:1 light and `fg-3` on `surface` at 5.03:1 dark).
+Not carried over: `surface-3`, `border-strong`, `accent-hover`, `danger-fg`, `danger-border`, shadows, `scrim` (no hover, focus or elevation in email). `ring` comes over only as `mark-tile`.
+
+#### Text pairs
+
+Every text colour on every background an email uses, with its WCAG 2.x contrast ratio. `TestEmailContrast` computes each ratio, fails any under 4.5:1 (AA for normal text) and checks the figures below; `TestTextContrast` walks every sample's HTML and fails text whose colour and background aren't a pair listed here. The lowest is `fg-3` on `surface-2`: 4.92:1 light, 4.60:1 dark.
+
+| Text | Background | Light | Dark | Where |
+|---|---|---|---|---|
+| `fg` | `bg` | 16.07:1 | 16.80:1 | wordmark |
+| `fg-3` | `bg` | 5.05:1 | 5.48:1 | header Organization, footer |
+| `link` | `bg` | 5.40:1 | 11.44:1 | footer links |
+| `fg` | `surface` | 17.49:1 | 15.43:1 | title, body |
+| `fg-2` | `surface` | 7.33:1 | 7.88:1 | detail lines |
+| `fg-3` | `surface` | 5.50:1 | 5.03:1 | eyebrow, copyable link line |
+| `link` | `surface` | 5.88:1 | 10.50:1 | links in the card |
+| `danger` | `surface` | 6.47:1 | 6.40:1 | "Rotation failed" in a digest row |
+| `accent-fg` | `accent` | 5.18:1 | 8.49:1 | button |
+| `fg` | `surface-2` | 15.64:1 | 14.12:1 | definition table values |
+| `fg-2` | `surface-2` | 6.56:1 | 7.21:1 | vault URIs in a definition table |
+| `fg-3` | `surface-2` | 4.92:1 | 4.60:1 | definition table labels |
+| `info-soft-fg` | `info-soft` | 7.61:1 | 8.70:1 | info pill |
+| `success-soft-fg` | `success-soft` | 6.36:1 | 10.49:1 | success pill |
+| `warning-soft-fg` | `warning-soft` | 6.16:1 | 9.62:1 | warning pill and callout |
+| `danger-soft-fg` | `danger-soft` | 7.28:1 | 8.54:1 | danger pill and callout |
+| `neutral-soft-fg` | `neutral-soft` | 8.21:1 | 9.55:1 | neutral pill |
+| `fg` | `neutral-soft` | 14.96:1 | 12.74:1 | Justification and Reason callouts |
+| `accent-soft-fg` | `accent-soft` | 6.44:1 | 9.01:1 | accent pill |
+
+#### Classes
+
+An element whose inline style (or `bgcolor`) uses a token carries the class that sets the same property to the same token, from `emailClasses` in `tokens.go`. The `<style>` blocks are generated from that list, so a class always has a dark rule. `TestDarkModeCoversEveryColour` fails an inline colour without one, and a link without a colour of its own.
+
+| Class | Sets |
+|---|---|
+| `lo-bg` | background `bg` |
+| `lo-card` | background `surface`, border `border` |
+| `lo-fg`, `lo-fg2`, `lo-fg3` | text `fg`, `fg-2`, `fg-3` |
+| `lo-link` | text `link` |
+| `lo-rule` | border `border` (the quote bar beside a Reason, Error or Justification, until callouts replace it) |
+| `lo-btn` / `lo-btn-label` | background and border `accent` on the button's `<td>` / text `accent-fg` on its `<a>` |
+| `lo-mark` | background `mark-tile` |
+
+Components add their own (`lo-pill-*`, `lo-callout-*`, `lo-surface2`) to `emailClasses` with their markup.
 
 ### 3.2 Typography
 
@@ -144,7 +190,9 @@ bg (#f7f5f2), 24px gutter (16px on phones)
 └────────────────────────────────────────────────────┘
 ```
 
-Mechanics: a 100 % outer `<table role="presentation">` with `bgcolor`; an `<!--[if mso]><table width="600">` wrapper so Outlook for Windows gets a fixed 600 px; the inner table `style="width:100%;max-width:600px"` for everyone else. The card is one `<td>` with `bgcolor`, `border` and `border-radius` (Outlook squares the corners; acceptable). A `<style>` block carries only progressive enhancement: `@media (max-width:480px)` for 16 px gutters and a full-width button, and the dark overrides in §3.10.
+Mechanics: a 100 % outer `<table role="presentation">` with `bgcolor`; an `<!--[if mso]><table width="600">` wrapper so Outlook for Windows gets a fixed 600 px; the inner table `style="width:100%;max-width:600px"` for everyone else. The card is one `<td>` with `bgcolor`, `border` and `border-radius` (Outlook squares the corners; acceptable); its table sets `border-collapse:separate`, because browsers square a bordered cell's corners in a collapsed table. A `<style>` block carries only progressive enhancement: `@media (max-width:480px)` for 16 px gutters, 20/16 px card padding and a full-width button, and the dark overrides in §3.10.
+
+The frame wraps everything in `<div role="article" aria-roledescription="email" aria-label="<subject>" lang="en" dir="ltr">`, after a hidden preheader `<div>`. A kind's template defines `content`, the card's inside, and may define `preheader`, the inbox preview line; the layout supplies the header, card, footer, `<title>` and `<style>`. html/template drops comments, so Outlook's conditional comments come from Go constants in `layout.go`, which also set 96 DPI and fall back to Segoe UI, not Times New Roman, when the font stack's first font is missing.
 
 ### 3.4 Header and the brand mark
 
@@ -160,7 +208,7 @@ The header row also shows the Organization name on the right in `fg-3` 12 px, so
 
 ### 3.5 Buttons
 
-One primary button per email, never two. Bulletproof form: `<table role="presentation"><tr><td bgcolor="#c2410c" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px"><a href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none">Label</a></td></tr></table>`. The `<td>` carries colour and (through `mso-padding-alt`) padding for Outlook; the `<a>` carries padding for everyone else. No VML needed: a square-cornered 34 px button in Outlook is fine. Labels stay verbs from the web app: "Open the app registration", "Open the Requests page", "Open your Account page", "Open the connection's settings".
+One primary button per email, never two: `{{template "button" (button "Open the app registration" .AppRegistrationURL)}}`, defined in `layout.html.tmpl`. Bulletproof form: `<table role="presentation"><tr><td bgcolor="#c2410c" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px"><a href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none">Label</a></td></tr></table>`. The `<td>` carries colour and (through `mso-padding-alt`) padding for Outlook; the `<a>` carries padding for everyone else. No VML needed: a square-cornered 34 px button in Outlook is fine. Labels stay verbs from the web app: "Open the app registration", "Open the Requests page", "Open your Account page", "Open the connection's settings".
 
 Under it, one 12 px `fg-3` line: "If the button doesn't open, copy this link:" followed by the URL as a link in `link` colour with `word-break: break-all`. This replaces "Or open this link:", which read as a second call to action.
 
@@ -206,7 +254,7 @@ Tone map (the web app's rule: red for < 7 days, destructive and errors; amber fo
 Outside the card, 12/18 `fg-3`, two lines:
 
 1. "Lookout sent this to blake@contoso.example through Contoso's Mail connection because you're a member of the Payments Team." The address is known (`render` receives `to`); the reason needs the resolver to pass why the recipient matched (Team member, Team Recipient address, Subscription, Organization admin, Organization digest opt-in, Invitation). Until then: "Lookout sent this to blake@contoso.example through Contoso's Mail connection."
-2. Links: "Manage your notifications" (Account page) · "Open Lookout" (base URL). The digest's "Change this digest's settings" goes here, not in the card.
+2. Links: "Manage your notifications" (`LOOKOUT_PUBLIC_BASE_URL/account`) · "Open Lookout" (`LOOKOUT_PUBLIC_BASE_URL`). The worker may run without a base URL; then the footer has no links. The digest's "Change this digest's settings" goes here, not in the card.
 
 ### 3.9 Plain-text part
 
@@ -246,11 +294,11 @@ A `wrap` template func (72 columns, never wrapping inside a URL or a key ID) rep
 
 Clients fall into three groups, and the templates need all three:
 
-1. **Honour `prefers-color-scheme`** (Apple Mail, iOS Mail, some Outlook builds). Requires `<meta name="color-scheme" content="light dark">`, `<meta name="supported-color-schemes" content="light dark">` and `:root { color-scheme: light dark }` in `<style>`, then `@media (prefers-color-scheme: dark) { .lo-card { background-color:#1a1816 !important } … }` using the dark column of §3.1 on classes (`lo-bg`, `lo-card`, `lo-surface2`, `lo-fg`, `lo-fg2`, `lo-fg3`, `lo-link`, `lo-btn`, `lo-pill-*`, `lo-callout-*`, `lo-mark-fallback`). The prototype shows this working: `shots/proposed/heads_up-600-dark.png`.
-2. **Outlook apps and Outlook.com** apply their own inversion unless the email targets their `[data-ogsc]` (text) and `[data-ogsb]` (background) attribute selectors. Duplicate the dark rules under those selectors.
+1. **Honour `prefers-color-scheme`** (Apple Mail, iOS Mail, some Outlook builds). Requires `<meta name="color-scheme" content="light dark">`, `<meta name="supported-color-schemes" content="light dark">` and `:root { color-scheme: light dark }` in `<style>`, then `@media (prefers-color-scheme: dark) { .lo-card { background-color:#1a1816 !important } … }` using the dark column of §3.1 on the classes in §3.1's class table. The layout generates these rules from `emailClasses`; nobody writes a dark hex by hand. The prototype shows this working: `shots/proposed/heads_up-600-dark.png`.
+2. **Outlook apps and Outlook.com** apply their own inversion unless the email targets their `[data-ogsc]` (text and borders) and `[data-ogsb]` (background) attribute selectors. The layout duplicates the dark rules under those selectors, in a second `<style>` block, so a client that rejects attribute selectors can't take the first block's rules down with them.
 3. **Gmail (web, iOS, Android)** ignores both and, on mobile, inverts light colours itself. Design so inversion is tolerable: no pure white text, no large pure-black areas, soft pills whose inverted result still has contrast (an inverted `#e8f0fe`/`#1e40af` pair keeps ~7:1), and the brand mark as an image, which inversion leaves alone. The one thing to avoid is light text on the accent button being inverted to dark text on a light-blue button; Gmail does this to everything, and the result is still 7.9:1.
 
-Dark values in the `<style>` block duplicate the light inline values exactly once each, so the golden tests can assert that every inline light hex has a dark counterpart in the block.
+Each inline light value sits on an element whose class has a dark rule for the same property and token, so `TestDarkModeCoversEveryColour` can check, element by element, that every inline light hex has its dark counterpart in the block.
 
 ### 3.11 Client matrix
 
@@ -271,7 +319,7 @@ Everything in §3.3–3.10 is chosen so the first column degrades to a readable,
 
 ### 3.12 Dates
 
-One format for one-off emails, close to the web app's `16 Nov 2026, 09:46`: `2 Dec 2026, 09:30 UTC` (`date`), `2 Dec 2026` (`day`). Digests keep their time zone: `Mon 9 Nov 2026, 09:46 GMT` (`local`), with the digest's eyebrow saying "times in Europe/London" once rather than every line. Subjects use `day`.
+One format for one-off emails, close to the web app's `16 Nov 2026, 09:46`: `2 Dec 2026, 09:30 UTC` (`date`), `2 Dec 2026` (`day`). Digests keep their time zone: `Mon 9 Nov 2026, 09:46 GMT` (`local`), with the digest's eyebrow saying "times in Europe/London" once rather than every line. Subjects use `day`. The three are template funcs in `render.go` and `digest.go`, shared by the subject, text and HTML templates.
 
 ### 3.13 Headers and MIME
 
@@ -328,9 +376,17 @@ All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.
 - The `When` cell's `border-bottom` doubles the rule when it stacks on phones; drop the border on `.lo-when` in the mobile block.
 - In dark mode, "Rotation failed" in a digest row needs the dark `danger` (`#f87171`); the prototype left it at the light value.
 
-## 7. Open questions for the user
+## 7. Decisions
 
-1. Body at 15 px rather than the web app's 14 px: agree, or keep 14 px for parity?
-2. `From` display name: `Lookout` or `Lookout (Contoso)`?
-3. The "why you got this" footer line needs recipient-reason plumbing from the resolvers. Ship the footer without it first (issue 1) and add the reason later (issue 10), or hold the footer until both land?
-4. Expiry-warning pill tone turning red under 7 days means `render` takes a clock. Fine, or keep tone static per kind?
+Decided on 17 Nov 2026:
+
+1. Body text is 15 px, one step above the web app's 14 px.
+2. The `From` display name is `Lookout`.
+3. The footer ships without the "why you got this" line, which follows in its own issue.
+4. The expiry pill's tone takes a clock and turns red under 7 days, as on the web.
+
+## 8. Testing
+
+- **Golden files.** `server/internal/notify/samples_test.go` holds the sample set: one sample per kind, plus the variants a kind's templates branch on, rendered for `blake@contoso.example` relative to a fixed clock. `TestGolden` renders each and compares it byte for byte with `testdata/golden/<sample>.{subject.txt,txt,html}`. After changing a template, run `go test ./internal/notify -update` and review the diff. `TestSamplesCoverEveryKind` fails a kind without a sample.
+- **Samples for review.** `mise run email:samples [dir]` renders the same set, through the real `render`, into `dir` (default `email-samples/`, which git ignores). Open the HTML in a browser at 600 px and 375 px, light and dark, or send it to real mail clients.
+- **Design checks over every sample.** `TestEmailFrame` (title, colour-scheme metas, style blocks, Outlook wrapper, article wrapper, footer), `TestLayoutTablesArePresentation`, `TestDarkModeCoversEveryColour`, `TestTextContrast`; and over the sources, `TestTemplateHexesAreTokens`, `TestEmailTokensMatchWeb`, `TestEmailTokensMatchDoc` and `TestEmailContrast`.

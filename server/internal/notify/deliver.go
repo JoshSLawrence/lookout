@@ -208,6 +208,11 @@ func Dedupe(rs []Recipient) []Recipient {
 
 // Deliverer delivers recorded events.
 type Deliverer struct {
+	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL. Every email's footer links
+	// to Lookout and to the Account page under it; without it, the footer
+	// has no links.
+	PublicBaseURL string
+
 	q         *dbq.Queries
 	conns     Connections
 	mailer    mail.Mailer
@@ -400,7 +405,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 // send renders the event for one delivery and sends it, returning the
 // subject it rendered. Its Message-ID comes from the delivery's ID.
 func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, dl dbq.NotificationDelivery) (string, error) {
-	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient)
+	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient, d.PublicBaseURL)
 	if err != nil {
 		return "", mail.Permanent(err)
 	}

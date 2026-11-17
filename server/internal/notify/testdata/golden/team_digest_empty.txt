@@ -1,0 +1,22 @@
+Team digest for Payments
+
+What happened to the Payments Team’s claimed app registrations in
+Contoso, and what’s due before the next digest.
+Times are in Europe/London.
+
+Since the last digest
+---------------------
+Mon 9 Nov 2026, 09:46 GMT to Mon 16 Nov 2026, 09:46 GMT
+
+Nothing.
+
+Coming up before the next digest
+--------------------------------
+Until Mon 23 Nov 2026, 09:46 GMT
+
+Nothing.
+
+Change this digest’s settings:
+
+https://lookout.contoso.example/o/contoso/teams/1
+
