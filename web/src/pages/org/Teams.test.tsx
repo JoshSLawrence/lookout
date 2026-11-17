@@ -372,7 +372,7 @@ describe("Teams", () => {
       ...teamPageExtras(),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const members = await screen.findByRole("tab", { name: /^Members, ?2$/ });
+    const members = await screen.findByRole("tab", { name: "Members, 2" });
     expect(members).toHaveAttribute("aria-selected", "true");
     for (const tab of screen.getAllByRole("tab")) {
       const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
@@ -541,7 +541,7 @@ describe("Teams for members who aren't Organization admins", () => {
         "Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team owners to add you.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^Members, ?2$/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Members, 2" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add a member" })).not.toBeInTheDocument();
   });
 

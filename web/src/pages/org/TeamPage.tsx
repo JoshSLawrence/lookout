@@ -477,14 +477,15 @@ function MemberRow({
   const canRemove = team.canManage || self;
   const removeLabel = self ? "Leave Team" : "Remove";
 
+  const roleLabel = role === "member" ? "Make Team owner" : "Make Team member";
   const roleAction = team.canManage && (
     <Button
       ref={roleButton}
       size="sm"
       variant="ghost"
-      // The hidden part of its name stays inside it, not off the side of the page.
-      className="relative"
       disabled={busy}
+      // Its name, "Make Team owner: <name>", starts with what it shows.
+      aria-label={`${roleLabel}: ${name}`}
       onClick={() => {
         if (role === "member") {
           onPromote();
@@ -496,12 +497,7 @@ function MemberRow({
         }
       }}
     >
-      {/* Its name, "Make Team owner: <name>", starts with what it shows. One
-          span, so the button's gap doesn't split it. */}
-      <span>
-        {role === "member" ? "Make Team owner" : "Make Team member"}
-        <span className="sr-only">: {name}</span>
-      </span>
+      {roleLabel}
     </Button>
   );
 

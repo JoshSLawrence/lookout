@@ -124,6 +124,7 @@ export function MembersPage() {
             value: "invitations",
             label: "Invitations",
             count: pending,
+            countLabel: "pending",
             content: <InvitationsPanel orgSlug={orgSlug} invitations={invitations} />,
           },
         ]}
@@ -346,24 +347,20 @@ function MemberActions({
   const name = account.displayName;
   const [removing, setRemoving] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const actionLabel = role === "admin" ? "Make member" : "Make Organization admin";
   return (
     <div className="inline-flex items-center gap-1">
       <Button
         size="sm"
         variant="ghost"
-        // The hidden part of its name stays inside it, not off the side of the page.
-        className="relative"
         disabled={busy}
+        // Its name, "Make member: <name>", starts with what it shows.
+        aria-label={`${actionLabel}: ${name}`}
         onClick={() => {
           onRole(role === "admin" ? "member" : "admin");
         }}
       >
-        {/* Its name, "Make member: <name>", starts with what it shows. One
-              span, so the button's gap doesn't split it. */}
-        <span>
-          {role === "admin" ? "Make member" : "Make Organization admin"}
-          <span className="sr-only">: {name}</span>
-        </span>
+        {actionLabel}
       </Button>
       <DropdownMenu
         align="end"

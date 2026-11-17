@@ -51,7 +51,7 @@ test("an Organization admin invites from the Invitations tab, and searches the m
 
   await orgTab(page, "Members").click();
   await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/members$`));
-  await expect(page.getByRole("tab", { name: /^Members ?, ?2$/ })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Members, 2", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -78,7 +78,7 @@ test("an Organization admin invites from the Invitations tab, and searches the m
   await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/members\\?tab=invitations$`));
   const invitations = page.getByRole("tab", { name: /^Invitations/ });
   await expect(invitations).toHaveAttribute("aria-selected", "true");
-  await expect(invitations).toHaveAccessibleName(/^Invitations ?, ?0$/);
+  await expect(invitations).toHaveAccessibleName("Invitations, 0 pending");
   await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText("Accepted");
 });
 
@@ -149,7 +149,7 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
 
   // As the last Team owner, she names Avery to take over before becoming a
   // Team member.
-  await dana.getByRole("button", { name: /^Make Team member ?: Dana Invitee$/ }).click();
+  await dana.getByRole("button", { name: "Make Team member: Dana Invitee", exact: true }).click();
   const demote = dana.getByRole("dialog", { name: "Make Dana Invitee a Team member?" });
   await pickMember(demote, "Replacement Team owner", "avery", "Avery Operator");
   await demote.getByRole("button", { name: "Make Dana Invitee a Team member" }).click();
@@ -185,7 +185,9 @@ test("the Members page and member search have no accessibility violations", asyn
     .getByRole("textbox", { name: "Email address" })
     .fill(`pending-${org.suffix}@contoso.example`);
   await page.getByRole("button", { name: "Send Invitation" }).click();
-  await expect(page.getByRole("tab", { name: /^Invitations ?, ?1$/ })).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "Invitations, 1 pending", exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: /^Resend the Invitation to pending-/ }),
   ).toBeVisible();

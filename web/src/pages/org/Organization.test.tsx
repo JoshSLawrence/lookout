@@ -286,10 +286,10 @@ describe("the Members page", () => {
       handlers.invitations(invitations),
     );
     renderApp("/o/contoso/members");
-    const membersTab = await screen.findByRole("tab", { name: /^Members, ?2$/ });
+    const membersTab = await screen.findByRole("tab", { name: "Members, 2" });
     expect(membersTab).toHaveAttribute("aria-selected", "true");
     // The Invitations tab counts the pending ones.
-    const invitationsTab = await screen.findByRole("tab", { name: /^Invitations, ?2$/ });
+    const invitationsTab = await screen.findByRole("tab", { name: "Invitations, 2 pending" });
     expect(screen.getByRole("button", { name: "Invite" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Members" })).toBeInTheDocument();
 
@@ -404,13 +404,13 @@ describe("the Members page", () => {
       handlers.invitations(invitations),
     );
     renderApp("/o/contoso/members?tab=invitations");
-    expect(await screen.findByRole("tab", { name: /^Members, ?1$/ })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "Members, 1" })).toBeInTheDocument();
 
     // Dana accepts her Invitation while the page is open.
     accepted = true;
     await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
     expect(await screen.findByRole("row", { name: /Dana Invitee/ })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^Members, ?2$/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Members, 2" })).toBeInTheDocument();
   });
 
   it("opens the Invitations tab once an Invitation is sent from the Members tab", async () => {
@@ -429,7 +429,7 @@ describe("the Members page", () => {
       }),
     );
     renderApp("/o/contoso/members");
-    expect(await screen.findByRole("tab", { name: /^Members, ?2$/ })).toHaveAttribute(
+    expect(await screen.findByRole("tab", { name: "Members, 2" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -439,7 +439,7 @@ describe("the Members page", () => {
       "erin@contoso.example",
     );
     await userEvent.click(screen.getByRole("button", { name: "Send Invitation" }));
-    expect(await screen.findByRole("tab", { name: /^Invitations, ?1$/ })).toHaveAttribute(
+    expect(await screen.findByRole("tab", { name: "Invitations, 1 pending" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
