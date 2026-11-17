@@ -125,7 +125,11 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "ownerRole": { "$ref": "#/definitions/roleName" },
-            "adminDatabaseUrl": { "$ref": "#/definitions/secretKeyRef" },
+            "adminServiceFile": { "$ref": "#/definitions/secretKeyRef" },
+            "adminService": {
+              "type": "string",
+              "pattern": "^[-_a-zA-Z0-9]+$"
+            },
             "ownerPassword": { "$ref": "#/definitions/secretKeyRef" },
             "appPassword": { "$ref": "#/definitions/secretKeyRef" },
             "image": { "$ref": "#/definitions/image" },
@@ -201,6 +205,7 @@
         "enabled": { "type": "boolean" },
         "webFrom": { "$ref": "#/definitions/peers" },
         "metricsFrom": { "$ref": "#/definitions/peers" },
+        "apiMetricsFrom": { "$ref": "#/definitions/peers" },
         "dns": {
           "type": "object",
           "additionalProperties": false,

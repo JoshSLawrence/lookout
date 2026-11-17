@@ -170,8 +170,8 @@ deployment.
 {{- end -}}
 {{- if $v.database.roleSetup.enabled -}}
 {{- $rs := $v.database.roleSetup -}}
-{{- if not (and $rs.adminDatabaseUrl.name $rs.ownerPassword.name $rs.appPassword.name) -}}
-{{- fail "database.roleSetup is enabled, so set database.roleSetup.adminDatabaseUrl.name, ownerPassword.name and appPassword.name to existing Secrets, or turn it off if the database roles exist already." -}}
+{{- if not (and $rs.adminServiceFile.name $rs.ownerPassword.name $rs.appPassword.name) -}}
+{{- fail "database.roleSetup is enabled, so set database.roleSetup.adminServiceFile.name, ownerPassword.name and appPassword.name to existing Secrets, or turn it off if the database roles exist already." -}}
 {{- end -}}
 {{- end -}}
 {{- if and $v.ingress.enabled (not (include "lookout.ingressHost" .)) -}}
@@ -208,4 +208,75 @@ deployment.
   to:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+{{- end -}}
+
+{{/*
+In fake mode only, egress to the SMTP server that LOOKOUT_FAKE_MAIL_SMTP_ADDR
+names, on its port, at any address. Real mode sends email through Graph.
+*/}}
+{{- define "lookout.np.fakeMailEgress" -}}
+{{- if and (eq .Values.config.azure "fake") .Values.config.fakeMailSmtpAddr -}}
+- ports:
+    - { protocol: TCP, port: {{ splitList ":" .Values.config.fakeMailSmtpAddr | last | int }} }
+{{- end -}}
+{{- end -}}
+
+{{/*
+The labels and, for the copy that runs as a hook, the annotations of a
+NetworkPolicy the hook Jobs need. Call with (dict "ctx" $ "hook" true).
+*/}}
+{{- define "lookout.np.hookMetadata" -}}
+labels:
+  {{- include "lookout.labels" .ctx | nindent 2 }}
+{{- if .hook }}
+annotations:
+  helm.sh/hook: pre-install,pre-upgrade
+  # Before the role setup Job (-10) and migrate (0).
+  helm.sh/hook-weight: "-20"
+  helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+{{- end }}
+{{- end -}}
+
+{{/* The migrate and role setup Jobs: reached by nothing; reach only DNS and Postgres. */}}
+{{- define "lookout.np.jobs" -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "lookout.fullname" .ctx }}-jobs{{ if .hook }}-hook{{ end }}
+  {{- include "lookout.np.hookMetadata" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "lookout.selectorLabels" .ctx | nindent 6 }}
+    matchExpressions:
+      - { key: app.kubernetes.io/component, operator: In, values: [migrate, role-setup] }
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- include "lookout.np.dnsEgress" .ctx | nindent 4 }}
+    {{- include "lookout.np.postgresEgress" .ctx | nindent 4 }}
+{{- end -}}
+
+{{/* Postgres, in this namespace: reached only by Lookout's database clients. */}}
+{{- define "lookout.np.postgres" -}}
+{{- $np := .ctx.Values.networkPolicy -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "lookout.fullname" .ctx }}-postgres{{ if .hook }}-hook{{ end }}
+  {{- include "lookout.np.hookMetadata" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $np.postgres.podSelector | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "lookout.selectorLabels" .ctx | nindent 14 }}
+            matchExpressions:
+              - { key: app.kubernetes.io/component, operator: In, values: [api, worker, migrate, role-setup] }
+      ports:
+        - { protocol: TCP, port: {{ $np.postgres.port }} }
 {{- end -}}

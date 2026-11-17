@@ -19,7 +19,7 @@ secrets:
 database:
   roleSetup:
     enabled: true
-    adminDatabaseUrl:
+    adminServiceFile:
       name: lookout-postgres-admin
     ownerPassword:
       name: lookout-role-passwords
@@ -38,6 +38,10 @@ networkPolicy:
         matchLabels:
           kubernetes.io/metadata.name: ingress-nginx
   metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  apiMetricsFrom:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: monitoring

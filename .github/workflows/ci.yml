@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli helm kubeconform
+          tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli helm kubeconform yq
           go: "true"
           web: "true"
       - run: mise run lint

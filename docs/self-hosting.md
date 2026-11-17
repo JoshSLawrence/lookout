@@ -711,7 +711,7 @@ missing, and `values.schema.json` rejects values of the wrong shape.
 From a checkout of the release you deploy:
 
 ```sh
-helm install lookout ./charts/lookout --namespace lookout --values lookout-values.yaml --wait
+helm install lookout ./charts/lookout --namespace lookout --values lookout-values.yaml --wait --timeout 15m
 ```
 
 Helm runs `migrate` first, then rolls out the rest. To upgrade, check out
@@ -727,15 +727,17 @@ Notes:
   [database roles](#database-roles) SQL yourself, set
   `database.roleSetup.enabled: true` for the first install. A Job then runs
   that SQL before `migrate`, with the `postgres` image, as a Postgres
-  administrator. It needs the administrator's URL to Lookout's database,
-  which must exist, and the two roles' passwords, the same ones as in the
+  administrator. It connects to Lookout's database, which must exist, with
+  a [libpq service file](https://www.postgresql.org/docs/current/libpq-pgservice.html)
+  rather than a URL, so the administrator's password is never on a command
+  line. It also needs the two roles' passwords, the same ones as in the
   database URLs:
 
   ```sh
-  printf 'Administrator URL: '; read -rs url; echo
-  (umask 077 && printf '%s\n' "$url" > secrets/admin_database_url); unset url
+  printf 'Administrator password: '; read -rs pw; echo
+  (umask 077 && printf '[lookout-admin]\nhost=db.contoso.example\nport=5432\ndbname=lookout\nuser=postgres\npassword=%s\nsslmode=verify-full\n' "$pw" > secrets/pg_service.conf); unset pw
   kubectl -n lookout create secret generic lookout-postgres-admin \
-    --from-file=database-url=secrets/admin_database_url
+    --from-file=pg_service.conf=secrets/pg_service.conf
   printf 'Owner role password: '; read -rs owner; echo
   printf 'App role password: '; read -rs app; echo
   (umask 077 && printf '%s' "$owner" > secrets/owner_password && printf '%s' "$app" > secrets/app_password); unset owner app
@@ -748,7 +750,9 @@ Notes:
   database:
     roleSetup:
       enabled: true
-      adminDatabaseUrl: { name: lookout-postgres-admin, key: database-url }
+      # The service file, and the [section] in it to use.
+      adminServiceFile: { name: lookout-postgres-admin, key: pg_service.conf }
+      adminService: lookout-admin
       ownerPassword: { name: lookout-role-passwords, key: owner-password }
       appPassword: { name: lookout-role-passwords, key: app-password }
   ```
@@ -783,7 +787,7 @@ Notes:
   | Pods                          | May be reached by                    | May reach |
   | ----------------------------- | ------------------------------------ | --------- |
   | `web`                         | anyone on 8080, or `webFrom`         | `api` on 8081, and cluster DNS |
-  | `api`                         | `web` on 8081, and `metricsFrom`     | cluster DNS, Postgres, and HTTPS (443) |
+  | `api`                         | `web`, and `apiMetricsFrom`, on 8081 | cluster DNS, Postgres, and HTTPS (443) |
   | `worker`                      | `metricsFrom` on 8082 only           | cluster DNS, Postgres, and HTTPS (443) |
   | `migrate`, role setup         | nothing                              | cluster DNS and Postgres |
 
@@ -796,6 +800,12 @@ Notes:
   to its pods' labels, and the chart admits only `api`, `worker`, `migrate`
   and the role setup Job to them. NetworkPolicies add up, so another policy
   selecting the same pods can still allow more.
+
+  The policies the Jobs need are also Helm hooks, created before them, so
+  the Jobs can reach DNS and Postgres even in a namespace whose other
+  policies deny everything by default. In fake mode with
+  `config.fakeMailSmtpAddr` set, `api` and `worker` may also reach that
+  address's port, for Mailpit or another SMTP server.
 - **Changing a Secret doesn't restart anything.** Lookout reads its files
   once at start-up, so after changing one, restart what uses it:
   `kubectl -n lookout rollout restart deployment/lookout-api deployment/lookout-worker`.
@@ -808,8 +818,15 @@ Notes:
   `api.replicas`, `worker.replicas` and `web.replicas`, and consider a
   PodDisruptionBudget.
 - **Don't expose `api`'s or `worker`'s ports outside the cluster**, since
-  they also serve `/metrics`. To scrape it, list your Prometheus in
-  `networkPolicy.metricsFrom`.
+  they also serve `/metrics`. To scrape `worker`, list your Prometheus in
+  `networkPolicy.metricsFrom`, which opens only `worker`'s health and
+  metrics port. Scraping `api` needs `networkPolicy.apiMetricsFrom`, which
+  opens all of port 8081, the whole API, and NetworkPolicy can't narrow it
+  to `/metrics`. Anything listed there whose address is in
+  `config.trustedProxies`, as every pod is when it holds the pod CIDR, can
+  also set `X-Forwarded-For` and so pick the client IP that `api`
+  rate-limits sign-in by (see [Client IPs](#client-ips)). List only your
+  Prometheus pods, as narrowly as you can.
 - **Argo CD** runs the chart's hooks as `PreSync` hooks, so `migrate` still
   runs first. **Without Helm**, `helm template` renders plain manifests;
   `kubectl apply` ignores the hook annotations, so apply the Jobs first, wait

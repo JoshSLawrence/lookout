@@ -49,18 +49,15 @@ spec:
           resources:
             {{- toYaml .Values.web.resources | nindent 12 }}
           {{- include "lookout.containerSecurityContext" . | nindent 10 }}
-          # nginx writes only its pid, temp files and the rendered config.
+          # nginx writes only its pid and temp files, all under /tmp in the
+          # nginx-unprivileged image, and the rendered config.
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            - name: cache
-              mountPath: /var/cache/nginx
             - name: conf
               mountPath: /etc/nginx/conf.d
       volumes:
         - name: tmp
-          emptyDir: {}
-        - name: cache
           emptyDir: {}
         - name: conf
           emptyDir: {}

@@ -36,6 +36,12 @@ spec:
               value: {{ $rs.ownerRole | quote }}
             - name: APP_ROLE
               value: {{ .Values.database.appRole | quote }}
+            # psql connects with the service file's settings, so the
+            # administrator's password is never on a command line.
+            - name: PGSERVICEFILE
+              value: /etc/lookout-role-setup/pg_service.conf
+            - name: PGSERVICE
+              value: {{ $rs.adminService | quote }}
           command: [bash, -c]
           # \password hashes each password in psql, so Postgres never sees,
           # or logs, it in plain text. With no terminal, psql reads the
@@ -44,9 +50,8 @@ spec:
           args:
             - |
               set -euo pipefail
-              url="$(< /etc/lookout-role-setup/admin-database-url)"
               psql() {
-                command psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --set VERBOSITY=terse --dbname "$url" "$@"
+                command psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --set VERBOSITY=terse "$@"
               }
               psql --set owner_role="$OWNER_ROLE" --set app_role="$APP_ROLE" <<'SQL'
               SELECT format('CREATE ROLE %I LOGIN', r)
@@ -76,7 +81,7 @@ spec:
           projected:
             defaultMode: 0440
             sources:
-              {{- include "lookout.secretSource" (dict "ref" $rs.adminDatabaseUrl "path" "admin-database-url") | nindent 14 }}
+              {{- include "lookout.secretSource" (dict "ref" $rs.adminServiceFile "path" "pg_service.conf") | nindent 14 }}
               {{- include "lookout.secretSource" (dict "ref" $rs.ownerPassword "path" "owner-password") | nindent 14 }}
               {{- include "lookout.secretSource" (dict "ref" $rs.appPassword "path" "app-password") | nindent 14 }}
 {{- end }}

@@ -46,7 +46,9 @@ config:
   # LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES: Key Vault DNS suffixes for sovereign
   # clouds, besides vault.azure.net.
   keyVaultExtraSuffixes: ""
-  # LOOKOUT_FAKE_MAIL_SMTP_ADDR: where fake mode delivers email. Fake mode only.
+  # LOOKOUT_FAKE_MAIL_SMTP_ADDR: where fake mode delivers email, host:port.
+  # Fake mode only; there, the NetworkPolicies let api and worker reach its
+  # port.
   fakeMailSmtpAddr: ""
 
 # Existing Secrets, each named by `name` and the key that holds the value.
@@ -85,10 +87,13 @@ database:
     enabled: false
     # The owner role's name: the user in secrets.migrateDatabaseUrl.
     ownerRole: lookout_owner
-    # A Postgres administrator's URL to Lookout's database, which must exist.
-    adminDatabaseUrl:
+    # A libpq service file for connecting to Lookout's database, which must
+    # exist, as a Postgres administrator: a [section] named adminService,
+    # with host, port, dbname, user, password and sslmode lines.
+    adminServiceFile:
       name: ""
-      key: database-url
+      key: pg_service.conf
+    adminService: lookout-admin
     # The passwords to give the roles: the ones in the two database URLs.
     ownerPassword:
       name: ""
@@ -179,9 +184,15 @@ networkPolicy:
   # Who may reach web on port 8080, as NetworkPolicyPeers. Empty means
   # anyone, such as your ingress controller.
   webFrom: []
-  # Who may scrape metrics from api (port 8081) and worker (8082), such as
-  # Prometheus. Empty means nobody.
+  # Who may scrape worker's metrics (port 8082, which serves nothing else),
+  # such as Prometheus. Empty means nobody.
   metricsFrom: []
+  # Who besides web may reach api, such as Prometheus for its metrics.
+  # Empty means nobody. NetworkPolicy can't limit them to /metrics: they
+  # reach the whole API on port 8081, and, if config.trustedProxies covers
+  # their addresses (as the pod CIDR does), they can set X-Forwarded-For
+  # and so choose the client IP that api rate-limits sign-in by.
+  apiMetricsFrom: []
   dns:
     # The cluster DNS pods. Change it if yours differ, as with NodeLocal
     # DNSCache.
