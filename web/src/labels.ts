@@ -150,6 +150,7 @@ const auditGroupLabels: Record<string, string> = {
   claims: "Claims",
   rotation: "Rotation",
   cleanup: "Cleanup",
+  audit_log: "Audit log",
 };
 
 export function auditGroupLabel(group: string): string {
@@ -220,6 +221,7 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.cleanup_forced": "Cleanup forced",
   "rotation_binding.cleaned_up": "Cleaned up",
   "rotation_binding.cleanup_failed": "Cleanup failed",
+  "audit_log.exported": "Audit log exported",
 };
 
 export function auditActionLabel(action: string): string {
@@ -404,6 +406,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return d.cleared === true
         ? `Cleared the app registration default of ${text(d, "appRegistration")}`
         : `Changed the app registration default of ${text(d, "appRegistration")}`;
+    case "audit_log.exported":
+      return describeExport(d);
     default:
       return e.action;
   }
@@ -659,4 +663,15 @@ export function slugify(name: string): string {
     .replace(/^-+/, "")
     .slice(0, 40)
     .replace(/-+$/, "");
+}
+
+/** Describes a download of the audit log, as its audit entry records it. */
+function describeExport(d: Record<string, unknown>): string {
+  const format = text(d, "format").toUpperCase() || "a file";
+  const n = typeof d.entries === "number" ? d.entries : 0;
+  const entries = n === 1 ? "1 entry" : `${n.toLocaleString()} entries`;
+  const filters = d.filters;
+  const filtered =
+    typeof filters === "object" && filters !== null && Object.keys(filters).length > 0;
+  return `Exported the audit log as ${format}${filtered ? ", filtered" : ""}: ${entries}`;
 }

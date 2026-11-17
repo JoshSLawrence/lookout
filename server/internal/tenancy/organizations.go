@@ -287,3 +287,43 @@ func (s *Service) OrganizationAudit(ctx context.Context, m Membership, f audit.F
 	}
 	return audit.ListOrganization(ctx, s.pool, m.OrgID, f, before, size)
 }
+
+// ExportOrganizationAudit reads every entry of the Organization's audit log
+// that f keeps, newest first, for a download in format (csv or json), as
+// audit.Export does: start gets the number of entries, then each gets each
+// entry. Only Organization admins can download it. It fails with
+// audit.ErrExportTooLarge, before calling start, if f keeps more than
+// audit.MaxExportEntries.
+//
+// The download is audited before start is called, so no entry leaves
+// without a record of it. The record is committed on its own: the entries
+// come from a read-only snapshot taken before it, so the download doesn't
+// hold its own record.
+func (s *Service) ExportOrganizationAudit(ctx context.Context, m Membership, f audit.Filter, format string,
+	start func(entries int) error, each func(audit.Row) error,
+) error {
+	if !m.IsAdmin() {
+		return ErrForbidden
+	}
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return audit.Export(ctx, tx, m.OrgID, f, func(entries int) error {
+			err := s.inTx(ctx, func(q *dbq.Queries) error {
+				if err := lockAsAdmin(ctx, q, m); err != nil {
+					return err
+				}
+				return audit.Record(ctx, q, audit.Entry{
+					Organization: &m.OrgID,
+					Actor:        m.Actor(),
+					Action:       audit.AuditLogExported,
+					TargetType:   audit.TargetOrganization,
+					TargetID:     m.OrgID.String(),
+					Details:      map[string]any{"format": format, "filters": f.Params(), "entries": entries},
+				})
+			})
+			if err != nil {
+				return err
+			}
+			return start(entries)
+		}, each)
+	})
+}

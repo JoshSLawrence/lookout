@@ -152,3 +152,36 @@ describe("Membership request labels", () => {
     ).toBe("Added Dana Invitee to Payments as Team member, by approving their Membership request");
   });
 });
+
+describe("audit log export labels", () => {
+  const exported = (details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-17T09:30:00Z",
+    action: "audit_log.exported",
+    actor: {
+      type: "account",
+      account: { id: "a0a0a0a0-0000-4000-8000-000000000001", displayName: "Avery Admin" },
+    },
+    actingRole: "organization_admin",
+    target: { type: "organization", id: "c0c0c0c0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: null,
+    entraTenantId: null,
+    details,
+  });
+
+  it("names the group and action", () => {
+    expect(auditGroupLabel("audit_log")).toBe("Audit log");
+    expect(auditActionLabel("audit_log.exported")).toBe("Audit log exported");
+  });
+
+  it("says the format, whether it was filtered, and how many entries it held", () => {
+    expect(describeAuditEntry(exported({ format: "csv", filters: {}, entries: 1 }))).toBe(
+      "Exported the audit log as CSV: 1 entry",
+    );
+    expect(
+      describeAuditEntry(exported({ format: "json", filters: { group: "claims" }, entries: 42 })),
+    ).toBe("Exported the audit log as JSON, filtered: 42 entries");
+  });
+});

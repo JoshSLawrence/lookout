@@ -298,6 +298,19 @@ func (f Filter) validate() error {
 //
 // TestAuditLogPerformance checks the plans.
 func (f Filter) listSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.NamedArgs) {
+	ids, args := f.idsSQL(orgID, before, limit)
+	return `SELECT a.*, actor.display_name AS actor_name
+FROM (
+    ` + ids + `
+) page
+JOIN audit_entries a ON a.id = page.id
+LEFT JOIN accounts actor ON actor.id = a.actor_account_id
+ORDER BY a.id DESC`, args
+}
+
+// idsSQL is the query for the IDs of the entries listSQL reads, newest
+// first.
+func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.NamedArgs) {
 	where := []string{"e.organization_id = ANY (@organization_ids::uuid[])", "e.id < @before"}
 	args := pgx.NamedArgs{"organization_ids": []uuid.UUID{orgID}, "before": cursor(before), "limit": limit}
 	add := func(cond, name string, v any) {
@@ -371,13 +384,7 @@ func (f Filter) listSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx
 		}
 		ids = "SELECT id FROM (\n    " + strings.Join(branches, "\n    UNION ALL\n    ") + "\n    ) branches\n    ORDER BY id DESC\n    LIMIT @limit"
 	}
-	return `SELECT a.*, actor.display_name AS actor_name
-FROM (
-    ` + ids + `
-) page
-JOIN audit_entries a ON a.id = page.id
-LEFT JOIN accounts actor ON actor.id = a.actor_account_id
-ORDER BY a.id DESC`, args
+	return ids, args
 }
 
 // ListOrganization returns a page of an Organization's audit log that f

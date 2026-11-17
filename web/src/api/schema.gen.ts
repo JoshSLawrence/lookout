@@ -773,6 +773,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the Organization's audit log
+         * @description Organization admins only. Every entry the filters keep, newest
+         *     first, in one file to download: CSV or JSON, as `format` says. The
+         *     filters are the audit log's, and combine the same way.
+         *
+         *     One download holds at most 10,000 entries. When the filters keep
+         *     more, it answers 400 with the code `audit_export_too_large` and
+         *     nothing else: narrow the date range, or add filters, and download
+         *     again.
+         *
+         *     Each download is itself audited, as `audit_log.exported`, recording
+         *     its format, filters and number of entries.
+         *
+         *     In CSV, a cell that starts with `=`, `+`, `-`, `@`, a tab or a
+         *     carriage return gets a leading `'`, so a spreadsheet shows it as
+         *     text rather than running it as a formula. `details` is the entry's
+         *     details as a JSON object. JSON is an array of audit entries, as the
+         *     audit log returns them.
+         */
+        get: operations["exportOrganizationAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/audit/actions": {
         parameters: {
             query?: never;
@@ -4835,6 +4871,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    exportOrganizationAudit: {
+        parameters: {
+            query: {
+                /** @description The file's format. */
+                format: "csv" | "json";
+                /** @description Only entries written at or after this time. */
+                from?: components["parameters"]["AuditFilterFrom"];
+                /** @description Only entries written before this time. It must be after `from`. */
+                to?: components["parameters"]["AuditFilterTo"];
+                /** @description Only entries written by this Account, given by its ID, or by the system, given as `system`. */
+                actor?: components["parameters"]["AuditFilterActor"];
+                /** @description Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                group?: components["parameters"]["AuditFilterGroup"];
+                /** @description Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them. */
+                action?: components["parameters"]["AuditFilterAction"];
+                /** @description Only entries related to this Team. */
+                teamId?: components["parameters"]["AuditFilterTeam"];
+                /** @description Only entries related to this app registration, by Lookout's ID for it. */
+                appRegistrationId?: components["parameters"]["AuditFilterAppRegistration"];
+                /** @description Only entries related to this Entra tenant, by its tenant ID. */
+                entraTenantId?: components["parameters"]["AuditFilterEntraTenant"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The audit entries, as a file to download. */
+            200: {
+                headers: {
+                    /** @description `attachment`, with a file name such as `lookout-audit-contoso-20261117T093000Z.csv`. */
+                    "Content-Disposition": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/json": components["schemas"]["AuditEntry"][];
                 };
             };
             400: components["responses"]["BadRequest"];

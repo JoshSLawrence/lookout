@@ -221,7 +221,11 @@ shows up under its app registration and Team. Organization admins filter the
 audit log by date range, actor (an Account or the system), action or action
 group, Team, app registration and Entra tenant, in any combination; the
 action groups are defined once, in `server/internal/audit/actions.go`, and
-listed at `GET /api/v1/orgs/{orgSlug}/audit/actions`.
+listed at `GET /api/v1/orgs/{orgSlug}/audit/actions`. They can download what
+the filters keep as CSV or JSON, such as for a compliance review: up to
+10,000 entries a download, streamed from Postgres, with CSV cells that a
+spreadsheet would run as formulas neutralised. Each download is itself
+audited, with its filters and how many entries it held.
 
 The whole audit log stays with Organization admins, but Team members read
 the parts that concern them, as **Activity**, with the same filters less the

@@ -307,35 +307,52 @@ func pageParams(cursor *string, limit *int) (int64, int32, *apiError) {
 func auditPageJSON(p audit.Page) (api.AuditPage, error) {
 	out := api.AuditPage{Entries: make([]api.AuditEntry, len(p.Entries))}
 	for i, e := range p.Entries {
-		details := map[string]any{}
-		if err := json.Unmarshal(e.Details, &details); err != nil {
-			return api.AuditPage{}, fmt.Errorf("decode audit entry %d: %w", e.ID, err)
+		entry, err := auditEntryJSON(e)
+		if err != nil {
+			return api.AuditPage{}, err
 		}
-		actor := api.AuditActor{Type: api.AuditActorTypeSystem}
-		if e.ActorAccountID != nil {
-			name := "Unknown Account"
-			if e.ActorName != nil {
-				name = *e.ActorName
-			}
-			actor = api.AuditActor{Type: api.AuditActorTypeAccount, Account: &api.AuditActorAccount{Id: *e.ActorAccountID, DisplayName: name}}
-		}
-		out.Entries[i] = api.AuditEntry{
-			Id:                strconv.FormatInt(e.ID, 10),
-			At:                e.CreatedAt,
-			Actor:             actor,
-			ActingRole:        api.AuditEntryActingRole(e.ActingRole),
-			Action:            e.Action,
-			Target:            api.AuditTarget{Type: e.TargetType, Id: e.TargetID},
-			OrganizationId:    e.OrganizationID,
-			AppRegistrationId: e.AppRegistrationID,
-			TeamId:            e.TeamID,
-			EntraTenantId:     e.EntraTenantID,
-			Details:           details,
-		}
+		out.Entries[i] = entry
 	}
 	if p.Next > 0 {
 		next := strconv.FormatInt(p.Next, 10)
 		out.NextCursor = &next
 	}
 	return out, nil
+}
+
+// auditEntryJSON is one audit entry as the API returns it.
+func auditEntryJSON(e audit.Row) (api.AuditEntry, error) {
+	details := map[string]any{}
+	if err := json.Unmarshal(e.Details, &details); err != nil {
+		return api.AuditEntry{}, fmt.Errorf("decode audit entry %d: %w", e.ID, err)
+	}
+	actor := api.AuditActor{Type: api.AuditActorTypeSystem}
+	if e.ActorAccountID != nil {
+		actor = api.AuditActor{Type: api.AuditActorTypeAccount, Account: &api.AuditActorAccount{Id: *e.ActorAccountID, DisplayName: auditActorName(e)}}
+	}
+	return api.AuditEntry{
+		Id:                strconv.FormatInt(e.ID, 10),
+		At:                e.CreatedAt,
+		Actor:             actor,
+		ActingRole:        api.AuditEntryActingRole(e.ActingRole),
+		Action:            e.Action,
+		Target:            api.AuditTarget{Type: e.TargetType, Id: e.TargetID},
+		OrganizationId:    e.OrganizationID,
+		AppRegistrationId: e.AppRegistrationID,
+		TeamId:            e.TeamID,
+		EntraTenantId:     e.EntraTenantID,
+		Details:           details,
+	}, nil
+}
+
+// auditActorName is the display name of the Account that wrote e, or what
+// stands in for it once the Account is gone. The system has none.
+func auditActorName(e audit.Row) string {
+	switch {
+	case e.ActorAccountID == nil:
+		return ""
+	case e.ActorName == nil:
+		return "Unknown Account"
+	}
+	return *e.ActorName
 }
