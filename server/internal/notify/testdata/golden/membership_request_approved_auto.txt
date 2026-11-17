@@ -1,3 +1,5 @@
+You've joined Payments
+
 Alex Morgan added you to the Payments Team in Contoso,
 so your request to join it is approved. You're a Team member now: you can
 edit the Notes on the Team's app registrations, and you receive its

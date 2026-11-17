@@ -206,8 +206,97 @@ func TestHealthTemplates(t *testing.T) {
 			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "<strong>Payroll &lt;API&gt;</strong>") {
 				t.Errorf("the app registration's name isn't escaped, and bold, in HTML only:\n%s", msg.HTML)
 			}
-			if strings.Contains(msg.HTML, "<code") || strings.Contains(msg.HTML, `class="lo-rule"`) {
+			if strings.Contains(msg.HTML, "<code") || strings.Contains(msg.HTML, "border-left:3px") {
 				t.Errorf("HTML has a <code> element or a quote bar: use the definition table and callouts:\n%s", msg.HTML)
+			}
+		})
+	}
+}
+
+// TestRequestTemplates renders the Invitation and the request emails: each
+// text part starts with a title line, the HTML's eyebrow pill says the
+// status in its tone, and what people typed is in a neutral callout that
+// keeps its line breaks, escaped.
+func TestRequestTemplates(t *testing.T) {
+	const multiline = "First <b>line</b>\n\nThird line & more"
+	const escaped = "First &lt;b&gt;line&lt;/b&gt;<br><br>Third line &amp; more"
+	submitted := ClaimRequestSubmittedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam <Connector>",
+		RequestedBy: "Sam Rivera", Justification: multiline, RequestsURL: "https://lookout.contoso.example/o/contoso/requests",
+	}
+	approved := ClaimRequestDecidedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam <Connector>",
+		Approved: true, DecidedBy: "Alex Morgan", AppRegistrationURL: "https://lookout.contoso.example/o/contoso/app-registrations/1",
+	}
+	denied := approved
+	denied.Approved, denied.Reason = false, multiline
+	auto := approved
+	auto.Approved, auto.Automatic, auto.DecidedBy, auto.Reason = false, true, "Lookout", "The Ledger Team claimed this app registration."
+	membership := MembershipRequestSubmittedData{
+		OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera", Message: multiline,
+		RequestsURL: "https://lookout.contoso.example/o/contoso/requests?kind=membership",
+	}
+	membershipDenied := MembershipRequestDecidedData{
+		OrganizationName: "Contoso", TeamName: "Payments", DecidedBy: "Alex Morgan", Reason: multiline,
+		TeamURL: "https://lookout.contoso.example/o/contoso/teams/1",
+	}
+
+	for _, c := range []struct {
+		name string
+		kind Kind
+		data any
+		// title is the text part's first line.
+		title string
+		// pill is the eyebrow pill's tone and text.
+		pill [2]string
+		// callout is the neutral callout's title, or "" for none.
+		callout string
+	}{
+		{"invitation", KindInvitation, InvitationData{
+			OrganizationName: "Contoso", InvitedBy: "Alex Morgan", ExpiresAt: sampleNow.Add(7 * 24 * time.Hour),
+			AccountURL: "https://lookout.contoso.example/account",
+		}, "You're invited to join Contoso on Lookout", [2]string{"accent", "Invitation"}, ""},
+		{"claim request submitted", KindClaimRequestSubmitted, submitted, "Claim request: Payments wants Fabrikam <Connector>",
+			[2]string{"accent", "Request pending"}, "Justification"},
+		{"claim request approved", KindClaimRequestDecided, approved, "Claim request approved: Fabrikam <Connector>",
+			[2]string{"success", "Approved"}, ""},
+		{"claim request denied", KindClaimRequestDecided, denied, "Claim request denied: Fabrikam <Connector>",
+			[2]string{"neutral", "Denied"}, "Reason"},
+		{"claim request denied automatically", KindClaimRequestDecided, auto, "Claim request denied: Fabrikam <Connector>",
+			[2]string{"neutral", "Denied"}, "Reason"},
+		{"membership request submitted", KindMembershipRequestSubmitted, membership, "Sam Rivera asks to join Payments",
+			[2]string{"accent", "Request pending"}, "Message"},
+		{"membership request denied", KindMembershipRequestDecided, membershipDenied, "Your request to join Payments was denied",
+			[2]string{"neutral", "Denied"}, "Reason"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			raw, err := json.Marshal(c.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(c.kind, raw, "dana@fabrikam.example", "", sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first, _, _ := strings.Cut(msg.Text, "\n"); first != c.title {
+				t.Errorf("text starts %q, want %q", first, c.title)
+			}
+			tone, text := c.pill[0], c.pill[1]
+			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {
+				t.Errorf("HTML has no %s pill %q:\n%s", tone, text, msg.HTML)
+			}
+			hasCallout := strings.Contains(msg.HTML, `<td class="lo-callout-neutral"`)
+			if hasCallout != (c.callout != "") || (c.callout != "" && !strings.Contains(msg.HTML, `font-weight:600;">`+c.callout+`</p>`)) {
+				t.Errorf("HTML's neutral callout: %v, want %q:\n%s", hasCallout, c.callout, msg.HTML)
+			}
+			if strings.Contains(msg.HTML, "<b>") || strings.Contains(msg.HTML, "<Connector>") {
+				t.Errorf("what people or Entra chose isn't escaped in HTML:\n%s", msg.HTML)
+			}
+			if c.callout != "" && c.name != "claim request denied automatically" && !strings.Contains(msg.HTML, escaped) {
+				t.Errorf("the callout doesn't keep the line breaks, escaped:\n%s", msg.HTML)
+			}
+			if strings.Contains(msg.HTML, "border-left:3px") {
+				t.Errorf("HTML has a quote bar: use a callout:\n%s", msg.HTML)
 			}
 		})
 	}

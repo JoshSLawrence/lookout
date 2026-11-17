@@ -134,8 +134,44 @@ func samples() []sample {
 	claimDenied := claimDecided
 	claimDenied.Approved = false
 	claimDenied.Reason = "Platform owns this one; ask them to add you as an Entra owner instead."
+	// Lookout denies a Team's claim request when another Team claims the
+	// app registration, and says so as the reason.
 	claimDeniedAuto := claimDecided
-	claimDeniedAuto.Approved, claimDeniedAuto.Automatic, claimDeniedAuto.DecidedBy = false, true, ""
+	claimDeniedAuto.Approved, claimDeniedAuto.Automatic, claimDeniedAuto.DecidedBy = false, true, "Lookout"
+	claimDeniedAuto.Reason = "The Ledger Team claimed this app registration."
+
+	claimSubmitted := ClaimRequestSubmittedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam Connector",
+		RequestedBy: "Sam Rivera",
+		Justification: "Payments runs the nightly Fabrikam reconciliation job that signs in with this app registration.\n" +
+			"We need its client secret rotated into our vault before the January audit.",
+		RequestsURL: sampleBaseURL + "/o/contoso/requests",
+	}
+	// A justification of five paragraphs.
+	claimSubmittedLong := claimSubmitted
+	claimSubmittedLong.Justification = "Payments runs the nightly Fabrikam reconciliation job that signs in with this app registration, " +
+		"and has done since the Fabrikam migration last spring.\n\n" +
+		"No Team claims it today, so no Team hears about it before its client secret expires on 2 December.\n\n" +
+		"We'd create a Rotation binding that writes to payments-fabrikam in contoso-payments, which the job already reads.\n\n" +
+		"Our Team owners are Sam Rivera and Blake Chen, and the on-call rota covers it out of hours.\n\n" +
+		"We need it rotated into our vault before the January audit."
+
+	membershipSubmitted := MembershipRequestSubmittedData{
+		OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera",
+		Message:     "I'm on call for the payroll export from next month.",
+		RequestsURL: sampleBaseURL + "/o/contoso/requests?kind=membership&teamId=1",
+	}
+	membershipSubmittedQuiet := membershipSubmitted
+	membershipSubmittedQuiet.Message = ""
+
+	invitation := InvitationData{
+		OrganizationName: "Contoso", InvitedBy: "Alex Morgan", ExpiresAt: at(7, 0),
+		AccountURL: sampleBaseURL + "/account",
+	}
+	// An Organization name that wraps in the header, the title and the
+	// definition table on a phone.
+	invitationLongName := invitation
+	invitationLongName.OrganizationName = "Contoso Pharmaceuticals Research and Development International"
 
 	membershipDecided := MembershipRequestDecidedData{
 		OrganizationName: "Contoso", TeamName: "Payments", Approved: true, DecidedBy: "Alex Morgan",
@@ -203,28 +239,18 @@ func samples() []sample {
 			Reason: "The Entra connection of Contoso is Read-only, so Lookout can't list the Mail connection's client secrets and doesn't know which one it uses. " +
 				"Grant the Entra connection Application.ReadWrite.OwnedBy, or enter the client secret's expiry by hand.",
 		}},
-		{"claim_request_submitted", KindClaimRequestSubmitted, ClaimRequestSubmittedData{
-			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam Connector",
-			RequestedBy: "Sam Rivera",
-			Justification: "Payments runs the nightly Fabrikam reconciliation job that signs in with this app registration.\n" +
-				"We need its client secret rotated into our vault before the January audit.",
-			RequestsURL: sampleBaseURL + "/o/contoso/requests",
-		}},
+		{"claim_request_submitted", KindClaimRequestSubmitted, claimSubmitted},
+		{"claim_request_submitted_long", KindClaimRequestSubmitted, claimSubmittedLong},
 		{"claim_request_approved", KindClaimRequestDecided, claimDecided},
 		{"claim_request_denied", KindClaimRequestDecided, claimDenied},
 		{"claim_request_denied_auto", KindClaimRequestDecided, claimDeniedAuto},
-		{"membership_request_submitted", KindMembershipRequestSubmitted, MembershipRequestSubmittedData{
-			OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera",
-			Message:     "I'm on call for the payroll export from next month.",
-			RequestsURL: sampleBaseURL + "/o/contoso/requests?kind=membership&teamId=1",
-		}},
+		{"membership_request_submitted", KindMembershipRequestSubmitted, membershipSubmitted},
+		{"membership_request_submitted_quiet", KindMembershipRequestSubmitted, membershipSubmittedQuiet},
 		{"membership_request_approved", KindMembershipRequestDecided, membershipDecided},
 		{"membership_request_approved_auto", KindMembershipRequestDecided, membershipAuto},
 		{"membership_request_denied", KindMembershipRequestDecided, membershipDenied},
-		{"invitation", KindInvitation, InvitationData{
-			OrganizationName: "Contoso", InvitedBy: "Alex Morgan", ExpiresAt: at(7, 0),
-			AccountURL: sampleBaseURL + "/account",
-		}},
+		{"invitation", KindInvitation, invitation},
+		{"invitation_long_name", KindInvitation, invitationLongName},
 		{"mail_connection_test", KindMailConnectionTest, TestData{OrganizationName: "Contoso", SentBy: "Alex Morgan", SettingsURL: sampleMailConnURL}},
 		// An Organization name, and so a subject, that HTML must escape: in
 		// the <title>, the article's label, the header and the footer.

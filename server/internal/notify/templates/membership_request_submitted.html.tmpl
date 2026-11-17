@@ -1,9 +1,14 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">{{.RequestedBy}} asks to join {{.TeamName}}</h1>
-<p>{{.RequestedBy}} asked to join the <strong>{{.TeamName}}</strong> Team in {{.OrganizationName}} as a Team member. One of its Team owners, or an Organization admin, must approve or deny the request.</p>
-{{if .Message -}}
-<p style="margin:16px 0 4px;font-weight:600;">Message</p>
-<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">{{.Message}}</p>
+{{define "preheader"}}{{.RequestedBy}} asked to join the {{.TeamName}} Team. One of its Team owners, or an Organization admin, must approve or deny the request.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "accent" "Request pending") (printf "%s Team" .TeamName))}}
+{{template "title" (printf "%s asks to join the %s Team" .RequestedBy .TeamName)}}
+{{template "lede" (rich (printf "%s asked to join the " .RequestedBy) (strong .TeamName) " Team as a Team member. One of its Team owners, or an Organization admin, must approve or deny the request.")}}
+{{template "deftable" (deftable "Membership request"
+  (row "Team" "text" .TeamName)
+  (row "Requested by" "text" .RequestedBy))}}
+{{- if .Message}}
+{{template "callout" (callout "neutral" "Message" .Message)}}
 {{- end}}
 {{template "button" (button "Open the Requests page" .RequestsURL)}}
 {{- end}}

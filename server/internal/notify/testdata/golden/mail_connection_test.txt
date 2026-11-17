@@ -4,4 +4,5 @@ Alex Morgan sent it to check the Mail connection of Contoso.
 It arrived, so Lookout can send notification email through it.
 
 Open the Mail connection's settings:
+
 https://lookout.contoso.example/o/contoso/mail

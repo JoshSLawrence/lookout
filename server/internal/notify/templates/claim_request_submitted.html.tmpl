@@ -1,7 +1,13 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">{{.TeamName}} wants to claim {{.AppRegistrationName}}</h1>
-<p>{{.RequestedBy}} asked for the <strong>{{.TeamName}}</strong> Team to claim the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}. They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.</p>
-<p style="margin:16px 0 4px;font-weight:600;">Justification</p>
-<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">{{.Justification}}</p>
+{{define "preheader"}}{{.RequestedBy}} asked for the {{.TeamName}} Team to claim {{.AppRegistrationName}}. An Organization admin must approve or deny the request.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "accent" "Request pending") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{template "title" (printf "The %s Team wants to claim %s" .TeamName .AppRegistrationName)}}
+{{template "lede" (rich (printf "%s asked for the %s Team to claim the app registration " .RequestedBy .TeamName) (strong .AppRegistrationName) ". They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.")}}
+{{template "deftable" (deftable "Claim request"
+  (row "Team" "text" .TeamName)
+  (row "App registration" "text" .AppRegistrationName)
+  (row "Requested by" "text" .RequestedBy))}}
+{{template "callout" (callout "neutral" "Justification" .Justification)}}
 {{template "button" (button "Open the Requests page" .RequestsURL)}}
 {{- end}}

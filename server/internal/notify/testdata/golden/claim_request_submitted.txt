@@ -1,7 +1,13 @@
+Claim request: Payments wants Fabrikam Connector
+
 Sam Rivera asked for the Payments Team to claim the app
 registration Fabrikam Connector in Contoso. They aren't
 one of its Entra owners, so an Organization admin must approve or deny the
 request.
+
+Team: Payments
+App registration: Fabrikam Connector
+Requested by: Sam Rivera
 
 Justification:
 Payments runs the nightly Fabrikam reconciliation job that signs in with this app registration.

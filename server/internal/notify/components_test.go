@@ -20,7 +20,7 @@ import (
 // their HTML in testdata/golden/component_<name>.html, the design checks
 // walk them like the samples, and `mise run email:samples` renders them
 // for screenshots in light and dark.
-var componentGalleries = []string{"eyebrow", "title", "lede", "h2", "pill", "deftable", "callout", "button", "preheader"}
+var componentGalleries = []string{"eyebrow", "title", "lede", "h2", "note", "pill", "deftable", "callout", "button", "preheader"}
 
 // galleryFS holds the galleries' templates.
 var galleryFS = os.DirFS("testdata/components")
