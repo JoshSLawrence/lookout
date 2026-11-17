@@ -1,7 +1,14 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">You’re invited to join {{.OrganizationName}}</h1>
-<p>{{.InvitedBy}} invited you to join <strong>{{.OrganizationName}}</strong> on Lookout.</p>
-<p>To accept, sign in with the Microsoft Entra account whose user principal name (UPN) is the address this email was sent to, then accept the Invitation on your Account page.</p>
+{{define "preheader"}}{{.InvitedBy}} invited you to join {{.OrganizationName}} on Lookout. The Invitation expires on {{date .ExpiresAt}}.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "accent" "Invitation") "")}}
+{{template "title" (printf "You’re invited to join %s" .OrganizationName)}}
+{{template "lede" (rich (printf "%s invited you to join " .InvitedBy) (strong .OrganizationName) " on Lookout.")}}
+{{template "deftable" (deftable "Invitation"
+  (row "Organization" "text" .OrganizationName)
+  (row "Invited by" "text" .InvitedBy)
+  (row "Expires" "text" (date .ExpiresAt)))}}
+{{template "lede" "To accept, sign in with the Microsoft Entra account whose user principal name (UPN) is the address this email was sent to, then accept the Invitation on your Account page."}}
 {{template "button" (button "Open your Account page" .AccountURL)}}
-<p class="lo-fg2" style="font-size:14px;color:#5c554e;">The Invitation expires on {{date .ExpiresAt}}. If you weren’t expecting it, you can ignore this email or decline the Invitation on your Account page.</p>
+{{template "note" "If you weren’t expecting it, you can ignore this email or decline the Invitation on your Account page."}}
 {{- end}}

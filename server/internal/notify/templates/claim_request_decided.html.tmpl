@@ -1,15 +1,22 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">Claim request {{if .Approved}}approved{{else}}denied{{end}}: {{.AppRegistrationName}}</h1>
-{{if .Approved -}}
-<p>{{.DecidedBy}} approved the <strong>{{.TeamName}}</strong> Team’s request to claim the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}. The Team now claims it.</p>
-{{- else if .Automatic -}}
-<p>The <strong>{{.TeamName}}</strong> Team’s request to claim the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}} was denied automatically.</p>
-{{- else -}}
-<p>{{.DecidedBy}} denied the <strong>{{.TeamName}}</strong> Team’s request to claim the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}.</p>
+{{define "preheader"}}
+{{- if .Approved}}{{.DecidedBy}} approved the {{.TeamName}} Team’s request to claim {{.AppRegistrationName}}. The Team now claims it.
+{{- else if .Automatic}}The {{.TeamName}} Team’s request to claim {{.AppRegistrationName}} was denied automatically.
+{{- else}}{{.DecidedBy}} denied the {{.TeamName}} Team’s request to claim {{.AppRegistrationName}}.
 {{- end}}
-{{if .Reason -}}
-<p style="margin:16px 0 4px;font-weight:600;">Reason</p>
-<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">{{.Reason}}</p>
+{{- end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (or (and .Approved (pill "success" "Approved")) (pill "neutral" "Denied")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{template "title" (printf "The %s Team’s claim request for %s was %s" .TeamName .AppRegistrationName (or (and .Approved "approved") "denied"))}}
+{{- if .Approved}}
+{{template "lede" (rich (printf "%s approved the %s Team’s request to claim the app registration " .DecidedBy .TeamName) (strong .AppRegistrationName) ". The Team now claims it.")}}
+{{- else if .Automatic}}
+{{template "lede" (rich (printf "The %s Team’s request to claim the app registration " .TeamName) (strong .AppRegistrationName) " was denied automatically.")}}
+{{- else}}
+{{template "lede" (rich (printf "%s denied the %s Team’s request to claim the app registration " .DecidedBy .TeamName) (strong .AppRegistrationName) ".")}}
+{{- end}}
+{{- if .Reason}}
+{{template "callout" (callout "neutral" "Reason" .Reason)}}
 {{- end}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}

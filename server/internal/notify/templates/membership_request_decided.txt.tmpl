@@ -1,3 +1,5 @@
+{{if .Approved}}You've joined the {{.TeamName}} Team{{else}}Your request to join the {{.TeamName}} Team was denied{{end}}
+
 {{if .Automatic -}}
 {{.DecidedBy}} added you to the {{.TeamName}} Team in {{.OrganizationName}},
 so your request to join it is approved. You're a Team member now: you can

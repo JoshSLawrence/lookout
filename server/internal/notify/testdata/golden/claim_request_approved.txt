@@ -1,3 +1,5 @@
+Claim request approved: Fabrikam Connector
+
 Alex Morgan approved the Payments Team's request to claim the app
 registration Fabrikam Connector in Contoso. The Team now
 claims it.

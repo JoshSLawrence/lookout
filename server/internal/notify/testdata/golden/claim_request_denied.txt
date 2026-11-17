@@ -1,3 +1,5 @@
+Claim request denied: Fabrikam Connector
+
 Alex Morgan denied the Payments Team's request to claim the app
 registration Fabrikam Connector in Contoso.
 
