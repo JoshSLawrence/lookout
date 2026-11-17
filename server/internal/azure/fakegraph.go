@@ -132,6 +132,8 @@ type fakeApp struct {
 	deleted bool
 	// changed is the sequence number of its last change.
 	changed int64
+	// failReads makes reading it alone fail, as if Graph were unavailable.
+	failReads bool
 }
 
 // FakeApp describes an app registration to add to FakeGraph.
@@ -424,6 +426,9 @@ func (f *fakeTenantGraph) Application(_ context.Context, objectID uuid.UUID) (Ap
 	if !ok || a.deleted {
 		return Application{}, ErrNotFound
 	}
+	if a.failReads {
+		return Application{}, &ConnectionError{ProblemUnreachable, &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: reading the app registration failed"}}
+	}
 	return cloneApp(a.app), nil
 }
 
@@ -599,6 +604,26 @@ func (g *FakeGraph) RemoveClientSecret(tenantID, objectID, keyID uuid.UUID) {
 	a := g.mustApp(t, objectID)
 	a.app.ClientSecrets = slices.DeleteFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID })
 	t.changed(a)
+}
+
+// RemoveClientSecretUnreported deletes a client secret from an app
+// registration without delta queries reporting the change, as Graph's
+// delta query has been seen to miss one. Only reading the app registration
+// sees it.
+func (g *FakeGraph) RemoveClientSecretUnreported(tenantID, objectID, keyID uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.mustApp(g.mustTenant(tenantID), objectID)
+	a.app.ClientSecrets = slices.DeleteFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID })
+}
+
+// FailApplicationReads makes reading one app registration fail, as if Graph
+// were unavailable for it, or with false stops doing so. Delta queries
+// still report it.
+func (g *FakeGraph) FailApplicationReads(tenantID, objectID uuid.UUID, fail bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustApp(g.mustTenant(tenantID), objectID).failReads = fail
 }
 
 // SetOwners replaces an app registration's Entra owners. Like real Graph,

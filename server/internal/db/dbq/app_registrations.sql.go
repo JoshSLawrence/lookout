@@ -149,6 +149,44 @@ func (q *Queries) DropAppRegistrationsDeletedBefore(ctx context.Context, arg Dro
 	return items, nil
 }
 
+const dropClientSecretsGoneFromEntra = `-- name: DropClientSecretsGoneFromEntra :many
+DELETE FROM client_secrets
+WHERE app_registration_id = $1
+  AND NOT (key_id = ANY ($2::uuid[]))
+  AND first_synced_at < $3
+RETURNING key_id
+`
+
+type DropClientSecretsGoneFromEntraParams struct {
+	AppRegistrationID uuid.UUID
+	Keep              []uuid.UUID
+	MirroredBefore    time.Time
+}
+
+// Drops from the mirror the client secrets of one app registration that a
+// live read of it no longer lists (keep), and returns their key IDs. One
+// first mirrored at or after mirrored_before is kept: the read may lag the
+// write that created it.
+func (q *Queries) DropClientSecretsGoneFromEntra(ctx context.Context, arg DropClientSecretsGoneFromEntraParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, dropClientSecretsGoneFromEntra, arg.AppRegistrationID, arg.Keep, arg.MirroredBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var key_id uuid.UUID
+		if err := rows.Scan(&key_id); err != nil {
+			return nil, err
+		}
+		items = append(items, key_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getAppRegistration = `-- name: GetAppRegistration :one
 SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access, team_name, claimed_at, is_mail_connection FROM app_registration_view
 WHERE organization_id = $1 AND id = $2
@@ -229,6 +267,53 @@ func (q *Queries) GetRefreshBudgetWait(ctx context.Context, arg GetRefreshBudget
 	return retry_after_seconds, err
 }
 
+const listAppRegistrationsWithBindings = `-- name: ListAppRegistrationsWithBindings :many
+SELECT a.id, a.object_id, now()::timestamptz AS read_started_at
+FROM app_registrations a
+WHERE a.entra_tenant_id = $1
+  AND a.deleted_in_entra_at IS NULL
+  AND a.id > $2
+  AND EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id)
+ORDER BY a.id
+LIMIT $3::integer
+`
+
+type ListAppRegistrationsWithBindingsParams struct {
+	EntraTenantID uuid.UUID
+	After         uuid.UUID
+	MaxRows       int32
+}
+
+type ListAppRegistrationsWithBindingsRow struct {
+	ID            uuid.UUID
+	ObjectID      uuid.UUID
+	ReadStartedAt time.Time
+}
+
+// Up to max_rows of the Entra tenant's app registrations that have a
+// Rotation binding and aren't deleted in Entra, in ID order after after,
+// for a re-read of their client secrets. read_started_at is the
+// database's clock as the batch is listed, before Graph is read.
+func (q *Queries) ListAppRegistrationsWithBindings(ctx context.Context, arg ListAppRegistrationsWithBindingsParams) ([]ListAppRegistrationsWithBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listAppRegistrationsWithBindings, arg.EntraTenantID, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAppRegistrationsWithBindingsRow
+	for rows.Next() {
+		var i ListAppRegistrationsWithBindingsRow
+		if err := rows.Scan(&i.ID, &i.ObjectID, &i.ReadStartedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCertificatesOf = `-- name: ListCertificatesOf :many
 SELECT id, app_registration_id, key_id, display_name, end_at, first_synced_at FROM certificates
 WHERE app_registration_id = ANY ($1::uuid[])
@@ -298,6 +383,64 @@ func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []
 		return nil, err
 	}
 	return items, nil
+}
+
+const listEntraTenantsWithBindings = `-- name: ListEntraTenantsWithBindings :many
+SELECT DISTINCT a.entra_tenant_id
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+WHERE a.deleted_in_entra_at IS NULL
+ORDER BY a.entra_tenant_id
+`
+
+// The Entra tenants with at least one Rotation binding on an app
+// registration that isn't deleted in Entra: those a cleanup run re-reads
+// the client secrets of.
+func (q *Queries) ListEntraTenantsWithBindings(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listEntraTenantsWithBindings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var entra_tenant_id uuid.UUID
+		if err := rows.Scan(&entra_tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, entra_tenant_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockEntraTenantForReread = `-- name: LockEntraTenantForReread :one
+SELECT (last_sync_started_at IS NOT NULL
+    AND (last_sync_finished_at IS NULL OR last_sync_finished_at < last_sync_started_at)
+    AND last_sync_started_at > now() - make_interval(secs => $1::integer))::boolean AS syncing
+FROM entra_tenants
+WHERE tenant_id = $2
+FOR NO KEY UPDATE
+`
+
+type LockEntraTenantForRereadParams struct {
+	StaleSecs int32
+	TenantID  uuid.UUID
+}
+
+// Locks the Entra tenant's row while a re-read of client secrets writes
+// the mirror, and says whether a sync of it is running: started, not
+// finished, and started less than stale_secs ago, after which it's taken
+// to have died. A sync records its start, and its success in the
+// transaction that writes the mirror, on this row, so while the lock is
+// held no sync can start, or finish writing.
+func (q *Queries) LockEntraTenantForReread(ctx context.Context, arg LockEntraTenantForRereadParams) (bool, error) {
+	row := q.db.QueryRow(ctx, lockEntraTenantForReread, arg.StaleSecs, arg.TenantID)
+	var syncing bool
+	err := row.Scan(&syncing)
+	return syncing, err
 }
 
 const markAppRegistrationDeleted = `-- name: MarkAppRegistrationDeleted :execrows

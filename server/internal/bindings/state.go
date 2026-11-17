@@ -35,7 +35,8 @@ const BrokenGrace = 10 * time.Minute
 
 // Reconcile brings the states of the bindings on one Entra tenant's app
 // registrations in line with Lookout's mirror of it, as each sync of the
-// tenant leaves it. As the system, with an audit entry for each change:
+// tenant, and each cleanup run's re-read of its client secrets (Reread),
+// leaves it. As the system, with an audit entry for each change:
 //
 //   - It pauses the bindings of an app registration deleted in Entra, and
 //     emits one Deleted in Entra to their recipients.

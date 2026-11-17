@@ -167,3 +167,52 @@ WHERE app_registrations.id = doomed.id
 RETURNING app_registrations.id, app_registrations.organization_id, app_registrations.entra_tenant_id,
     app_registrations.object_id, app_registrations.app_id, app_registrations.display_name,
     app_registrations.deleted_in_entra_at, coalesce(doomed_bindings.bindings, '[]'::jsonb)::jsonb AS bindings;
+
+-- name: ListEntraTenantsWithBindings :many
+-- The Entra tenants with at least one Rotation binding on an app
+-- registration that isn't deleted in Entra: those a cleanup run re-reads
+-- the client secrets of.
+SELECT DISTINCT a.entra_tenant_id
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+WHERE a.deleted_in_entra_at IS NULL
+ORDER BY a.entra_tenant_id;
+
+-- name: ListAppRegistrationsWithBindings :many
+-- Up to max_rows of the Entra tenant's app registrations that have a
+-- Rotation binding and aren't deleted in Entra, in ID order after after,
+-- for a re-read of their client secrets. read_started_at is the
+-- database's clock as the batch is listed, before Graph is read.
+SELECT a.id, a.object_id, now()::timestamptz AS read_started_at
+FROM app_registrations a
+WHERE a.entra_tenant_id = @entra_tenant_id
+  AND a.deleted_in_entra_at IS NULL
+  AND a.id > @after
+  AND EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id)
+ORDER BY a.id
+LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockEntraTenantForReread :one
+-- Locks the Entra tenant's row while a re-read of client secrets writes
+-- the mirror, and says whether a sync of it is running: started, not
+-- finished, and started less than stale_secs ago, after which it's taken
+-- to have died. A sync records its start, and its success in the
+-- transaction that writes the mirror, on this row, so while the lock is
+-- held no sync can start, or finish writing.
+SELECT (last_sync_started_at IS NOT NULL
+    AND (last_sync_finished_at IS NULL OR last_sync_finished_at < last_sync_started_at)
+    AND last_sync_started_at > now() - make_interval(secs => sqlc.arg(stale_secs)::integer))::boolean AS syncing
+FROM entra_tenants
+WHERE tenant_id = @tenant_id
+FOR NO KEY UPDATE;
+
+-- name: DropClientSecretsGoneFromEntra :many
+-- Drops from the mirror the client secrets of one app registration that a
+-- live read of it no longer lists (keep), and returns their key IDs. One
+-- first mirrored at or after mirrored_before is kept: the read may lag the
+-- write that created it.
+DELETE FROM client_secrets
+WHERE app_registration_id = @app_registration_id
+  AND NOT (key_id = ANY (@keep::uuid[]))
+  AND first_synced_at < @mirrored_before
+RETURNING key_id;

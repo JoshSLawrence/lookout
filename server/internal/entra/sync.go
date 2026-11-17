@@ -38,6 +38,10 @@ const (
 	// ownerFetches is how many app registrations' Entra owners a sync reads
 	// at once.
 	ownerFetches = 8
+	// SyncTimeout bounds one sync of an Entra tenant. A full sync of a
+	// large tenant reads every app registration's Entra owners, so it can
+	// take minutes.
+	SyncTimeout = 30 * time.Minute
 	// maxErrorLength bounds the error a failed sync records.
 	maxErrorLength = 1000
 )
