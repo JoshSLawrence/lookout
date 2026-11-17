@@ -1,6 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, openAccountPage, orgTab, signIn, unique } from "./helpers";
+import {
+  createOrganization,
+  openAccountPage,
+  openInvitations,
+  orgTab,
+  signIn,
+  unique,
+} from "./helpers";
 
 // The fake Fabrikam tenant itself, not a copy: a direct claim compares the
 // Account's home Entra tenant with the app registration's, and Dana's home
@@ -80,7 +87,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
 
     // She invites Dana, who joins and creates a Team, so she's its Team
     // owner.
-    await orgTab(page, "Invitations").click();
+    await openInvitations(page);
     await page.getByRole("button", { name: "Invite", exact: true }).click();
     await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
     await page.getByRole("button", { name: "Send Invitation" }).click();
