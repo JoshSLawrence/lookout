@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AppRegistration } from "./api/client";
-import { clientSecretBadge, describeCleanup, describeExpiry } from "./labels";
+import { clientSecretBadge, describeCleanup, describeExpiry, expiryTone } from "./labels";
 import { selfRotation } from "./test/handlers";
 
 const now = Date.parse("2026-11-16T12:00:00Z");
@@ -28,6 +28,26 @@ describe("describeExpiry", () => {
 
   it("says when there's no expiry", () => {
     expect(describeExpiry(null, now)).toBe("No expiry");
+  });
+});
+
+describe("expiryTone", () => {
+  // Each case: the time left, the text describeExpiry shows, and the tone.
+  it.each([
+    [-1 * HOUR, "Expired 1 hour ago", "danger"],
+    [47 * HOUR, "Expires in 47 hours", "danger"],
+    [6 * DAY + 11 * HOUR, "Expires in 6 days", "danger"],
+    [6 * DAY + 13 * HOUR, "Expires in 7 days", "warning"],
+    [29 * DAY + 11 * HOUR, "Expires in 29 days", "warning"],
+    [29 * DAY + 13 * HOUR, "Expires in 30 days", "neutral"],
+    [31 * DAY, "Expires in 31 days", "neutral"],
+  ])("agrees with the text at %d ms: %s is %s", (ms, text, tone) => {
+    expect(describeExpiry(at(ms), now)).toBe(text);
+    expect(expiryTone(at(ms), now)).toBe(tone);
+  });
+
+  it("is outline with no expiry", () => {
+    expect(expiryTone(null, now)).toBe("outline");
   });
 });
 

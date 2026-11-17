@@ -1,16 +1,58 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
-// The fake Graph's Contoso connection. In fake mode any tenant ID works with
-// it, as a copy of the fake Contoso tenant, so each run registers an Entra
-// tenant of its own.
+// The fake Graph's connections. In fake mode any tenant ID works with one,
+// as a copy of that fake tenant, so each run registers Entra tenants of its
+// own. Contoso is Tenant-wide, with six app registrations; Fabrikam is
+// Owned-only, with three.
 const fakeContoso = {
+  name: "Contoso",
   clientId: "5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2",
   clientSecret: "fake-contoso-connection-secret",
 };
+const fakeFabrikam = {
+  name: "Fabrikam",
+  clientId: "6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3",
+  clientSecret: "fake-fabrikam-connection-secret",
+};
+
+/**
+ * Registers a copy of a fake tenant in the Organization open in page, and
+ * waits on the master list until the worker has synced it, so the list has
+ * total app registrations.
+ */
+async function registerFakeTenant(
+  page: Page,
+  org: { slug: string },
+  tenant: typeof fakeContoso,
+  total: number,
+) {
+  await orgTab(page, "Entra tenants").click();
+  await page.getByRole("button", { name: "Register an Entra tenant" }).click();
+  const form = page.getByRole("form", { name: "Register an Entra tenant" });
+  await form.getByLabel("Tenant ID").fill(randomUUID());
+  await form.getByLabel("Display name").fill(`${tenant.name} ${org.slug}`);
+  await form.getByLabel("Client ID").fill(tenant.clientId);
+  await form.getByLabel("Client secret").fill(tenant.clientSecret);
+  await form.getByRole("button", { name: "Register" }).click();
+
+  // The worker syncs it within seconds.
+  await orgTab(page, "App registrations").click();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole("status")).toHaveText(`${String(total)} app registrations.`, {
+      timeout: 2_000,
+    });
+  }).toPass({ timeout: 45_000 });
+}
+
+/** Registers a copy of fake Contoso, with its six app registrations. */
+async function registerFakeContoso(page: Page, org: { slug: string }) {
+  await registerFakeTenant(page, org, fakeContoso, 6);
+}
 
 test("filter the master list, open an app registration, edit its Note and refresh it", async ({
   page,
@@ -18,25 +60,11 @@ test("filter the master list, open an app registration, edit its Note and refres
   const org = unique("E2E Master");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
-
-  await orgTab(page, "Entra tenants").click();
-  await page.getByRole("button", { name: "Register an Entra tenant" }).click();
-  const form = page.getByRole("form", { name: "Register an Entra tenant" });
-  await form.getByLabel("Tenant ID").fill(randomUUID());
-  await form.getByLabel("Display name").fill(`Contoso ${org.slug}`);
-  await form.getByLabel("Client ID").fill(fakeContoso.clientId);
-  await form.getByLabel("Client secret").fill(fakeContoso.clientSecret);
-  await form.getByRole("button", { name: "Register" }).click();
-
-  // The worker syncs it within seconds.
-  await orgTab(page, "App registrations").click();
+  await registerFakeContoso(page, org);
   const status = page.getByRole("status");
-  await expect(async () => {
-    await page.reload();
-    await expect(status).toHaveText("6 app registrations.", { timeout: 2_000 });
-  }).toPass({ timeout: 45_000 });
 
   // Filter: only the payroll API has an expired client secret.
+  await page.getByRole("button", { name: "More filters" }).click();
   await page.getByRole("combobox", { name: "Expired client secrets" }).selectOption("yes");
   await expect(status).toHaveText("1 app registration matches these filters.");
   await expect(page).toHaveURL(/hasExpiredClientSecrets=true/);
@@ -73,4 +101,166 @@ test("filter the master list, open an app registration, edit its Note and refres
   await expect(
     page.getByRole("row", { name: /Edited the Note on Contoso Payroll API/ }),
   ).toBeVisible();
+});
+
+test.describe("at 1280px", () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
+
+  test("every master list row stays one line, claimed or not", async ({ page }) => {
+    const org = unique("E2E Rows");
+    const team = `Payments ${org.suffix.slice(-6)}`;
+    await signIn(page, /Avery Operator/);
+    await createOrganization(page, org);
+    await orgTab(page, "Teams").click();
+    await page.getByRole("button", { name: "Create a Team" }).click();
+    await page.getByRole("textbox", { name: "Team name" }).fill(team);
+    await page.getByRole("button", { name: "Create Team" }).click();
+    await expect(page.getByRole("heading", { name: team })).toBeVisible();
+    // Both write modes, so Write access has its longer values too.
+    await registerFakeContoso(page, org);
+    await registerFakeTenant(page, org, fakeFabrikam, 9);
+
+    // Avery, an Organization admin, claims one, so the list has both kinds.
+    const claimed = page.getByRole("row", { name: /Contoso Payroll API/ });
+    await claimed.getByRole("button", { name: "Claim Contoso Payroll API" }).click();
+    await page
+      .getByRole("dialog", { name: "Claim Contoso Payroll API" })
+      .getByRole("button", { name: "Claim for this Team" })
+      .click();
+    await expect(
+      claimed.getByRole("button", { name: "Release Contoso Payroll API" }),
+    ).toBeVisible();
+    const unclaimed = page.getByRole("row", { name: /Contoso HR Portal/ });
+    await expect(unclaimed.getByRole("button", { name: "Claim Contoso HR Portal" })).toBeVisible();
+    await expect(
+      unclaimed.getByRole("button", { name: "Request Contoso HR Portal" }),
+    ).toBeVisible();
+
+    const rows = page.getByRole("table").locator("tbody > tr");
+    await expect(rows).toHaveCount(9);
+    const heights = await rows.evaluateAll((trs) =>
+      trs.map((tr) => tr.getBoundingClientRect().height),
+    );
+    const heightOf = async (row: typeof claimed) => {
+      const box = await row.boundingBox();
+      if (!box) throw new Error("the row isn't rendered");
+      return box.height;
+    };
+    // One line of content, with 28px buttons or 22px pills: two lines of
+    // text would be 60px or more.
+    for (const h of heights) expect(h).toBeLessThanOrEqual(52);
+    expect(Math.abs((await heightOf(claimed)) - (await heightOf(unclaimed)))).toBeLessThanOrEqual(
+      8,
+    );
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(8);
+
+    // Beside the sidebar, every column fits: nothing scrolls sideways.
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    const table = page.getByRole("table");
+    const fit = await table.evaluate((t) => {
+      const wrap = t.parentElement as HTMLElement;
+      return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
+    });
+    expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
+    // Every name stays readable: whole, or at least 4rem of it. Its pill
+    // and +N fit beside it, inside the cell.
+    const names = table.locator("tbody > tr > td:nth-child(2) a");
+    await expect(names).toHaveCount(9);
+    const unreadable = await names.evaluateAll((links) =>
+      links
+        .filter((a) => a.clientWidth + 1 < Math.min(a.scrollWidth, 64))
+        .map((a) => a.textContent),
+    );
+    expect(unreadable).toEqual([]);
+    // Every pill in the rows shows its text whole: none is cut short, or
+    // cut off by its cell.
+    const pills = table.locator("tbody .rounded-pill");
+    expect(await pills.count()).toBeGreaterThanOrEqual(18);
+    const cutPills = await pills.evaluateAll((els) =>
+      els
+        .filter((p) => {
+          const cell = p.closest("td") as HTMLElement;
+          const box = p.getBoundingClientRect();
+          const cellBox = cell.getBoundingClientRect();
+          return (
+            p.scrollWidth > p.clientWidth + 1 ||
+            box.right > cellBox.right + 1 ||
+            box.left < cellBox.left - 1
+          );
+        })
+        .map((p) => p.textContent),
+    );
+    expect(cutPills).toEqual([]);
+    const overflowing = await names.evaluateAll((links) =>
+      links
+        .map((a) => a.parentElement as HTMLElement)
+        .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
+        .map((cell) => cell.textContent),
+    );
+    expect(overflowing).toEqual([]);
+
+    // Narrower, as on a tablet (the sidebar still shows) and a phone (it's a
+    // drawer), the page never scrolls sideways, even with Owned-only
+    // answers in the rows, and each row's next expiry and actions show
+    // without scrolling the table.
+    for (const width of [1024, 390]) {
+      // Tall enough for every row, so nothing needs scrolling into view.
+      await page.setViewportSize({ width, height: 1600 });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBe(width);
+      const soonest = page.getByRole("row", { name: /Contoso Build Pipeline/ });
+      await expect(soonest.getByText("Expires in 6 days")).toBeInViewport({ ratio: 1 });
+      await expect(
+        soonest.getByRole("button", { name: "Claim Contoso Build Pipeline" }),
+      ).toBeInViewport({ ratio: 1 });
+      await expect(
+        soonest.getByRole("button", { name: "Request Contoso Build Pipeline" }),
+      ).toBeInViewport({ ratio: 1 });
+      const fabrikam = page.getByRole("row", { name: /Fabrikam Website/ });
+      await expect(fabrikam.getByText(/^Expires in/)).toBeInViewport({ ratio: 1 });
+      // With no room for its column, the Entra tenant shows under the name,
+      // so the same name in two tenants reads as two rows.
+      await expect(soonest.getByText(`Contoso ${org.slug}`)).toBeInViewport({ ratio: 1 });
+      await expect(fabrikam.getByText(`Fabrikam ${org.slug}`)).toBeInViewport({ ratio: 1 });
+    }
+
+    // On the phone, expanding a row never widens the table: its wide
+    // client secrets table scrolls on its own, and every row's pills stay
+    // whole, clear of the actions.
+    const pipeline = page.getByRole("row", { name: /Contoso Build Pipeline/ });
+    await pipeline
+      .getByRole("button", { name: "Show the client secrets of Contoso Build Pipeline" })
+      .click();
+    const outer = page.getByRole("table").first();
+    await expect(outer.locator("table")).toBeVisible();
+    const outerFit = await outer.evaluate((t) => {
+      const wrap = t.parentElement as HTMLElement;
+      return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
+    });
+    expect(outerFit.scrollWidth).toBeLessThanOrEqual(outerFit.clientWidth);
+    const rowPills = outer.locator(":scope > tbody > tr > td:nth-child(2) .rounded-pill");
+    expect(await rowPills.count()).toBeGreaterThanOrEqual(18);
+    const cutOnPhone = await rowPills.evaluateAll((els) =>
+      els
+        .filter((p) => {
+          const cell = p.closest("td") as HTMLElement;
+          const box = p.getBoundingClientRect();
+          const cellBox = cell.getBoundingClientRect();
+          return p.scrollWidth > p.clientWidth + 1 || box.right > cellBox.right + 1;
+        })
+        .map((p) => p.textContent),
+    );
+    expect(cutOnPhone).toEqual([]);
+    await pipeline
+      .getByRole("button", { name: "Hide the client secrets of Contoso Build Pipeline" })
+      .click();
+
+    // On the phone, +N shows the rest of a row's pills when tapped.
+    const connection = page.getByRole("row", { name: /Lookout Entra connection/ }).first();
+    await connection.getByRole("button", { name: /^1 more:/ }).click();
+    await expect(
+      page.getByRole("dialog", { name: /^More about Lookout Entra connection/ }),
+    ).toBeVisible();
+  });
 });

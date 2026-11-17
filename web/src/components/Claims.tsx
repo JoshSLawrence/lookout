@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 import { ApiError, type AppRegistration, type ClaimRequest, type Team } from "../api/client";
 import {
@@ -10,14 +10,28 @@ import {
   releaseAppRegistration,
   teamsQuery,
 } from "../api/queries";
-import { Button, ErrorAlert, Notice, Time, inputStyles } from "./ui";
+import {
+  ActionGroup,
+  Button,
+  Callout,
+  Dialog,
+  DialogClose,
+  ErrorAlert,
+  Field,
+  Select,
+  Textarea,
+  Time,
+  linkStyles,
+  useToast,
+  type ButtonSize,
+} from "./ui";
 
 /** The longest a justification may be, as the API allows. */
 export const JUSTIFICATION_MAX_LENGTH = 2000;
 
 /**
  * A Rotation binding that releasing an app registration deletes, as the
- * release form lists it before releasing.
+ * release dialog lists it before releasing.
  */
 export interface BindingToDelete {
   id: string;
@@ -27,6 +41,12 @@ export interface BindingToDelete {
 /** Whether a Team may claim, or request, the app registration now. */
 function canBeClaimed(app: AppRegistration): boolean {
   return !app.teamId && !app.isEntraConnection && !app.isMailConnection && !app.deletedInEntraAt;
+}
+
+/** The Teams the signed-in Account can claim and request for. */
+function useManageableTeams(orgSlug: string): Team[] {
+  const teams = useQuery(teamsQuery(orgSlug));
+  return (teams.data ?? []).filter((t) => t.canManage);
 }
 
 /** After a claim changes, reload what shows claims. */
@@ -43,64 +63,91 @@ function useReloadClaims(orgSlug: string) {
 type Mode = "claim" | "request" | "release" | null;
 
 /**
- * Claim, Request and Release for one app registration, each opening a
- * small form: claiming picks a Team, requesting adds a justification, and
- * releasing asks to confirm, listing the Rotation bindings it deletes.
- * Only what the signed-in Account may do is offered: claiming and
- * requesting for the Teams it can manage, and releasing a Team's it can
- * manage.
+ * Claim and Request, or Release, for one app registration, as one nowrap
+ * action group. Each opens a dialog: claiming picks a Team, requesting adds
+ * a justification, and releasing asks to confirm, listing the Rotation
+ * bindings it deletes. Only what the signed-in Account may do is offered:
+ * claiming and requesting for the Teams it can manage, and releasing a
+ * Team's it can manage.
  */
 export function ClaimActions({
   orgSlug,
   app,
   bindings = [],
+  size = "md",
 }: {
   orgSlug: string;
   app: AppRegistration;
   bindings?: BindingToDelete[];
+  /** sm in a table row, md in a page header. */
+  size?: ButtonSize;
 }) {
   const teams = useQuery(teamsQuery(orgSlug));
-  const [mode, setMode] = useState<Mode>(null);
-  const [teamId, setTeamId] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
   const manageable = (teams.data ?? []).filter((t) => t.canManage);
   const claimingTeam = app.teamId ? teams.data?.find((t) => t.id === app.teamId) : undefined;
+  const [mode, setMode] = useState<Mode>(null);
+  const [teamId, setTeamId] = useState("");
+  // The Team being released from, as it was on opening: releasing clears it.
+  const [releaseFrom, setReleaseFrom] = useState("");
 
-  const open = (m: Mode) => {
-    setMessage(null);
+  // The button that opened the dialog open now, and the group it's in.
+  // Focus goes back to it on close or, when the action replaced it, to
+  // what's in the group now, such as Release after a claim.
+  const opener = useRef<HTMLElement | null>(null);
+  const group = useRef<HTMLDivElement>(null);
+  const modeRef = useRef<Mode>(null);
+  const show = (m: Mode, from?: HTMLElement) => {
+    modeRef.current = m;
+    if (from) opener.current = from;
+    if (m === "release" && claimingTeam) setReleaseFrom(claimingTeam.name);
     setMode(m);
     const first = manageable.at(0);
     if (!teamId && first) setTeamId(first.id);
   };
-  const done = (text: string) => {
-    setMode(null);
-    setMessage(text);
+  const openChange = (m: Exclude<Mode, null>, open: boolean) => {
+    if (open) show(m);
+    else if (modeRef.current === m) show(null);
+  };
+  const returnFocus = (event: Event) => {
+    event.preventDefault();
+    // Another dialog took over, as Request it instead does.
+    if (modeRef.current !== null) return;
+    const target =
+      (opener.current?.isConnected ? opener.current : null) ??
+      group.current?.querySelector("button") ??
+      document.querySelector<HTMLElement>("main h1, main h2");
+    if (target && !target.hasAttribute("tabindex") && target.tagName.startsWith("H")) {
+      target.tabIndex = -1;
+    }
+    target?.focus({ preventScroll: true });
   };
 
   const claimable = canBeClaimed(app) && manageable.length > 0;
   const releasable = !!claimingTeam?.canManage;
-  if (!claimable && !releasable && !message) return null;
+  if (!claimable && !releasable && mode === null) return null;
 
   return (
-    <div className="text-sm">
-      <div className="flex flex-wrap gap-2">
+    <>
+      <ActionGroup ref={group}>
         {claimable && (
           <>
             <Button
               variant="primary"
+              size={size}
               aria-label={`Claim ${app.displayName}`}
-              aria-expanded={mode === "claim"}
-              onClick={() => {
-                open("claim");
+              aria-haspopup="dialog"
+              onClick={(e) => {
+                show("claim", e.currentTarget);
               }}
             >
               Claim
             </Button>
             <Button
+              size={size}
               aria-label={`Request ${app.displayName}`}
-              aria-expanded={mode === "request"}
-              onClick={() => {
-                open("request");
+              aria-haspopup="dialog"
+              onClick={(e) => {
+                show("request", e.currentTarget);
               }}
             >
               Request
@@ -110,118 +157,141 @@ export function ClaimActions({
         {releasable && (
           <Button
             variant="danger"
+            size={size}
             aria-label={`Release ${app.displayName}`}
-            aria-expanded={mode === "release"}
-            onClick={() => {
-              open("release");
+            aria-haspopup="dialog"
+            onClick={(e) => {
+              show("release", e.currentTarget);
             }}
           >
             Release
           </Button>
         )}
-      </div>
-      {message && (
-        <p role="status" className="mt-2 text-green-800">
-          {message}
-        </p>
-      )}
-      {mode === "claim" && (
-        <ClaimForm
-          orgSlug={orgSlug}
-          app={app}
-          teams={manageable}
-          teamId={teamId}
-          setTeamId={setTeamId}
-          onDone={done}
-          onRequestInstead={() => {
-            setMode("request");
-          }}
-          onCancel={() => {
-            setMode(null);
-          }}
-        />
-      )}
-      {mode === "request" && (
-        <RequestForm
-          orgSlug={orgSlug}
-          app={app}
-          teams={manageable}
-          teamId={teamId}
-          setTeamId={setTeamId}
-          onDone={done}
-          onCancel={() => {
-            setMode(null);
-          }}
-        />
-      )}
-      {mode === "release" && claimingTeam && (
-        <ReleaseForm
-          orgSlug={orgSlug}
-          app={app}
-          team={claimingTeam}
-          bindings={bindings}
-          onDone={done}
-          onCancel={() => {
-            setMode(null);
-          }}
-        />
-      )}
-    </div>
+      </ActionGroup>
+      <ClaimDialog
+        orgSlug={orgSlug}
+        app={app}
+        open={mode === "claim"}
+        onOpenChange={(open) => {
+          openChange("claim", open);
+        }}
+        onCloseAutoFocus={returnFocus}
+        teamId={teamId}
+        onTeamIdChange={setTeamId}
+        onRequestInstead={() => {
+          show("request");
+        }}
+      />
+      <RequestDialog
+        orgSlug={orgSlug}
+        app={app}
+        open={mode === "request"}
+        onOpenChange={(open) => {
+          openChange("request", open);
+        }}
+        onCloseAutoFocus={returnFocus}
+        teamId={teamId}
+        onTeamIdChange={setTeamId}
+      />
+      <ReleaseDialog
+        orgSlug={orgSlug}
+        app={app}
+        teamName={releaseFrom}
+        bindings={bindings}
+        open={mode === "release"}
+        onOpenChange={(open) => {
+          openChange("release", open);
+        }}
+        onCloseAutoFocus={returnFocus}
+      />
+    </>
   );
 }
 
-function TeamSelect({
-  teams,
-  teamId,
-  setTeamId,
-}: {
-  teams: Team[];
+/** What the Claim, Request and Release dialogs take to open and close. */
+interface DialogProps {
+  orgSlug: string;
+  app: AppRegistration;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Runs as focus is about to go back; preventDefault to send it elsewhere. */
+  onCloseAutoFocus?: (event: Event) => void;
+}
+
+/** Which Team to claim or request for, of the Teams the Account can manage. */
+interface TeamChoice {
   teamId: string;
-  setTeamId: (id: string) => void;
-}) {
+  onTeamIdChange: (id: string) => void;
+}
+
+function TeamSelect({ orgSlug, teamId, onTeamIdChange }: { orgSlug: string } & TeamChoice) {
+  const teams = useManageableTeams(orgSlug);
   return (
-    <label className="flex flex-col gap-1 text-xs font-medium text-stone-600">
-      Team
-      <select
+    <Field label="Team">
+      <Select
         required
         value={teamId}
         onChange={(e) => {
-          setTeamId(e.target.value);
+          onTeamIdChange(e.target.value);
         }}
-        className={inputStyles}
       >
         {teams.map((t) => (
           <option key={t.id} value={t.id}>
             {t.name}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </Field>
   );
 }
 
-const formStyles = "mt-3 flex flex-col gap-3 rounded-md border border-stone-200 bg-white p-4";
+/** A dialog's form, whose submit button is in the dialog's footer. */
+function DialogForm({
+  id,
+  onSubmit,
+  children,
+}: {
+  id: string;
+  onSubmit: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <form
+      id={id}
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+    >
+      {children}
+    </form>
+  );
+}
 
-function ClaimForm({
+/**
+ * Claims the app registration for a Team: directly, if the Account is one
+ * of its Entra owners or an Organization admin. When it isn't, it offers to
+ * request it instead.
+ */
+export function ClaimDialog({
   orgSlug,
   app,
-  teams,
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
   teamId,
-  setTeamId,
-  onDone,
+  onTeamIdChange,
   onRequestInstead,
-  onCancel,
-}: {
-  orgSlug: string;
-  app: AppRegistration;
-  teams: Team[];
-  teamId: string;
-  setTeamId: (id: string) => void;
-  onDone: (message: string) => void;
-  onRequestInstead: () => void;
-  onCancel: () => void;
-}) {
+}: DialogProps &
+  TeamChoice & {
+    /** Switches to the RequestDialog, when the Account isn't an Entra owner. */
+    onRequestInstead?: () => void;
+  }) {
+  const formId = useId();
+  const toast = useToast();
   const reload = useReloadClaims(orgSlug);
+  const teams = useManageableTeams(orgSlug);
   const claim = useMutation({
     mutationFn: () => claimAppRegistration(orgSlug, app.id, teamId),
     onSuccess: async (result) => {
@@ -229,181 +299,239 @@ function ClaimForm({
       const team = teams.find((t) => t.id === teamId)?.name ?? "the Team";
       const how =
         result.method === "entraOwner" ? " directly, as one of its Entra owners" : " directly";
-      onDone(
-        `Claimed ${app.displayName} for ${team}${how}.` +
-          (result.ownerCheck.message ? ` ${result.ownerCheck.message}` : ""),
-      );
+      toast.show({
+        title: `Claimed ${app.displayName} for ${team}${how}.`,
+        ...(result.ownerCheck.message ? { description: result.ownerCheck.message } : {}),
+      });
+      onOpenChange(false);
     },
   });
   const notOwner =
     claim.error instanceof ApiError && claim.error.code === "not_entra_owner" ? claim.error : null;
   return (
-    <form
-      aria-label={`Claim ${app.displayName}`}
-      className={formStyles}
-      onSubmit={(e) => {
-        e.preventDefault();
-        claim.mutate();
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) claim.reset();
+        onOpenChange(o);
       }}
-    >
-      <p className="text-stone-600">
-        Team owners claim directly if they’re one of its Entra owners, which Lookout checks with
-        Entra now. Organization admins can claim for any Team.
-      </p>
-      <TeamSelect teams={teams} teamId={teamId} setTeamId={setTeamId} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="primary" disabled={claim.isPending || !teamId}>
-          {claim.isPending ? "Claiming…" : "Claim for this Team"}
-        </Button>
-        <Button onClick={onCancel}>Cancel</Button>
-      </div>
-      {notOwner ? (
-        <Notice>
-          {notOwner.message}{" "}
-          <button
-            type="button"
-            onClick={onRequestInstead}
-            className="font-medium text-orange-700 underline"
+      onCloseAutoFocus={onCloseAutoFocus}
+      title={`Claim ${app.displayName}`}
+      description="Team owners claim directly if they’re one of its Entra owners, which Lookout checks with Entra now. Organization admins can claim for any Team."
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            disabled={!teamId}
+            loading={claim.isPending}
+            loadingLabel="Claiming…"
           >
-            Request it instead
-          </button>
-        </Notice>
-      ) : (
-        <ErrorAlert error={claim.error} />
-      )}
-    </form>
+            Claim for this Team
+          </Button>
+        </>
+      }
+    >
+      <DialogForm
+        id={formId}
+        onSubmit={() => {
+          claim.mutate();
+        }}
+      >
+        <TeamSelect orgSlug={orgSlug} teamId={teamId} onTeamIdChange={onTeamIdChange} />
+        {notOwner ? (
+          <Callout tone="warning">
+            <p>
+              {notOwner.message}
+              {onRequestInstead && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      claim.reset();
+                      onRequestInstead();
+                    }}
+                    className={`cursor-pointer font-medium ${linkStyles}`}
+                  >
+                    Request it instead
+                  </button>
+                </>
+              )}
+            </p>
+          </Callout>
+        ) : (
+          <ErrorAlert error={claim.error} />
+        )}
+      </DialogForm>
+    </Dialog>
   );
 }
 
-function RequestForm({
+/**
+ * Asks the Organization admins to let a Team claim the app registration,
+ * with a justification. The Team's owners are emailed.
+ */
+export function RequestDialog({
   orgSlug,
   app,
-  teams,
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
   teamId,
-  setTeamId,
-  onDone,
-  onCancel,
-}: {
-  orgSlug: string;
-  app: AppRegistration;
-  teams: Team[];
-  teamId: string;
-  setTeamId: (id: string) => void;
-  onDone: (message: string) => void;
-  onCancel: () => void;
-}) {
+  onTeamIdChange,
+}: DialogProps & TeamChoice) {
+  const formId = useId();
+  const toast = useToast();
   const reload = useReloadClaims(orgSlug);
   const [justification, setJustification] = useState("");
   const request = useMutation({
     mutationFn: () => createClaimRequest(orgSlug, app.id, teamId, justification),
     onSuccess: async (r) => {
       await reload();
-      onDone(
-        `Requested ${app.displayName} for ${r.team.name}. Organization admins will approve or deny it, and the Team’s owners will be emailed.`,
-      );
+      toast.show({
+        title: `Requested ${app.displayName} for ${r.team.name}.`,
+        description:
+          "Organization admins will approve or deny it, and the Team’s owners will be emailed.",
+      });
+      setJustification("");
+      onOpenChange(false);
     },
   });
   return (
-    <form
-      aria-label={`Request ${app.displayName}`}
-      className={formStyles}
-      onSubmit={(e) => {
-        e.preventDefault();
-        request.mutate();
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) {
+          request.reset();
+          setJustification("");
+        }
+        onOpenChange(o);
       }}
+      onCloseAutoFocus={onCloseAutoFocus}
+      title={`Request ${app.displayName}`}
+      description="If you aren’t one of its Entra owners, ask the Organization admins to let your Team claim it."
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            disabled={!teamId || !justification.trim()}
+            loading={request.isPending}
+            loadingLabel="Submitting…"
+          >
+            Submit claim request
+          </Button>
+        </>
+      }
     >
-      <p className="text-stone-600">
-        If you aren’t one of its Entra owners, ask the Organization admins to let your Team claim
-        it.
-      </p>
-      <TeamSelect teams={teams} teamId={teamId} setTeamId={setTeamId} />
-      <label className="flex flex-col gap-1 text-xs font-medium text-stone-600">
-        Justification
-        <textarea
-          required
-          rows={3}
-          maxLength={JUSTIFICATION_MAX_LENGTH}
-          value={justification}
-          onChange={(e) => {
-            setJustification(e.target.value);
-          }}
-          className={inputStyles}
-        />
-      </label>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={request.isPending || !teamId || !justification.trim()}
-        >
-          {request.isPending ? "Submitting…" : "Submit claim request"}
-        </Button>
-        <Button onClick={onCancel}>Cancel</Button>
-      </div>
-      <ErrorAlert error={request.error} />
-    </form>
+      <DialogForm
+        id={formId}
+        onSubmit={() => {
+          request.mutate();
+        }}
+      >
+        <TeamSelect orgSlug={orgSlug} teamId={teamId} onTeamIdChange={onTeamIdChange} />
+        <Field label="Justification">
+          <Textarea
+            required
+            rows={3}
+            maxLength={JUSTIFICATION_MAX_LENGTH}
+            value={justification}
+            onChange={(e) => {
+              setJustification(e.target.value);
+            }}
+          />
+        </Field>
+        <ErrorAlert error={request.error} />
+      </DialogForm>
+    </Dialog>
   );
 }
 
-function ReleaseForm({
+/**
+ * Releases the app registration from the Team that claims it, once
+ * confirmed, saying which Rotation bindings that deletes.
+ */
+export function ReleaseDialog({
   orgSlug,
   app,
-  team,
+  teamName,
   bindings,
-  onDone,
-  onCancel,
-}: {
-  orgSlug: string;
-  app: AppRegistration;
-  team: Team;
-  bindings: BindingToDelete[];
-  onDone: (message: string) => void;
-  onCancel: () => void;
-}) {
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
+}: DialogProps & { teamName: string; bindings: BindingToDelete[] }) {
+  const formId = useId();
+  const toast = useToast();
   const reload = useReloadClaims(orgSlug);
   const release = useMutation({
     mutationFn: () => releaseAppRegistration(orgSlug, app.id),
     onSuccess: async () => {
       await reload();
-      onDone(`Released ${app.displayName}. It’s unclaimed now.`);
+      toast.show({ title: `Released ${app.displayName}.`, description: "It’s unclaimed now." });
+      onOpenChange(false);
     },
   });
   return (
-    <form
-      aria-label={`Release ${app.displayName}`}
-      className={formStyles}
-      onSubmit={(e) => {
-        e.preventDefault();
-        release.mutate();
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) release.reset();
+        onOpenChange(o);
       }}
+      onCloseAutoFocus={onCloseAutoFocus}
+      title={`Release ${app.displayName}`}
+      description={`Release ${app.displayName} from ${teamName}? Nothing changes in Entra or Key Vault, and its Notes stay.`}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            form={formId}
+            variant="danger-solid"
+            loading={release.isPending}
+            loadingLabel="Releasing…"
+          >
+            Release
+          </Button>
+        </>
+      }
     >
-      <p className="text-stone-800">
-        Release {app.displayName} from {team.name}? Nothing changes in Entra or Key Vault, and its
-        Notes stay.
-      </p>
-      {bindings.length === 0 ? (
-        <p className="text-stone-600">It has no Rotation bindings, so releasing deletes none.</p>
-      ) : (
-        <div>
-          <p className="text-stone-800">
-            Releasing deletes these Rotation bindings. The client secrets they manage become
-            unmanaged and stay valid until they expire:
-          </p>
-          <ul className="mt-1 list-disc pl-5">
-            {bindings.map((b) => (
-              <li key={b.id}>{b.name}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="danger" disabled={release.isPending}>
-          {release.isPending ? "Releasing…" : "Release"}
-        </Button>
-        <Button onClick={onCancel}>Cancel</Button>
-      </div>
-      <ErrorAlert error={release.error} />
-    </form>
+      <DialogForm
+        id={formId}
+        onSubmit={() => {
+          release.mutate();
+        }}
+      >
+        {bindings.length === 0 ? (
+          <p className="text-fg-2">It has no Rotation bindings, so releasing deletes none.</p>
+        ) : (
+          <div>
+            <p>
+              Releasing deletes these Rotation bindings. The client secrets they manage become
+              unmanaged and stay valid until they expire:
+            </p>
+            <ul className="mt-1 list-disc pl-5">
+              {bindings.map((b) => (
+                <li key={b.id}>{b.name}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <ErrorAlert error={release.error} />
+      </DialogForm>
+    </Dialog>
   );
 }
 
@@ -427,20 +555,21 @@ export function PendingClaimRequests({
   if (requests.length === 0) return null;
   return (
     <section aria-labelledby="claim-requests-heading" className="mt-6">
-      <h3 id="claim-requests-heading" className="text-base font-semibold text-stone-900">
+      <h3 id="claim-requests-heading" className="text-heading">
         Pending claim requests
       </h3>
-      <ul className="mt-2 space-y-2 text-sm">
+      <ul className="mt-2 space-y-2 text-[13.5px]">
         {requests.map((r) => (
-          <li key={r.id} className="rounded-md border border-stone-200 p-3">
+          <li key={r.id} className="rounded-md border border-border bg-surface p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-stone-900">{r.team.name}</span>
-              <span className="text-stone-600">
+              <span className="font-medium text-fg">{r.team.name}</span>
+              <span className="text-fg-2">
                 requested by {r.requestedBy?.displayName ?? "a former member"} on{" "}
                 <Time at={r.createdAt} />
               </span>
               {r.requestedBy?.id === me.data?.account.id && (
                 <Button
+                  size="sm"
                   className="ml-auto"
                   disabled={cancel.isPending}
                   aria-label={`Cancel the claim request of ${r.team.name}`}
@@ -452,7 +581,7 @@ export function PendingClaimRequests({
                 </Button>
               )}
             </div>
-            <p className="mt-1 whitespace-pre-wrap text-stone-800">{r.justification}</p>
+            <p className="mt-1 whitespace-pre-wrap text-fg">{r.justification}</p>
           </li>
         ))}
       </ul>

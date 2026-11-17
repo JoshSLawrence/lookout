@@ -45,6 +45,11 @@ function appRow(page: Page, name: string) {
   return page.getByRole("row", { name: new RegExp(name) });
 }
 
+/** Where the toasts that confirm an action appear. */
+function notifications(page: Page) {
+  return page.getByRole("region", { name: "Notifications" });
+}
+
 test("claim as an Entra owner, request and approve a claim, and release", async ({
   page,
   browser,
@@ -98,25 +103,30 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await orgTab(dana, "App registrations").click();
     const website = appRow(dana, "Fabrikam Website");
     await website.getByRole("button", { name: "Claim Fabrikam Website" }).click();
-    await website.getByRole("button", { name: "Claim for this Team" }).click();
-    await expect(website.getByRole("status")).toContainText(
+    const claimWebsite = dana.getByRole("dialog", { name: "Claim Fabrikam Website" });
+    await claimWebsite.getByRole("button", { name: "Claim for this Team" }).click();
+    await expect(notifications(dana)).toContainText(
       `Claimed Fabrikam Website for ${team} directly, as one of its Entra owners.`,
     );
+    await expect(claimWebsite).toBeHidden();
     await expect(website.getByRole("link", { name: team })).toBeVisible();
 
     // She isn't one of Orders', so she requests it instead.
     const orders = appRow(dana, "Fabrikam Orders");
     await orders.getByRole("button", { name: "Claim Fabrikam Orders" }).click();
-    await orders.getByRole("button", { name: "Claim for this Team" }).click();
-    await expect(orders.getByText(/one of this app registration's Entra owners/)).toBeVisible();
-    await orders.getByRole("button", { name: "Request it instead" }).click();
-    await orders
+    const claimOrders = dana.getByRole("dialog", { name: "Claim Fabrikam Orders" });
+    await claimOrders.getByRole("button", { name: "Claim for this Team" }).click();
+    await expect(
+      claimOrders.getByText(/one of this app registration's Entra owners/),
+    ).toBeVisible();
+    await claimOrders.getByRole("button", { name: "Request it instead" }).click();
+    const requestOrders = dana.getByRole("dialog", { name: "Request Fabrikam Orders" });
+    await requestOrders
       .getByRole("textbox", { name: "Justification" })
       .fill("Payments runs the order export.");
-    await orders.getByRole("button", { name: "Submit claim request" }).click();
-    await expect(orders.getByRole("status")).toContainText(
-      `Requested Fabrikam Orders for ${team}.`,
-    );
+    await requestOrders.getByRole("button", { name: "Submit claim request" }).click();
+    await expect(notifications(dana)).toContainText(`Requested Fabrikam Orders for ${team}.`);
+    await expect(requestOrders).toBeHidden();
 
     // Avery sees it waiting, and approves it.
     await page.reload();
@@ -142,10 +152,10 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     // She releases Website, after confirming.
     await dana.getByRole("link", { name: "Fabrikam Website" }).click();
     await dana.getByRole("button", { name: "Release Fabrikam Website" }).click();
-    const release = dana.getByRole("form", { name: "Release Fabrikam Website" });
+    const release = dana.getByRole("dialog", { name: "Release Fabrikam Website" });
     await expect(release).toContainText("It has no Rotation bindings, so releasing deletes none.");
     await release.getByRole("button", { name: "Release" }).click();
-    await expect(dana.getByRole("status")).toContainText("Released Fabrikam Website.");
+    await expect(notifications(dana)).toContainText("Released Fabrikam Website.");
     await expect(dana.getByText("Unclaimed", { exact: true })).toBeVisible();
     await danaContext.close();
 

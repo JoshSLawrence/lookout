@@ -91,6 +91,7 @@ test("subscribe to a master list filter, and get emailed when a matching event h
     await expect(status).toHaveText("6 app registrations.", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
   await dana.getByRole("searchbox", { name: "Name contains" }).fill("HR Portal");
+  await dana.getByRole("button", { name: "More filters" }).click();
   await dana.getByRole("combobox", { name: "Expired client secrets" }).selectOption("no");
   await expect(status).toHaveText("1 app registration matches these filters.");
   await dana.getByRole("link", { name: "Subscribe to this filter" }).click();

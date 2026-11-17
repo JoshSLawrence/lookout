@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
@@ -151,6 +151,7 @@ describe("the master list", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "2 app registrations match these filters.",
     );
+    expect(screen.getByRole("heading", { level: 1, name: "App registrations" })).toBeVisible();
     expect(Object.fromEntries(asked[0] ?? [])).toEqual({
       expiringWithinDays: "30",
       claimed: "false",
@@ -161,11 +162,15 @@ describe("the master list", () => {
     expect(within(payrollRow).getByText("Deleted in Entra")).toBeInTheDocument();
     expect(within(payrollRow).getByText("Unclaimed")).toBeInTheDocument();
     expect(within(payrollRow).getByText("Contoso production")).toBeInTheDocument();
-    expect(within(payrollRow).getByText("No: deleted in Entra")).toBeInTheDocument();
+    expect(
+      within(payrollRow).getByRole("button", { name: "No: deleted in Entra" }),
+    ).toBeInTheDocument();
     const connRow = screen.getByRole("row", { name: /Lookout Entra connection/ });
     expect(within(connRow).getByText("Lookout connection")).toBeInTheDocument();
     expect(within(connRow).queryByText("Unmanaged")).toBeNull();
-    expect(within(connRow).getByText("Yes, as an Entra owner")).toBeInTheDocument();
+    expect(
+      within(connRow).getByRole("button", { name: "Yes, as an Entra owner" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Name contains" })).toHaveValue("pay");
     expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("unclaimed");
   });
@@ -181,6 +186,7 @@ describe("the master list", () => {
     renderApp("/o/contoso/app-registrations");
     expect(await screen.findByRole("status")).toHaveTextContent("1 app registration.");
 
+    await userEvent.click(screen.getByRole("button", { name: "More filters" }));
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Expired client secrets" }),
       "yes",
@@ -197,6 +203,293 @@ describe("the master list", () => {
       expect(asked.at(-1)?.get("name")).toBe("Payroll");
     });
     expect(new URLSearchParams(window.location.search).get("name")).toBe("Payroll");
+  });
+
+  it("tones each expiry pill by how soon it is", async () => {
+    useOrg();
+    const expiring = (n: number): AppRegistration => ({
+      ...payroll,
+      id: `c1c1c1c1-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`,
+      displayName: `Expires ${String(n)}`,
+      deletedInEntraAt: null,
+      nextExpiryAt: inDays(n),
+    });
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [expiring(6), expiring(29), expiring(31)],
+        nextCursor: null,
+        total: 3,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const pill = async (n: number) =>
+      within(
+        await screen.findByRole("row", { name: new RegExp(`Expires ${String(n)}`) }),
+      ).getByText(`Expires in ${String(n)} days`);
+    expect(await pill(6)).toHaveClass("bg-danger-soft");
+    expect(await pill(29)).toHaveClass("bg-warning-soft");
+    expect(await pill(31)).toHaveClass("bg-neutral-soft");
+  });
+
+  it("shows a row's most severe pill, and +N for the rest", async () => {
+    useOrg();
+    const app = (n: number, over: Partial<AppRegistration>): AppRegistration => ({
+      ...payroll,
+      id: `c1c1c1c1-0000-4000-8000-0000000002${String(n).padStart(2, "0")}`,
+      displayName: `App ${String(n)}`,
+      deletedInEntraAt: null,
+      ...over,
+    });
+    const conn = { isEntraConnection: true, writeAccess: true, lookoutIsOwner: true };
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [
+          app(1, { managed: true, deletedInEntraAt: "2026-11-14T00:00:00Z" }),
+          app(2, { ...conn, selfRotation: selfRotation({ status: "rotation_failing" }) }),
+          app(3, { ...conn, selfRotation: selfRotation({ status: "blocked" }) }),
+          app(4, { managed: false }),
+          app(5, { ...conn, selfRotation: selfRotation({ status: "scheduled" }) }),
+          app(6, { ...conn, selfRotation: selfRotation({ status: "disabled" }) }),
+          app(7, { managed: true }),
+        ],
+        nextCursor: null,
+        total: 7,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    // Each row: the pill it shows, read in full and seen in short, and
+    // what +N says it hides.
+    const expected: [string, string, string, string | null][] = [
+      ["App 1", "Deleted in Entra", "Deleted in Entra", "1 more: Managed"],
+      ["App 2", "Self-rotation: Failing", "Self-rotation failing", "1 more: Lookout connection"],
+      ["App 3", "Self-rotation: Can’t rotate", "Can’t self-rotate", "1 more: Lookout connection"],
+      ["App 4", "Unmanaged", "Unmanaged", null],
+      ["App 5", "Lookout connection", "Connection", "1 more: Self-rotation: On"],
+      ["App 6", "Lookout connection", "Connection", "1 more: Self-rotation: Off"],
+      ["App 7", "Managed", "Managed", null],
+    ];
+    for (const [name, shown, short, more] of expected) {
+      const link = await screen.findByRole("link", { name });
+      const cell = link.parentElement as HTMLElement;
+      // One pill shows; the rest are only in +N's name, not in the tree.
+      const pill = cell.querySelector(".rounded-pill:not(button)");
+      expect(pill).toHaveTextContent(shown === short ? shown : `${short}${shown}`);
+      if (shown !== short) {
+        // The short form is what's seen; the full label is what's read.
+        expect(within(cell).getByText(short)).toHaveAttribute("aria-hidden", "true");
+        expect(within(cell).getByText(short)).toHaveAttribute("title", shown);
+        expect(within(cell).getByText(shown)).toHaveClass("sr-only");
+      }
+      const plus = within(cell).queryByRole("button", { name: /more:/ });
+      if (more === null) {
+        expect(plus).toBeNull();
+      } else {
+        expect(plus).toHaveAccessibleName(more);
+        expect(plus).toHaveTextContent("+1");
+      }
+      expect(cell.querySelectorAll(".rounded-pill:not(button)")).toHaveLength(1);
+    }
+  });
+
+  it("lists the pills behind +N when it's clicked or tapped", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const plus = await screen.findByRole("button", { name: "1 more: Unmanaged" });
+    await userEvent.click(plus);
+    const more = screen.getByRole("dialog", { name: "More about Payroll API" });
+    expect(within(more).getByText("Unmanaged")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(more).not.toBeInTheDocument();
+    expect(plus).toHaveFocus();
+  });
+
+  it.each([
+    [1000, ["Name", "Entra tenant", "Team", "Client secrets", "Next expiry", "Write access"], []],
+    [700, ["Name", "Next expiry", "Write access"], ["Team", "Client secrets"]],
+    [358, ["Name"], ["Team", "Client secrets", "Write access"]],
+  ])(
+    "at %dpx, shows the columns that fit, and the rest when a row is expanded",
+    async (width, shown, moved) => {
+      // The list measures its width with a ResizeObserver.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+          observe() {
+            this.callback(
+              [{ contentRect: { width } } as ResizeObserverEntry],
+              this as unknown as ResizeObserver,
+            );
+          }
+          disconnect() {
+            // Nothing to stop.
+          }
+        },
+      );
+      try {
+        useOrg();
+        server.use(
+          handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+        );
+        renderApp("/o/contoso/app-registrations");
+        const row = await screen.findByRole("row", { name: /Payroll API/ });
+        const headings = screen
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent)
+          .filter((t) => t !== "Expand" && t !== "Actions");
+        expect(headings).toEqual(shown);
+        // The next expiry always shows: in its column, or under the name.
+        expect(within(row).getByText("Expires in 20 days")).toBeInTheDocument();
+        // So does the Entra tenant: in its column, or under the name.
+        expect(within(row).getByText("Contoso production")).toBeInTheDocument();
+        await userEvent.click(
+          within(row).getByRole("button", { name: "Show the client secrets of Payroll API" }),
+        );
+        const details = row.nextElementSibling as HTMLElement;
+        const terms = [...details.querySelectorAll("dt")].map((dt) => dt.textContent);
+        expect(terms).toEqual(moved);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("says a connection's app registration can't be claimed", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [connection], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const row = await screen.findByRole("row", { name: /Lookout Entra connection/ });
+    expect(within(row).getByText("Can’t be claimed")).toBeInTheDocument();
+  });
+
+  it("shows write access as a pill only when Lookout can't rotate", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [connection, payroll],
+        nextCursor: null,
+        total: 2,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const payrollRow = await screen.findByRole("row", { name: /Payroll API/ });
+    // A short No, as a pill, that says why when pressed or tapped.
+    const no = within(payrollRow).getByRole("button", { name: "No: deleted in Entra" });
+    expect(no).toHaveTextContent(/^No$/);
+    expect(no).toHaveClass("bg-warning-soft");
+    await userEvent.click(no);
+    const why = screen.getByRole("dialog", { name: "Write access of Payroll API" });
+    expect(why).toHaveTextContent("No: deleted in Entra");
+    await userEvent.keyboard("{Escape}");
+    expect(no).toHaveFocus();
+    // A plain Yes, likewise, when there's more to it.
+    const connRow = screen.getByRole("row", { name: /Lookout Entra connection/ });
+    const yes = within(connRow).getByRole("button", { name: "Yes, as an Entra owner" });
+    expect(yes).toHaveTextContent(/^Yes$/);
+    expect(yes).not.toHaveClass("rounded-pill");
+  });
+
+  it("puts Claim and Request side by side in one action group", async () => {
+    useOrg();
+    server.use(
+      handlers.teams({
+        teams: [
+          {
+            id: "7e7e7e7e-0000-4000-8000-000000000001",
+            name: "Payments",
+            createdAt: "2026-11-01T00:00:00Z",
+            memberCount: 1,
+            owners: [{ id: testMeWithOrgs.account.id, displayName: "Avery Operator" }],
+            myRole: "owner",
+            canManage: true,
+          },
+        ],
+      }),
+      handlers.appRegistrations({
+        appRegistrations: [{ ...payroll, deletedInEntraAt: null }],
+        nextCursor: null,
+        total: 1,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const claim = await screen.findByRole("button", { name: "Claim Payroll API" });
+    const request = screen.getByRole("button", { name: "Request Payroll API" });
+    expect(claim.parentElement).toBe(request.parentElement);
+    expect(claim.parentElement).toHaveClass("whitespace-nowrap");
+
+    await userEvent.click(claim);
+    const dialog = screen.getByRole("dialog", { name: "Claim Payroll API" });
+    expect(within(dialog).getByRole("combobox", { name: "Team" })).toHaveValue(
+      "7e7e7e7e-0000-4000-8000-000000000001",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(claim).toHaveFocus();
+  });
+
+  it("shows the filters set as chips, each removable, and clears them all", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations?claimed=false&expiringWithinDays=30&sort=nextExpiry");
+    const chips = await screen.findByRole("list", { name: "Active filters" });
+    expect(
+      within(chips)
+        .getAllByRole("listitem")
+        .map((c) => c.textContent),
+    ).toEqual(["Unclaimed", "Expiring within 30 days"]);
+    expect(screen.getByRole("combobox", { name: "Expiring within" })).toHaveValue("30");
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove filter: Unclaimed" }));
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("claimed");
+    });
+    expect(window.location.search).toContain("expiringWithinDays=30");
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("?sort=nextExpiry");
+    });
+    expect(screen.queryByRole("list", { name: "Active filters" })).toBeNull();
+  });
+
+  it("opens More filters by itself when a link sets one of them", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations?hasExpiredClientSecrets=true");
+    expect(await screen.findByRole("button", { name: "More filters" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("combobox", { name: "Expired client secrets" })).toHaveValue("yes");
+  });
+
+  it("says when there are none yet, and when none match the filters", async () => {
+    useOrg();
+    server.use(handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }));
+    const { unmount } = renderApp("/o/contoso/app-registrations");
+    expect(await screen.findByText("No app registrations yet")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to Entra tenants" })).toHaveAttribute(
+      "href",
+      "/o/contoso/entra-tenants",
+    );
+    unmount();
+
+    renderApp("/o/contoso/app-registrations?managed=true");
+    expect(await screen.findByText("Nothing matches these filters")).toBeInTheDocument();
+    const clear = screen.getAllByRole("button", { name: "Clear filters" });
+    await userEvent.click(clear[clear.length - 1] as HTMLElement);
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
   });
 
   it("expands a row to show its client secrets and certificates", async () => {
@@ -237,10 +530,11 @@ describe("an app registration", () => {
     const list = secrets.parentElement;
     if (!list) throw new Error("no Client secrets section");
     const cleanup = within(list).getByText("Cleanup in 12 days");
-    expect(cleanup).not.toHaveClass("text-red-700");
+    expect(cleanup).not.toHaveClass("bg-danger-soft");
+    expect(cleanup).not.toHaveClass("bg-warning-soft");
     expect(within(list).getByText("Superseded")).toBeInTheDocument();
     // The current one, 20 days off, is still a warning.
-    expect(within(list).getByText("Expires in 20 days")).toHaveClass("text-red-700");
+    expect(within(list).getByText("Expires in 20 days")).toHaveClass("bg-warning-soft");
   });
 
   it("says whether Lookout is an Entra owner only when the Entra tenant is Owned-only", async () => {

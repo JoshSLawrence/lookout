@@ -1,88 +1,285 @@
+import { Popover } from "radix-ui";
+import type { ReactNode } from "react";
+
 import type { AppRegistration, ClientSecret } from "../api/client";
 import {
   clientSecretBadge,
+  connectionKind,
   describeCleanup,
   describeExpiry,
-  expiresWithin,
-  isConnection,
+  expiryTone,
+  selfRotationShortLabel,
+  selfRotationStatusLabel,
+  selfRotationTone,
 } from "../labels";
-import { SelfRotationBadge } from "./SelfRotation";
-import { Badge, Cell, Table } from "./ui";
+import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
+import { Cell, Pill, Table, cx, type PillTone } from "./ui";
+import { controlMotion } from "./ui/styles";
+
+/** When something expires, as a pill whose tone says how soon. */
+export function ExpiryPill({ endAt }: { endAt: string | null | undefined }) {
+  const tone = expiryTone(endAt);
+  return (
+    <Pill tone={tone} dot={tone !== "outline"}>
+      {describeExpiry(endAt)}
+    </Pill>
+  );
+}
 
 /**
- * Badges for what's notable about an app registration. No Team can claim a
- * connection's app registration, so it's a Lookout connection rather than
- * managed or unmanaged.
+ * Pills for what's notable about an app registration: one classification,
+ * then its statuses. No Team can claim a connection's app registration, so
+ * it's a Lookout connection rather than managed or unmanaged.
  */
 export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
   return (
     <>
-      <Badge>
-        {isConnection(app) ? "Lookout connection" : app.managed ? "Managed" : "Unmanaged"}
-      </Badge>
+      {app.isEntraConnection || app.isMailConnection ? (
+        <Pill tone="info">Lookout connection</Pill>
+      ) : app.managed ? (
+        <Pill tone="success">Managed</Pill>
+      ) : (
+        <Pill>Unmanaged</Pill>
+      )}
       {app.selfRotation && <SelfRotationBadge selfRotation={app.selfRotation} />}
       {app.deletedInEntraAt && (
-        <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
+        <Pill tone="danger" dot>
           Deleted in Entra
-        </span>
+        </Pill>
+      )}
+    </>
+  );
+}
+
+interface StatusPill {
+  label: string;
+  /** What a master list row shows, where room is short. */
+  short: string;
+  tone: PillTone;
+  dot: boolean;
+  /** Lower comes first. */
+  rank: number;
+}
+
+/**
+ * The app registration's pills, most severe first: Deleted in Entra,
+ * Self-rotation failing, any other danger or warning, Unmanaged, Lookout
+ * connection or Self-rotation on, the other self-rotation statuses, then
+ * Managed.
+ */
+function statusPills(app: AppRegistration): StatusPill[] {
+  const pills: StatusPill[] = [];
+  const plain = (label: string) => ({ label, short: label });
+  if (app.isEntraConnection || app.isMailConnection) {
+    pills.push({
+      label: "Lookout connection",
+      short: "Connection",
+      tone: "info",
+      dot: false,
+      rank: 4,
+    });
+  } else if (app.managed) {
+    pills.push({ ...plain("Managed"), tone: "success", dot: false, rank: 6 });
+  } else {
+    pills.push({ ...plain("Unmanaged"), tone: "neutral", dot: false, rank: 3 });
+  }
+  const sr = app.selfRotation;
+  if (sr) {
+    const tone = selfRotationTone[sr.status];
+    const rank =
+      sr.status === "rotation_failing"
+        ? 1
+        : tone === "danger" || tone === "warning"
+          ? 2
+          : sr.status === "scheduled"
+            ? 4
+            : 5;
+    pills.push({
+      label: `Self-rotation: ${selfRotationStatusLabel[sr.status]}`,
+      short: selfRotationShortLabel[sr.status],
+      tone,
+      dot: true,
+      rank,
+    });
+  }
+  if (app.deletedInEntraAt) {
+    pills.push({ ...plain("Deleted in Entra"), tone: "danger", dot: true, rank: 0 });
+  }
+  // A stable sort: a tie keeps the order above.
+  return pills.sort((a, b) => a.rank - b.rank);
+}
+
+/**
+ * A pill's text in a master list row: the short form, such as "Can’t
+ * rotate", with the full label, such as "Self-rotation: Can’t rotate", on
+ * hover and as what a screen reader reads.
+ */
+function RowPillText({ pill }: { pill: StatusPill }) {
+  if (pill.short === pill.label) return <>{pill.label}</>;
+  return (
+    <>
+      <span aria-hidden title={pill.label}>
+        {pill.short}
+      </span>
+      <span className="sr-only">{pill.label}</span>
+    </>
+  );
+}
+
+/**
+ * The one pill a master list row has room for, the most severe, in its
+ * short form and never shortened further, and "+N" for the rest. +N's
+ * accessible name lists them, and clicking or tapping it shows them.
+ */
+export function RowPills({ app }: { app: AppRegistration }) {
+  const [first, ...rest] = statusPills(app);
+  if (!first) return null;
+  const others = rest.map((p) => p.label).join(", ");
+  return (
+    <>
+      <Pill tone={first.tone} dot={first.dot} className="shrink-0">
+        <RowPillText pill={first} />
+      </Pill>
+      {rest.length > 0 && (
+        <PopoverButton
+          label={`${String(rest.length)} more: ${others}`}
+          popoverLabel={`More about ${app.displayName}`}
+          className="h-[22px] shrink-0 rounded-pill bg-neutral-soft px-1.5 text-[11.5px] font-medium text-neutral-soft-fg hover:bg-surface-3"
+          content={rest.map((p) => (
+            <Pill key={p.label} tone={p.tone} dot={p.dot}>
+              {p.label}
+            </Pill>
+          ))}
+        >
+          +{rest.length}
+        </PopoverButton>
       )}
     </>
   );
 }
 
 /**
- * When a client secret expires, in red if it's soon. A superseded one is
+ * A short answer that, clicked, tapped or pressed, shows more in a popover,
+ * such as "+2" for the pills a row has no room for. Its accessible name
+ * says what the popover does.
+ */
+export function PopoverButton({
+  label,
+  popoverLabel,
+  className,
+  content,
+  children,
+}: {
+  /** The button's accessible name, the full answer. */
+  label: string;
+  /** The popover's accessible name. */
+  popoverLabel: string;
+  className?: string;
+  content: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className={cx(
+            "cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+            controlMotion,
+            className,
+          )}
+        >
+          {children}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          aria-label={popoverLabel}
+          className="z-50 flex max-w-72 flex-col items-start gap-1.5 rounded-md border border-border bg-surface p-2.5 text-[13px] whitespace-normal text-fg shadow-md data-[state=open]:animate-fade-in"
+        >
+          {content}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/**
+ * When a client secret expires, as an ExpiryPill. A superseded one is
  * expected to expire, and is cleaned up when it does, so it says when that
- * is instead.
+ * is instead, as a value rather than a warning.
  */
 export function ClientSecretExpiry({
   secret,
-  className = "",
+  className,
 }: {
   secret: ClientSecret;
   className?: string;
 }) {
-  if (secret.superseded) {
-    return <span className={`text-stone-600 ${className}`}>{describeCleanup(secret.endAt)}</span>;
-  }
-  const soon = expiresWithin(secret.endAt, 30);
   return (
-    <span className={`${soon ? "text-red-700" : "text-stone-600"} ${className}`}>
-      {describeExpiry(secret.endAt)}
+    <span className={className}>
+      {secret.superseded ? (
+        <Pill tone="outline">{describeCleanup(secret.endAt)}</Pill>
+      ) : (
+        <ExpiryPill endAt={secret.endAt} />
+      )}
     </span>
   );
 }
 
-/** An app registration's client secrets, and its certificates, which Lookout never changes. */
+const clientSecretBadgeTone: Record<string, PillTone> = {
+  Managed: "success",
+  "Self-rotated": "success",
+  "Lookout connection": "info",
+  Superseded: "warning",
+};
+
+/**
+ * An app registration's client secrets, and its certificates, which Lookout
+ * never changes. A connection's says first how Lookout rotates it.
+ */
 export function Credentials({ app }: { app: AppRegistration }) {
   return (
-    <div className="space-y-3 text-sm">
+    <div className="space-y-3 text-[13px]">
+      {app.selfRotation && (
+        <SelfRotationSummary selfRotation={app.selfRotation} connection={connectionKind(app)} />
+      )}
       {app.clientSecrets.length === 0 ? (
-        <p className="text-stone-500">No client secrets.</p>
+        <p className="text-fg-3">No client secrets.</p>
       ) : (
         <Table head={["Client secret", "Hint", "Expires", "Managed"]}>
-          {app.clientSecrets.map((s) => (
-            <tr key={s.id}>
-              <Cell>{s.displayName ?? <span className="text-stone-500">Unnamed</span>}</Cell>
-              <Cell>
-                <code>{s.hint ? `${s.hint}…` : "—"}</code>
-              </Cell>
-              <Cell>
-                <ClientSecretExpiry secret={s} />
-              </Cell>
-              <Cell>
-                <Badge>{clientSecretBadge(s, app)}</Badge>
-              </Cell>
-            </tr>
-          ))}
+          {app.clientSecrets.map((s) => {
+            const badge = clientSecretBadge(s, app);
+            return (
+              <tr key={s.id}>
+                <Cell>{s.displayName ?? <span className="text-fg-3">Unnamed</span>}</Cell>
+                <Cell>
+                  <code>{s.hint ? `${s.hint}…` : "—"}</code>
+                </Cell>
+                <Cell>
+                  <ClientSecretExpiry secret={s} />
+                </Cell>
+                <Cell>
+                  <Pill tone={clientSecretBadgeTone[badge] ?? "neutral"}>{badge}</Pill>
+                </Cell>
+              </tr>
+            );
+          })}
         </Table>
       )}
       {app.certificates.length > 0 && (
         <Table head={["Certificate (read-only)", "Expires"]}>
           {app.certificates.map((c) => (
             <tr key={c.id}>
-              <Cell>{c.displayName ?? <span className="text-stone-500">Unnamed</span>}</Cell>
-              <Cell>{describeExpiry(c.endAt)}</Cell>
+              <Cell>{c.displayName ?? <span className="text-fg-3">Unnamed</span>}</Cell>
+              <Cell>
+                <ExpiryPill endAt={c.endAt} />
+              </Cell>
             </tr>
           ))}
         </Table>

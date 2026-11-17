@@ -87,6 +87,32 @@ export const selfRotationStatusLabel: Record<SelfRotation["status"], string> = {
   rotation_failing: "Failing",
 };
 
+/**
+ * Each self-rotation status in a few words that still say what it's about,
+ * for a master list row's pill, beside a Write access that may say Yes.
+ */
+export const selfRotationShortLabel: Record<SelfRotation["status"], string> = {
+  scheduled: "Self-rotating",
+  pending: "Self-rotation not checked",
+  disabled: "Self-rotation off",
+  blocked: "Can’t self-rotate",
+  expiry_unknown: "Self-rotation expiry unknown",
+  rotation_failing: "Self-rotation failing",
+};
+
+/** The tone of each self-rotation status's pill. */
+export const selfRotationTone: Record<
+  SelfRotation["status"],
+  "success" | "neutral" | "warning" | "danger"
+> = {
+  scheduled: "success",
+  pending: "neutral",
+  disabled: "neutral",
+  blocked: "warning",
+  expiry_unknown: "warning",
+  rotation_failing: "danger",
+};
+
 /** How the UI names each Rotation binding state. */
 export const bindingStateLabel: Record<RotationBinding["state"], string> = {
   active: "Active",
@@ -502,6 +528,26 @@ export function clientSecretBadge(secret: ClientSecret, app: AppRegistration): s
 /** Whether something expiring at endAt has expired, or will within days. */
 export function expiresWithin(endAt: string | null | undefined, days: number, now = Date.now()) {
   return !!endAt && new Date(endAt).getTime() - now <= days * DAY_MS;
+}
+
+/**
+ * The tone of an expiry's pill: danger under 7 days, or once expired;
+ * warning under 30; neutral after that. It goes by the days describeExpiry
+ * shows, rounded the same way, so "Expires in 7 days" is never danger. No
+ * expiry isn't a status, so it's outline.
+ */
+export function expiryTone(
+  endAt: string | null | undefined,
+  now = Date.now(),
+): "danger" | "warning" | "neutral" | "outline" {
+  if (!endAt) return "outline";
+  const ms = new Date(endAt).getTime() - now;
+  // Under two days, describeSpan counts hours: all of them danger.
+  if (ms < 2 * DAY_MS) return "danger";
+  const days = Math.round(ms / DAY_MS);
+  if (days < 7) return "danger";
+  if (days < 30) return "warning";
+  return "neutral";
 }
 
 function plural(n: number, unit: string): string {
