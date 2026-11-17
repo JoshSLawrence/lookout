@@ -405,9 +405,10 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 // checkSignInApproval records whether the Entra tenant has approved the
 // deployment's sign-in app registration: whether it has a service principal
 // for SignInClientID, read through the Entra connection. It's unknown when
-// the worker doesn't know the sign-in client ID, or the connection can't
-// read service principals. A failure that may pass keeps what was recorded
-// before, and doesn't fail the sync.
+// the worker doesn't know the sign-in client ID, or Graph gives a definite
+// refusal, such as a 403. A failure that may pass (azure.Temporary) keeps
+// what was recorded before, and doesn't fail the sync; failing to record
+// the result does.
 func (s *Syncer) checkSignInApproval(ctx context.Context, tg azure.TenantGraph, row dbq.GetEntraTenantForSyncRow, mode azure.WriteMode) error {
 	status := SignInApprovalUnknown
 	var clientID *uuid.UUID
@@ -418,12 +419,15 @@ func (s *Syncer) checkSignInApproval(ctx context.Context, tg azure.TenantGraph, 
 	if clientID != nil && mode != azure.WriteModeInsufficient {
 		ok, err := tg.HasServicePrincipal(ctx, *clientID)
 		switch {
-		case err != nil && azure.ProblemOf(err) == azure.ProblemConsentMissing:
-			s.log.InfoContext(ctx, "the Entra connection can't read service principals, so the sign-in approval is unknown", "tenant_id", row.TenantID)
-		case err != nil:
+		case err != nil && azure.Temporary(err):
 			s.log.WarnContext(ctx, "couldn't check whether the Entra tenant has approved the sign-in app registration; Lookout tries again within a few minutes",
 				"tenant_id", row.TenantID, "error", err)
 			return nil
+		case err != nil:
+			// A definite answer, such as a 403 or an invalid client secret:
+			// what Lookout knew before may no longer hold.
+			s.log.InfoContext(ctx, "the Entra connection can't read the sign-in app registration's service principal, so the sign-in approval is unknown",
+				"tenant_id", row.TenantID, "error", err)
 		case ok:
 			status = SignInApproved
 		default:

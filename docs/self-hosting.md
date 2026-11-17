@@ -473,8 +473,10 @@ admins what they need:
   sign-in first."
 - A **Sign-in approval** status: **Sign-in approved** when the tenant has a
   service principal (enterprise app) for the sign-in app registration,
-  **Not yet approved** when it has none, and **Unknown** when the Entra
-  connection can't read service principals or Lookout hasn't checked yet. The
+  **Not yet approved** when it has none, and **Unknown** when Lookout hasn't
+  checked yet or Graph refused the check, such as when the Entra connection
+  has lost `Application.Read.All` or its client secret no longer works. A
+  check that may pass on its own, such as throttling, keeps the last status. The
   worker checks through the tenant's Entra connection, with the
   `Application.Read.All` it already has, every few minutes as it syncs. It
   needs `LOOKOUT_SIGNIN_CLIENT_ID` for that: without it, every tenant shows

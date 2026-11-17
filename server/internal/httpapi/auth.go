@@ -104,7 +104,8 @@ func (s *Server) CompleteSignIn(ctx context.Context, req api.CompleteSignInReque
 	// Entra returns here from an Entra tenant's admin-consent link, too,
 	// with no code: nobody signs in, and the sign-in page says the approval
 	// went through. Anyone can open this URL, so it changes nothing else.
-	if p.AdminConsent != nil && p.Code == nil {
+	// Entra sends admin_consent=True; any other value takes the normal path.
+	if p.AdminConsent != nil && strings.EqualFold(*p.AdminConsent, "True") && p.Code == nil {
 		s.Log.InfoContext(ctx, "returned from Entra's admin-consent endpoint")
 		return redirect{location: s.PublicBaseURL + signInPagePath + "?" + url.Values{"notice": {signInApprovedNotice}}.Encode()}, nil
 	}

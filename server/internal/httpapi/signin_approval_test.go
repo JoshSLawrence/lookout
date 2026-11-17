@@ -2,8 +2,10 @@ package httpapi_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,16 +63,16 @@ func TestSignInApproval(t *testing.T) {
 		}
 	}
 
-	// The sync checks through each connection: the fake Contoso has
-	// approved the sign-in app registration, Tailspin hasn't, and
-	// Fabrikam's connection can't read service principals.
+	// The sync checks through each connection, Owned-only included, since
+	// it has Application.Read.All: the fake Contoso and Fabrikam have
+	// approved the sign-in app registration, and Tailspin hasn't.
 	for _, tc := range []struct {
 		seed azure.FakeTenantSeed
 		want api.SignInApprovalStatus
 	}{
 		{contosoSeed, api.SignInApprovalStatusApproved},
 		{tailspin, api.SignInApprovalStatusNotApproved},
-		{fabrikamSeed, api.SignInApprovalStatusUnknown},
+		{fabrikamSeed, api.SignInApprovalStatusApproved},
 	} {
 		h.sync(tc.seed.TenantID)
 		wantApproval(t, h.entraTenant(avery, "contoso", tc.seed.TenantID), tc.want, true)
@@ -105,11 +107,16 @@ func TestSignInApproval(t *testing.T) {
 	h.sync(tailspin.TenantID)
 	wantApproval(t, h.entraTenant(avery, "contoso", tailspin.TenantID), api.SignInApprovalStatusApproved, true)
 
-	// Once Fabrikam's connection may read service principals, it knows.
+	// A 403 for the read is definite: "approved" doesn't outlast it.
+	h.graph.DenyServicePrincipalReads(fabrikamSeed.TenantID, true)
+	clock.Set(clock.Now().Add(entra.WriteModeRecheck + time.Minute))
+	h.sync(fabrikamSeed.TenantID)
+	wantApproval(t, h.entraTenant(avery, "contoso", fabrikamSeed.TenantID), api.SignInApprovalStatusUnknown, true)
+	// Once the connection may read it again, it knows.
 	h.graph.DenyServicePrincipalReads(fabrikamSeed.TenantID, false)
 	clock.Set(clock.Now().Add(entra.WriteModeRecheck + time.Minute))
 	h.sync(fabrikamSeed.TenantID)
-	wantApproval(t, h.entraTenant(avery, "contoso", fabrikamSeed.TenantID), api.SignInApprovalStatusNotApproved, true)
+	wantApproval(t, h.entraTenant(avery, "contoso", fabrikamSeed.TenantID), api.SignInApprovalStatusApproved, true)
 
 	// What the worker found for another sign-in app registration, as
 	// before the deployment changed its own, is unknown.
@@ -134,49 +141,89 @@ func TestSignInApproval(t *testing.T) {
 	wantApproval(t, h.entraTenant(avery, "contoso", tailspin.TenantID), api.SignInApprovalStatusUnknown, true)
 }
 
-// flakySPGraph is the fake Graph, except that reading a service principal
-// fails as if Graph were unavailable while fail is set.
-type flakySPGraph struct {
+// failingSPGraph is the fake Graph, except that reading a service principal
+// fails with the error fail holds, while it holds one.
+type failingSPGraph struct {
 	azure.Graph
-	fail *atomic.Bool
+	fail *atomic.Pointer[error]
 }
 
-func (g flakySPGraph) Tenant(c azure.Credentials) azure.TenantGraph {
-	return flakySPTenant{TenantGraph: g.Graph.Tenant(c), fail: g.fail}
+func (g failingSPGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return failingSPTenant{TenantGraph: g.Graph.Tenant(c), fail: g.fail}
 }
 
-type flakySPTenant struct {
+type failingSPTenant struct {
 	azure.TenantGraph
-	fail *atomic.Bool
+	fail *atomic.Pointer[error]
 }
 
-func (t flakySPTenant) HasServicePrincipal(ctx context.Context, appID uuid.UUID) (bool, error) {
-	if t.fail.Load() {
-		return false, &azure.ConnectionError{Problem: azure.ProblemUnreachable, Err: &azure.GraphError{Status: 503, Code: "serviceUnavailable"}}
+func (t failingSPTenant) HasServicePrincipal(ctx context.Context, appID uuid.UUID) (bool, error) {
+	if err := t.fail.Load(); err != nil {
+		return false, *err
 	}
 	return t.TenantGraph.HasServicePrincipal(ctx, appID)
 }
 
 // A check of the sign-in approval that fails in a way that may pass keeps
-// what Lookout knew, and doesn't fail the sync.
-func TestSignInApprovalSurvivesAFailedCheck(t *testing.T) {
-	fail := &atomic.Bool{}
-	h := newHarness(t, harnessOptions{liveGraph: flakySPGraph{Graph: azure.NewFakeGraph(), fail: fail}})
-	clock := h.useSyncClock()
+// what Lookout knew. A definite failure makes it unknown, so a stale
+// "approved" can't last. Neither fails the sync.
+func TestSignInApprovalAfterAFailedCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want api.SignInApprovalStatus
+	}{
+		{"unavailable", &azure.ConnectionError{Problem: azure.ProblemUnreachable, Err: &azure.GraphError{Status: 503, Code: "serviceUnavailable"}}, api.SignInApprovalStatusApproved},
+		{"throttled", &azure.GraphError{Status: 429, Code: "TooManyRequests"}, api.SignInApprovalStatusApproved},
+		{"network", &azure.ConnectionError{Problem: azure.ProblemUnreachable, Err: errors.New("connection reset")}, api.SignInApprovalStatusApproved},
+		{"bad request", &azure.GraphError{Status: 400, Code: "BadRequest"}, api.SignInApprovalStatusUnknown},
+		{"forbidden", &azure.ConnectionError{Problem: azure.ProblemConsentMissing, Err: &azure.GraphError{Status: 403, Code: "Authorization_RequestDenied"}}, api.SignInApprovalStatusUnknown},
+		{"invalid secret", &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Status: 401}, api.SignInApprovalStatusUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fail := &atomic.Pointer[error]{}
+			h := newHarness(t, harnessOptions{liveGraph: failingSPGraph{Graph: azure.NewFakeGraph(), fail: fail}})
+			clock := h.useSyncClock()
+			avery := h.signedIn("operator")
+			h.createOrg(avery, "Contoso", "contoso")
+			h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+			h.sync(contosoSeed.TenantID)
+			before := h.entraTenant(avery, "contoso", contosoSeed.TenantID)
+			wantApproval(t, before, api.SignInApprovalStatusApproved, true)
+
+			fail.Store(&tc.err)
+			clock.Set(clock.Now().Add(entra.WriteModeRecheck + time.Minute))
+			h.sync(contosoSeed.TenantID)
+			after := h.entraTenant(avery, "contoso", contosoSeed.TenantID)
+			wantApproval(t, after, tc.want, true)
+			kept := after.SignInApproval.CheckedAt.Equal(*before.SignInApproval.CheckedAt)
+			if temporary := tc.want == api.SignInApprovalStatusApproved; kept != temporary {
+				t.Errorf("checkedAt went from %v to %v; want it moved only after a definite answer",
+					before.SignInApproval.CheckedAt, after.SignInApproval.CheckedAt)
+			}
+		})
+	}
+}
+
+// Failing to record the sign-in approval fails the sync, as failing to
+// record the write mode does.
+func TestSignInApprovalWriteFailureFailsTheSync(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
 	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
-	h.sync(contosoSeed.TenantID)
-	before := h.entraTenant(avery, "contoso", contosoSeed.TenantID)
-	wantApproval(t, before, api.SignInApprovalStatusApproved, true)
-
-	fail.Store(true)
-	clock.Set(clock.Now().Add(entra.WriteModeRecheck + time.Minute))
-	h.sync(contosoSeed.TenantID)
-	after := h.entraTenant(avery, "contoso", contosoSeed.TenantID)
-	wantApproval(t, after, api.SignInApprovalStatusApproved, true)
-	if !after.SignInApproval.CheckedAt.Equal(*before.SignInApproval.CheckedAt) {
-		t.Errorf("checkedAt moved from %v to %v after a failed check", before.SignInApproval.CheckedAt, after.SignInApproval.CheckedAt)
+	if _, err := h.db.Owner.Exec(t.Context(), `
+		CREATE FUNCTION refuse_sign_in_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'test: refusing to record the sign-in approval'; END $$;
+		CREATE TRIGGER refuse_sign_in_approval BEFORE UPDATE OF sign_in_approval ON entra_tenants
+			FOR EACH ROW EXECUTE FUNCTION refuse_sign_in_approval();`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.syncer.Sync(t.Context(), contosoSeed.TenantID); err == nil || !strings.Contains(err.Error(), "store the sign-in approval") {
+		t.Errorf("sync = %v, want it to fail storing the sign-in approval", err)
+	}
+	if got := h.entraTenant(avery, "contoso", contosoSeed.TenantID); got.Sync.LastError == nil {
+		t.Error("the failed sync recorded no error")
 	}
 }
 
@@ -203,6 +250,20 @@ func TestCallbackFromAdminConsent(t *testing.T) {
 	}
 	if c := findCookie(res, session.CookieName); c != nil && c.MaxAge >= 0 {
 		t.Error("returning from admin consent set a session cookie")
+	}
+
+	// In any case, but only True: any other value takes the sign-in path,
+	// which fails here for want of a sign-in attempt.
+	res = h.get(h.client, "/api/v1/auth/callback?admin_consent=true")
+	if got := res.Header.Get("Location"); got != h.base+"/sign-in?notice=sign_in_approved" {
+		t.Errorf("Location with admin_consent=true = %q", got)
+	}
+	for _, v := range []string{"False", "1", "yes", ""} {
+		res = h.get(h.client, "/api/v1/auth/callback?admin_consent="+url.QueryEscape(v))
+		wantStatus(t, res, http.StatusFound)
+		if got := res.Header.Get("Location"); !strings.HasPrefix(got, h.base+"/sign-in?error=") {
+			t.Errorf("Location with admin_consent=%q = %q, want a sign-in error", v, got)
+		}
 	}
 
 	// An admin who declines comes back with an error, as from sign-in.

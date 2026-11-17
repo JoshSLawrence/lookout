@@ -203,14 +203,11 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 	hint := s.ClientSecret[:min(3, len(s.ClientSecret))]
 	conn.app.ClientSecrets[0].Hint = &hint
 	name := s.DisplayName
-	// Each write mode's tenant shows one sign-in approval: Contoso has
-	// approved the fake sign-in app registration, Tailspin hasn't, and
-	// Fabrikam's connection can't tell.
-	switch s.WriteMode {
-	case WriteModeTenantWide:
+	// Contoso and Fabrikam have approved the fake sign-in app registration;
+	// Tailspin hasn't. Every connection has Application.Read.All, so it can
+	// tell.
+	if s.WriteMode == WriteModeTenantWide || s.WriteMode == WriteModeOwnedOnly {
 		t.servicePrincipals[uuid.MustParse(config.FakeSignInClientID)] = true
-	case WriteModeOwnedOnly:
-		t.denySPReads = true
 	}
 	switch s.WriteMode {
 	case WriteModeTenantWide:
@@ -504,7 +501,9 @@ func (f *fakeTenantGraph) PasswordLifetime(context.Context) (PasswordLifetime, e
 }
 
 // HasServicePrincipal implements TenantGraph. The connection's own app
-// registration always has one.
+// registration always has one. Like Graph, it needs Application.Read.All,
+// which every write mode but Insufficient has; DenyServicePrincipalReads
+// makes it answer 403 anyway.
 func (f *fakeTenantGraph) HasServicePrincipal(_ context.Context, appID uuid.UUID) (bool, error) {
 	t, err := f.tenant(true)
 	if err != nil {

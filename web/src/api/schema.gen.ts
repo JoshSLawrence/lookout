@@ -108,9 +108,10 @@ export interface paths {
          *
          *     It's also where Entra returns after a tenant admin approves the
          *     sign-in app registration through an Entra tenant's admin-consent
-         *     link (`signInApproval.adminConsentUrl`): with `admin_consent` and no
-         *     code, it signs nobody in and redirects to
-         *     `/sign-in?notice=sign_in_approved`.
+         *     link (`signInApproval.adminConsentUrl`): with `admin_consent=True`
+         *     (in any case) and no code, it signs nobody in and redirects to
+         *     `/sign-in?notice=sign_in_approved`. Any other `admin_consent` value
+         *     takes the sign-in path above.
          */
         get: operations["completeSignIn"];
         put?: never;

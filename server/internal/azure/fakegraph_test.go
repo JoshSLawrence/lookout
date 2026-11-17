@@ -15,8 +15,9 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
-// Each seeded tenant's connection finds a different sign-in approval for
-// the fake sign-in app registration, so fake mode shows all three.
+// The seeded tenants' connections can read service principals, as their
+// Application.Read.All lets them: Contoso and Fabrikam have approved the
+// fake sign-in app registration, and Tailspin hasn't.
 func TestFakeGraphSignInApproval(t *testing.T) {
 	g := azure.NewFakeGraph()
 	signIn := uuid.MustParse(config.FakeSignInClientID)
@@ -30,8 +31,9 @@ func TestFakeGraphSignInApproval(t *testing.T) {
 	if ok, err := has(tailspin, signIn); err != nil || ok {
 		t.Errorf("Tailspin: %v, %v; want none", ok, err)
 	}
-	if _, err := has(fabrikam, signIn); azure.ProblemOf(err) != azure.ProblemConsentMissing {
-		t.Errorf("Fabrikam: err = %v, want consent_missing", err)
+	// Owned-only has Application.Read.All too.
+	if ok, err := has(fabrikam, signIn); err != nil || !ok {
+		t.Errorf("Fabrikam: %v, %v; want a service principal", ok, err)
 	}
 	// The connection's own app registration always has one.
 	if ok, err := has(tailspin, tailspin.ClientID); err != nil || !ok {
@@ -40,15 +42,20 @@ func TestFakeGraphSignInApproval(t *testing.T) {
 
 	g.SetServicePrincipal(tailspin.TenantID, signIn, true)
 	g.SetServicePrincipal(contoso.TenantID, signIn, false)
-	g.DenyServicePrincipalReads(fabrikam.TenantID, false)
+	g.DenyServicePrincipalReads(fabrikam.TenantID, true)
 	if ok, err := has(tailspin, signIn); err != nil || !ok {
 		t.Errorf("Tailspin, approved: %v, %v", ok, err)
 	}
 	if ok, err := has(contoso, signIn); err != nil || ok {
 		t.Errorf("Contoso, removed: %v, %v", ok, err)
 	}
-	if ok, err := has(fabrikam, signIn); err != nil || ok {
-		t.Errorf("Fabrikam, readable: %v, %v", ok, err)
+	if _, err := has(fabrikam, signIn); azure.ProblemOf(err) != azure.ProblemConsentMissing {
+		t.Errorf("Fabrikam, denied: err = %v, want consent_missing", err)
+	}
+	// Without Application.Read.All, Graph refuses the read.
+	g.SetWriteMode(tailspin.TenantID, azure.WriteModeInsufficient)
+	if _, err := has(tailspin, signIn); azure.ProblemOf(err) != azure.ProblemConsentMissing {
+		t.Errorf("Tailspin, insufficient: err = %v, want consent_missing", err)
 	}
 }
 
