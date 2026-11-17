@@ -595,6 +595,27 @@ func (e SelfRotationStatus) Valid() bool {
 	}
 }
 
+// Defines values for SignInApprovalStatus.
+const (
+	SignInApprovalStatusApproved    SignInApprovalStatus = "approved"
+	SignInApprovalStatusNotApproved SignInApprovalStatus = "not_approved"
+	SignInApprovalStatusUnknown     SignInApprovalStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the SignInApprovalStatus enum.
+func (e SignInApprovalStatus) Valid() bool {
+	switch e {
+	case SignInApprovalStatusApproved:
+		return true
+	case SignInApprovalStatusNotApproved:
+		return true
+	case SignInApprovalStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubscriptionSubscriber.
 const (
 	SubscriptionSubscriberAccount SubscriptionSubscriber = "account"
@@ -1516,9 +1537,15 @@ type EntraTenant struct {
 	// an Entra connection's through the connection itself, and the Mail
 	// connection's through the Entra connection of the same Entra tenant.
 	// Never the client secret's value.
-	SelfRotation SelfRotation       `json:"selfRotation"`
-	Sync         EntraTenantSync    `json:"sync"`
-	TenantId     openapi_types.UUID `json:"tenantId"`
+	SelfRotation SelfRotation `json:"selfRotation"`
+
+	// SignInApproval Organization admins only; left out for other members. Whether the
+	// Entra tenant has approved the deployment's sign-in app registration,
+	// so that its people can sign in without an admin's approval, and the
+	// link one of its admins opens to approve it.
+	SignInApproval *SignInApproval    `json:"signInApproval,omitempty"`
+	Sync           EntraTenantSync    `json:"sync"`
+	TenantId       openapi_types.UUID `json:"tenantId"`
 
 	// UsersMaySignIn Whether people whose home Entra tenant this is may sign in to Lookout.
 	UsersMaySignIn bool            `json:"usersMaySignIn"`
@@ -2468,6 +2495,40 @@ type SetTeamMemberRoleRequest struct {
 	Role TeamRole `json:"role"`
 }
 
+// SignInApproval Organization admins only; left out for other members. Whether the
+// Entra tenant has approved the deployment's sign-in app registration,
+// so that its people can sign in without an admin's approval, and the
+// link one of its admins opens to approve it.
+type SignInApproval struct {
+	// AdminConsentUrl Entra's admin-consent endpoint for this Entra tenant and the
+	// sign-in app registration. An admin of the tenant opens it to
+	// approve Lookout's sign-in for everyone there; Entra then returns
+	// to GET /api/v1/auth/callback, the sign-in redirect URI.
+	AdminConsentUrl string `json:"adminConsentUrl"`
+
+	// CheckedAt When the worker last checked, or null if it hasn't.
+	CheckedAt *time.Time `json:"checkedAt"`
+
+	// SignInClientId The client ID of the deployment's sign-in app registration (`LOOKOUT_SIGNIN_CLIENT_ID`). It isn't secret.
+	SignInClientId openapi_types.UUID `json:"signInClientId"`
+
+	// Status `approved` if the Entra tenant has a service principal for the
+	// sign-in app registration, `not_approved` if it has none, and
+	// `unknown` until the worker checks, or when the Entra connection
+	// can't read service principals, or the worker doesn't know the
+	// sign-in client ID. The worker checks every few minutes, through
+	// the Entra connection.
+	Status SignInApprovalStatus `json:"status"`
+}
+
+// SignInApprovalStatus `approved` if the Entra tenant has a service principal for the
+// sign-in app registration, `not_approved` if it has none, and
+// `unknown` until the worker checks, or when the Entra connection
+// can't read service principals, or the worker doesn't know the
+// sign-in client ID. The worker checks every few minutes, through
+// the Entra connection.
+type SignInApprovalStatus string
+
 // Subscription defines model for Subscription.
 type Subscription struct {
 	CreatedAt  time.Time               `json:"createdAt"`
@@ -2924,6 +2985,9 @@ type ValidationFailed = ValidationError
 
 // CompleteSignInParams defines parameters for CompleteSignIn.
 type CompleteSignInParams struct {
+	// AdminConsent Set by Entra, as `True`, when it returns from its admin-consent endpoint rather than from a sign-in.
+	AdminConsent *string `form:"admin_consent,omitempty" json:"admin_consent,omitempty"`
+
 	// Code The authorization code from the identity provider.
 	Code *string `form:"code,omitempty" json:"code,omitempty"`
 
@@ -3636,6 +3700,19 @@ func (siw *ServerInterfaceWrapper) CompleteSignIn(w http.ResponseWriter, r *http
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params CompleteSignInParams
+
+	// ------------- Optional query parameter "admin_consent" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "admin_consent", r.URL.Query(), &params.AdminConsent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "admin_consent"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "admin_consent", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "code" -------------
 

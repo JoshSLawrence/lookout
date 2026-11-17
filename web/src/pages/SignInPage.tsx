@@ -20,7 +20,7 @@ function Centred({ children }: { children: ReactNode }) {
 }
 
 export function SignInPage() {
-  const { error, retryAfter, signedOut, returnTo } = useSearch({ from: "/sign-in" });
+  const { error, retryAfter, signedOut, notice, returnTo } = useSearch({ from: "/sign-in" });
   const signingIn = useRouteContext({ from: "/sign-in", select: (c) => c.signingIn });
   const meta = useQuery(metaQuery);
 
@@ -44,6 +44,15 @@ export function SignInPage() {
         Sign in with your work or school Microsoft account. You need an Invitation to a Lookout
         Organization, or to be a member of one already.
       </p>
+      {notice === "sign_in_approved" && error === undefined && (
+        <Callout tone="success" role="status" className="mt-5">
+          <p>
+            Lookout’s sign-in is approved for your organization, so its people no longer need an
+            admin to approve it. They still need an Invitation, or their Entra tenant registered to
+            an Organization that lets its users sign in.
+          </p>
+        </Callout>
+      )}
       {error !== undefined && (
         <Callout tone="danger" className="mt-5">
           <p>

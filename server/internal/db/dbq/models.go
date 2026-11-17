@@ -262,6 +262,9 @@ type EntraTenant struct {
 	LastSyncErrorAt              *time.Time
 	ClientSecretUnreadableAt     *time.Time
 	ClientSecretUnreadableReason *string
+	SignInApproval               string
+	SignInApprovalClientID       *uuid.UUID
+	SignInApprovalCheckedAt      *time.Time
 }
 
 type Invitation struct {

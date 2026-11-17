@@ -78,6 +78,7 @@ const signInRoute = createRoute({
       error: typeof search.error === "string" ? search.error : undefined,
       retryAfter: Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
       signedOut: search.signedOut === true || search.signedOut === "true" ? true : undefined,
+      notice: search.notice === "sign_in_approved" ? "sign_in_approved" : undefined,
       returnTo: returnToPath(search.returnTo),
     };
   },

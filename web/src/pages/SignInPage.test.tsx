@@ -89,6 +89,16 @@ describe("SignInPage", () => {
     expect(browser.replace).not.toHaveBeenCalled();
   });
 
+  it("says Lookout's sign-in is approved after an admin-consent link, without signing in", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?notice=sign_in_approved");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Lookout’s sign-in is approved for your organization",
+    );
+    expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toBeInTheDocument();
+    expect(browser.replace).not.toHaveBeenCalled();
+  });
+
   it("shows the Lookout mark", async () => {
     server.use(handlers.getMeta());
     renderApp("/sign-in?signedOut=true");
