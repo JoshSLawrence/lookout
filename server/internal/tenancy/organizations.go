@@ -336,6 +336,12 @@ func (s *Service) ExportOrganizationAudit(ctx context.Context, m Membership, f a
 		if err != nil {
 			return fmt.Errorf("read your role: %w", err)
 		}
+		// The entry relates to nothing but the Organization. Its filters'
+		// IDs are recorded only in details, as the admin gave them, as
+		// the audit log takes any ID and finds nothing for one that isn't
+		// the Organization's. An ID here may be another Organization's,
+		// so it never goes in Entry.Related, which would file the entry
+		// under that object, such as in a Team's Activity.
 		err = audit.Record(dbCtx, q, audit.Entry{
 			Organization: &m.OrgID,
 			Actor:        m.Actor(),
