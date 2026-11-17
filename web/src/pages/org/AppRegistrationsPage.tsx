@@ -721,21 +721,28 @@ function Filters({
 }
 
 /**
- * Whether Lookout can rotate its client secrets: plain when it can, and a
- * warning pill saying why when it can't.
+ * Whether Lookout can rotate its client secrets: a plain Yes when it can,
+ * and a warning No pill when it can't. The full answer, such as "No:
+ * Lookout isn’t an Entra owner", shows on hover and is what a screen reader
+ * reads, so the column stays narrow.
  */
 function WriteAccess({ app, tenant }: { app: AppRegistration; tenant: EntraTenant | undefined }) {
   const label = writeAccessLabel(app, tenant);
+  const text = (short: string) =>
+    short === label ? (
+      label
+    ) : (
+      <>
+        <span aria-hidden title={label}>
+          {short}
+        </span>
+        <span className="sr-only">{label}</span>
+      </>
+    );
   return app.writeAccess ? (
-    <span title={label} className="block max-w-24 truncate text-fg-2">
-      {label}
-    </span>
+    <span className="text-fg-2">{text("Yes")}</span>
   ) : (
-    <Pill tone="warning" className="max-w-24">
-      <span title={label} className="truncate">
-        {label}
-      </span>
-    </Pill>
+    <Pill tone="warning">{text("No")}</Pill>
   );
 }
 
@@ -765,15 +772,16 @@ function Row({
           />
         </Cell>
         {/* The name column takes the room the others leave. Short of it,
-            the pill's text shortens first, then the name, never below 7rem,
-            so the row stays one line and the name stays readable. */}
+            the name shortens, with the whole of it on hover and in its
+            accessible name; its pill never does, so the row stays one
+            line. */}
         <Cell className="max-w-0 min-w-52">
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
               params={{ orgSlug, appRegistrationId: app.id }}
               title={app.displayName}
-              className="mr-0.5 min-w-28 truncate font-medium text-fg hover:text-link hover:underline"
+              className="mr-0.5 min-w-16 truncate font-medium text-fg hover:text-link hover:underline"
             >
               {app.displayName}
             </Link>
@@ -781,7 +789,7 @@ function Row({
           </div>
         </Cell>
         <Cell>
-          <span title={tenant?.displayName} className="block max-w-20 truncate">
+          <span title={tenant?.displayName} className="block max-w-32 truncate">
             {tenant?.displayName ?? "—"}
           </span>
         </Cell>
@@ -791,7 +799,7 @@ function Row({
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId: app.teamId }}
               title={app.teamName ?? undefined}
-              className={cx("block max-w-20 truncate", linkStyles)}
+              className={cx("block max-w-24 truncate", linkStyles)}
             >
               {app.teamName ?? "A Team"}
             </Link>

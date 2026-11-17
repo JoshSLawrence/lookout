@@ -253,21 +253,29 @@ describe("the master list", () => {
       }),
     );
     renderApp("/o/contoso/app-registrations");
-    // Each row: the pill it shows, and what +N says it hides.
-    const expected: [string, string, string | null][] = [
-      ["App 1", "Deleted in Entra", "1 more: Managed"],
-      ["App 2", "Self-rotation: Failing", "1 more: Lookout connection"],
-      ["App 3", "Self-rotation: Can’t rotate", "1 more: Lookout connection"],
-      ["App 4", "Unmanaged", null],
-      ["App 5", "Lookout connection", "1 more: Self-rotation: On"],
-      ["App 6", "Lookout connection", "1 more: Self-rotation: Off"],
-      ["App 7", "Managed", null],
+    // Each row: the pill it shows, read in full and seen in short, and
+    // what +N says it hides.
+    const expected: [string, string, string, string | null][] = [
+      ["App 1", "Deleted in Entra", "Deleted in Entra", "1 more: Managed"],
+      ["App 2", "Self-rotation: Failing", "Failing", "1 more: Lookout connection"],
+      ["App 3", "Self-rotation: Can’t rotate", "Can’t rotate", "1 more: Lookout connection"],
+      ["App 4", "Unmanaged", "Unmanaged", null],
+      ["App 5", "Lookout connection", "Connection", "1 more: Self-rotation: On"],
+      ["App 6", "Lookout connection", "Connection", "1 more: Self-rotation: Off"],
+      ["App 7", "Managed", "Managed", null],
     ];
-    for (const [name, shown, more] of expected) {
+    for (const [name, shown, short, more] of expected) {
       const link = await screen.findByRole("link", { name });
       const cell = link.parentElement as HTMLElement;
       // One pill shows; the rest are only in +N's name, not in the tree.
-      expect(within(cell).getByText(shown)).toBeInTheDocument();
+      const pill = cell.querySelector(".rounded-pill:not(button)");
+      expect(pill).toHaveTextContent(shown === short ? shown : `${short}${shown}`);
+      if (shown !== short) {
+        // The short form is what's seen; the full label is what's read.
+        expect(within(cell).getByText(short)).toHaveAttribute("aria-hidden", "true");
+        expect(within(cell).getByText(short)).toHaveAttribute("title", shown);
+        expect(within(cell).getByText(shown)).toHaveClass("sr-only");
+      }
       const plus = within(cell).queryByRole("button", { name: /more:/ });
       if (more === null) {
         expect(plus).toBeNull();
@@ -277,6 +285,21 @@ describe("the master list", () => {
       }
       expect(cell.querySelectorAll(".rounded-pill:not(button)")).toHaveLength(1);
     }
+  });
+
+  it("lists the pills behind +N when it's clicked or tapped", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const plus = await screen.findByRole("button", { name: "1 more: Unmanaged" });
+    await userEvent.click(plus);
+    const more = screen.getByRole("dialog", { name: "More about Payroll API" });
+    expect(within(more).getByText("Unmanaged")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(more).not.toBeInTheDocument();
+    expect(plus).toHaveFocus();
   });
 
   it("says a connection's app registration can't be claimed", async () => {

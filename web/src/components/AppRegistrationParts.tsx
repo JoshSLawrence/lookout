@@ -1,3 +1,5 @@
+import { Popover } from "radix-ui";
+
 import type { AppRegistration, ClientSecret } from "../api/client";
 import {
   clientSecretBadge,
@@ -9,7 +11,7 @@ import {
   selfRotationTone,
 } from "../labels";
 import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
-import { Cell, Pill, Table, Tooltip, cx, type PillTone } from "./ui";
+import { Cell, Pill, Table, cx, type PillTone } from "./ui";
 import { controlMotion } from "./ui/styles";
 
 /** When something expires, as a pill whose tone says how soon. */
@@ -49,6 +51,8 @@ export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
 
 interface StatusPill {
   label: string;
+  /** What a master list row shows, where room is short. */
+  short: string;
   tone: PillTone;
   dot: boolean;
   /** Lower comes first. */
@@ -63,12 +67,19 @@ interface StatusPill {
  */
 function statusPills(app: AppRegistration): StatusPill[] {
   const pills: StatusPill[] = [];
+  const plain = (label: string) => ({ label, short: label });
   if (app.isEntraConnection || app.isMailConnection) {
-    pills.push({ label: "Lookout connection", tone: "info", dot: false, rank: 4 });
+    pills.push({
+      label: "Lookout connection",
+      short: "Connection",
+      tone: "info",
+      dot: false,
+      rank: 4,
+    });
   } else if (app.managed) {
-    pills.push({ label: "Managed", tone: "success", dot: false, rank: 6 });
+    pills.push({ ...plain("Managed"), tone: "success", dot: false, rank: 6 });
   } else {
-    pills.push({ label: "Unmanaged", tone: "neutral", dot: false, rank: 3 });
+    pills.push({ ...plain("Unmanaged"), tone: "neutral", dot: false, rank: 3 });
   }
   const sr = app.selfRotation;
   if (sr) {
@@ -83,22 +94,40 @@ function statusPills(app: AppRegistration): StatusPill[] {
             : 5;
     pills.push({
       label: `Self-rotation: ${selfRotationStatusLabel[sr.status]}`,
+      short: selfRotationStatusLabel[sr.status],
       tone,
       dot: true,
       rank,
     });
   }
   if (app.deletedInEntraAt) {
-    pills.push({ label: "Deleted in Entra", tone: "danger", dot: true, rank: 0 });
+    pills.push({ ...plain("Deleted in Entra"), tone: "danger", dot: true, rank: 0 });
   }
   // A stable sort: a tie keeps the order above.
   return pills.sort((a, b) => a.rank - b.rank);
 }
 
 /**
- * The one pill a master list row has room for, the most severe, and "+N"
- * for the rest, which a tooltip lists and its accessible name says. Short
- * of room, the pill's text shortens before the name beside it does.
+ * A pill's text in a master list row: the short form, such as "Can’t
+ * rotate", with the full label, such as "Self-rotation: Can’t rotate", on
+ * hover and as what a screen reader reads.
+ */
+function RowPillText({ pill }: { pill: StatusPill }) {
+  if (pill.short === pill.label) return <>{pill.label}</>;
+  return (
+    <>
+      <span aria-hidden title={pill.label}>
+        {pill.short}
+      </span>
+      <span className="sr-only">{pill.label}</span>
+    </>
+  );
+}
+
+/**
+ * The one pill a master list row has room for, the most severe, in its
+ * short form and never shortened further, and "+N" for the rest. +N's
+ * accessible name lists them, and clicking or tapping it shows them.
  */
 export function RowPills({ app }: { app: AppRegistration }) {
   const [first, ...rest] = statusPills(app);
@@ -106,24 +135,39 @@ export function RowPills({ app }: { app: AppRegistration }) {
   const others = rest.map((p) => p.label).join(", ");
   return (
     <>
-      <Pill tone={first.tone} dot={first.dot} className="min-w-16 shrink-[100]">
-        <span title={first.label} className="truncate">
-          {first.label}
-        </span>
+      <Pill tone={first.tone} dot={first.dot} className="shrink-0">
+        <RowPillText pill={first} />
       </Pill>
       {rest.length > 0 && (
-        <Tooltip content={others}>
-          <button
-            type="button"
-            aria-label={`${String(rest.length)} more: ${others}`}
-            className={cx(
-              "h-[22px] shrink-0 cursor-default rounded-pill bg-neutral-soft px-1.5 text-[11.5px] font-medium text-neutral-soft-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-              controlMotion,
-            )}
-          >
-            +{rest.length}
-          </button>
-        </Tooltip>
+        <Popover.Root>
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              aria-label={`${String(rest.length)} more: ${others}`}
+              className={cx(
+                "h-[22px] shrink-0 cursor-pointer rounded-pill bg-neutral-soft px-1.5 text-[11.5px] font-medium text-neutral-soft-fg hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                controlMotion,
+              )}
+            >
+              +{rest.length}
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              side="bottom"
+              align="start"
+              sideOffset={6}
+              aria-label={`More about ${app.displayName}`}
+              className="z-50 flex max-w-72 flex-col items-start gap-1.5 rounded-md border border-border bg-surface p-2.5 shadow-md data-[state=open]:animate-fade-in"
+            >
+              {rest.map((p) => (
+                <Pill key={p.label} tone={p.tone} dot={p.dot}>
+                  {p.label}
+                </Pill>
+              ))}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       )}
     </>
   );

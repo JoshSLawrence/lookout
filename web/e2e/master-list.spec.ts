@@ -161,16 +161,35 @@ test.describe("at 1280px", () => {
       return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
     });
     expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
-    // Every name stays readable: whole, or at least 7rem of it. Its pill
+    // Every name stays readable: whole, or at least 4rem of it. Its pill
     // and +N fit beside it, inside the cell.
     const names = table.locator("tbody > tr > td:nth-child(2) a");
     await expect(names).toHaveCount(9);
     const unreadable = await names.evaluateAll((links) =>
       links
-        .filter((a) => a.clientWidth + 1 < Math.min(a.scrollWidth, 112))
+        .filter((a) => a.clientWidth + 1 < Math.min(a.scrollWidth, 64))
         .map((a) => a.textContent),
     );
     expect(unreadable).toEqual([]);
+    // Every pill in the rows shows its text whole: none is cut short, or
+    // cut off by its cell.
+    const pills = table.locator("tbody .rounded-pill");
+    expect(await pills.count()).toBeGreaterThanOrEqual(18);
+    const cutPills = await pills.evaluateAll((els) =>
+      els
+        .filter((p) => {
+          const cell = p.closest("td") as HTMLElement;
+          const box = p.getBoundingClientRect();
+          const cellBox = cell.getBoundingClientRect();
+          return (
+            p.scrollWidth > p.clientWidth + 1 ||
+            box.right > cellBox.right + 1 ||
+            box.left < cellBox.left - 1
+          );
+        })
+        .map((p) => p.textContent),
+    );
+    expect(cutPills).toEqual([]);
     const overflowing = await names.evaluateAll((links) =>
       links
         .map((a) => a.parentElement as HTMLElement)
