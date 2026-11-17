@@ -15,7 +15,7 @@ import {
   Badge,
   Button,
   Cell,
-  ConfirmButton,
+  ConfirmDialog,
   ErrorAlert,
   Loading,
   Notice,
@@ -347,9 +347,10 @@ function RemoveSection({
           ))}
         </div>
       )}
-      <ConfirmButton
+      <ConfirmDialog
         label="Remove from the Organization"
         confirmLabel={`Remove ${name}`}
+        description={`${name} loses access to this Organization and leaves every Team they’re on.`}
         disabled={remove.isPending || !ready}
         onConfirm={() => {
           remove.mutate();

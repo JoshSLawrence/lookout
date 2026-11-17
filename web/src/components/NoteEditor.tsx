@@ -5,7 +5,7 @@ import rehypeSanitize from "rehype-sanitize";
 
 import { ApiError, type Note } from "../api/client";
 import { setNote } from "../api/queries";
-import { Button, ErrorAlert, Time } from "./ui";
+import { Button, ErrorAlert, Time, linkStyles } from "./ui";
 
 /** The longest a Note may be, as the API allows. */
 export const NOTE_MAX_LENGTH = 10000;
@@ -31,7 +31,7 @@ export function NoteMarkdown({ body }: { body: string }) {
               href={href}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="text-orange-700 hover:underline"
+              className={linkStyles}
             >
               {children}
             </a>

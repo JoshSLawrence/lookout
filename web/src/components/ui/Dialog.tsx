@@ -1,0 +1,143 @@
+import type { LucideIcon } from "lucide-react";
+import { Dialog as RadixDialog } from "radix-ui";
+import { useState, type ReactNode } from "react";
+
+import { Button } from "./Button";
+import { cx, type ButtonSize, type ButtonVariant } from "./styles";
+
+/**
+ * A modal dialog: a title, a paragraph of consequence, its fields, and a
+ * footer with Cancel and the verb. Focus moves to its first field (or
+ * button), stays inside it, and goes back to what opened it when it closes.
+ * Escape and the backdrop close it.
+ */
+export function Dialog({
+  open,
+  onOpenChange,
+  trigger,
+  title,
+  description,
+  footer,
+  className,
+  children,
+}: {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** The button that opens it, when it isn't opened from state alone. */
+  trigger?: ReactNode;
+  title: ReactNode;
+  description?: ReactNode;
+  /** Cancel (a DialogClose) and the verb, right-aligned. */
+  footer?: ReactNode;
+  className?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
+      {trigger !== undefined && <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
+      <RadixDialog.Portal>
+        <RadixDialog.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] data-[state=open]:animate-fade-in" />
+        <RadixDialog.Content
+          // Without a description, there's nothing to point aria-describedby at.
+          {...(description === undefined ? { "aria-describedby": undefined } : {})}
+          className={cx(
+            "fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-surface text-fg shadow-lg data-[state=open]:animate-pop-in",
+            className,
+          )}
+        >
+          <div className="px-[18px] pt-4 pb-1">
+            <RadixDialog.Title className="text-heading">{title}</RadixDialog.Title>
+            {description !== undefined && (
+              <RadixDialog.Description className="mt-1.5 max-w-[70ch] text-fg-2">
+                {description}
+              </RadixDialog.Description>
+            )}
+          </div>
+          {children !== undefined && <div className="px-[18px] py-3">{children}</div>}
+          {footer !== undefined && <DialogFooter>{footer}</DialogFooter>}
+        </RadixDialog.Content>
+      </RadixDialog.Portal>
+    </RadixDialog.Root>
+  );
+}
+
+/** A dialog's row of buttons, for a footer inside the dialog's own form. */
+export function DialogFooter({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap justify-end gap-2 px-[18px] pt-1 pb-4">{children}</div>;
+}
+
+/** Closes the dialog it's in: wrap Cancel in it. */
+export function DialogClose({ children }: { children: ReactNode }) {
+  return <RadixDialog.Close asChild>{children}</RadixDialog.Close>;
+}
+
+/**
+ * A button for something hard to undo. It opens a dialog that says what
+ * will happen, with Cancel, which has focus, and the verb.
+ */
+export function ConfirmDialog({
+  label,
+  confirmLabel,
+  title,
+  description,
+  onConfirm,
+  disabled,
+  icon,
+  size = "md",
+  triggerVariant = "danger",
+  triggerLabel,
+}: {
+  /** The trigger button's text, such as Remove. */
+  label: string;
+  /** The dialog's verb, naming what it acts on, such as "Remove Blake Member". */
+  confirmLabel: string;
+  /** Defaults to confirmLabel as a question. */
+  title?: ReactNode;
+  /** One paragraph of consequence. */
+  description: ReactNode;
+  onConfirm: () => void;
+  disabled?: boolean;
+  icon?: LucideIcon;
+  size?: ButtonSize;
+  triggerVariant?: ButtonVariant;
+  /** The trigger's accessible name, when its text needs more context. */
+  triggerLabel?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        <Button
+          variant={triggerVariant}
+          size={size}
+          icon={icon}
+          disabled={disabled}
+          aria-label={triggerLabel}
+        >
+          {label}
+        </Button>
+      }
+      title={title ?? `${confirmLabel}?`}
+      description={description}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            variant="danger-solid"
+            disabled={disabled}
+            onClick={() => {
+              setOpen(false);
+              onConfirm();
+            }}
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    />
+  );
+}

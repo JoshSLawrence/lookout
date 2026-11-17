@@ -14,6 +14,7 @@ import {
   Loading,
   Table,
   inputStyles,
+  linkStyles,
   pageWidth,
 } from "../../components/ui";
 import { connectionKind, describeExpiry, expiresWithin, writeAccessLabel } from "../../labels";
@@ -464,7 +465,7 @@ function Row({
             <Link
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId: app.teamId }}
-              className="text-orange-700 hover:underline"
+              className={linkStyles}
             >
               {app.teamName ?? "A Team"}
             </Link>

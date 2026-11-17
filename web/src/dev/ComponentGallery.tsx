@@ -1,0 +1,478 @@
+import { Bell, Inbox, LogOut, Plus, RefreshCw, SearchX, Trash2, User } from "lucide-react";
+import { Fragment, useState, type ReactNode } from "react";
+
+import { ThemeToggle } from "../components/ThemeToggle";
+import {
+  ActionGroup,
+  Button,
+  Callout,
+  Cell,
+  Checkbox,
+  ConfirmDialog,
+  DefinitionList,
+  Dialog,
+  DialogClose,
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  EmptyState,
+  Expander,
+  Field,
+  Input,
+  Loading,
+  PageHeader,
+  Pill,
+  Section,
+  Select,
+  Skeleton,
+  SkeletonRows,
+  TabCount,
+  TabNav,
+  Table,
+  Tabs,
+  Textarea,
+  Tooltip,
+  linkStyles,
+  pageWidth,
+  tabStyles,
+  useToast,
+  type ButtonSize,
+  type ButtonVariant,
+  type CalloutTone,
+  type PillTone,
+} from "../components/ui";
+
+const variants: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-solid"];
+const sizes: ButtonSize[] = ["md", "sm", "xs"];
+const pillTones: PillTone[] = ["neutral", "accent", "danger", "warning", "success", "info"];
+const calloutTones: CalloutTone[] = ["info", "warning", "danger", "success"];
+
+/**
+ * Every UI component in every variant, for visual checks in both themes.
+ * Development only: the router drops /dev/components from the production
+ * build.
+ */
+export function ComponentGallery() {
+  return (
+    <main className={`${pageWidth} py-8`}>
+      <PageHeader
+        title="Component gallery"
+        pills={<Pill tone="info">Development only</Pill>}
+        description="Every component in web/src/components/ui, in every variant. Switch the theme to check both."
+        actions={<ThemeToggle />}
+      />
+      <Buttons />
+      <Pills />
+      <Tables />
+      <Fields />
+      <Callouts />
+      <EmptyStates />
+      <Loadings />
+      <TabsDemo />
+      <Overlays />
+      <Layouts />
+    </main>
+  );
+}
+
+function Demo({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3">
+      <span className="w-28 shrink-0 text-xs text-fg-3">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function Buttons() {
+  const [loading, setLoading] = useState(false);
+  return (
+    <Section title="Buttons" description="Five variants, three sizes, an icon slot and loading.">
+      {variants.map((v) => (
+        <Demo key={v} label={v}>
+          {sizes.map((s) => (
+            <Button key={s} variant={v} size={s}>
+              {v === "danger-solid" ? "Delete" : "Save"} {s}
+            </Button>
+          ))}
+          <Button variant={v} icon={Plus}>
+            With icon
+          </Button>
+          <Button variant={v} icon={RefreshCw} aria-label={`Refresh (${v})`} />
+          <Button variant={v} disabled>
+            Disabled
+          </Button>
+        </Demo>
+      ))}
+      <Demo label="loading">
+        <Button
+          variant="primary"
+          icon={Plus}
+          loading={loading}
+          loadingLabel="Claiming…"
+          data-testid="loading-demo"
+        >
+          Claim
+        </Button>
+        <Button size="sm" loading={loading}>
+          Refresh
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            setLoading(!loading);
+          }}
+        >
+          {loading ? "Stop loading" : "Start loading"}
+        </Button>
+      </Demo>
+      <Demo label="action group">
+        <ActionGroup>
+          <Button variant="primary" size="sm">
+            Claim
+          </Button>
+          <Button size="sm">Request</Button>
+          <span aria-hidden className="mx-1 h-[22px] w-px bg-border" />
+          <Button variant="ghost" size="sm" icon={Bell}>
+            Subscribe
+          </Button>
+        </ActionGroup>
+      </Demo>
+    </Section>
+  );
+}
+
+function Pills() {
+  return (
+    <Section title="Pills" description="Six tones; a dot for a status, none for a classification.">
+      <Demo label="classification">
+        {pillTones.map((t) => (
+          <Pill key={t} tone={t}>
+            {t}
+          </Pill>
+        ))}
+        <Pill tone="outline">outline</Pill>
+      </Demo>
+      <Demo label="status">
+        {pillTones.map((t) => (
+          <Pill key={t} tone={t} dot>
+            {t}
+          </Pill>
+        ))}
+      </Demo>
+    </Section>
+  );
+}
+
+const rows = [
+  { name: "Payroll API", secrets: 3, expires: "Expires in 1 day", tone: "danger" as const },
+  { name: "HR Portal", secrets: 1, expires: "Expires in 21 days", tone: "warning" as const },
+  { name: "Orders", secrets: 12, expires: "Expires in 200 days", tone: "success" as const },
+];
+
+function Tables() {
+  const [open, setOpen] = useState<string | null>("HR Portal");
+  return (
+    <Section
+      title="Table"
+      description="A container that scrolls wide tables inside it, with a sticky header, num and actions cells, and an expander."
+    >
+      <Table
+        label="Example app registrations"
+        maxHeight="16rem"
+        head={[
+          { label: "Expand", hidden: true },
+          "Name",
+          "Expiry",
+          { label: "Client secrets", kind: "num" },
+          { label: "Actions", kind: "actions", hidden: true },
+        ]}
+      >
+        {rows.map((r) => (
+          <Fragment key={r.name}>
+            <tr>
+              <Cell className="w-8 pr-0">
+                <Expander
+                  expanded={open === r.name}
+                  onToggle={() => {
+                    setOpen(open === r.name ? null : r.name);
+                  }}
+                  label={`the client secrets of ${r.name}`}
+                />
+              </Cell>
+              <Cell className="font-medium">{r.name}</Cell>
+              <Cell>
+                <Pill tone={r.tone} dot>
+                  {r.expires}
+                </Pill>
+              </Cell>
+              <Cell num>{r.secrets}</Cell>
+              <Cell actions>
+                <ActionGroup>
+                  <Button variant="primary" size="sm">
+                    Claim
+                  </Button>
+                  <Button size="sm">Request</Button>
+                </ActionGroup>
+              </Cell>
+            </tr>
+            {open === r.name && (
+              <tr>
+                <Cell colSpan={5} className="bg-surface-2 pl-12 text-sm text-fg-2">
+                  {r.secrets} client secrets.
+                </Cell>
+              </tr>
+            )}
+          </Fragment>
+        ))}
+      </Table>
+      <p className="mt-4 mb-2 text-sm text-fg-2">Loading: skeleton rows under the real header.</p>
+      <Table head={["Name", "Team", { label: "Client secrets", kind: "num" }]} label="Loading">
+        <SkeletonRows columns={3} />
+      </Table>
+    </Section>
+  );
+}
+
+function Fields() {
+  return (
+    <Section title="Fields" description="A label, one control, help and error text.">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Team name" help="Unique in the Organization.">
+          <Input placeholder="Payments" />
+        </Field>
+        <Field label="Display name" error="Enter a display name.">
+          <Input defaultValue="" />
+        </Field>
+        <Field label="Rotation threshold">
+          <Select defaultValue="30">
+            <option value="14">14 days</option>
+            <option value="30">30 days</option>
+            <option value="60">60 days</option>
+          </Select>
+        </Field>
+        <Field label="Disabled">
+          <Input disabled defaultValue="Can’t change this" />
+        </Field>
+        <Field label="Note" className="sm:col-span-2">
+          <Textarea defaultValue="Ask the payroll team first." />
+        </Field>
+      </div>
+      <div className="mt-4 flex flex-col gap-3">
+        <Checkbox label="Locked" defaultChecked />
+        <Checkbox label="Self-rotation" help="Lookout rotates its own Entra connection." />
+        <Checkbox label="Disabled" disabled />
+      </div>
+    </Section>
+  );
+}
+
+function Callouts() {
+  return (
+    <Section title="Callouts" description="Inline notices with a tone; danger is an alert.">
+      <div className="flex flex-col gap-3">
+        {calloutTones.map((t) => (
+          <Callout
+            key={t}
+            tone={t}
+            role="none"
+            title={t === "danger" ? "Couldn’t save" : undefined}
+          >
+            <p>
+              {t === "info" ? "An" : "A"} {t} callout. Check the Entra connection, then try again.
+            </p>
+          </Callout>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function EmptyStates() {
+  return (
+    <Section title="Empty states">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <EmptyState
+          icon={Inbox}
+          title="No Teams yet"
+          action={
+            <Button variant="primary" size="sm" icon={Plus}>
+              Create a Team
+            </Button>
+          }
+        >
+          Teams Claim app registrations and get their emails.
+        </EmptyState>
+        <EmptyState
+          icon={SearchX}
+          title="Nothing matches"
+          action={<Button size="sm">Clear filters</Button>}
+        >
+          No app registration matches these filters.
+        </EmptyState>
+      </div>
+    </Section>
+  );
+}
+
+function Loadings() {
+  return (
+    <Section title="Skeletons">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+          <Skeleton className="h-5 w-1/3" />
+          <Skeleton className="mt-3 h-4 w-full" />
+          <Skeleton className="mt-2 h-4 w-2/3" />
+        </div>
+        <Loading />
+      </div>
+    </Section>
+  );
+}
+
+function TabsDemo() {
+  return (
+    <Section title="Tabs" description="Routed (links) and local (arrow keys move between them).">
+      <div className="border-b border-border">
+        <TabNav label="Routed tabs example" className="mt-0">
+          <a href="#overview" className={`${tabStyles} active`} aria-current="page">
+            Overview
+          </a>
+          <a href="#members" className={tabStyles}>
+            Members
+          </a>
+          <a href="#requests" className={tabStyles}>
+            Requests
+            <TabCount>2</TabCount>
+          </a>
+        </TabNav>
+      </div>
+      <Tabs
+        label="Local tabs example"
+        className="mt-6"
+        tabs={[
+          { value: "members", label: "Members", count: 4, content: <p>Four Team members.</p> },
+          {
+            value: "apps",
+            label: "App registrations",
+            count: 12,
+            content: <p>Twelve app registrations.</p>,
+          },
+          { value: "subs", label: "Subscriptions", content: <p>No Subscriptions.</p> },
+        ]}
+      />
+    </Section>
+  );
+}
+
+function Overlays() {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  return (
+    <Section title="Overlays" description="Dialog, ConfirmDialog, DropdownMenu, Toast and Tooltip.">
+      <div className="flex flex-wrap items-center gap-3">
+        <Dialog
+          open={open}
+          onOpenChange={setOpen}
+          trigger={<Button variant="primary">Claim…</Button>}
+          title="Claim Payroll API"
+          description="Your Team gets its expiry emails and can rotate its client secrets."
+          footer={
+            <>
+              <DialogClose>
+                <Button>Cancel</Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setOpen(false);
+                  toast.show({ title: "Claimed Payroll API for Payments" });
+                }}
+              >
+                Claim
+              </Button>
+            </>
+          }
+        >
+          <Field label="Team">
+            <Select defaultValue="payments">
+              <option value="payments">Payments</option>
+              <option value="hr">HR</option>
+            </Select>
+          </Field>
+        </Dialog>
+        <ConfirmDialog
+          label="Remove"
+          confirmLabel="Remove Blake Member"
+          description="Blake Member loses access to this Organization and leaves every Team they’re on."
+          icon={Trash2}
+          onConfirm={() => {
+            toast.show({ title: "Removed Blake Member", tone: "info" });
+          }}
+        />
+        <DropdownMenu trigger={<Button icon={User}>Account</Button>} label="Account">
+          <DropdownMenuLabel>avery@contoso.example</DropdownMenuLabel>
+          <DropdownMenuItem icon={User}>Account</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem icon={LogOut} danger>
+            Sign out
+          </DropdownMenuItem>
+        </DropdownMenu>
+        {(["success", "info", "warning", "danger"] as const).map((tone) => (
+          <Button
+            key={tone}
+            variant="ghost"
+            onClick={() => {
+              toast.show({ title: `A ${tone} toast`, description: "Refreshed from Entra.", tone });
+            }}
+          >
+            Toast: {tone}
+          </Button>
+        ))}
+        <Tooltip content="16 Nov 2026, 09:46:12">
+          <Button variant="ghost">Hover for a tooltip</Button>
+        </Tooltip>
+      </div>
+    </Section>
+  );
+}
+
+function Layouts() {
+  return (
+    <Section
+      title="Section, definition list and text"
+      description="A Section's description sits under its heading."
+      actions={<Button size="sm">Section action</Button>}
+    >
+      <div className="grid gap-6 sm:grid-cols-2">
+        <DefinitionList
+          items={[
+            {
+              term: "Application ID",
+              detail: <code className="font-mono text-[0.86em]">5b0c1d2e-3f40-4a51</code>,
+            },
+            { term: "Team", detail: "Payments" },
+            { term: "Managed", detail: <Pill tone="success">Managed</Pill> },
+          ]}
+        />
+        <DefinitionList
+          layout="stack"
+          items={[
+            { term: "Entra tenant", detail: "Contoso production" },
+            { term: "Next expiry", detail: "16 Nov 2026, 09:46" },
+          ]}
+        />
+      </div>
+      <p className="mt-4 max-w-[70ch]">
+        Body text is 14 / 21. A link in running text, such as the{" "}
+        <a href="#members" className={linkStyles}>
+          Members page
+        </a>
+        , is underlined, so it isn’t told apart by colour alone.{" "}
+        <span className="text-sm text-fg-2">Secondary text is 13 / 19.</span>{" "}
+        <span className="text-xs text-fg-3">Captions are 12 / 16.</span>
+      </p>
+    </Section>
+  );
+}

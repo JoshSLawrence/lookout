@@ -16,13 +16,14 @@ import {
 import {
   Button,
   Cell,
-  ConfirmButton,
+  ConfirmDialog,
   ErrorAlert,
   Loading,
   Section,
   Table,
   Time,
   inputStyles,
+  linkStyles,
   pageWidth,
 } from "../../components/ui";
 import { TeamDigestPanel } from "../../components/Digests";
@@ -184,7 +185,7 @@ export function TeamPage() {
               to="/o/$orgSlug/app-registrations"
               params={{ orgSlug }}
               search={{ teamId }}
-              className="text-orange-700 hover:underline"
+              className={linkStyles}
             >
               Filter them in the master list
             </Link>
@@ -249,10 +250,15 @@ export function TeamPage() {
                             </Button>
                           )}
                           {(canManage || self) && (
-                            <ConfirmButton
+                            <ConfirmDialog
                               label={self ? "Leave Team" : "Remove"}
                               confirmLabel={
                                 self ? "Leave this Team" : `Remove ${m.account.displayName}`
+                              }
+                              description={
+                                self
+                                  ? `You leave ${team.data.name}. A Team owner can add you back.`
+                                  : `${m.account.displayName} leaves ${team.data.name}. You can add them back.`
                               }
                               disabled={busy}
                               onConfirm={() => {

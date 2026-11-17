@@ -6,7 +6,7 @@ import { membersQuery, orgQuery, removeMember, setMemberRole } from "../../api/q
 import {
   Button,
   Cell,
-  ConfirmButton,
+  ConfirmDialog,
   ErrorAlert,
   Loading,
   Table,
@@ -123,9 +123,10 @@ function MemberRow({
             >
               {role === "admin" ? "Make member" : "Make Organization admin"}
             </Button>
-            <ConfirmButton
+            <ConfirmDialog
               label="Remove"
               confirmLabel={`Remove ${account.displayName}`}
+              description={`${account.displayName} loses access to this Organization and leaves every Team they’re on.`}
               disabled={busy}
               onConfirm={onRemove}
             />
