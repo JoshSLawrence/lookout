@@ -20,10 +20,17 @@ import (
 // its own, as a refresh does, and returns how long to wait if it's spent.
 func takeRefresh(t *testing.T, pool *pgxpool.Pool, limit entra.RefreshLimit, subject uuid.UUID) time.Duration {
 	t.Helper()
+	return takeRefreshAt(t, pool, limit, subject, time.Time{})
+}
+
+// takeRefreshAt is takeRefresh by the clock at, or by Postgres's clock if
+// at is zero.
+func takeRefreshAt(t *testing.T, pool *pgxpool.Pool, limit entra.RefreshLimit, subject uuid.UUID, at time.Time) time.Duration {
+	t.Helper()
 	var wait time.Duration
 	err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
 		var err error
-		wait, err = entra.TakeRefreshBudget(t.Context(), dbq.New(tx), limit, subject)
+		wait, err = entra.TakeRefreshBudgetAt(t.Context(), dbq.New(tx), limit, subject, at)
 		return err
 	})
 	if err != nil {
@@ -41,9 +48,9 @@ func passTime(t *testing.T, pool *pgxpool.Pool, limit entra.RefreshLimit, subjec
 	}
 }
 
-// fixedClock is a clock for tests that count what many refreshes at once
-// are allowed: those counts mustn't depend on how long the test takes, as a
-// slow run would give refreshes back partway through. It's a minute past
+// fixedClock is a clock for tests whose counts and waits mustn't depend on
+// how long the test takes, as a slow run would give refreshes back partway
+// through. It's a minute past
 // Postgres's clock, so budgets the test creates, which start full by
 // Postgres's clock, are full by it too.
 func fixedClock(t *testing.T, pool *pgxpool.Pool) time.Time {
@@ -133,31 +140,36 @@ func TestRefreshBudgetWait(t *testing.T) {
 	for _, b := range budgets {
 		t.Run(string(b.limit), func(t *testing.T) {
 			subject := uuid.New()
+			at := fixedClock(t, pool)
 			every := time.Minute / time.Duration(b.n)
-			for range b.n {
-				takeRefresh(t, pool, b.limit, subject)
+			for i := range b.n {
+				if wait := takeRefreshAt(t, pool, b.limit, subject, at); wait != 0 {
+					t.Fatalf("refresh %d of a full budget of %d was refused", i+1, b.n)
+				}
 			}
-			// Spent just now: a refresh is back in every, less the moments
-			// the refreshes took.
-			wait := takeRefresh(t, pool, b.limit, subject)
-			if wait <= every-time.Second || wait > every {
-				t.Errorf("wait = %s, want just under %s", wait, every)
+			// Spent just now: a refresh is back in every.
+			wait := takeRefreshAt(t, pool, b.limit, subject, at)
+			if wait != every {
+				t.Errorf("wait = %s, want %s", wait, every)
 			}
 			// 1.5s from the next refresh coming back.
-			if _, err := pool.Exec(t.Context(), `UPDATE refresh_budgets SET full_at = now() + make_interval(secs => $3)
-				WHERE scope = $1 AND subject_id = $2`, string(b.limit), subject, (time.Minute - every + 1500*time.Millisecond).Seconds()); err != nil {
+			if _, err := pool.Exec(t.Context(), `UPDATE refresh_budgets SET full_at = $3
+				WHERE scope = $1 AND subject_id = $2`, string(b.limit), subject, at.Add(time.Minute-every+1500*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
-			wait = takeRefresh(t, pool, b.limit, subject)
-			if wait <= 1400*time.Millisecond || wait > 1500*time.Millisecond {
-				t.Errorf("wait = %s, want just under 1.5s", wait)
+			wait = takeRefreshAt(t, pool, b.limit, subject, at)
+			if wait != 1500*time.Millisecond {
+				t.Errorf("wait = %s, want 1.5s", wait)
 			}
 			if got := (&entra.RefreshLimitedError{Limit: b.limit, RetryAfter: wait}).RetryAfterSeconds(); got != 2 {
 				t.Errorf("Retry-After = %d, want 2: rounded up", got)
 			}
-			// After the wait, it's allowed.
-			passTime(t, pool, b.limit, subject, wait)
-			if wait := takeRefresh(t, pool, b.limit, subject); wait != 0 {
+			// Just before the wait is up, it's still refused; after it,
+			// it's allowed.
+			if wait := takeRefreshAt(t, pool, b.limit, subject, at.Add(1500*time.Millisecond-time.Microsecond)); wait != time.Microsecond {
+				t.Errorf("a microsecond before the wait was up, wait = %s, want 1µs", wait)
+			}
+			if wait := takeRefreshAt(t, pool, b.limit, subject, at.Add(1500*time.Millisecond)); wait != 0 {
 				t.Errorf("after the wait, the refresh was refused: wait %s", wait)
 			}
 		})
