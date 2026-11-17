@@ -25,6 +25,7 @@ Replace them with your own.
   9. [Rotate your first client secret](#9-rotate-your-first-client-secret)
 - [Running with Docker Compose](#running-with-docker-compose)
 - [Running on Kubernetes](#running-on-kubernetes)
+- [Rotating the sign-in client secret](#rotating-the-sign-in-client-secret)
 - [Rotating the master key](#rotating-the-master-key)
 - [Upgrading](#upgrading)
 - [Backups](#backups)
@@ -358,11 +359,9 @@ their admins approves it once. See
 [Sign-in from other Entra tenants](#sign-in-from-other-entra-tenants).
 
 Lookout doesn't rotate the sign-in app registration's client secret, because
-it reads it only from deployment config. Note its expiry. Once the app
-registration's Entra tenant is registered in an Organization (step 6), you
-can claim it with a Team, or subscribe to it, so Lookout emails an Expiry
-warning before it expires. Then create a new client secret, update the file,
-and restart `api`.
+it reads it only from deployment config. Note its expiry, and replace it
+before then: see
+[Rotating the sign-in client secret](#rotating-the-sign-in-client-secret).
 
 ### 2. Generate the master key
 
@@ -891,6 +890,124 @@ Secrets Store CSI driver or External Secrets, and add resource requests,
 NetworkPolicies allowing egress only to cluster DNS, Postgres, Entra, Graph
 and your vaults, and a PodDisruptionBudget to suit your cluster.
 
+## Rotating the sign-in client secret
+
+Lookout doesn't rotate the
+[sign-in app registration](#1-create-the-sign-in-app-registration)'s client
+secret. It belongs to the whole deployment rather than to any one
+Organization, it's needed before anyone can sign in, and Lookout can't write
+to Docker or Kubernetes secrets. Replace it by hand before it expires.
+
+An app registration can have several client secrets at once, so sign-in
+never stops: add the new one, switch `api` to it, check sign-in, and only
+then delete the old one. Only `api` reads the sign-in client secret, and only
+as it starts, so `worker`, `web` and `migrate` need nothing. Sessions live in
+Postgres, so restarting `api` signs nobody out.
+
+> **Tip:** if the sign-in app registration lives in an Entra tenant that an
+> Organization has registered ([step 6](#6-register-an-entra-tenant)), let
+> Lookout remind you. Create a Subscription that chooses the sign-in app
+> registration, or claim it with a Team, and Lookout emails Expiry warnings
+> before its client secret expires, at the Organization's Expiry warning
+> offsets: 30, 14 and 7 days before, unless an Organization admin changes
+> them.
+
+### 1. Add a new client secret
+
+Keep the old client secret. `--append` adds the new one beside it; without
+it, `az ad app credential reset` deletes every other client secret, and
+sign-in stops until `api` has the new one. This writes the new value
+straight to a file, so it isn't on your screen:
+
+```sh
+(umask 077 && az ad app credential reset --id <client-id> \
+  --display-name "Lookout sign-in $(date +%F)" --years 1 --append \
+  --query password -o tsv > secrets/signin_client_secret.new)
+```
+
+In the Entra admin center: the app registration's **Certificates & secrets →
+New client secret**. Copy its **Value**, not its Secret ID, and write it to
+the file:
+
+```sh
+printf 'New sign-in client secret: '; read -rs secret; echo
+(umask 077 && printf '%s' "$secret" > secrets/signin_client_secret.new); unset secret
+```
+
+### 2. Give `api` the new client secret
+
+**Docker Compose.** Replace the secret file, keeping it readable by UID
+`65532`, then recreate `api` alone, so it mounts the new file:
+
+```sh
+sudo chown 65532:65532 secrets/signin_client_secret.new
+sudo chmod 400 secrets/signin_client_secret.new
+mv secrets/signin_client_secret.new secrets/signin_client_secret
+docker compose -f compose.yaml -f compose.production.yaml up -d --no-deps --force-recreate api
+```
+
+Compose runs one `api` container, so API requests fail for the few seconds
+it takes to start. Rotations and emails carry on, since `worker` keeps
+running.
+
+**Kubernetes.** Put the new value under the Secret key that `api` mounts
+as `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE`, `signin-client-secret` in the
+`lookout` Secret of [the example](#running-on-kubernetes). How depends on
+how you manage the Secret:
+
+- **Created with `kubectl`**, as in the example: patch that one key from
+  a file, so the value isn't in your shell history or the process list:
+
+  ```sh
+  (umask 077 && printf '{"data":{"signin-client-secret":"%s"}}' \
+    "$(base64 < secrets/signin_client_secret.new | tr -d '\n')" > secrets/signin_patch.json)
+  kubectl -n lookout patch secret lookout --type merge --patch-file secrets/signin_patch.json
+  rm secrets/signin_patch.json
+  mv secrets/signin_client_secret.new secrets/signin_client_secret
+  ```
+
+- **Synced from a vault**, for example by External Secrets or the Secrets
+  Store CSI driver: store the new value in the vault, and wait for the next
+  sync before you restart `api`; External Secrets shows it on the
+  `ExternalSecret`'s status.
+- **Rendered by Helm, Kustomize or another tool**: change the value at its
+  source and apply it as usual.
+
+Kubernetes updates the mounted file in running pods after a while, but `api`
+reads it only as it starts, so restart it:
+
+```sh
+kubectl -n lookout rollout restart deployment/lookout-api
+kubectl -n lookout rollout status deployment/lookout-api
+```
+
+A rolling restart starts each new pod, and waits for it to be ready, before
+it stops an old one, so sign-in keeps working throughout. Old pods keep
+using the old client secret until they stop, which is why it stays valid
+until step 4.
+
+### 3. Check sign-in works
+
+Your current session doesn't prove anything: `api` uses the client secret
+only when someone signs in. Sign in to Lookout in a private browser window.
+If sign-in fails with `AADSTS7000215` in `api`'s `sign-in failed` log line,
+`api` doesn't have the new value: check the file, or the Secret key, holds
+the client secret's **Value**, then restart `api` again.
+
+### 4. Delete the old client secret
+
+Once every `api` runs with the new client secret, and sign-in works, delete
+the old one. List the client secrets to find its key ID, then delete it:
+
+```sh
+az ad app credential list --id <client-id> \
+  --query "[].{name:displayName, keyId:keyId, expires:endDateTime}" -o table
+az ad app credential delete --id <client-id> --key-id <old key ID>
+```
+
+In the Entra admin center: the app registration's **Certificates & secrets**,
+then delete the old client secret. Note the new one's expiry for next time.
+
 ## Rotating the master key
 
 `LOOKOUT_MASTER_KEY` (or the file `LOOKOUT_MASTER_KEY_FILE` names) is a
@@ -1296,7 +1413,7 @@ reason and Entra's error code.
 | Entra: `AADSTS50011`, the redirect URI doesn't match             | Register exactly `<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback` as a **Web** redirect URI. `api` logs the one it uses at start-up. |
 | Entra: `AADSTS50194` (not configured as multi-tenant) or `AADSTS700016` (application not found) | The sign-in app registration must accept accounts in any organizational directory, and `LOOKOUT_SIGNIN_CLIENT_ID` must be its client ID. |
 | Entra: "Need admin approval"                                     | The person's tenant lets people consent only to apps from verified publishers, or not at all. Send one of its admins the tenant's admin-consent link from its card on the **Entra tenants** page, or, for a tenant no Organization registers, build it with the tenant's ID; see [Sign-in from other Entra tenants](#sign-in-from-other-entra-tenants). |
-| Lookout: sign-in failed, with `AADSTS7000215` in the log         | The sign-in client secret is wrong or expired. Use its **Value**, not its Secret ID. |
+| Lookout: sign-in failed, with `AADSTS7000215` in the log         | The sign-in client secret is wrong or expired. Use its **Value**, not its Secret ID. To replace it, see [Rotating the sign-in client secret](#rotating-the-sign-in-client-secret). |
 | Lookout: couldn't reach Microsoft Entra                          | `api` can't reach `login.microsoftonline.com`. Check its egress and DNS. |
 | Lookout: doesn't know you yet                                    | The person isn't a Platform operator or Organization member, has no pending Invitation to their UPN, and their Entra tenant isn't registered with **Users may sign in**. For the first operator, check `LOOKOUT_PLATFORM_OPERATORS` against [step 3](#3-name-the-first-platform-operator). |
 | Lookout: signed in as a guest                                    | Sign in with a home-tenant account. Guest (B2B) accounts can't sign in. |
