@@ -796,7 +796,7 @@ func TestDigestSectionsListUpTo25(t *testing.T) {
 	if len(msgs) == 0 {
 		t.Fatal("no digest email")
 	}
-	wantMentions(t, msgs[0], "and 6 more", "and 5 more", "teamId="+payments.String(), "expiringWithinDays=")
+	wantMentions(t, msgs[0], "6 more aren’t listed here.", "5 more aren’t listed here.", "Open the master list", "teamId="+payments.String(), "expiringWithinDays=")
 }
 
 // TestTeamDigestFollowsClaims releases an app registration from one Team

@@ -105,6 +105,9 @@ var emailClasses = append([]emailClass{
 	{"lo-mark", []emailDecl{{propBackground, "mark-tile"}}},
 	// A definition table.
 	{"lo-surface2", []emailDecl{{propBackground, "surface-2"}, {propBorder, "border"}}},
+	// An item table's rules, and a failure's text in one of its rows.
+	{"lo-rule", []emailDecl{{propBorder, "border"}}},
+	{"lo-danger", []emailDecl{{propColor, "danger"}}},
 }, toneClasses()...)
 
 // emailRule is a rule of the <style> block's dark mode: an email class and

@@ -18,7 +18,16 @@ type emailView struct {
 	// HasPreheader is whether the kind's "preheader", the inbox preview
 	// line, says anything.
 	HasPreheader bool
-	Data         any
+	// FooterLink, if its URL is set, is a link of the kind's own that the
+	// footer shows first, such as a digest's settings.
+	FooterLink buttonView
+	Data       any
+}
+
+// footerLinker is a kind's data with a link of its own for the footer
+// (emailView.FooterLink).
+type footerLinker interface {
+	footerLink() buttonView
 }
 
 // buttonView is what the "button" template shows: a label and its link.

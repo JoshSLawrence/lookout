@@ -173,10 +173,18 @@ func newCallout(name, title, body string) (calloutView, error) {
 // strongText is a part of a paragraph in bold: (strong .AppRegistrationName).
 type strongText string
 
-// textPart is one run of a paragraph's text, in bold or not.
+// linkText is a part of a paragraph that links: (link "See all 5 in
+// Lookout" .ListURL). Without a URL it's plain text.
+type linkText struct {
+	Text, URL string
+}
+
+// textPart is one run of a paragraph's text: in bold, a link, or neither.
 type textPart struct {
 	Text   string
 	Strong bool
+	// URL, if set, makes the part a link.
+	URL string
 }
 
 // richText is a paragraph whose parts may be bold, such as a lede that
@@ -188,7 +196,8 @@ type richText struct {
 }
 
 // newRich joins its arguments into a paragraph: a string is plain text, a
-// strong part bold, and another paragraph's parts are taken as they are, so
+// strong part bold, a link part a link, and another paragraph's parts are
+// taken as they are, so
 // that (or (and .RotatesAt (rich "on " (strong (date .RotatesAt)))) "soon")
 // can be one of its arguments. Empty strings are left out.
 func newRich(args ...any) (richText, error) {
@@ -201,17 +210,19 @@ func newRich(args ...any) (richText, error) {
 			}
 		case strongText:
 			r.Parts = append(r.Parts, textPart{Text: string(v), Strong: true})
+		case linkText:
+			r.Parts = append(r.Parts, textPart{Text: v.Text, URL: v.URL})
 		case richText:
 			r.Parts = append(r.Parts, v.Parts...)
 		default:
-			return richText{}, fmt.Errorf("argument %d of rich is %T %v: pass text, (strong …) or (rich …)", i+1, a, a)
+			return richText{}, fmt.Errorf("argument %d of rich is %T %v: pass text, (strong …), (link …) or (rich …)", i+1, a, a)
 		}
 	}
 	return r, nil
 }
 
-// textParts are what the lede partial prints: a plain string's one part,
-// or a rich paragraph's parts.
+// textParts are what the paragraph partials print: a plain string's one
+// part, or a rich paragraph's parts.
 func textParts(v any) ([]textPart, error) {
 	switch v := v.(type) {
 	case string:
@@ -233,7 +244,15 @@ func componentFuncs() map[string]any {
 		"callout":  newCallout,
 		"rich":     newRich,
 		"strong":   func(s string) strongText { return strongText(s) },
+		"link":     func(text, url string) linkText { return linkText{Text: text, URL: url} },
 		"parts":    textParts,
+		// The digest list's: a section heading with an aside, a row of
+		// pills, and a table of items.
+		"sectionHeading": newSectionHeading,
+		"pills":          func(p ...pillView) []pillView { return p },
+		"item":           newItem,
+		"danger":         dangerItem,
+		"itemTable":      newItemTable,
 		// bindingRows is a definition table row per Rotation binding:
 		// (deftable "c" (bindingRows "Rotation binding" .Bindings)).
 		"bindingRows": bindingRows,
@@ -303,6 +322,67 @@ func expiryPill(now, t time.Time) (pillView, error) {
 		text = "Expires in " + plural(daysUntil(now, t), "day")
 	}
 	return newPill(expiryTone(now, t), text)
+}
+
+// sectionHeadingView is a section heading with an aside on its right, such
+// as a digest section's period: (sectionHeading "Since the last digest"
+// "Mon 9 Nov – Mon 16 Nov, 09:46 GMT"). On a phone the aside drops under
+// the heading. Aside may be empty.
+type sectionHeadingView struct {
+	Text, Aside string
+}
+
+func newSectionHeading(text, aside string) sectionHeadingView {
+	return sectionHeadingView{Text: text, Aside: aside}
+}
+
+// itemRow is a row of an item table: when, what happened, the app
+// registration it happened to (a link, if url isn't empty), its context,
+// such as a Team, and a sentence of detail.
+type itemRow struct {
+	When, What, Name, URL, Context, Detail string
+	// Danger shows What in the danger colour, for a failure.
+	Danger bool
+}
+
+// newItem makes an item table row: (item "Tue 10 Nov, 09:46" "Rotated"
+// "Payroll API" .URL "Payments Team" "Rotated into …"). Context and URL may
+// be empty.
+func newItem(when, what, name, url, context, detail string) itemRow {
+	return itemRow{When: when, What: what, Name: name, URL: url, Context: context, Detail: detail}
+}
+
+// dangerItem is r, with What in the danger colour: (danger (item …)).
+func dangerItem(r itemRow) itemRow {
+	r.Danger = true
+	return r
+}
+
+// itemTableView is an item table: a caption, which only screen readers
+// read, and its rows.
+type itemTableView struct {
+	Caption string
+	Rows    []itemRow
+}
+
+// newItemTable makes an item table of rows; an argument may also be a list
+// of rows.
+func newItemTable(caption string, args ...any) (itemTableView, error) {
+	var rows []itemRow
+	for i, a := range args {
+		switch v := a.(type) {
+		case itemRow:
+			rows = append(rows, v)
+		case []itemRow:
+			rows = append(rows, v...)
+		default:
+			return itemTableView{}, fmt.Errorf("argument %d of the item table %q is %T %v, not a row: make it with item", i+1, caption, a, a)
+		}
+	}
+	if len(rows) == 0 {
+		return itemTableView{}, fmt.Errorf("the item table %q has no rows", caption)
+	}
+	return itemTableView{Caption: caption, Rows: rows}, nil
 }
 
 func plural(n int, unit string) string {
