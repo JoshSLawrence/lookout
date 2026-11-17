@@ -456,16 +456,11 @@ func refusalOf(err error) *refusal {
 	if !errors.As(err, &inUse) {
 		return nil
 	}
-	out := &refusal{}
-	if id, err := uuid.Parse(inUse.AppID); err == nil {
-		out.appID = id.String()
-	}
-	return out
+	return &refusal{appID: inUse.AppID}
 }
 
 // errVaultSecretInUse is the cause a refusal for another app
-// registration's tag records, in place of the *SecretInUseError, whose
-// AppID is the tag's raw text.
+// registration's tag records, and what a *SecretInUseError says.
 var errVaultSecretInUse = errors.New("the Key Vault secret's latest version is tagged as another app registration's client secret")
 
 // cause is the error a refusal records as its cause. It names only a valid
