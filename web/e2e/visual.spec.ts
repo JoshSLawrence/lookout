@@ -31,6 +31,8 @@ const themes = ["light", "dark"] as const;
 const tenantId = "7d0c5a1e-3b9f-4c2d-8e6a-1f4b2c3d4e5f";
 // What every date shows as.
 const fixedDate = "Nov 17, 2026, 9:41 AM";
+// What the stack's public base URL shows as: the default one.
+const fixedOrigin = "http://localhost:8080";
 // Organizations created for these tests have slugs starting with this.
 const slugPrefix = "visual-";
 
@@ -186,6 +188,21 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         await page.evaluate((date) => {
           for (const time of document.querySelectorAll("time")) time.textContent = date;
         }, fixedDate);
+        // The stack's public base URL, which links such as an Entra
+        // tenant's admin-consent link name, differs with each checkout's
+        // port, so it shows as the default one.
+        await page.evaluate((origin) => {
+          const swaps = [
+            [location.origin, origin],
+            [encodeURIComponent(location.origin), encodeURIComponent(origin)],
+          ];
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            for (const [from, to] of swaps) {
+              if (from && to) node.textContent = (node.textContent ?? "").replaceAll(from, to);
+            }
+          }
+        }, fixedOrigin);
         await expect
           .soft(page)
           .toHaveScreenshot(`${name}-${String(viewport.width)}-${colorScheme}.png`, {
