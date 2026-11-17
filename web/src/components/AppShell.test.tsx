@@ -326,6 +326,8 @@ describe("the sidebar", () => {
           decidedBy: null,
           reason: null,
           automatic: false,
+          canDecide: true,
+          canCancel: true,
         },
       ]),
     );
