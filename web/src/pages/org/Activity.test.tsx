@@ -22,6 +22,7 @@ const payments: Team = {
   owners: [{ id: blake.id, displayName: blake.displayName }],
   myRole: "member",
   canManage: false,
+  myMembershipRequest: null,
 };
 
 const app: AppRegistration = {

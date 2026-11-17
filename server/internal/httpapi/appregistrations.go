@@ -228,7 +228,7 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		return api.AppRegistrationDetail{}, err
 	}
 	for i, r := range requests {
-		out.ClaimRequests[i] = claimRequestJSON(r)
+		out.ClaimRequests[i] = claimRequestJSON(m, r)
 	}
 	byBinding := bindingNotes(list)
 	for i, b := range rotation.Bindings {

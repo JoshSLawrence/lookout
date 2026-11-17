@@ -219,32 +219,40 @@ func (q *Queries) GetClaimingTeamRole(ctx context.Context, arg GetClaimingTeamRo
 	return role, err
 }
 
-const getRecentClaimRequestsBy = `-- name: GetRecentClaimRequestsBy :one
+const getRecentRequestsBy = `-- name: GetRecentRequestsBy :one
+WITH recent AS (
+    SELECT c.created_at FROM claim_requests c
+    WHERE c.organization_id = $2::uuid AND c.requested_by = $3::uuid
+      AND c.created_at > now() - make_interval(secs => $1::integer)
+    UNION ALL
+    SELECT m.created_at FROM membership_requests m
+    WHERE m.organization_id = $2::uuid AND m.requested_by = $3::uuid
+      AND m.created_at > now() - make_interval(secs => $1::integer)
+)
 SELECT count(*)::integer AS submitted,
     greatest(ceil(extract(epoch FROM
-        coalesce(min(created_at), now()) + make_interval(secs => $1::integer) - now())), 1)::integer AS retry_after_seconds
-FROM claim_requests
-WHERE organization_id = $2 AND requested_by = $3
-  AND created_at > now() - make_interval(secs => $1::integer)
+        coalesce(min(recent.created_at), now()) + make_interval(secs => $1::integer) - now())), 1)::integer AS retry_after_seconds
+FROM recent
 `
 
-type GetRecentClaimRequestsByParams struct {
+type GetRecentRequestsByParams struct {
 	WindowSecs     int32
 	OrganizationID uuid.UUID
-	RequestedBy    *uuid.UUID
+	RequestedBy    uuid.UUID
 }
 
-type GetRecentClaimRequestsByRow struct {
+type GetRecentRequestsByRow struct {
 	Submitted         int32
 	RetryAfterSeconds int32
 }
 
-// How many claim requests an Account submitted in the Organization in the
-// last window_secs seconds, and how many whole seconds until the oldest of
-// them leaves the window.
-func (q *Queries) GetRecentClaimRequestsBy(ctx context.Context, arg GetRecentClaimRequestsByParams) (GetRecentClaimRequestsByRow, error) {
-	row := q.db.QueryRow(ctx, getRecentClaimRequestsBy, arg.WindowSecs, arg.OrganizationID, arg.RequestedBy)
-	var i GetRecentClaimRequestsByRow
+// How many Requests, claim requests and Membership requests together, an
+// Account submitted in the Organization in the last window_secs seconds,
+// and how many whole seconds until the oldest of them leaves the window.
+// Both kinds share one budget.
+func (q *Queries) GetRecentRequestsBy(ctx context.Context, arg GetRecentRequestsByParams) (GetRecentRequestsByRow, error) {
+	row := q.db.QueryRow(ctx, getRecentRequestsBy, arg.WindowSecs, arg.OrganizationID, arg.RequestedBy)
+	var i GetRecentRequestsByRow
 	err := row.Scan(&i.Submitted, &i.RetryAfterSeconds)
 	return i, err
 }
