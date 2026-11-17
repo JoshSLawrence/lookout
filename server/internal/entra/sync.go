@@ -118,6 +118,10 @@ type Syncer struct {
 	// bindings whose client secrets or app registrations have gone. Its
 	// error is returned, but doesn't make the sync a failure.
 	OnSynced func(ctx context.Context, tenantID uuid.UUID) error
+	// RereadSyncWait is how long a re-read of client secrets waits for a
+	// running sync of the same Entra tenant to finish before it stops; tests
+	// shorten it. Zero means rereadSyncWait.
+	RereadSyncWait time.Duration
 }
 
 // NewSyncer returns a Syncer. metrics may be nil.

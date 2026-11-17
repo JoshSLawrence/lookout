@@ -34,36 +34,50 @@ const (
 // errSyncing means a sync of the Entra tenant is running.
 var errSyncing = errors.New("a sync of the Entra tenant is running")
 
+// errSyncBusy means a sync of the Entra tenant ran throughout
+// rereadSyncWait, so a batch wasn't written.
+var errSyncBusy = errors.New("a sync of the Entra tenant ran throughout the wait")
+
 // RereadResult is what one re-read of an Entra tenant's client secrets did.
 type RereadResult struct {
 	// Read counts the app registrations read; Failed those Graph wouldn't
-	// answer for, which the next re-read tries again.
-	Read, Failed int
+	// answer for, and NotFound those Graph said it doesn't have, which the
+	// next re-read tries again.
+	Read, Failed, NotFound int
 	// Removed counts the client secrets dropped from the mirror because
-	// Entra no longer has them; Deleted the app registrations found
-	// deleted in Entra.
-	Removed, Deleted int
+	// Entra no longer has them.
+	Removed int
+	// SyncBusy means a sync of the Entra tenant ran throughout
+	// rereadSyncWait, so the re-read stopped and wrote no more: that sync
+	// reconciles the Rotation bindings when it finishes, and the next
+	// cleanup run re-reads.
+	SyncBusy bool
 }
 
 // rereadOutcome is what Graph said of one app registration: its client
-// secrets' key IDs, that it's gone, or why it couldn't be read. ready is
-// false if it wasn't read at all.
+// secrets' key IDs, that it doesn't have it, or why it couldn't be read.
+// ready is false if it wasn't read at all.
 type rereadOutcome struct {
-	row   dbq.ListAppRegistrationsWithBindingsRow
-	keys  []uuid.UUID
-	gone  bool
-	err   error
-	ready bool
+	row      dbq.ListAppRegistrationsWithBindingsRow
+	keys     []uuid.UUID
+	notFound bool
+	err      error
+	ready    bool
 }
 
 // RereadClientSecrets reads live from Graph each of the Entra tenant's app
 // registrations that has a Rotation binding, one request each, and drops
-// from the mirror the client secrets Entra no longer has; one Graph can't
-// find is marked deleted in Entra. Delta queries can miss a deleted client
+// from the mirror the client secrets Entra no longer has. Delta queries can miss a deleted client
 // secret, so this lets Reconcile find a Broken binding without waiting for
 // the nightly full sync. It adds nothing to the mirror: a client secret
 // created outside Lookout is reported by delta sync, and a read that lags a
 // cleanup's removePassword would bring back the client secret it deleted.
+// Nor does it mark an app registration deleted in Entra when Graph says it
+// doesn't have it: a lagging replica or a passing 404 would pause its
+// bindings and send a false Deleted in Entra, which no delta would undo
+// until the nightly full sync. Syncs find deletions, which delta queries
+// report; the re-read only logs and counts it, and reads it again next
+// time.
 //
 // It reads as a sync does, ownerFetches at a time, in batches of
 // rereadBatch. Graph failing for one app registration is logged and
@@ -72,10 +86,11 @@ type rereadOutcome struct {
 // only while no sync of the tenant is running, waiting up to
 // rereadSyncWait for one to finish: so a sync that read Entra before the
 // re-read never writes after it and brings back what it dropped, which
-// would clear a Broken binding and break it again. A sync that runs entirely between the
-// re-read's Graph reads and its write is harmless, since the re-read
-// only drops client secrets older than RereadGrace that Entra no longer
-// has. Running it again changes nothing more.
+// would clear a Broken binding and break it again. If the sync runs on,
+// the re-read stops without an error (SyncBusy). A sync that runs entirely
+// between the re-read's Graph reads and its write is harmless, since the
+// re-read only drops client secrets older than RereadGrace that Entra no
+// longer has. Running it again changes nothing more.
 func (s *Syncer) RereadClientSecrets(ctx context.Context, tenantID uuid.UUID) (RereadResult, error) {
 	var res RereadResult
 	t, err := s.q.GetEntraTenantCredentials(ctx, tenantID)
@@ -109,6 +124,10 @@ func (s *Syncer) RereadClientSecrets(ctx context.Context, tenantID uuid.UUID) (R
 		for _, o := range outcomes {
 			switch {
 			case !o.ready:
+			case o.notFound:
+				res.NotFound++
+				log.InfoContext(ctx, "Graph didn't find an app registration with a Rotation binding: left to sync, which reports deletions",
+					"app_registration_id", o.row.ID, "object_id", o.row.ObjectID)
 			case o.err != nil:
 				res.Failed++
 				log.WarnContext(ctx, "couldn't re-read an app registration's client secrets",
@@ -117,12 +136,17 @@ func (s *Syncer) RereadClientSecrets(ctx context.Context, tenantID uuid.UUID) (R
 				res.Read++
 			}
 		}
-		removed, deleted, err := s.writeReread(ctx, tenantID, outcomes)
+		removed, err := s.writeReread(ctx, tenantID, outcomes)
+		if errors.Is(err, errSyncBusy) {
+			res.SyncBusy = true
+			log.InfoContext(ctx, "a sync of the Entra tenant ran throughout a re-read's wait: it reconciles when it finishes, and the next cleanup run re-reads",
+				"wait", s.syncWait())
+			return res, nil
+		}
 		if err != nil {
 			return res, err
 		}
 		res.Removed += removed
-		res.Deleted += deleted
 		if connErr != nil {
 			return res, fmt.Errorf("re-read client secrets: %w", connErr)
 		}
@@ -130,9 +154,9 @@ func (s *Syncer) RereadClientSecrets(ctx context.Context, tenantID uuid.UUID) (R
 			break
 		}
 	}
-	if res.Removed+res.Deleted > 0 {
-		log.InfoContext(ctx, "a re-read found changes in Entra that the mirror didn't have",
-			"removed_client_secrets", res.Removed, "deleted_app_registrations", res.Deleted)
+	if res.Removed > 0 {
+		log.InfoContext(ctx, "a re-read found client secrets gone from Entra that the mirror still had",
+			"removed_client_secrets", res.Removed)
 	}
 	return res, nil
 }
@@ -179,7 +203,7 @@ func readOne(ctx, gctx context.Context, stop context.CancelCauseFunc, tg azure.T
 	o.ready = true
 	switch {
 	case errors.Is(err, azure.ErrNotFound):
-		o.gone = true
+		o.notFound = true
 	case err != nil:
 		o.err = err
 		if connectionFailing(err) {
@@ -208,12 +232,12 @@ func connectionFailing(err error) bool {
 }
 
 // writeReread writes what a batch of reads found, once no sync of the Entra
-// tenant is running. It returns how many client secrets it dropped and how
-// many app registrations it marked deleted in Entra.
-func (s *Syncer) writeReread(ctx context.Context, tenantID uuid.UUID, outcomes []rereadOutcome) (removed, deleted int, err error) {
-	giveUp := time.After(rereadSyncWait)
+// tenant is running, and returns how many client secrets it dropped. It
+// fails with errSyncBusy if a sync runs throughout rereadSyncWait.
+func (s *Syncer) writeReread(ctx context.Context, tenantID uuid.UUID, outcomes []rereadOutcome) (removed int, err error) {
+	giveUp := time.After(s.syncWait())
 	for {
-		removed, deleted = 0, 0
+		removed = 0
 		err = inTx(ctx, s.pool, s.q, func(q *dbq.Queries) error {
 			syncing, err := q.LockEntraTenantForReread(ctx, dbq.LockEntraTenantForRereadParams{
 				TenantID: tenantID, StaleSecs: int32(SyncTimeout / time.Second),
@@ -228,42 +252,43 @@ func (s *Syncer) writeReread(ctx context.Context, tenantID uuid.UUID, outcomes [
 				return errSyncing
 			}
 			for _, o := range outcomes {
-				switch {
-				case !o.ready || o.err != nil:
-				case o.gone:
-					n, err := q.MarkAppRegistrationDeleted(ctx, dbq.MarkAppRegistrationDeletedParams{EntraTenantID: tenantID, ObjectID: o.row.ObjectID})
-					if err != nil {
-						return fmt.Errorf("mark app registration deleted: %w", err)
-					}
-					deleted += int(n)
-				default:
-					keys, err := q.DropClientSecretsGoneFromEntra(ctx, dbq.DropClientSecretsGoneFromEntraParams{
-						AppRegistrationID: o.row.ID, Keep: o.keys, MirroredBefore: o.row.ReadStartedAt.Add(-RereadGrace),
-					})
-					if err != nil {
-						return fmt.Errorf("drop the client secrets gone from Entra: %w", err)
-					}
-					for _, k := range keys {
-						s.log.InfoContext(ctx, "a re-read found a client secret gone from Entra",
-							"tenant_id", tenantID, "app_registration_id", o.row.ID, "key_id", k)
-					}
-					removed += len(keys)
+				if !o.ready || o.notFound || o.err != nil {
+					continue
 				}
+				keys, err := q.DropClientSecretsGoneFromEntra(ctx, dbq.DropClientSecretsGoneFromEntraParams{
+					AppRegistrationID: o.row.ID, Keep: o.keys, MirroredBefore: o.row.ReadStartedAt.Add(-RereadGrace),
+				})
+				if err != nil {
+					return fmt.Errorf("drop the client secrets gone from Entra: %w", err)
+				}
+				for _, k := range keys {
+					s.log.InfoContext(ctx, "a re-read found a client secret gone from Entra",
+						"tenant_id", tenantID, "app_registration_id", o.row.ID, "key_id", k)
+				}
+				removed += len(keys)
 			}
 			return nil
 		})
 		switch {
 		case errors.Is(err, errTenantGone):
-			return 0, 0, nil
+			return 0, nil
 		case !errors.Is(err, errSyncing):
-			return removed, deleted, err
+			return removed, err
 		}
 		select {
 		case <-ctx.Done():
-			return 0, 0, ctx.Err()
+			return 0, ctx.Err()
 		case <-giveUp:
-			return 0, 0, fmt.Errorf("%w for over %s: it reconciles the Rotation bindings when it finishes, and the next cleanup run re-reads", err, rereadSyncWait)
+			return 0, errSyncBusy
 		case <-time.After(rereadSyncPoll):
 		}
 	}
+}
+
+// syncWait is how long a re-read waits for a running sync.
+func (s *Syncer) syncWait() time.Duration {
+	if s.RereadSyncWait > 0 {
+		return s.RereadSyncWait
+	}
+	return rereadSyncWait
 }

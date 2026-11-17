@@ -122,7 +122,7 @@ func TestRereadIsolatesFailures(t *testing.T) {
 	h.graph.FailApplicationReads(o.contoso, o.hr.ObjectId, true)
 
 	res, err := h.syncer.RereadClientSecrets(t.Context(), o.contoso)
-	if err != nil || res.Read != 1 || res.Failed != 1 || res.Removed != 1 || res.Deleted != 0 {
+	if err != nil || res.Read != 1 || res.Failed != 1 || res.Removed != 1 || res.NotFound != 0 {
 		t.Fatalf("the re-read: %+v, %v", res, err)
 	}
 	if err := h.rotator.Reconcile(t.Context(), o.contoso); err != nil {
@@ -187,6 +187,17 @@ func TestRereadWaitsForSync(t *testing.T) {
 	if !o.mirrored(o.hr.Id, missing) {
 		t.Fatal("a re-read dropped a client secret while a sync ran")
 	}
+	// A sync that runs throughout the wait stops the re-read, which isn't a
+	// failure: the sync reconciles, and the next cleanup run re-reads.
+	h.syncer.RereadSyncWait = 300 * time.Millisecond
+	if res, err := h.syncer.RereadClientSecrets(t.Context(), o.contoso); err != nil || !res.SyncBusy || res.Removed != 0 {
+		t.Errorf("a re-read through a sync that ran on: %+v, %v", res, err)
+	}
+	h.reread(o.contoso)
+	if !o.mirrored(o.hr.Id, missing) {
+		t.Fatal("a re-read dropped a client secret while a sync ran on")
+	}
+	h.syncer.RereadSyncWait = 0
 
 	done := make(chan error, 1)
 	var res entra.RereadResult
@@ -213,20 +224,38 @@ func TestRereadWaitsForSync(t *testing.T) {
 	}
 }
 
-// TestRereadFindsAppRegistrationDeleted covers a re-read that finds an app
-// registration with a Rotation binding gone from Entra: it's marked
-// deleted in Entra, so its binding is paused, as a sync would.
-func TestRereadFindsAppRegistrationDeleted(t *testing.T) {
+// TestRereadLeavesNotFoundToSync covers a re-read that Graph answers 404
+// for an app registration with a Rotation binding, as a lagging replica
+// might: it's counted and read again next time, but not marked deleted in
+// Entra, so its binding isn't paused and no one hears. A sync, which delta
+// queries tell of a real deletion, does that.
+func TestRereadLeavesNotFoundToSync(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
 	h.graph.RemoveApplication(o.contoso, o.hr.ObjectId)
+
+	res, err := h.syncer.RereadClientSecrets(t.Context(), o.contoso)
+	if err != nil || res.NotFound != 1 || res.Read != 0 || res.Removed != 0 {
+		t.Fatalf("the re-read: %+v, %v", res, err)
+	}
 	h.reread(o.contoso)
+	if got := o.binding(o.hr.Id, b.Id); got.State != api.Active || got.PausedAt != nil {
+		t.Errorf("after a re-read Graph answered 404 for: %+v", got)
+	}
+	if a := h.appRegistration(o.blake, "contoso", o.hr.Id).AppRegistration; a.DeletedInEntraAt != nil {
+		t.Error("a re-read marked the app registration deleted in Entra")
+	}
+	if n := len(h.mailTo("Deleted in Entra:")); n != 0 {
+		t.Errorf("%d Deleted in Entra emails after re-reading", n)
+	}
+
+	h.sync(o.contoso)
 	if got := o.binding(o.hr.Id, b.Id); got.State != api.Paused {
-		t.Errorf("after the re-read: %+v", got)
+		t.Errorf("after the sync: %+v", got)
 	}
 	if n := len(h.mailTo("Deleted in Entra: Contoso HR Portal")); n != 1 {
-		t.Errorf("%d Deleted in Entra emails", n)
+		t.Errorf("%d Deleted in Entra emails after the sync", n)
 	}
 }
 

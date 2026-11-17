@@ -78,7 +78,7 @@ func Reread(ctx context.Context, syncer *entra.Syncer, rotator *Rotator, log *sl
 		log.WarnContext(ctx, "couldn't re-read all of an Entra tenant's client secrets", "tenant_id", tenantID, "error", rereadErr)
 	}
 	log.DebugContext(ctx, "re-read client secrets", "tenant_id", tenantID,
-		"read", res.Read, "failed", res.Failed, "removed", res.Removed, "deleted", res.Deleted)
+		"read", res.Read, "failed", res.Failed, "not_found", res.NotFound, "removed", res.Removed, "sync_busy", res.SyncBusy)
 	if err := rotator.Reconcile(ctx, tenantID); err != nil {
 		return errors.Join(rereadErr, fmt.Errorf("reconcile after re-reading: %w", err))
 	}
