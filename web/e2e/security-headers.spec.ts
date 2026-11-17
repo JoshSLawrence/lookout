@@ -55,6 +55,37 @@ function expectSecurityHeaders(res: APIResponse, what: string, https: boolean) {
   }
 }
 
+/**
+ * Checks an API response has the headers the API sets on every response
+ * (httpapi.apiSecurityHeaders): it serves JSON, never a page, so its CSP
+ * lets a response load nothing at all, which covers plugins and script
+ * too, and be framed nowhere; with nosniff, a strict Referrer-Policy, a
+ * same-origin Cross-Origin-Resource-Policy and, over HTTPS, HSTS.
+ */
+function expectAPISecurityHeaders(res: APIResponse, what: string, https: boolean) {
+  const headers = res.headers();
+  const csp = parseCSP(headers["content-security-policy"]);
+  expect(headers["content-security-policy"], `${what}: Content-Security-Policy`).toBeTruthy();
+  expect(csp["default-src"], `${what}: CSP default-src`).toEqual(["'none'"]);
+  expect(csp["frame-ancestors"], `${what}: CSP frame-ancestors`).toEqual(["'none'"]);
+  for (const directive of ["object-src", "script-src"]) {
+    // Each falls back to default-src unless it loosens it.
+    expect(csp[directive] ?? ["'none'"], `${what}: CSP ${directive}`).toEqual(["'none'"]);
+  }
+  expect(headers["x-content-type-options"], `${what}: X-Content-Type-Options`).toBe("nosniff");
+  expect(strictReferrerPolicies, `${what}: Referrer-Policy`).toContain(headers["referrer-policy"]);
+  expect(headers["cross-origin-resource-policy"], `${what}: Cross-Origin-Resource-Policy`).toBe(
+    "same-origin",
+  );
+  if (https) {
+    const hsts = /max-age=(\d+)/.exec(headers["strict-transport-security"] ?? "");
+    expect(
+      Number(hsts?.[1] ?? 0),
+      `${what}: Strict-Transport-Security max-age`,
+    ).toBeGreaterThanOrEqual(180 * 24 * 60 * 60);
+  }
+}
+
 /** Whether the stack is served over HTTPS; browsers ignore HSTS over HTTP. */
 function servedOverHTTPS(baseURL: string | undefined) {
   return new URL(baseURL ?? "http://unset.invalid").protocol === "https:";
@@ -94,7 +125,7 @@ test("the API's responses carry the security headers", async ({ request, baseURL
   const https = servedOverHTTPS(baseURL);
   for (const path of ["/api/v1/meta", "/api/v1/me", "/api/v1/does-not-exist"]) {
     const res = await request.get(path, { maxRedirects: 0 });
-    expectSecurityHeaders(res, `GET ${path} (${String(res.status())})`, https);
+    expectAPISecurityHeaders(res, `GET ${path} (${String(res.status())})`, https);
   }
 });
 
