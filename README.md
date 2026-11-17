@@ -55,7 +55,7 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run gen`          | Regenerate the Go server, TypeScript client and sqlc code           |
 | `mise run lint`         | golangci-lint, ESLint, Prettier, Redocly, actionlint and shellcheck |
 | `mise run fmt`          | Format Go, web and shell code                                       |
-| `mise run test`         | Go tests (with Postgres from Compose) and web unit tests             |
+| `mise run test`         | Go tests (with Postgres from Compose), web unit tests and shell helper tests |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |

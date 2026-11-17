@@ -207,7 +207,9 @@ side don't clash), and the opt-in test variables `LOOKOUT_TEST_*`,
 The `mise` tasks also refuse to start a Compose project whose containers
 another checkout started, as happens when worktrees share a
 `COMPOSE_PROJECT_NAME`, because Compose would otherwise recreate them and
-reuse that checkout's database.
+reuse that checkout's database. The check sees only containers: once the
+other checkout runs `docker compose down` without `-v`, its volume, and so
+its database, is still reused, so give each checkout its own project name.
 
 ## Database roles
 

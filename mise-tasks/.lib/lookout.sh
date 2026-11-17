@@ -96,16 +96,25 @@ use_worktree_image_tag() {
 # containers that another checkout started. That happens when worktrees
 # share a COMPOSE_PROJECT_NAME. `docker compose up` would then recreate the
 # other checkout's containers from this one and reuse its volumes, so both
-# would run against one database.
+# would run against one database. Containers from a directory that no
+# longer exists, such as a worktree that was moved, count as this
+# checkout's. It checks only containers: a volume left by
+# `docker compose down` without -v is still reused.
 require_own_compose_project() {
-  local root project dir owner
+  local root containers project dir
   root="$(cd "$(project_root)" && pwd -P)"
+  if ! containers="$(docker compose ps --all --format '{{.Project}}{{"\t"}}{{.Label "com.docker.compose.project.working_dir"}}')"; then
+    die "Couldn't list the Compose project's containers to check which checkout started them (see the error above). Check that Docker is running and that 'docker compose version' is v2 or later."
+  fi
   while IFS=$'\t' read -r project dir; do
     [[ -n "$dir" ]] || continue
-    owner="$(cd "$dir" 2>/dev/null && pwd -P)" || owner="$dir"
-    [[ "$owner" == "$root" ]] && continue
-    die "The Compose project '$project' belongs to another checkout, $owner, not this one ($root). Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses."
-  done < <(docker compose ps --all --format '{{.Project}}{{"\t"}}{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u)
+    if [[ ! -d "$dir" ]]; then
+      log_warn "The Compose project '$project' has containers from $dir, which no longer exists, so they count as this checkout's."
+      continue
+    fi
+    [[ "$(cd "$dir" && pwd -P)" == "$root" ]] && continue
+    die "The Compose project '$project' belongs to another checkout, $dir, not this one ($root). Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses. If that checkout no longer needs its stack, stop it there with 'docker compose down'."
+  done < <(printf '%s\n' "$containers" | sort -u)
 }
 
 # compose_up ARGS... -> `docker compose up --detach --wait ARGS...`, after
