@@ -103,15 +103,11 @@ test("a keyboard reaches a row's Claim button, opens its dialog and returns to t
   // combobox with its list open takes the first Escape, to close the list;
   // the next closes the dialog.
   const teams = dialog.getByRole("combobox", { name: "Team" });
-  if (
-    await teams.evaluate(
-      (input) => input === document.activeElement && input.getAttribute("aria-expanded") === "true",
-    )
-  ) {
-    await page.keyboard.press("Escape");
-    await expect(teams).toHaveAttribute("aria-expanded", "false");
-    await expect(dialog).toBeVisible();
-  }
+  await expect(teams).toBeFocused();
+  await expect(teams).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(teams).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(claim).toBeFocused();
