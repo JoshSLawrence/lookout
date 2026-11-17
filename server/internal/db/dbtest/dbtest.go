@@ -35,7 +35,7 @@ type DB struct {
 	// App connects as the app role, as api and worker do: it holds only
 	// what Migrate grants it. It has one connection, unless
 	// EnvAppMaxConns says otherwise, so code that takes a second
-	// connection while it holds one hangs the test.
+	// connection while it holds one fails the test after AcquireTimeout.
 	App *pgxpool.Pool
 	// AppRole is the app role's name, to pass to db.Migrate.
 	AppRole string
@@ -116,7 +116,7 @@ func New(t testing.TB) *DB {
 		}
 	})
 
-	connect := func(user *url.Userinfo, maxConns int32) *pgxpool.Pool {
+	connect := func(user *url.Userinfo, maxConns int32, watchdog *acquireWatchdog) *pgxpool.Pool {
 		t.Helper()
 		c := *u
 		c.User, c.Path = user, "/"+name
@@ -127,17 +127,24 @@ func New(t testing.TB) *DB {
 		if maxConns > 0 {
 			cfg.MaxConns = maxConns
 		}
+		if watchdog != nil {
+			cfg.ConnConfig.Tracer = watchdog
+		}
 		pool, err := pgxpool.NewWithConfig(ctx, cfg)
 		if err != nil {
 			t.Fatalf("open test database: %v", err)
 		}
 		// Registered after the drop, so it runs first.
 		t.Cleanup(pool.Close)
+		if watchdog != nil {
+			// Registered last, so it runs before the pool closes.
+			t.Cleanup(watchdog.stop)
+		}
 		return pool
 	}
 
 	// The roles' schema privileges, as the setup SQL grants them.
-	setup := connect(u.User, 0)
+	setup := connect(u.User, 0, nil)
 	for _, stmt := range []string{
 		"REVOKE CREATE ON SCHEMA public FROM PUBLIC",
 		"GRANT USAGE, CREATE ON SCHEMA public TO " + pgx.Identifier{owner}.Sanitize(),
@@ -151,8 +158,8 @@ func New(t testing.TB) *DB {
 	return &DB{
 		Admin:   setup,
 		Name:    name,
-		Owner:   connect(url.UserPassword(owner, ownerPassword), 0),
-		App:     connect(url.UserPassword(app, appPassword), appMaxConns(t)),
+		Owner:   connect(url.UserPassword(owner, ownerPassword), 0, nil),
+		App:     connect(url.UserPassword(app, appPassword), appMaxConns(t), newAcquireWatchdog(AcquireTimeout, t.Errorf)),
 		AppRole: app,
 	}
 }
@@ -160,9 +167,10 @@ func New(t testing.TB) *DB {
 // The App pool has DefaultAppMaxConns connections, unless EnvAppMaxConns
 // names another number. One connection finds code that takes a second
 // connection while it holds one, such as a query on the pool inside a
-// transaction: with one connection, that hangs the test at once, and its
-// goroutine dump shows the second pgxpool Acquire, where a deployment's
-// pool hangs only under load. A test that plays another process uses
+// transaction: with one connection, that waits for a connection that never
+// comes, where a deployment's pool hangs only under load. The App pool's
+// watchdog fails the test after AcquireTimeout, with the stack of the
+// goroutine that waited. A test that plays another process uses
 // OtherProcess.
 const (
 	EnvAppMaxConns     = "LOOKOUT_TEST_APP_MAX_CONNS"
