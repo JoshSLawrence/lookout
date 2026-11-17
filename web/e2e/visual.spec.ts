@@ -215,8 +215,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     test("the master list", async ({ page }) => {
       await compare(page, "master-list", sample.masterList, async () => {
         await expect(page.getByRole("status")).toHaveText("6 app registrations.");
-        // The Entra tenant and Team filters size to their options, which
-        // load on their own.
+        // The Entra tenant filter sizes to its options, which load on
+        // their own. The Team filter lists no Teams: one is found by
+        // searching under More filters (#108).
         await expect(
           page.getByRole("combobox", { name: "Entra tenant" }).getByRole("option"),
         ).toHaveText(["Any Entra tenant", "Contoso"]);
@@ -224,7 +225,6 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           "Any Team",
           "Unclaimed",
           "Claimed by any Team",
-          "Payments",
         ]);
       });
     });
