@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useState } from "react";
+import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
-import type { Member, TeamMember, TeamRole } from "../../api/client";
+import { ApiError, type Member, type Team, type TeamMember, type TeamRole } from "../../api/client";
 import {
   addTeamMember,
+  appRegistrationCountQuery,
   deleteTeam,
   meQuery,
   membersQuery,
@@ -12,31 +15,53 @@ import {
   setTeamMemberRole,
   teamMembersQuery,
   teamQuery,
+  teamSubscriptionsQuery,
 } from "../../api/queries";
+import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
+import { SubscriptionsPanel } from "../../components/Subscriptions";
 import {
+  Avatar,
   Button,
+  Callout,
+  Card,
   Cell,
-  ConfirmDialog,
+  Dialog,
+  DialogClose,
+  DropdownMenu,
+  DropdownMenuItem,
   ErrorAlert,
+  Field,
+  Input,
   Loading,
-  Section,
+  PageHeader,
+  Pill,
+  Select,
+  Skeleton,
+  SkeletonRows,
   Table,
+  Tabs,
   Time,
-  inputStyles,
+  buttonStyles,
   linkStyles,
   pageWidth,
+  useToast,
+  type Column,
 } from "../../components/ui";
-import { TeamDigestPanel } from "../../components/Digests";
-import { SubscriptionsPanel } from "../../components/Subscriptions";
 import { teamRoleLabel } from "../../labels";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { useOrgSlug } from "./useOrgSlug";
 
+type TabValue = "members" | "app-registrations" | "digest" | "subscriptions";
+
 /** A change to a Team member that may need a replacement Team owner. */
-interface Change {
-  member: TeamMember;
-  action: "demote" | "remove";
-}
+type MemberChange = "demote" | "remove";
+
+const memberColumns: Column[] = [
+  "Name",
+  "Team role",
+  "Last sign-in",
+  { label: "Actions", kind: "actions", hidden: true },
+];
 
 /**
  * A Team: its members, and the app registrations it claims (the master list
@@ -50,47 +75,41 @@ export function TeamPage() {
   if (teamId === undefined) throw new Error("TeamPage is only for /o/$orgSlug/teams/$teamId");
   const me = useQuery(meQuery);
   const team = useQuery(teamQuery(orgSlug, teamId));
+  const canManage = team.data?.canManage === true;
   const members = useQuery(teamMembersQuery(orgSlug, teamId));
-  const orgMembers = useQuery({ ...membersQuery(orgSlug), enabled: team.data?.canManage === true });
+  const orgMembers = useQuery({ ...membersQuery(orgSlug), enabled: canManage });
+  const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId }));
+  // A Team's Subscriptions are for its Team owners and Organization admins.
+  const subscriptions = useQuery({
+    ...teamSubscriptionsQuery(orgSlug, teamId),
+    enabled: canManage,
+  });
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  // A change to the last Team owner, waiting for a replacement.
-  const [replacing, setReplacing] = useState<Change | null>(null);
-  const [tab, setTab] = useState<"members" | "app-registrations" | "digest" | "subscriptions">(
-    "members",
-  );
+  const [tab, setTab] = useState<TabValue>("members");
+  // A panel loads once it's first opened, then keeps its state.
+  const [opened, setOpened] = useState<ReadonlySet<TabValue>>(() => new Set(["members"]));
+  const digestPanel = useRef<HTMLDivElement>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
-  const change = useMutation({
-    mutationFn: async ({ member, action, replacement }: Change & { replacement?: string }) => {
-      if (action === "demote") {
-        await setTeamMemberRole(orgSlug, teamId, member.account.id, "member", replacement);
-      } else {
-        await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
-      }
-    },
-    onSuccess: async () => {
-      setReplacing(null);
-      await refresh();
-    },
-  });
-  const promote = useMutation({
-    mutationFn: (accountId: string) => setTeamMemberRole(orgSlug, teamId, accountId, "owner"),
-    onSuccess: refresh,
-  });
-  const add = useMutation({
+  const setRole = useMutation({
     mutationFn: ({ accountId, role }: { accountId: string; role: TeamRole }) =>
-      addTeamMember(orgSlug, teamId, accountId, role),
+      setTeamMemberRole(orgSlug, teamId, accountId, role),
     onSuccess: refresh,
   });
-  const remove = useMutation({
-    mutationFn: (confirmName: string) => deleteTeam(orgSlug, teamId, confirmName),
-    onSuccess: async () => {
-      queryClient.removeQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
-      await refresh();
-      await navigate({ to: "/o/$orgSlug/teams", params: { orgSlug } });
-    },
-  });
+  // Demoting or removing a member, naming a replacement if they're the last
+  // Team owner.
+  const change = async (
+    member: TeamMember,
+    action: MemberChange,
+    replacement: string | undefined,
+  ) => {
+    if (action === "demote") {
+      await setTeamMemberRole(orgSlug, teamId, member.account.id, "member", replacement);
+    } else {
+      await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
+    }
+    await refresh();
+  };
 
   if (team.isPending) {
     return (
@@ -100,314 +119,620 @@ export function TeamPage() {
     );
   }
   if (team.isError) {
+    const notFound = team.error instanceof ApiError && team.error.status === 404;
     return (
       <main className={`${pageWidth} py-8`}>
+        <PageHeader title={notFound ? "Team not found" : "Couldn’t load the Team"} />
         <ErrorAlert error={team.error} />
       </main>
     );
   }
 
-  const { canManage } = team.data;
-  const ownerCount = team.data.owners.length;
-  const myId = me.data?.account.id;
-  const busy = change.isPending || promote.isPending || add.isPending;
-  // Changing the last Team owner needs a replacement.
-  const start = (c: Change) => {
-    if (c.member.role === "owner" && ownerCount === 1) {
-      setReplacing(c);
-    } else {
-      change.mutate(c);
-    }
+  const t = team.data;
+  const openTab = (value: TabValue) => {
+    setTab(value);
+    setOpened((o) => (o.has(value) ? o : new Set([...o, value])));
   };
+  const ownerCount = t.owners.length;
+  const candidates = (orgMembers.data ?? []).filter(
+    (o) => !members.data?.some((m) => m.account.id === o.account.id),
+  );
+
+  const panel = (value: TabValue, content: ReactNode) => (opened.has(value) ? content : null);
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-title">{team.data.name}</h1>
-        <Link
-          to="/o/$orgSlug/subscriptions"
-          params={{ orgSlug }}
-          search={{ subscribe: true, teamIds: [teamId] }}
-          aria-label={`Subscribe to ${team.data.name}’s app registrations`}
-          className="ml-auto rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-100"
-        >
-          Subscribe
-        </Link>
-      </div>
-      <p className="mt-1 text-sm text-stone-600">
-        {canManage
-          ? "You can manage this Team. Every Team keeps at least one Team owner."
-          : "Only Team owners and Organization admins can manage this Team."}
-      </p>
-      <ErrorAlert error={change.error ?? promote.error ?? add.error} />
-
-      <div
-        role="tablist"
-        aria-label="Team"
-        className="mt-6 flex gap-6 border-b border-stone-200 text-sm"
-      >
-        {(
-          [
-            ["members", "Members"],
-            ["app-registrations", "App registrations"],
-            ["digest", "Digest"],
-            // A Team's Subscriptions are for its Team owners and
-            // Organization admins to manage.
-            ...(canManage ? ([["subscriptions", "Subscriptions"]] as const) : []),
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => {
-              setTab(id);
-            }}
-            className={`-mb-px border-b-2 pb-2 ${tab === id ? "border-orange-600 text-stone-900" : "border-transparent text-stone-600 hover:text-stone-900"}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === "digest" && (
-        <div role="tabpanel" aria-label="Digest">
-          <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />
-        </div>
-      )}
-
-      {tab === "app-registrations" && (
-        <div role="tabpanel" aria-label="App registrations">
-          <p className="mt-4 text-sm text-stone-600">
-            The app registrations {team.data.name} claims.{" "}
-            <Link
-              to="/o/$orgSlug/app-registrations"
-              params={{ orgSlug }}
-              search={{ teamId }}
-              className={linkStyles}
-            >
-              Filter them in the master list
-            </Link>
-          </p>
-          <AppRegistrationList orgSlug={orgSlug} filters={{ teamId }} filtered={false} />
-        </div>
-      )}
-
-      {tab === "subscriptions" && canManage && (
-        <div role="tabpanel" aria-label="Subscriptions">
-          <p className="mt-4 text-sm text-stone-600">
-            A Team’s Subscriptions email every member of {team.data.name}, as they are when each
-            event happens. Each person still gets each event once.
-          </p>
-          <SubscriptionsPanel orgSlug={orgSlug} teamId={teamId} />
-        </div>
-      )}
-
-      {tab === "members" && (
-        <div role="tabpanel" aria-label="Members">
-          <Section title="Members">
-            {members.isPending && <Loading />}
-            <ErrorAlert error={members.error} />
-            {members.data && (
-              <Table head={["Name", "Team role", "Last sign-in", ""]}>
-                {members.data.map((m) => {
-                  const self = m.account.id === myId;
-                  return (
-                    <tr key={m.account.id}>
-                      <Cell>
-                        <span className="font-medium">{m.account.displayName}</span>
-                        <span className="block text-xs text-stone-500">
-                          {m.account.email ?? m.account.username}
-                        </span>
-                      </Cell>
-                      <Cell>{teamRoleLabel[m.role]}</Cell>
-                      <Cell className="whitespace-nowrap text-stone-600">
-                        <Time at={m.lastSignInAt} />
-                      </Cell>
-                      <Cell className="whitespace-nowrap text-right">
-                        <span className="inline-flex gap-2">
-                          {canManage && m.role === "member" && (
-                            <Button
-                              disabled={busy}
-                              aria-label={`Make ${m.account.displayName} a Team owner`}
-                              onClick={() => {
-                                promote.mutate(m.account.id);
-                              }}
-                            >
-                              Make Team owner
-                            </Button>
-                          )}
-                          {canManage && m.role === "owner" && (
-                            <Button
-                              disabled={busy}
-                              aria-label={`Make ${m.account.displayName} a Team member`}
-                              onClick={() => {
-                                start({ member: m, action: "demote" });
-                              }}
-                            >
-                              Make Team member
-                            </Button>
-                          )}
-                          {(canManage || self) && (
-                            <ConfirmDialog
-                              label={self ? "Leave Team" : "Remove"}
-                              confirmLabel={
-                                self ? "Leave this Team" : `Remove ${m.account.displayName}`
-                              }
-                              description={
-                                self
-                                  ? `You leave ${team.data.name}. A Team owner can add you back.`
-                                  : `${m.account.displayName} leaves ${team.data.name}. You can add them back.`
-                              }
-                              disabled={busy}
-                              onConfirm={() => {
-                                start({ member: m, action: "remove" });
-                              }}
-                            />
-                          )}
-                        </span>
-                      </Cell>
-                    </tr>
-                  );
-                })}
-              </Table>
-            )}
-            {replacing && (
-              <ReplacementForm
-                change={replacing}
-                candidates={(orgMembers.data ?? []).filter(
-                  (o) => o.account.id !== replacing.member.account.id,
-                )}
-                busy={change.isPending}
-                onConfirm={(replacement) => {
-                  change.mutate({ ...replacing, replacement });
-                }}
-                onCancel={() => {
-                  setReplacing(null);
-                }}
+      <PageHeader
+        title={t.name}
+        pills={
+          t.myRole && (
+            <Pill tone={t.myRole === "owner" ? "accent" : "neutral"}>
+              {teamRoleLabel[t.myRole]}
+            </Pill>
+          )
+        }
+        description={
+          canManage
+            ? "You can manage this Team. Every Team keeps at least one Team owner."
+            : "Only Team owners and Organization admins can manage this Team."
+        }
+        actions={
+          <>
+            {canManage && (
+              <AddMemberDialog
+                orgSlug={orgSlug}
+                team={t}
+                candidates={candidates}
+                loading={orgMembers.isPending || members.isPending}
+                onAdded={refresh}
               />
             )}
-          </Section>
+            <Link
+              to="/o/$orgSlug/subscriptions"
+              params={{ orgSlug }}
+              search={{ subscribe: true, teamIds: [teamId] }}
+              aria-label={`Subscribe to ${t.name}’s app registrations`}
+              className={buttonStyles("ghost")}
+            >
+              <Bell aria-hidden size={15} />
+              Subscribe
+            </Link>
+          </>
+        }
+      />
+      <ErrorAlert error={setRole.error} />
 
-          {canManage && orgMembers.data && members.data && (
-            <AddMemberForm
-              candidates={orgMembers.data.filter(
-                (o) => !members.data.some((m) => m.account.id === o.account.id),
-              )}
-              busy={busy}
-              onAdd={(accountId, role) => {
-                add.mutate({ accountId, role });
-              }}
-            />
-          )}
+      <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
+        <Tabs
+          label="Team"
+          className="min-w-0"
+          value={tab}
+          onValueChange={(v) => {
+            openTab(v as TabValue);
+          }}
+          tabs={[
+            {
+              value: "members",
+              label: "Members",
+              count: members.data?.length,
+              content: (
+                <>
+                  <ErrorAlert error={members.error} />
+                  {!members.isError && (
+                    <Table head={memberColumns} label={`Members of ${t.name}`}>
+                      {members.data === undefined ? (
+                        <SkeletonRows columns={memberColumns.length} />
+                      ) : (
+                        members.data.map((m) => (
+                          <MemberRow
+                            key={m.account.id}
+                            member={m}
+                            team={t}
+                            self={m.account.id === me.data?.account.id}
+                            lastOwner={m.role === "owner" && ownerCount === 1}
+                            candidates={(orgMembers.data ?? []).filter(
+                              (o) => o.account.id !== m.account.id,
+                            )}
+                            busy={setRole.isPending}
+                            onPromote={() => {
+                              setRole.mutate({ accountId: m.account.id, role: "owner" });
+                            }}
+                            onDemote={() => {
+                              setRole.mutate({ accountId: m.account.id, role: "member" });
+                            }}
+                            onChange={(action, replacement) => change(m, action, replacement)}
+                          />
+                        ))
+                      )}
+                    </Table>
+                  )}
+                  {canManage && <DeleteTeamCard orgSlug={orgSlug} team={t} />}
+                </>
+              ),
+            },
+            {
+              value: "app-registrations",
+              label: "App registrations",
+              count: claimed.data,
+              content: panel(
+                "app-registrations",
+                <>
+                  <p className="text-sm text-fg-2">
+                    The app registrations {t.name} claims.{" "}
+                    <Link
+                      to="/o/$orgSlug/app-registrations"
+                      params={{ orgSlug }}
+                      search={{ teamId }}
+                      className={linkStyles}
+                    >
+                      Filter them in the master list
+                    </Link>
+                  </p>
+                  <AppRegistrationList orgSlug={orgSlug} filters={{ teamId }} filtered={false} />
+                </>,
+              ),
+            },
+            {
+              value: "digest",
+              label: "Digest",
+              content: (
+                <div ref={digestPanel} tabIndex={-1} className="outline-none">
+                  {panel("digest", <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />)}
+                </div>
+              ),
+            },
+            ...(canManage
+              ? [
+                  {
+                    value: "subscriptions",
+                    label: "Subscriptions",
+                    count: subscriptions.data?.length,
+                    content: panel(
+                      "subscriptions",
+                      <>
+                        <p className="text-sm text-fg-2">
+                          A Team’s Subscriptions email every member of {t.name}, as they are when
+                          each event happens. Each person still gets each event once.
+                        </p>
+                        <SubscriptionsPanel orgSlug={orgSlug} teamId={teamId} />
+                      </>,
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
 
-          {canManage && (
-            <DeleteTeamForm
-              name={team.data.name}
-              busy={remove.isPending}
-              error={remove.error}
-              onDelete={(confirmName) => {
-                remove.mutate(confirmName);
-              }}
-            />
-          )}
-        </div>
-      )}
+        <aside
+          aria-label={`About ${t.name}`}
+          className="flex flex-col gap-4 max-[1023px]:order-first min-[1024px]:sticky min-[1024px]:top-16"
+        >
+          <AtAGlance orgSlug={orgSlug} team={t} />
+          <TeamDigestCard
+            orgSlug={orgSlug}
+            teamId={teamId}
+            onEdit={() => {
+              flushSync(() => {
+                openTab("digest");
+              });
+              digestPanel.current?.focus();
+            }}
+          />
+        </aside>
+      </div>
     </main>
   );
 }
 
-/** Asks who becomes Team owner in place of the last one. */
-function ReplacementForm({
-  change,
-  candidates,
-  busy,
-  onConfirm,
-  onCancel,
-}: {
-  change: Change;
-  candidates: Member[];
-  busy: boolean;
-  onConfirm: (replacement: string) => void;
-  onCancel: () => void;
-}) {
-  const [replacement, setReplacement] = useState("");
-  const name = change.member.account.displayName;
+/** A count for At a glance, with a placeholder while it loads. */
+function GlanceCount({ count, failed }: { count: number | undefined; failed: boolean }) {
+  if (count !== undefined) return <>{count.toLocaleString()}</>;
+  if (failed) {
+    return (
+      <>
+        <span aria-hidden>–</span>
+        <span className="sr-only">Couldn’t count them</span>
+      </>
+    );
+  }
   return (
-    <form
-      aria-label="Replacement Team owner"
-      className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onConfirm(replacement);
-      }}
-    >
-      <p>
-        {name} is this Team’s only Team owner. Choose who becomes Team owner in their place. They
-        join the Team if they aren’t on it.
-      </p>
-      <div className="mt-3 flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1">
-          Replacement Team owner
-          <select
-            required
-            value={replacement}
-            onChange={(e) => {
-              setReplacement(e.target.value);
-            }}
-            className={inputStyles}
-          >
-            <option value="">Choose a member…</option>
-            {candidates.map((c) => (
-              <option key={c.account.id} value={c.account.id}>
-                {c.account.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button type="submit" variant="danger" disabled={busy || replacement === ""}>
-          {change.action === "demote" ? `Make ${name} a Team member` : `Remove ${name}`}
-        </Button>
-        <Button onClick={onCancel}>Cancel</Button>
-      </div>
-    </form>
+    <>
+      <span className="inline-flex align-middle">
+        <Skeleton className="h-3.5 w-6" />
+      </span>
+      <span className="sr-only">Loading…</span>
+    </>
   );
 }
 
-function AddMemberForm({
+/** The Team in numbers, for the rail. */
+function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
+  const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId: team.id }));
+  const expiring = useQuery(
+    appRegistrationCountQuery(orgSlug, { teamId: team.id, expiringWithinDays: 30 }),
+  );
+  const unmanaged = useQuery(
+    appRegistrationCountQuery(orgSlug, { teamId: team.id, hasUnmanagedClientSecrets: true }),
+  );
+  const rows: { term: string; detail: ReactNode }[] = [
+    { term: "Members", detail: team.memberCount.toLocaleString() },
+    {
+      term: "Claimed app registrations",
+      detail: <GlanceCount count={claimed.data} failed={claimed.isError} />,
+    },
+    {
+      term: "Expiring within 30 days",
+      detail:
+        expiring.data !== undefined && expiring.data > 0 ? (
+          <Pill tone="warning" dot>
+            {expiring.data.toLocaleString()}
+          </Pill>
+        ) : (
+          <GlanceCount count={expiring.data} failed={expiring.isError} />
+        ),
+    },
+    {
+      term: "With unmanaged client secrets",
+      detail: <GlanceCount count={unmanaged.data} failed={unmanaged.isError} />,
+    },
+    { term: "Created", detail: <Time at={team.createdAt} /> },
+  ];
+  return (
+    <Card title="At a glance">
+      <dl className="flex flex-col gap-2 text-sm">
+        {rows.map((r) => (
+          <div key={r.term} className="flex items-center justify-between gap-3">
+            <dt className="text-fg-2">{r.term}</dt>
+            <dd className="text-right font-semibold text-fg tabular-nums">{r.detail}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+}
+
+/**
+ * One Team member. Its one text action changes their Team role; the menu
+ * beside it removes them, or, on your own row, leaves the Team.
+ */
+function MemberRow({
+  member,
+  team,
+  self,
+  lastOwner,
   candidates,
   busy,
-  onAdd,
+  onPromote,
+  onDemote,
+  onChange,
 }: {
+  member: TeamMember;
+  team: Team;
+  self: boolean;
+  /** Whether they're its only Team owner, so a change needs a replacement. */
+  lastOwner: boolean;
+  /** Who could replace them as Team owner. */
   candidates: Member[];
   busy: boolean;
-  onAdd: (accountId: string, role: TeamRole) => void;
+  onPromote: () => void;
+  onDemote: () => void;
+  onChange: (action: MemberChange, replacement: string | undefined) => Promise<void>;
 }) {
-  const [accountId, setAccountId] = useState("");
-  const [role, setRole] = useState<TeamRole>("member");
+  const { account, role } = member;
+  const name = account.displayName;
+  const [changing, setChanging] = useState<MemberChange | null>(null);
+  const roleButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  // Where focus goes once the dialog closes: what opened it, if it's still
+  // there, or else the Members panel.
+  const returnFocus = useRef<RefObject<HTMLButtonElement | null>>(roleButton);
+  const canRemove = team.canManage || self;
+  const removeLabel = self ? "Leave Team" : "Remove";
+
+  const roleAction = team.canManage && (
+    <Button
+      ref={roleButton}
+      size="sm"
+      variant="ghost"
+      // The hidden part of its name stays inside it, not off the side of the page.
+      className="relative"
+      disabled={busy}
+      onClick={() => {
+        if (role === "member") {
+          onPromote();
+        } else if (lastOwner) {
+          returnFocus.current = roleButton;
+          setChanging("demote");
+        } else {
+          onDemote();
+        }
+      }}
+    >
+      {/* Its name is "Make <name> a Team owner", and starts with what it shows.
+          One span, so the button's gap doesn't split the words. */}
+      <span>
+        Make <span className="sr-only">{name} a</span>{" "}
+        {role === "member" ? "Team owner" : "Team member"}
+      </span>
+    </Button>
+  );
+
   return (
-    <Section
-      title="Add a member"
-      description="Anyone in this Organization can join its Teams. Invite people to the Organization first."
+    <tr>
+      <Cell>
+        <div className="flex items-center gap-2.5">
+          <Avatar name={name} size="sm" />
+          <div className="min-w-0">
+            <span className="block font-medium">{name}</span>
+            {(account.email ?? account.username) && (
+              <span className="block text-xs text-fg-3">{account.email ?? account.username}</span>
+            )}
+          </div>
+        </div>
+      </Cell>
+      <Cell>
+        <Pill tone={role === "owner" ? "accent" : "neutral"}>{teamRoleLabel[role]}</Pill>
+      </Cell>
+      <Cell className="whitespace-nowrap text-fg-2">
+        <Time at={member.lastSignInAt} />
+      </Cell>
+      <Cell actions>
+        <div className="inline-flex items-center gap-1">
+          {roleAction}
+          {canRemove &&
+            (roleAction ? (
+              <DropdownMenu
+                align="end"
+                label={`More actions for ${name}`}
+                trigger={
+                  <Button
+                    ref={menuButton}
+                    size="sm"
+                    variant="ghost"
+                    icon={Ellipsis}
+                    aria-label={`More actions for ${name}`}
+                  />
+                }
+              >
+                <DropdownMenuItem
+                  danger
+                  icon={self ? LogOut : UserMinus}
+                  onSelect={() => {
+                    returnFocus.current = menuButton;
+                    setChanging("remove");
+                  }}
+                >
+                  {removeLabel}
+                </DropdownMenuItem>
+              </DropdownMenu>
+            ) : (
+              <Button
+                ref={menuButton}
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  returnFocus.current = menuButton;
+                  setChanging("remove");
+                }}
+              >
+                {removeLabel}
+              </Button>
+            ))}
+        </div>
+        {changing && (
+          <MemberChangeDialog
+            member={member}
+            team={team}
+            self={self}
+            action={changing}
+            lastOwner={lastOwner}
+            candidates={candidates}
+            onConfirm={(replacement) => onChange(changing, replacement)}
+            onClose={() => {
+              setChanging(null);
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              const target = returnFocus.current.current;
+              if (target?.isConnected) {
+                target.focus();
+              } else {
+                document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
+              }
+            }}
+          />
+        )}
+      </Cell>
+    </tr>
+  );
+}
+
+/**
+ * Confirms demoting or removing a Team member. When they're the last Team
+ * owner, it also asks who takes over, as every Team keeps one.
+ */
+function MemberChangeDialog({
+  member,
+  team,
+  self,
+  action,
+  lastOwner,
+  candidates,
+  onConfirm,
+  onClose,
+  onCloseAutoFocus,
+}: {
+  member: TeamMember;
+  team: Team;
+  self: boolean;
+  action: MemberChange;
+  lastOwner: boolean;
+  candidates: Member[];
+  onConfirm: (replacement: string | undefined) => Promise<void>;
+  onClose: () => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const formId = useId();
+  const [open, setOpen] = useState(true);
+  const [replacement, setReplacement] = useState("");
+  const name = member.account.displayName;
+  const confirm = useMutation({
+    mutationFn: () => onConfirm(lastOwner ? replacement : undefined),
+    onSuccess: () => {
+      setOpen(false);
+    },
+  });
+
+  const verb =
+    action === "demote"
+      ? `Make ${name} a Team member`
+      : self
+        ? "Leave this Team"
+        : `Remove ${name}`;
+  const consequence =
+    action === "demote"
+      ? `${name} stays on ${team.name} as a Team member.`
+      : self
+        ? `You leave ${team.name}. A Team owner can add you back.`
+        : `${name} leaves ${team.name}. You can add them back.`;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={setOpen}
+      onCloseAutoFocus={(event) => {
+        onCloseAutoFocus(event);
+        onClose();
+      }}
+      title={`${verb}?`}
+      description={consequence}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            form={formId}
+            variant="danger-solid"
+            disabled={lastOwner && replacement === ""}
+            loading={confirm.isPending}
+          >
+            {verb}
+          </Button>
+        </>
+      }
     >
       <form
-        className="flex flex-wrap items-end gap-3"
+        id={formId}
+        aria-label={lastOwner ? "Replacement Team owner" : verb}
+        className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          onAdd(accountId, role);
-          setAccountId("");
+          confirm.mutate();
         }}
       >
-        <label className="flex flex-col gap-1 text-sm text-stone-700">
-          Organization member
-          <select
+        {lastOwner && (
+          <>
+            <Callout tone="warning">
+              <p>
+                {self ? "You’re" : `${name} is`} this Team’s only Team owner. Choose who becomes
+                Team owner in {self ? "your" : "their"} place. They join the Team if they aren’t on
+                it.
+              </p>
+            </Callout>
+            <Field label="Replacement Team owner">
+              <Select
+                required
+                value={replacement}
+                onChange={(e) => {
+                  setReplacement(e.target.value);
+                }}
+              >
+                <option value="">Choose a member…</option>
+                {candidates.map((c) => (
+                  <option key={c.account.id} value={c.account.id}>
+                    {c.account.displayName}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </>
+        )}
+        <ErrorAlert error={confirm.error} />
+      </form>
+    </Dialog>
+  );
+}
+
+/** Add a member: the page's primary action, opening a dialog. */
+function AddMemberDialog({
+  orgSlug,
+  team,
+  candidates,
+  loading,
+  onAdded,
+}: {
+  orgSlug: string;
+  team: Team;
+  /** The Organization's members who aren't on the Team. */
+  candidates: Member[];
+  loading: boolean;
+  onAdded: () => Promise<unknown>;
+}) {
+  const formId = useId();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [accountId, setAccountId] = useState("");
+  const [role, setRole] = useState<TeamRole>("member");
+  const add = useMutation({
+    mutationFn: () => addTeamMember(orgSlug, team.id, accountId, role),
+    onSuccess: async () => {
+      await onAdded();
+      const name = candidates.find((c) => c.account.id === accountId)?.account.displayName;
+      toast.show({
+        title: `Added ${name ?? "them"} to ${team.name}`,
+        description: `As ${teamRoleLabel[role]}.`,
+      });
+      setOpen(false);
+      setAccountId("");
+      setRole("member");
+    },
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) add.reset();
+        setOpen(o);
+      }}
+      trigger={
+        <Button variant="primary" icon={UserPlus}>
+          Add a member
+        </Button>
+      }
+      title={`Add a member to ${team.name}`}
+      description="Anyone in this Organization can join its Teams. Invite people to the Organization first."
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            disabled={accountId === ""}
+            loading={add.isPending}
+            loadingLabel="Adding…"
+          >
+            Add to Team
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={formId}
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add.mutate();
+        }}
+      >
+        {!loading && candidates.length === 0 && (
+          <Callout tone="info">
+            <p>Everyone in this Organization is already on {team.name}.</p>
+          </Callout>
+        )}
+        <Field label="Organization member">
+          <Select
             required
             value={accountId}
+            disabled={candidates.length === 0}
             onChange={(e) => {
               setAccountId(e.target.value);
             }}
-            className={`${inputStyles} w-64`}
           >
             <option value="">Choose a member…</option>
             {candidates.map((c) => (
@@ -415,69 +740,106 @@ function AddMemberForm({
                 {c.account.displayName}
               </option>
             ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm text-stone-700">
-          Team role
-          <select
+          </Select>
+        </Field>
+        <Field label="Team role">
+          <Select
             value={role}
             onChange={(e) => {
               setRole(e.target.value as TeamRole);
             }}
-            className={inputStyles}
           >
             <option value="member">{teamRoleLabel.member}</option>
             <option value="owner">{teamRoleLabel.owner}</option>
-          </select>
-        </label>
-        <Button type="submit" variant="primary" disabled={busy || accountId === ""}>
-          Add to Team
-        </Button>
+          </Select>
+        </Field>
+        <ErrorAlert error={add.error} />
       </form>
-    </Section>
+    </Dialog>
   );
 }
 
-function DeleteTeamForm({
-  name,
-  busy,
-  error,
-  onDelete,
-}: {
-  name: string;
-  busy: boolean;
-  error: Error | null;
-  onDelete: (confirmName: string) => void;
-}) {
+/** The danger zone: deleting the Team, once its name is typed to confirm. */
+function DeleteTeamCard({ orgSlug, team }: { orgSlug: string; team: Team }) {
+  const formId = useId();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [typed, setTyped] = useState("");
+  const remove = useMutation({
+    mutationFn: () => deleteTeam(orgSlug, team.id, typed),
+    onSuccess: async () => {
+      queryClient.removeQueries({ queryKey: ["orgs", orgSlug, "teams", team.id] });
+      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
+      await navigate({ to: "/o/$orgSlug/teams", params: { orgSlug } });
+    },
+  });
+  const consequence =
+    "This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can’t be undone.";
+
   return (
-    <Section
-      title="Delete this Team"
-      description={`This ends every membership of the Team, releases every app registration it claims and cancels its pending claim requests. It can’t be undone. Type ${name} to confirm.`}
-    >
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onDelete(typed);
+    <Card title="Delete this Team" tone="danger" className="mt-7">
+      <p className="text-sm text-fg-2">{consequence}</p>
+      <Dialog
+        onOpenChange={(o) => {
+          if (!o) {
+            setTyped("");
+            remove.reset();
+          }
         }}
+        trigger={
+          <Button variant="danger" className="mt-3 border-border-strong!">
+            Delete this Team…
+          </Button>
+        }
+        title={`Delete ${team.name}?`}
+        description={consequence}
+        footer={
+          <>
+            <DialogClose>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button
+              type="submit"
+              form={formId}
+              variant="danger-solid"
+              disabled={typed !== team.name}
+              loading={remove.isPending}
+              loadingLabel="Deleting…"
+            >
+              Delete Team
+            </Button>
+          </>
+        }
       >
-        <label className="flex flex-col gap-1 text-sm text-stone-700">
-          Team name
-          <input
-            value={typed}
-            onChange={(e) => {
-              setTyped(e.target.value);
-            }}
-            autoComplete="off"
-            className={`${inputStyles} w-64`}
-          />
-        </label>
-        <Button type="submit" variant="danger" disabled={busy || typed !== name}>
-          Delete Team
-        </Button>
-      </form>
-      <ErrorAlert error={error} />
-    </Section>
+        <form
+          id={formId}
+          aria-label={`Delete ${team.name}`}
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (typed === team.name) remove.mutate();
+          }}
+        >
+          <Field
+            label="Team name"
+            help={
+              <>
+                Type <strong className="font-semibold text-fg">{team.name}</strong> to confirm.
+              </>
+            }
+          >
+            <Input
+              value={typed}
+              onChange={(e) => {
+                setTyped(e.target.value);
+              }}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </Field>
+          <ErrorAlert error={remove.error} />
+        </form>
+      </Dialog>
+    </Card>
   );
 }

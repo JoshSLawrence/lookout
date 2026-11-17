@@ -146,8 +146,7 @@ describe("Organizations", () => {
       ),
     );
     renderApp("/o/contoso/members");
-    const dana = (await screen.findByText("Dana Invitee")).closest("tr");
-    if (!dana) throw new Error("no row for Dana");
+    const dana = await screen.findByRole("row", { name: /Dana Invitee/ });
     expect(within(dana).getByText("Member")).toBeInTheDocument();
     expect(within(dana).getByRole("time")).toHaveAttribute("datetime", "2026-11-14T08:30:00Z");
 

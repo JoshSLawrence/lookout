@@ -233,8 +233,24 @@ describe("My Subscriptions", () => {
 });
 
 describe("a Team's Subscriptions", () => {
+  /** What the Team page's rail loads. */
+  function useTeamRail(canManage: boolean) {
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+      handlers.teamDigest({
+        cadence: "off",
+        time: "08:00",
+        weekday: "monday",
+        timeZone: "UTC",
+        nextDigestAt: null,
+        canManage,
+      }),
+    );
+  }
+
   it("are a Team settings tab for those who manage the Team", async () => {
     useOrg();
+    useTeamRail(true);
     server.use(
       handlers.team(payments),
       handlers.teamMembers({ members: [] }),
@@ -252,8 +268,8 @@ describe("a Team's Subscriptions", () => {
       }),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    await userEvent.click(await screen.findByRole("tab", { name: "Subscriptions" }));
-    const panel = screen.getByRole("tabpanel", { name: "Subscriptions" });
+    await userEvent.click(await screen.findByRole("tab", { name: /^Subscriptions/ }));
+    const panel = screen.getByRole("tabpanel", { name: /^Subscriptions/ });
     expect(
       await within(panel).findByRole("listitem", { name: "Subscription 1" }),
     ).toHaveTextContent("Team: Payments");
@@ -265,12 +281,13 @@ describe("a Team's Subscriptions", () => {
 
   it("aren't shown to a Team member who can't manage the Team", async () => {
     useOrg();
+    useTeamRail(false);
     server.use(
       handlers.team({ ...payments, myRole: "member", canManage: false }),
       handlers.teamMembers({ members: [] }),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    expect(await screen.findByRole("tab", { name: "Members" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Subscriptions" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /^Members/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /^Subscriptions/ })).not.toBeInTheDocument();
   });
 });

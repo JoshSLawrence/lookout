@@ -19,12 +19,14 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
 
   // Avery creates a Team and becomes its Team owner.
   await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
   await page.getByRole("textbox", { name: "Team name" }).fill(team);
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
   await expect(teamRole(page, /Avery Operator/)).toHaveText("Team owner");
 
   // She adds Dana as a Team member.
+  await page.getByRole("button", { name: "Add a member" }).click();
   await page.getByRole("combobox", { name: "Organization member" }).selectOption({
     label: "Dana Invitee",
   });

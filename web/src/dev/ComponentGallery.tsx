@@ -4,8 +4,10 @@ import { Fragment, useState, type ReactNode } from "react";
 import { ThemeToggle } from "../components/ThemeToggle";
 import {
   ActionGroup,
+  Avatar,
   Button,
   Callout,
+  Card,
   Cell,
   Checkbox,
   ConfirmDialog,
@@ -72,6 +74,7 @@ export function ComponentGallery() {
       <TabsDemo />
       <Overlays />
       <Layouts />
+      <Cards />
     </main>
   );
 }
@@ -473,6 +476,41 @@ function Layouts() {
         <span className="text-sm text-fg-2">Secondary text is 13 / 19.</span>{" "}
         <span className="text-xs text-fg-3">Captions are 12 / 16.</span>
       </p>
+    </Section>
+  );
+}
+
+function Cards() {
+  return (
+    <Section
+      title="Cards and avatars"
+      description="A card is one object with internal structure; danger is for a danger zone."
+    >
+      <div className="grid items-start gap-4 sm:grid-cols-3">
+        <Card
+          title="Team digest"
+          actions={
+            <Pill tone="success" dot>
+              Weekly
+            </Pill>
+          }
+          footer={
+            <Button size="xs" variant="ghost">
+              Edit
+            </Button>
+          }
+        >
+          <p className="text-sm text-fg-2">Mondays at 08:00, Europe/London.</p>
+        </Card>
+        <Card title="Delete this Team" tone="danger">
+          <p className="text-sm text-fg-2">It can’t be undone.</p>
+        </Card>
+        <div className="flex items-center gap-3">
+          <Avatar name="Avery Operator" />
+          <Avatar name="Dana Invitee" size="sm" />
+          <span className="text-sm text-fg-2">Avatars: md and sm</span>
+        </div>
+      </div>
     </Section>
   );
 }

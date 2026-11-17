@@ -43,6 +43,22 @@ const orgMembers = {
   members: [orgMember(avery, "admin"), orgMember(blake, "member"), orgMember(dana, "member")],
 };
 
+/** What the Team page loads besides the Team and its members: its rail and tab counts. */
+function teamPageExtras() {
+  return [
+    handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    handlers.teamDigest({
+      cadence: "weekly",
+      time: "08:00",
+      weekday: "monday",
+      timeZone: "Europe/London",
+      nextDigestAt: "2026-11-23T08:00:00Z",
+      canManage: true,
+    }),
+    handlers.teamSubscriptions({ subscriptions: [] }),
+  ];
+}
+
 describe("Teams", () => {
   it("lists Teams and creates one", async () => {
     const sent: unknown[] = [];
@@ -59,6 +75,7 @@ describe("Teams", () => {
       handlers.team({ ...payments, id: "a0a0a0a0-0000-4000-8000-000000000002", name: "Billing" }),
       handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
       handlers.members(orgMembers),
+      ...teamPageExtras(),
     );
     renderApp("/o/contoso/teams");
     const row = (await screen.findByRole("link", { name: "Payments" })).closest("tr");
@@ -66,8 +83,10 @@ describe("Teams", () => {
     expect(within(row).getByText("Avery Operator")).toBeInTheDocument();
     expect(within(row).getByText("—")).toBeInTheDocument();
 
-    await userEvent.type(screen.getByRole("textbox", { name: "Team name" }), "Billing");
-    await userEvent.click(screen.getByRole("button", { name: "Create Team" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create a Team" }));
+    const dialog = screen.getByRole("dialog", { name: "Create a Team" });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Team name" }), "Billing");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Create Team" }));
     expect(await screen.findByRole("heading", { name: "Billing" })).toBeInTheDocument();
     expect(sent).toEqual([{ name: "Billing" }]);
     expect(window.location.pathname).toBe("/o/contoso/teams/a0a0a0a0-0000-4000-8000-000000000002");
@@ -84,20 +103,25 @@ describe("Teams", () => {
       handlers.setTeamMemberRole(teamMember(avery, "member"), (r) => {
         void r.json().then((b: unknown) => sent.push(b));
       }),
+      ...teamPageExtras(),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     expect(await screen.findByRole("heading", { name: "Payments" })).toBeInTheDocument();
     // Members show their last sign-in.
-    const danaRow = (await screen.findByText("Dana Invitee")).closest("tr");
-    if (!danaRow) throw new Error("no row for Dana");
+    const danaRow = await screen.findByRole("row", { name: /Dana Invitee/ });
     expect(within(danaRow).getByRole("time")).toHaveAttribute("datetime", "2026-11-14T08:30:00Z");
 
     await userEvent.click(
       screen.getByRole("button", { name: "Make Avery Operator a Team member" }),
     );
-    const form = await screen.findByRole("form", { name: "Replacement Team owner" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Make Avery Operator a Team member?",
+    });
+    const form = within(dialog).getByRole("form", { name: "Replacement Team owner" });
     expect(sent).toEqual([]);
-    const confirm = within(form).getByRole("button", { name: "Make Avery Operator a Team member" });
+    const confirm = within(dialog).getByRole("button", {
+      name: "Make Avery Operator a Team member",
+    });
     expect(confirm).toBeDisabled();
     await userEvent.selectOptions(
       within(form).getByRole("combobox", { name: "Replacement Team owner" }),
@@ -107,6 +131,195 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(sent).toEqual([{ role: "member", replacementOwnerId: dana.id }]);
     });
+  });
+
+  it("asks for a replacement in the same dialog when the last Team owner leaves", async () => {
+    const removed: { accountId: string | undefined; search: string }[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      handlers.members(orgMembers),
+      handlers.removeTeamMember((r, p) => {
+        removed.push({ accountId: p.accountId, search: new URL(r.url).search });
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const menuButton = await screen.findByRole("button", {
+      name: "More actions for Avery Operator",
+    });
+    await userEvent.click(menuButton);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Leave Team" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
+    const confirm = within(dialog).getByRole("button", { name: "Leave this Team" });
+    expect(confirm).toBeDisabled();
+    await userEvent.selectOptions(
+      within(dialog).getByRole("combobox", { name: "Replacement Team owner" }),
+      "Blake Member",
+    );
+    await userEvent.click(confirm);
+    await waitFor(() => {
+      expect(removed).toEqual([{ accountId: avery.id, search: `?replacementOwnerId=${blake.id}` }]);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(menuButton).toHaveFocus();
+  });
+
+  it("removes a Team member after confirming, with no replacement needed", async () => {
+    const removed: (string | undefined)[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      handlers.members(orgMembers),
+      handlers.removeTeamMember((_, p) => {
+        removed.push(p.accountId);
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More actions for Dana Invitee" }),
+    );
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Dana Invitee?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "Dana Invitee leaves Payments. You can add them back.",
+    );
+    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Dana Invitee" }));
+    await waitFor(() => {
+      expect(removed).toEqual([dana.id]);
+    });
+  });
+
+  it("lets a Team member who can't manage the Team leave it", async () => {
+    const removed: (string | undefined)[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team({ ...payments, owners: [dana], myRole: "member", canManage: false }),
+      handlers.teamMembers({ members: [teamMember(dana, "owner"), teamMember(avery, "member")] }),
+      handlers.removeTeamMember((_, p) => {
+        removed.push(p.accountId);
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    expect(await screen.findByText("Dana Invitee")).toBeInTheDocument();
+    // Only your own row has an action, and nothing changes Team roles.
+    expect(screen.queryByRole("button", { name: /^Make / })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add a member" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Leave Team" }));
+    const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Leave this Team" }));
+    await waitFor(() => {
+      expect(removed).toEqual([avery.id]);
+    });
+  });
+
+  it("adds a member from the Add a member dialog", async () => {
+    const added: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.members(orgMembers),
+      handlers.addTeamMember(teamMember(dana, "owner"), (r) => {
+        void r.json().then((b: unknown) => added.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    const member = within(dialog).getByRole("combobox", { name: "Organization member" });
+    // Avery is on the Team already.
+    expect(within(member).queryByRole("option", { name: "Avery Operator" })).toBeNull();
+    const add = within(dialog).getByRole("button", { name: "Add to Team" });
+    expect(add).toBeDisabled();
+    await userEvent.selectOptions(member, "Dana Invitee");
+    await userEvent.selectOptions(
+      within(dialog).getByRole("combobox", { name: "Team role" }),
+      "Team owner",
+    );
+    await userEvent.click(add);
+    await waitFor(() => {
+      expect(added).toEqual([{ accountId: dana.id, role: "owner" }]);
+    });
+    expect(await screen.findByText("Added Dana Invitee to Payments")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("deletes the Team only once its name is typed", async () => {
+    const deleted: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teams({ teams: [] }),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.members(orgMembers),
+      handlers.deleteTeam((r) => {
+        void r.json().then((b: unknown) => deleted.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const zone = await screen.findByRole("region", { name: "Delete this Team" });
+    await userEvent.click(within(zone).getByRole("button", { name: "Delete this Team…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Payments?" });
+    const name = within(dialog).getByRole("textbox", { name: "Team name" });
+    const confirm = within(dialog).getByRole("button", { name: "Delete Team" });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(name, "payments");
+    expect(confirm).toBeDisabled();
+    // Enter doesn't get round it either.
+    await userEvent.type(name, "{Enter}");
+    expect(deleted).toEqual([]);
+
+    await userEvent.clear(name);
+    await userEvent.type(name, "Payments");
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/o/contoso/teams");
+    });
+    expect(deleted).toEqual([{ confirmName: "Payments" }]);
+  });
+
+  it("has local tabs with counts, aria-controls and arrow keys", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      handlers.members(orgMembers),
+      handlers.entraTenants({ entraTenants: [] }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const members = await screen.findByRole("tab", { name: /^Members, ?2$/ });
+    expect(members).toHaveAttribute("aria-selected", "true");
+    for (const tab of screen.getAllByRole("tab")) {
+      const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
+      expect(panel).toHaveAttribute("role", "tabpanel");
+    }
+
+    members.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    const apps = screen.getByRole("tab", { name: /^App registrations/ });
+    expect(apps).toHaveFocus();
+    expect(apps).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("status")).toHaveTextContent("0 app registrations.");
   });
 
   it("previews a Team ownership transfer, then applies it", async () => {
