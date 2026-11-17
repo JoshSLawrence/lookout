@@ -226,6 +226,34 @@ type Filter struct {
 	// Team, AppRegistration and EntraTenant keep the entries related to
 	// them (Entry.Related). EntraTenant is a tenant ID.
 	Team, AppRegistration, EntraTenant *uuid.UUID
+	// ClaimRequestsSeenBy, if set, leaves out the entries of claim
+	// requests that this member may not see. Other entries stay.
+	ClaimRequestsSeenBy *Viewer
+}
+
+// Viewer is a member who isn't an Organization admin, as the claim
+// requests they may see depend on it: those of their own Teams, and those
+// they acted on themselves, such as submitting one before leaving its
+// Team, as package claims shows them.
+type Viewer struct {
+	Account uuid.UUID
+	Teams   []uuid.UUID
+}
+
+// ForTeamActivity is f for a Team's Activity, which keeps only the entries
+// related to the Team, whatever Team f names.
+func (f Filter) ForTeamActivity(team uuid.UUID) Filter {
+	f.Team = &team
+	return f
+}
+
+// ForAppRegistrationActivity is f for an app registration's Activity,
+// which keeps only the entries related to the app registration, whatever
+// app registration f names. It leaves out f's Entra tenant, which the app
+// registration fixes.
+func (f Filter) ForAppRegistrationActivity(app uuid.UUID) Filter {
+	f.AppRegistration, f.EntraTenant = &app, nil
+	return f
 }
 
 func (f Filter) validate() error {
@@ -298,6 +326,19 @@ func (f Filter) listSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx
 	}
 	if f.EntraTenant != nil {
 		add("e.entra_tenant_id = @entra_tenant_id", "entra_tenant_id", *f.EntraTenant)
+	}
+	if v := f.ClaimRequestsSeenBy; v != nil {
+		// Unlike the filters above, this one only removes entries, so it
+		// needs no index of its own: the entries are already one app
+		// registration's or Team's.
+		claimRequests := make([]string, len(ClaimRequestActions))
+		for i, a := range ClaimRequestActions {
+			claimRequests[i] = string(a)
+		}
+		add("(e.action <> ALL (@claim_request_actions::text[]) OR e.team_id = ANY (@viewer_teams::uuid[]) "+
+			"OR e.actor_account_id = @viewer)", "claim_request_actions", claimRequests)
+		args["viewer_teams"] = append([]uuid.UUID{}, v.Teams...)
+		args["viewer"] = v.Account
 	}
 
 	var actions []Action
