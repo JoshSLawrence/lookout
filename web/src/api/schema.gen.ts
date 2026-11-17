@@ -310,8 +310,43 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Organization members */
+        /**
+         * List Organization members
+         * @description Organization admins only (ADR-0012). Other members find people with
+         *     GET /api/v1/orgs/{orgSlug}/member-search instead.
+         */
         get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/member-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Organization members
+         * @description Any member. Finds Organization members whose display name, email or
+         *     username contains `q`, ignoring case, such as to pick someone to add
+         *     to a Team. It returns only who they are: no role, sign-in times or
+         *     Teams (ADR-0012). Members whose display name starts with `q` come
+         *     first, then by display name. Only this Organization's members are
+         *     ever returned.
+         *
+         *     Each Account that isn't an Organization admin may search about 30
+         *     times a minute, in bursts of up to 10, so the search can't rebuild
+         *     the member directory; past that it answers 429
+         *     `member_search_rate_limited` with `Retry-After`. Organization admins
+         *     aren't limited.
+         */
+        get: operations["searchMembers"];
         put?: never;
         post?: never;
         delete?: never;
@@ -329,9 +364,10 @@ export interface paths {
         };
         /**
          * Get an Organization member and their Teams
-         * @description Any member. The member, and each Team they're on with their role
-         *     there. `lastTeamOwner` marks the Teams where removing them from the
-         *     Organization needs a replacement Team owner.
+         * @description Organization admins only (ADR-0012). The member, and each Team
+         *     they're on with their role there. `lastTeamOwner` marks the Teams
+         *     where removing them from the Organization needs a replacement Team
+         *     owner.
          */
         get: operations["getMember"];
         put?: never;
@@ -522,7 +558,10 @@ export interface paths {
         };
         /**
          * List a Team's members
-         * @description Any member. Every Team member and Team owner, with their last sign-in.
+         * @description The Team's own Team members and Team owners, and Organization
+         *     admins. Every Team member and Team owner, with their last sign-in
+         *     for Organization admins only. Anyone else in the Organization gets 403 `team_member_required`:
+         *     they see only the Team's owners, in the Team's `owners` (ADR-0012).
          */
         get: operations["listTeamMembers"];
         put?: never;
@@ -2149,6 +2188,10 @@ export interface components {
         MemberList: {
             members: components["schemas"]["Member"][];
         };
+        MemberSearchResults: {
+            /** @description The matching Organization members' Accounts. */
+            accounts: components["schemas"]["AccountSummary"][];
+        };
         SetMemberRoleRequest: {
             role: components["schemas"]["Role"];
         };
@@ -2182,7 +2225,12 @@ export interface components {
             createdAt: string;
             /** @description How many Team members and Team owners it has. */
             memberCount: number;
-            /** @description The Team owners, by name. There's always at least one. */
+            /**
+             * @description The Team owners, by name. There's always at least one. Every
+             *     Organization member sees them, so they know whom to ask about
+             *     the Team; its other members are listed only to its own Team
+             *     members and Organization admins (ADR-0012).
+             */
             owners: components["schemas"]["AccountName"][];
             /**
              * @description The signed-in Account's role in the Team, or null if it isn't on it.
@@ -2218,8 +2266,12 @@ export interface components {
             role: components["schemas"]["TeamRole"];
             /** Format: date-time */
             addedAt: string;
-            /** Format: date-time */
-            lastSignInAt: string;
+            /**
+             * Format: date-time
+             * @description When they last signed in. Only Organization admins see it
+             *     (ADR-0012); for anyone else it's left out.
+             */
+            lastSignInAt?: string;
         };
         TeamMemberList: {
             members: components["schemas"]["TeamMember"][];
@@ -4048,7 +4100,54 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    searchMembers: {
+        parameters: {
+            query: {
+                /**
+                 * @description What to look for: 2 to 100 characters, not counting spaces at
+                 *     either end. It's matched as typed, so `%` and `_` match
+                 *     themselves.
+                 */
+                q: string;
+                /** @description The most members to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching members, at most `limit` of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberSearchResults"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description This Account searched members too often. The message says when to try again. */
+            429: {
+                headers: {
+                    /** @description Seconds until this Account can search again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getMember: {
@@ -4075,6 +4174,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -4410,6 +4510,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
