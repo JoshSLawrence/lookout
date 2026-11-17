@@ -1,22 +1,19 @@
-Rotation failed: {{.AppRegistrationName}}
+{{define "title"}}A Rotation binding of {{.AppRegistrationName}} is failing{{end}}
 
-Lookout couldn't rotate the client secret of the app registration
-{{.AppRegistrationName}} in {{.OrganizationName}} into the Key Vault secret
-{{.KeyVaultSecretName}} in {{.VaultURI}}, for the {{.TeamName}} Team. It has
-failed {{if eq .Failures 1}}once{{else}}{{.Failures}} times in a row{{end}}
-{{- if and (lt .Failures failingAfter) .CurrentExpiresAt}}, and its current client secret expires within
-three days{{end}}, so the Rotation binding is now failing.
-{{if .CurrentExpiresAt}}
-The current client secret expires {{date .CurrentExpiresAt}}. Nothing using it
-breaks before then, but fix this before it does.
-{{end}}
+{{- define "body" -}}
+Lookout couldn’t rotate the client secret of the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, into the Key Vault secret {{.KeyVaultSecretName}}. It has failed {{if eq .Failures 1}}once{{else}}{{.Failures}} times in a row{{end}}{{if and (lt .Failures failingAfter) .CurrentExpiresAt}}, and its current client secret expires within three days{{end}}, so the Rotation binding is now failing.
+
+{{deflist
+  (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
+  (and .CurrentExpiresAt (row "Current client secret expires" "text" (date .CurrentExpiresAt)))}}
+
 What went wrong, and what to do:
 {{.Error}}
 
-Lookout keeps trying. Once it's fixed, you can force a rotation from the
-app registration's page.
-{{if .AppRegistrationURL}}
-Open the app registration:
+{{if .CurrentExpiresAt}}Nothing using the current client secret breaks before it expires, but fix this before then. {{end}}Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.
+{{- if .AppRegistrationURL}}
 
+Open the app registration:
 {{.AppRegistrationURL}}
-{{end}}
+{{- end}}
+{{- end}}

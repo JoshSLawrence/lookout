@@ -1,16 +1,17 @@
-You're invited to join {{.OrganizationName}} on Lookout
+{{define "title"}}You’re invited to join {{.OrganizationName}}{{end}}
 
+{{- define "body" -}}
 {{.InvitedBy}} invited you to join {{.OrganizationName}} on Lookout.
 
-Organization: {{.OrganizationName}}
-Invited by: {{.InvitedBy}}
-Expires: {{date .ExpiresAt}}
+{{deflist
+  (row "Organization" "text" .OrganizationName)
+  (row "Invited by" "text" .InvitedBy)
+  (row "Expires" "text" (date .ExpiresAt))}}
 
-To accept, sign in to Lookout with the Microsoft Entra account whose user
-principal name (UPN) is the address this email was sent to, then accept the
-Invitation on your Account page:
+To accept, sign in with the Microsoft Entra account whose user principal name (UPN) is the address this email was sent to, then accept the Invitation on your Account page.
 
+Open your Account page:
 {{.AccountURL}}
 
-If you weren't expecting it, you can ignore this email or decline the
-Invitation on your Account page.
+If you weren’t expecting it, you can ignore this email or decline the Invitation on your Account page.
+{{- end}}

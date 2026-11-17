@@ -1,10 +1,10 @@
-This is a test email from Lookout.
+{{define "title"}}This is a test email from Lookout{{end}}
 
-{{.SentBy}} sent it to check the Mail connection of {{.OrganizationName}}.
-It arrived, so Lookout can send notification email through it.
+{{- define "body" -}}
+{{.SentBy}} sent it to check the Mail connection of {{.OrganizationName}}. It arrived, so Lookout can send notification email through it.
 {{- if .SettingsURL}}
 
-Open the Mail connection's settings:
-
+Open the Mail connection’s settings:
 {{.SettingsURL}}
+{{- end}}
 {{- end}}

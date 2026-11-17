@@ -60,7 +60,7 @@ func TestMembershipRequestTemplates(t *testing.T) {
 				t.Errorf("subject = %q, want %q", msg.Subject, c.subject)
 			}
 			for _, want := range c.says {
-				if !strings.Contains(msg.Text, want) {
+				if !strings.Contains(flatText(msg.Text), want) {
 					t.Errorf("text doesn't say %q:\n%s", want, msg.Text)
 				}
 				if !strings.Contains(msg.HTML, strings.ReplaceAll(want, "&", "&amp;")) {

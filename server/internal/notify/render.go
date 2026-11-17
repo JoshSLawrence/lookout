@@ -299,7 +299,8 @@ func markPart() mail.InlinePart {
 }
 
 // kind is how one Kind of event is rendered. Each has three templates in
-// templates/: <kind>.subject.tmpl and <kind>.txt.tmpl (text/template) and
+// templates/: <kind>.subject.tmpl and <kind>.txt.tmpl (text/template),
+// which defines "title" and "body" for layout.txt.tmpl's frame, and
 // <kind>.html.tmpl (html/template), which defines "content", and may define
 // "preheader", for layout.html.tmpl's frame, using the partials in
 // components.html.tmpl.
@@ -319,6 +320,10 @@ type kind struct {
 // own: the layout and the components, so that a kind's "preheader"
 // replaces the components' empty one.
 var htmlFiles = []string{"templates/layout.html.tmpl", "templates/components.html.tmpl"}
+
+// textLayout is the template every kind's text is parsed with, before its
+// own: the frame around its "title" and "body".
+const textLayout = "templates/layout.txt.tmpl"
 
 // textFuncs are the funcs of every template: funcs, and clockFuncs, which
 // render binds to its clock.
@@ -351,7 +356,8 @@ func parse(name string, data func() any) kind {
 	return kind{
 		data:    data,
 		subject: texttemplate.Must(texttemplate.New(name+".subject.tmpl").Funcs(textFuncs()).ParseFS(templateFS, "templates/"+name+".subject.tmpl")),
-		text:    texttemplate.Must(texttemplate.New(name+".txt.tmpl").Funcs(textFuncs()).ParseFS(templateFS, "templates/"+name+".txt.tmpl")),
+		text: texttemplate.Must(texttemplate.New(name+".txt.tmpl").Funcs(textTemplateFuncs()).
+			ParseFS(templateFS, textLayout, "templates/"+name+".txt.tmpl")),
 		html: htmltemplate.Must(htmltemplate.New(name+".html.tmpl").Funcs(htmlFuncs()).
 			ParseFS(templateFS, append(slices.Clone(htmlFiles), "templates/"+name+".html.tmpl")...)),
 	}
@@ -443,13 +449,15 @@ func render(k Kind, raw []byte, to, baseURL string, now time.Time) (mail.Message
 		return mail.Message{}, fmt.Errorf("render the %s subject: %w", k, err)
 	}
 	subj := strings.Join(strings.Fields(subject), " ")
-	text, err := executeText(spec.text, now, data)
-	if err != nil {
-		return mail.Message{}, fmt.Errorf("render the %s text: %w", k, err)
-	}
 	view := emailView{Subject: subj, To: to, OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data}
 	if f, ok := data.(footerLinker); ok {
 		view.FooterLink = f.footerLink()
+	}
+	text, err := executeTextEmail(spec.text, now, textView{
+		To: to, OrganizationName: org.OrganizationName, BaseURL: baseURL, FooterLink: view.FooterLink,
+	}, data)
+	if err != nil {
+		return mail.Message{}, fmt.Errorf("render the %s text: %w", k, err)
 	}
 	html, err := executeHTML(spec.html, now, view)
 	if err != nil {

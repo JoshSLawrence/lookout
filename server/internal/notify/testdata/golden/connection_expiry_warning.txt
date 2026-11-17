@@ -1,13 +1,26 @@
-Expiry warning: the Entra connection of Contoso
+Lookout · Contoso
 
-The client secret of the Entra connection of Contoso in Contoso, on the app
-registration Lookout (Contoso), expires 2 Dec 2026, 09:30 UTC.
-Once it expires, Lookout can't use the connection until an
-Organization admin enters a new client secret.
+The client secret of the Entra connection of Contoso expires soon
+=================================================================
 
-Why Lookout isn't rotating it:
-Self-rotation is off for this connection. Turn it on, or enter a new client secret before it expires.
+The client secret of the Entra connection of Contoso, on the app
+registration Lookout (Contoso), expires on 2 Dec 2026, 09:30 UTC. Once
+it expires, Lookout can’t use the connection until an Organization admin
+enters a new client secret.
 
-Open the connection's settings:
+  Connection        Entra connection of Contoso
+  App registration  Lookout (Contoso)
+  Expires           2 Dec 2026, 09:30 UTC
 
+Why Lookout isn’t rotating it:
+Self-rotation is off for this connection. Turn it on, or enter a new
+client secret before it expires.
+
+Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/settings/entra-tenants
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection.
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example

@@ -1,16 +1,17 @@
-Deleted in Entra: {{.AppRegistrationName}}
+{{define "title"}}{{.AppRegistrationName}} was deleted in Entra{{end}}
 
-The app registration {{.AppRegistrationName}} in {{.OrganizationName}}, which the
-{{.TeamName}} Team claims, was deleted in Entra. Lookout has paused its Rotation
-bindings:
-{{range .Bindings}}
-  - {{.}}{{end}}
+{{- define "body" -}}
+The app registration {{.AppRegistrationName}}, which the {{.TeamName}} Team claims, was deleted in Entra, so Lookout has paused its Rotation bindings.
 
-Nothing rotates or is cleaned up while it's deleted. If it's restored in
-Entra by {{date .RestoreBy}}, the bindings resume, with its claim and Notes.
-After that, Lookout drops it, with its bindings.
-{{if .AppRegistrationURL}}
+{{deflist
+  (bindingRows "Rotation binding" .Bindings)
+  (row "Restore by" "text" (date .RestoreBy))}}
+
+{{h2 "What happens next"}}
+Nothing rotates or is cleaned up while it’s deleted. If it’s restored in Entra by {{date .RestoreBy}}, the bindings resume, with its claim and Notes. After that, Lookout drops it, with its bindings.
+{{- if .AppRegistrationURL}}
+
 Open the app registration:
-
 {{.AppRegistrationURL}}
-{{end}}
+{{- end}}
+{{- end}}

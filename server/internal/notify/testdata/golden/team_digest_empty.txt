@@ -1,7 +1,12 @@
+Lookout · Contoso
+
 Team digest for Payments
+========================
+
 Weekly digest · Payments Team · times in Europe/London
 
-What happened to the Payments Team’s claimed app registrations in Contoso, and what’s due before the next digest.
+What happened to the Payments Team’s claimed app registrations in
+Contoso, and what’s due before the next digest.
 
 Since the last digest
 ---------------------
@@ -13,6 +18,10 @@ Coming up before the next digest
 Until Mon 23 Nov, 09:46 GMT
 Nothing to report.
 
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection.
 Change this digest’s settings:
 https://lookout.contoso.example/o/contoso/teams/1
-
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example

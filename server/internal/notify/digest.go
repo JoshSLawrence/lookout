@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	// The IANA time zone database, built in, so digests render in their
 	// time zone whatever the host or image provides.
@@ -124,15 +123,13 @@ type digestView struct {
 	// Preheader is the inbox preview: each section's counts.
 	Preheader string
 	Sections  []digestSectionView
-	// SettingsURL is where the digest's settings are changed.
-	SettingsURL string
 }
 
 // digestSectionView is one section of a digest, laid out.
 type digestSectionView struct {
-	// Heading is the section's h2, Rule its underline in the text part,
-	// and Aside its period, on the heading's right.
-	Heading, Rule, Aside string
+	// Heading is the section's h2, and Aside its period, on the heading's
+	// right.
+	Heading, Aside string
 	// Any is whether the section has anything to report.
 	Any bool
 	// Pills are its counts, and Counts the same as text.
@@ -171,7 +168,7 @@ func newDigestView(d DigestData) (digestView, error) {
 	}
 	clock := digestClock{loc: loc, year: d.PeriodEnd.In(loc).Year()}
 
-	v := digestView{Cadence: "Weekly digest", SettingsURL: d.SettingsURL}
+	v := digestView{Cadence: "Weekly digest"}
 	if d.Cadence == "daily" {
 		v.Cadence = "Daily digest"
 	}
@@ -218,7 +215,7 @@ func newDigestView(d DigestData) (digestView, error) {
 // look is the text of the link to s.SkippedURL.
 func newDigestSection(s DigestSection, clock digestClock, heading, aside, caption, seeAll, look string) (digestSectionView, error) {
 	v := digestSectionView{
-		Heading: heading, Rule: strings.Repeat("-", utf8.RuneCountInString(heading)), Aside: aside,
+		Heading: heading, Aside: aside,
 		Any: s.Total > 0 || len(s.Items) > 0,
 	}
 	var counts []string

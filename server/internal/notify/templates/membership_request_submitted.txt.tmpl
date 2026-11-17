@@ -1,12 +1,17 @@
-{{.RequestedBy}} asks to join the {{.TeamName}} Team
+{{define "title"}}{{.RequestedBy}} asks to join the {{.TeamName}} Team{{end}}
 
-{{.RequestedBy}} asked to join the {{.TeamName}} Team in {{.OrganizationName}}
-as a Team member. One of its Team owners, or an Organization admin, must
-approve or deny the request.
-{{if .Message}}
+{{- define "body" -}}
+{{.RequestedBy}} asked to join the {{.TeamName}} Team as a Team member. One of its Team owners, or an Organization admin, must approve or deny the request.
+
+{{deflist
+  (row "Team" "text" .TeamName)
+  (row "Requested by" "text" .RequestedBy)}}
+{{- if .Message}}
+
 Message:
 {{.Message}}
-{{end}}
-Approve or deny it on the Requests page:
+{{- end}}
 
+Open the Requests page:
 {{.RequestsURL}}
+{{- end}}

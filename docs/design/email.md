@@ -265,19 +265,19 @@ Outside the card, 12/18 `fg-3`, two lines:
 
 ### 3.9 Plain-text part
 
-A shared `layout.txt.tmpl` with the same frame as the HTML, so both parts say the same thing in the same order:
+A shared `layout.txt.tmpl` with the same frame as the HTML, so both parts say the same thing in the same order (`testdata/golden/heads_up.txt`):
 
 ```
 Lookout · Contoso
 
-Heads-up: a client secret of Payroll API rotates on 2 Nov 2026
-==============================================================
+A client secret of Payroll API rotates soon
+===========================================
 
 Lookout will rotate the current client secret of the app registration
-Payroll API, claimed by the Payments Team, on 2 Nov 2026, 09:30 UTC.
+Payroll API, claimed by the Payments Team, on 23 Nov 2026, 09:30 UTC.
 
   Client secret  payroll-prod
-  Key ID         5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f
+  Key ID         5f0c0000-0000-4000-8000-000000000001
   Hint           Ab1
   Expires        2 Dec 2026, 09:30 UTC
   Writes to      payroll-client-secret
@@ -291,11 +291,13 @@ Open the app registration:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c…
 
 --
-Lookout sent this to blake@contoso.example through Contoso's Mail
-connection. Manage your notifications: https://lookout.contoso.example/account
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection.
+Manage your notifications: https://lookout.contoso.example/account
+Open Lookout: https://lookout.contoso.example
 ```
 
-A `wrap` template func (72 columns, never wrapping inside a URL or a key ID) replaces hand-wrapping, so long names can't push lines past 78. Every kind gets a title line, a labelled link line and the footer. The `--` signature separator is the convention clients recognise.
+Each `<kind>.txt.tmpl` defines `title`, the same words as the HTML's `<h1>`, and `body`, which follows the HTML's card: its lede, definition table, callouts, `h2`s and button. The layout frames them: a header, the title underlined with `=`, the body, and a footer that says what the HTML's does, in the same order, a digest's "Change this digest’s settings" first. The body's paragraphs are written one per line, and the layout's `wrap` wraps them at 72 columns, never inside a word, so a URL, key ID or vault URI is never broken, only moved to a line of its own; a wrapped line keeps its indent. `deflist` takes the same `row`s as the HTML's `deftable` and aligns them two spaces in, wrapping values beside their labels; `h2` underlines a heading with `-`. Each button becomes a labelled link: its label and a colon, then the URL on its own line. The `-- ` signature separator, with its trailing space, is the convention clients recognise.
 
 ### 3.10 Dark-mode handling
 
@@ -473,7 +475,7 @@ All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.
 | `invitation` | Pill `Invitation` (accent); definition rows: Organization, Invited by, Expires; the UPN sentence as its own short paragraph; "If you weren't expecting it…" stays in the footer area of the card. |
 | `mail_connection_test` | Pill `Test email` (info); keep it short; this is the email admins judge the design by, so it should show the header, a pill, a button ("Open the Mail connection's settings") and the footer. |
 | `digest` (Team and Organization) | §3.7 list and count pills; eyebrow `Weekly digest · Payments Team · times in Europe/London`; period and "Until" on the section header line; "See all N …" link text; "Nothing." becomes "Nothing to report." in `fg-3`; settings link moves to the footer; the Skipped note stays under the section it applies to. Text part gets the same section frame. |
-| All `*.txt.tmpl` | Share `layout.txt.tmpl` (§3.9); `wrap`; title line, labelled link, footer. |
+| All `*.txt.tmpl` | Share `layout.txt.tmpl` (§3.9); `wrap`, `deflist` and `h2`; the HTML's title, labelled links, footer. |
 
 ## 5. Accessibility
 
@@ -512,5 +514,6 @@ Decided on 17 Nov 2026:
 - **Digests.** `TestDigestTemplates` checks a Team and an Organization digest: periods and times in the time zone, the count pills' tones, the item table, "See all" wording, the settings link in the footer, escaping and `javascript:` links. `TestDigestSeeAll` and `TestDigestClock` cover the wording and the times, `TestFullDigestFits` that a digest of `MaxDigestItems` items per section stays under 100 KB, so Gmail doesn't clip it, and in package `digest`, `TestCountsHaveTones` that every count has a tone.
 - **Samples for review.** `mise run email:samples [dir]` renders the same set and the galleries, through the real `render` and frame, into `dir` (default `email-samples/`, which git ignores). Open the HTML in a browser at 600 px and 375 px, light and dark, or send it to real mail clients.
 - **Design checks over every sample and gallery.** `TestEmailFrame` (title, colour-scheme metas, style blocks, Outlook wrapper, article wrapper, footer), `TestDarkModeCoversEveryColour`, `TestTextContrast`; and over the sources, `TestLayoutTablesArePresentation`, `TestTemplateHexesAreTokens`, `TestEmailTokensMatchWeb`, `TestEmailTokensMatchDoc` and `TestEmailContrast`.
+- **Plain text.** Over every sample: `TestTextSaysWhatTheHTMLSays` finds each URL and key ID of the HTML, links and text, in the text part; `TestTextLinesFit` fails a line over 78 columns that isn't only a URL; `TestTextFrame` checks the header, that the title is the HTML's `<h1>` underlined, and the footer; `TestTextSurvivesMIME` composes the email and decodes the quoted-printable text part back to the bytes `render` produced. `TestWrapText`, `TestTextDefList` and `TestUnderline` cover the funcs.
 - **Components.** `TestComponentTones` renders each tone's pill (both forms) and callout and checks each one's text and fill against the text pairs table, in light and dark. `TestExpiryPill` and `TestTemplatesReadRendersClock` cover the clock, `TestComponentArguments` the funcs' checks, `TestComponentsEscape` the escaping and `TestPreheader` the preheader.
 - **Brand mark and MIME.** `TestEveryEmailCarriesTheMark` and `TestMarkIsTheIcon` (§3.4). In `server/internal/mail`, `TestComposeGolden` compares `Compose`'s output with `testdata/{alternative,related}.eml`, `TestComposeWithInlineParts` parses a message with the mark back with `net/mail` and `mime/multipart`, and `TestGraphSendsTheMarkAndHeaders` checks the base64 body sent to `sendMail` (§3.13). `TestDeliveredEmailCarriesTheMarkAndHeaders` checks what the Deliverer sends, and `web/e2e/mail.spec.ts` checks the same in Mailpit. The samples `mise run email:samples` writes don't carry the mark, so a browser shows the fallback tile.
