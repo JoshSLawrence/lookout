@@ -130,6 +130,10 @@ type Rotator struct {
 	outcomes *prometheus.CounterVec
 	// Now is the clock; tests replace it.
 	Now func() time.Time
+	// RemoveWait is how long to wait between reads looking for a lost
+	// client secret, and between tries to remove one: by default
+	// removeWait. Tests shorten it.
+	RemoveWait time.Duration
 }
 
 // RotatorOptions configure a Rotator.
@@ -157,7 +161,7 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 	}
 	r := &Rotator{
 		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, keyVault: o.KeyVault, recorder: o.Recorder,
-		suffixes: o.ExtraSuffixes, baseURL: o.PublicBaseURL, log: o.Log, Now: time.Now,
+		suffixes: o.ExtraSuffixes, baseURL: o.PublicBaseURL, log: o.Log, Now: time.Now, RemoveWait: removeWait,
 	}
 	if o.Metrics != nil {
 		r.outcomes = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -503,7 +507,7 @@ func (r *Rotator) failCheck(ctx context.Context, log *slog.Logger, row dbq.LockB
 }
 
 // orphanReads is how often a rotation whose addPassword answer was lost
-// reads the app registration looking for the client secret, removeWait
+// reads the app registration looking for the client secret, RemoveWait
 // apart: Graph's reads can lag its writes.
 const orphanReads = 3
 
@@ -592,7 +596,7 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(removeWait):
+		case <-time.After(r.RemoveWait):
 		}
 	}
 	switch {
@@ -658,7 +662,7 @@ func (r *Rotator) orphan(row dbq.LockBindingForRotationRow, s azure.ClientSecret
 }
 
 // removeAttempts is how often a failed rotation tries to remove the client
-// secret it created, removeWait apart: Graph may not have seen a client
+// secret it created, RemoveWait apart: Graph may not have seen a client
 // secret it created moments ago.
 const (
 	removeAttempts = 4
@@ -677,7 +681,7 @@ func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantG
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(removeWait):
+		case <-time.After(r.RemoveWait):
 		}
 	}
 	if err != nil {

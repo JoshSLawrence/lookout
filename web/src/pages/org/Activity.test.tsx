@@ -111,6 +111,7 @@ function filterOptions() {
       ],
     }),
     handlers.teams({ teams: [payments] }),
+    handlers.teamsById([payments]),
     handlers.entraTenants({ entraTenants: [] }),
     handlers.auditActions({
       groups: [
@@ -300,10 +301,8 @@ describe("an app registration's Activity", () => {
     expect(
       within(filters).queryByRole("combobox", { name: "App registration" }),
     ).not.toBeInTheDocument();
-    await userEvent.selectOptions(
-      within(filters).getByRole("combobox", { name: "Team" }),
-      payments.id,
-    );
+    await userEvent.type(within(filters).getByRole("combobox", { name: "Team" }), "pay");
+    await userEvent.click(await within(filters).findByRole("option", { name: "Payments" }));
     await waitFor(() => {
       expect(asked.at(-1)?.get("teamId")).toBe(payments.id);
     });
@@ -314,9 +313,7 @@ describe("an app registration's Activity", () => {
     await userEvent.click(hide);
     expect(panel).not.toBeVisible();
     await userEvent.click(within(activity).getByRole("button", { name: "Show Activity" }));
-    expect(within(panel ?? activity).getByRole("combobox", { name: "Team" })).toHaveValue(
-      payments.id,
-    );
+    expect(within(panel ?? activity).getByText("Team: Payments")).toBeInTheDocument();
     expect(asked).toHaveLength(requests);
   });
 

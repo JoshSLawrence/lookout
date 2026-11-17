@@ -81,6 +81,28 @@ export function selfRotation(overrides: Partial<SelfRotation> = {}): SelfRotatio
   };
 }
 
+type Team = ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}", "get", 200>;
+
+/**
+ * count Teams, "Team 0001" onward, that the signed-in Account isn't on:
+ * more than the API lists at once when count is over 500.
+ */
+export function manyTeams(count: number): Team[] {
+  return Array.from({ length: count }, (_, i) => {
+    const n = String(i + 1).padStart(4, "0");
+    return {
+      id: `7e7e7e7e-0000-4000-9000-00000000${n}`,
+      name: `Team ${n}`,
+      createdAt: "2026-11-01T00:00:00Z",
+      memberCount: 1,
+      owners: [{ id: "99999999-0000-4000-8000-000000000009", displayName: "Blake Member" }],
+      myRole: null,
+      canManage: false,
+      myMembershipRequest: null,
+    };
+  });
+}
+
 export const contoso: MyOrganization = {
   id: "c0c0c0c0-0000-4000-8000-000000000001",
   slug: "contoso",
@@ -231,8 +253,51 @@ export const handlers = {
       onRequest,
     ),
 
-  teams: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/teams", 200, body),
+  /**
+   * The Organization's Teams, filtered and bounded by the request's q, mine
+   * and limit as the API does, with total counting every match.
+   */
+  teams: (
+    { teams }: { teams: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>["teams"] },
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/teams"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const q = (search.get("q") ?? "").trim().toLowerCase();
+      const mine = search.get("mine") === "true";
+      const limit = Number(search.get("limit") ?? 200);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+        return HttpResponse.json(
+          { code: "bad_request", message: "invalid Team filter: limit must be between 1 and 500." },
+          { status: 400 },
+        );
+      }
+      const matches = teams.filter(
+        (t) => t.name.toLowerCase().includes(q) && (!mine || t.myRole !== null),
+      );
+      return HttpResponse.json({ teams: matches.slice(0, limit), total: matches.length });
+    }),
+
+  /** Looks up each of these Teams by ID, as GET .../teams/{teamId} does; any other is not found. */
+  teamsById: (
+    teams: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}", "get", 200>[],
+    onRequest: (teamId: string) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}"), ({ params }) => {
+      const teamId = String(params.teamId);
+      onRequest(teamId);
+      const team = teams.find((t) => t.id === teamId);
+      return team
+        ? HttpResponse.json(team)
+        : HttpResponse.json(
+            {
+              code: "not_found",
+              message: "This Organization has no Team with this ID. Reload the list of Teams.",
+            },
+            { status: 404 },
+          );
+    }),
 
   createTeam: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "post", 201>,
@@ -279,6 +344,18 @@ export const handlers = {
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "post", 201>,
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) => json("post", "/api/v1/orgs/{orgSlug}/invitations", 201, body, onRequest),
+
+  resendInvitation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", 200, body, onRequest),
+
+  revokeInvitation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", 200, body, onRequest),
 
   entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
@@ -516,6 +593,122 @@ export const handlers = {
     json(
       "post",
       "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
+      200,
+      body,
+      onRequest,
+    ),
+
+  createMembershipRequest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", 201, body, onRequest),
+
+  /** Refuses a Membership request: 409 for a duplicate, or 429, with Retry-After, past the budget. */
+  createMembershipRequestFails: (status: 409 | 429, code: string, message: string) =>
+    http.post(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests"), () =>
+      HttpResponse.json(
+        { code, message },
+        { status, headers: status === 429 ? { "Retry-After": "1800" } : {} },
+      ),
+    ),
+
+  denyClaimRequest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
+      200,
+      body,
+      onRequest,
+    ),
+
+  cancelClaimRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel",
+      200,
+      body,
+      onRequest,
+    ),
+
+  /** Answers GET membership-requests with pending for status=pending, and decided otherwise. */
+  membershipRequests: (
+    pending: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests",
+      "get",
+      200
+    >["membershipRequests"],
+    decided: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests",
+      "get",
+      200
+    >["membershipRequests"] = [],
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/membership-requests"), ({ request }) => {
+      const status = new URL(request.url).searchParams.get("status") ?? "pending";
+      return HttpResponse.json({ membershipRequests: status === "pending" ? pending : decided });
+    }),
+
+  approveMembershipRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve",
+      200,
+      body,
+      onRequest,
+    ),
+
+  /** Answers approving a Membership request with an error, such as 409 request_decided. */
+  approveMembershipRequestFails: (status: 403 | 404 | 409, code: string, message: string) =>
+    http.post(
+      apiPath("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve"),
+      () => HttpResponse.json({ code, message }, { status }),
+    ),
+
+  denyMembershipRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny",
+      200,
+      body,
+      onRequest,
+    ),
+
+  cancelMembershipRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel",
       200,
       body,
       onRequest,

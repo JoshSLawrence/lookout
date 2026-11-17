@@ -59,7 +59,17 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run audit`        | Known vulnerabilities: govulncheck, `pnpm audit` of the production dependencies and a Trivy scan of the built images |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
+| `mise run test:emails`  | Axe-check every email sample and screenshot a representative set, in the pinned Playwright container |
+| `mise run email:samples`| Render every email sample, and a gallery page of them all, into `email-samples/` |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |
+
+`mise run test:emails` renders the email samples, runs axe on every one,
+and compares a representative set, at 600 and 375 px in light and dark,
+with the baselines in `web/e2e/__screenshots__/emails.spec.ts`, in the same
+pinned Playwright container (linux/amd64) that renders them.
+`mise run test:e2e` runs it last, so CI's e2e job does too. After a
+deliberate template change, run `mise run test:emails --update-snapshots`
+and review the changed images before committing them.
 
 `LOOKOUT_TEST_LIVE_ENTRA=1 mise run test:go ./internal/auth` also checks the
 real Entra authority's discovery document and signing keys; it needs network

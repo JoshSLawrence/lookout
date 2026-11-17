@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -113,23 +114,74 @@ type MemberTeam struct {
 	LastOwner bool
 }
 
-// ListTeams lists the Organization's Teams, by name.
-func (s *Service) ListTeams(ctx context.Context, m Membership) ([]Team, error) {
-	rows, err := s.q.ListTeams(ctx, dbq.ListTeamsParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
+// Bounds on listing Teams.
+const (
+	// DefaultTeamLimit is how many Teams the API lists when the request
+	// doesn't say.
+	DefaultTeamLimit = 200
+	// MaxTeamLimit is the most Teams ListTeams returns at once.
+	MaxTeamLimit = 500
+	// MaxTeamQueryLength is the longest name search, in characters.
+	MaxTeamQueryLength = 100
+)
+
+// ErrInvalidTeamFilter means a TeamFilter is out of bounds.
+var ErrInvalidTeamFilter = errors.New("invalid Team filter")
+
+// TeamFilter chooses which of the Organization's Teams ListTeams returns.
+type TeamFilter struct {
+	// Query keeps the Teams whose name contains it, ignoring case. Empty
+	// keeps every Team.
+	Query string
+	// Mine keeps only the Teams the asking Account is on.
+	Mine bool
+	// Limit is the most Teams to return, from 1 to MaxTeamLimit.
+	Limit int
+}
+
+// TeamList is one bounded list of Teams.
+type TeamList struct {
+	Teams []Team
+	// Total is how many Teams match the filter, which is more than
+	// len(Teams) when the limit cut the list short.
+	Total int
+}
+
+// ListTeams lists the Organization's Teams that match f, by name. It
+// returns ErrInvalidTeamFilter, wrapped with why, for a filter out of
+// bounds.
+func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (TeamList, error) {
+	query, limit := strings.TrimSpace(f.Query), f.Limit
+	switch {
+	case utf8.RuneCountInString(query) > MaxTeamQueryLength:
+		return TeamList{}, fmt.Errorf("%w: q is longer than %d characters; shorten the search", ErrInvalidTeamFilter, MaxTeamQueryLength)
+	case limit < 1 || limit > MaxTeamLimit:
+		return TeamList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidTeamFilter, MaxTeamLimit)
+	}
+	rows, err := s.q.ListTeams(ctx, dbq.ListTeamsParams{
+		OrganizationID: m.OrgID,
+		AccountID:      m.AccountID,
+		NameContains:   query,
+		OnlyMine:       f.Mine,
+		RowLimit:       int32(limit),
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list Teams: %w", err)
+		return TeamList{}, fmt.Errorf("list Teams: %w", err)
 	}
-	teams := make([]Team, len(rows))
+	out := TeamList{Teams: make([]Team, len(rows))}
 	for i, r := range rows {
-		teams[i] = teamFromRow(m, dbq.GetTeamRow(r))
+		out.Teams[i] = teamFromRow(m, dbq.GetTeamRow{
+			ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, MemberCount: r.MemberCount, MyRole: r.MyRole,
+		})
+		out.Total = int(r.Total)
 	}
-	if err := s.addOwners(ctx, m.OrgID, teams); err != nil {
-		return nil, err
+	if err := s.addOwners(ctx, m.OrgID, out.Teams); err != nil {
+		return TeamList{}, err
 	}
-	if err := s.addMyRequests(ctx, m, teams); err != nil {
-		return nil, err
+	if err := s.addMyRequests(ctx, m, out.Teams); err != nil {
+		return TeamList{}, err
 	}
-	return teams, nil
+	return out, nil
 }
 
 // GetTeam returns one of the Organization's Teams, or ErrTeamNotFound.
