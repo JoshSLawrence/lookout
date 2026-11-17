@@ -48,9 +48,11 @@ func at(days, hours int) time.Time {
 var expiry = time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC)
 
 func samples() []sample {
-	rotatesAt := time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
+	rotatesAt := time.Date(2026, 11, 23, 9, 30, 0, 0, time.UTC)
 	renewed := time.Date(2027, 5, 31, 9, 30, 0, 0, time.UTC)
 	connExpired := at(0, -2)
+	// justExpired is when the expired samples' client secrets expired.
+	justExpired := at(0, -2)
 
 	managed := ManagedClientSecretData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
@@ -60,12 +62,21 @@ func samples() []sample {
 	}
 	headsUp := managed
 	headsUp.RotatesAt = &rotatesAt
+	headsUpSoon := managed
+	headsUpSoon.Hint = ""
 
 	unmanaged := UnmanagedClientSecretData{
 		OrganizationName: "Contoso", AppRegistrationName: "Fabrikam Connector", TeamName: "Payments",
 		KeyID: sampleKeyID, DisplayName: "fabrikam-sync", Hint: "Qz9",
 		ExpiresAt: expiry, AppRegistrationURL: sampleAppRegURL,
 	}
+	unclaimed := unmanaged
+	unclaimed.TeamName, unclaimed.DisplayName = "", ""
+	// expiringSoon is under 7 days away, so its pill is danger.
+	expiringSoon := unmanaged
+	expiringSoon.ExpiresAt = at(5, 0)
+	expired := unmanaged
+	expired.ExpiresAt = justExpired
 
 	rotated := RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
@@ -79,9 +90,11 @@ func samples() []sample {
 	deleted := DeletedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName,
-		KeyID: sampleOldKeyID, DisplayName: "payroll-prod", Hint: "Ab1", ExpiresAt: &expiry,
+		KeyID: sampleOldKeyID, DisplayName: "payroll-prod", Hint: "Ab1", ExpiresAt: &justExpired,
 		AppRegistrationURL: sampleAppRegURL,
 	}
+	deletedForced := deleted
+	deletedForced.Forced, deletedForced.ExpiresAt = true, &expiry
 	alreadyGone := deleted
 	alreadyGone.DisplayName, alreadyGone.Hint, alreadyGone.ExpiresAt, alreadyGone.AlreadyGone = "", "", nil, true
 
@@ -118,6 +131,7 @@ func samples() []sample {
 
 	return []sample{
 		{"heads_up", KindHeadsUp, headsUp},
+		{"heads_up_soon", KindHeadsUp, headsUpSoon},
 		{"deletion_warning", KindDeletionWarning, managed},
 		{"rotated", KindRotated, rotated},
 		{"rotated_forced", KindRotated, rotatedForced},
@@ -134,6 +148,7 @@ func samples() []sample {
 			AppRegistrationURL: sampleAppRegURL,
 		}},
 		{"deleted", KindDeleted, deleted},
+		{"deleted_forced", KindDeleted, deletedForced},
 		{"deleted_already_gone", KindDeleted, alreadyGone},
 		{"deleted_in_entra", KindDeletedInEntra, DeletedInEntraData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
@@ -144,7 +159,9 @@ func samples() []sample {
 			RestoreBy: at(30, 0), AppRegistrationURL: sampleAppRegURL,
 		}},
 		{"expiry_warning", KindExpiryWarning, unmanaged},
-		{"expired", KindExpired, unmanaged},
+		{"expiry_warning_unclaimed", KindExpiryWarning, unclaimed},
+		{"expiry_warning_soon", KindExpiryWarning, expiringSoon},
+		{"expired", KindExpired, expired},
 		{"orphan_reported", KindOrphanReported, OrphanData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 			AppID: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", KeyID: sampleKeyID,

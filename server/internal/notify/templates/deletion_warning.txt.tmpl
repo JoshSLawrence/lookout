@@ -7,7 +7,7 @@ Lookout will delete a superseded client secret from the app registration
 Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
 Key ID: {{.KeyID}}
 {{if .Hint}}Hint: {{.Hint}}
-{{end}}Expiry: {{date .ExpiresAt}}
+{{end}}Expires: {{date .ExpiresAt}}
 
 The Rotation binding {{.KeyVaultSecretName}} in {{.VaultURI}}, for the
 {{.TeamName}} Team, has superseded it.

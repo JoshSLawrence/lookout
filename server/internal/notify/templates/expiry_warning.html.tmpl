@@ -1,19 +1,21 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">Expiry warning: a client secret of {{.AppRegistrationName}}</h1>
-<p>A client secret of the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}{{if .TeamName}}, claimed by the <strong>{{.TeamName}}</strong> Team,{{end}} expires on {{date .ExpiresAt}}.</p>
-<table style="border-collapse:collapse;margin:16px 0;font-size:14px;">
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Client secret</td><td>{{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}</td></tr>
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Key ID</td><td><code>{{.KeyID}}</code></td></tr>
-  {{- if .Hint}}
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Hint</td><td><code>{{.Hint}}</code></td></tr>
-  {{- end}}
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Expiry</td><td>{{date .ExpiresAt}}</td></tr>
-</table>
-<p><strong>What happens next:</strong> it’s unmanaged, so Lookout won’t replace it, and anything still using it can’t sign in with it once it expires.
-{{- if .TeamName}} A Team owner of <strong>{{.TeamName}}</strong> can create a Rotation binding for it, so that Lookout rotates it into Key Vault, or replace it in Entra before then.
-{{- else}} The app registration is unclaimed: a Team can claim it and create a Rotation binding for it, so that Lookout rotates it into Key Vault, or someone can replace it in Entra before then.
-{{- end}}</p>
-{{if .AppRegistrationURL -}}
+{{define "preheader"}}A client secret of {{.AppRegistrationName}} expires on {{date .ExpiresAt}}. It’s unmanaged, so Lookout won’t replace it.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (expiryPill .ExpiresAt) (or (and .TeamName (printf "%s Team · %s" .TeamName .AppRegistrationName)) .AppRegistrationName))}}
+{{template "title" (printf "An unmanaged client secret of %s expires soon" .AppRegistrationName)}}
+{{template "lede" (rich "A client secret of the app registration " (strong .AppRegistrationName) (or (and .TeamName (printf ", claimed by the %s Team," .TeamName)) "") " expires on " (strong (date .ExpiresAt)) ".")}}
+{{template "deftable" (deftable "Client secret"
+  (row "Client secret" "text" (or .DisplayName "(no display name)"))
+  (row "Key ID" "mono" .KeyID)
+  (and .Hint (row "Hint" "mono" .Hint))
+  (row "Expires" "text" (date .ExpiresAt)))}}
+{{template "h2" "What happens next"}}
+{{- if .TeamName}}
+{{template "lede" (printf "It’s unmanaged, so Lookout won’t replace it, and anything still using it can’t sign in with it once it expires. A Team owner of %s can create a Rotation binding for it, so that Lookout rotates it into Key Vault, or replace it in Entra before then." .TeamName)}}
+{{- else}}
+{{template "lede" "It’s unmanaged, so Lookout won’t replace it, and anything still using it can’t sign in with it once it expires. The app registration is unclaimed: a Team can claim it and create a Rotation binding for it, so that Lookout rotates it into Key Vault, or someone can replace it in Entra before then."}}
+{{- end}}
+{{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}
 {{- end}}
