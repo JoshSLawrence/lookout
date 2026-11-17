@@ -243,7 +243,10 @@ audit log.
 River, the job queue, reindexes its jobs table every night from `worker`.
 `migrate` grants the app role the `MAINTAIN` privilege (Postgres 17 and
 later) on that table alone for it, which allows reindexing, vacuuming and
-locking it, but not altering it.
+locking it, but not altering it. If `worker` stops mid-reindex, it leaves
+behind an invalid index ending `_ccnew` or `_ccold` that only the owner role
+may drop, and River skips reindexing while it's there. Each `migrate` run
+drops it.
 
 **With Docker Compose**, `compose.yaml`'s Postgres creates both roles itself,
 with the passwords in `POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD`,
