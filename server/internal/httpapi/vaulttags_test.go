@@ -233,7 +233,7 @@ func TestRotationRechecksKeyVaultTagsAfterCreating(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 	start := o.inEntra(o.hr.ObjectId)
-	h.hooks.afterAddPassword = func() {
+	h.hooks.afterAddPassword = func(string) {
 		h.hooks.afterAddPassword = nil
 		h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, o.exportTags())
 	}
@@ -254,7 +254,7 @@ func TestRotationRechecksKeyVaultTagsAfterCreating(t *testing.T) {
 	}
 
 	// Again, and this time Entra won't remove it.
-	h.hooks.afterAddPassword = func() {
+	h.hooks.afterAddPassword = func(string) {
 		h.hooks.afterAddPassword = nil
 		h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, o.exportTags())
 		h.graph.FailNextRemovePasswords(o.contoso, 4)

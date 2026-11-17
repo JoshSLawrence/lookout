@@ -10,6 +10,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // Claims, claim requests and releases. Claiming, releasing and submitting
@@ -131,7 +132,7 @@ func (s *Server) CreateClaimRequest(ctx context.Context, req api.CreateClaimRequ
 	if err != nil {
 		return claimFailure(err, appRegistrationNotFound)
 	}
-	return api.CreateClaimRequest201JSONResponse(claimRequestJSON(r)), nil
+	return api.CreateClaimRequest201JSONResponse(claimRequestJSON(m, r)), nil
 }
 
 // ListClaimRequests implements GET /api/v1/orgs/{orgSlug}/claim-requests.
@@ -159,7 +160,7 @@ func (s *Server) ListClaimRequests(ctx context.Context, req api.ListClaimRequest
 	}
 	out := api.ClaimRequestList{ClaimRequests: make([]api.ClaimRequest, len(rows))}
 	for i, r := range rows {
-		out.ClaimRequests[i] = claimRequestJSON(r)
+		out.ClaimRequests[i] = claimRequestJSON(m, r)
 	}
 	return api.ListClaimRequests200JSONResponse(out), nil
 }
@@ -174,7 +175,7 @@ func (s *Server) ApproveClaimRequest(ctx context.Context, req api.ApproveClaimRe
 	if err != nil {
 		return claimFailure(err, claimRequestNotFound)
 	}
-	return api.ApproveClaimRequest200JSONResponse(claimRequestJSON(r)), nil
+	return api.ApproveClaimRequest200JSONResponse(claimRequestJSON(m, r)), nil
 }
 
 // DenyClaimRequest implements POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny.
@@ -187,7 +188,7 @@ func (s *Server) DenyClaimRequest(ctx context.Context, req api.DenyClaimRequestR
 	if err != nil {
 		return claimFailure(err, claimRequestNotFound)
 	}
-	return api.DenyClaimRequest200JSONResponse(claimRequestJSON(r)), nil
+	return api.DenyClaimRequest200JSONResponse(claimRequestJSON(m, r)), nil
 }
 
 // CancelClaimRequest implements POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel.
@@ -200,7 +201,7 @@ func (s *Server) CancelClaimRequest(ctx context.Context, req api.CancelClaimRequ
 	if err != nil {
 		return claimFailure(err, claimRequestNotFound)
 	}
-	return api.CancelClaimRequest200JSONResponse(claimRequestJSON(r)), nil
+	return api.CancelClaimRequest200JSONResponse(claimRequestJSON(m, r)), nil
 }
 
 func reasonOf(body *api.DecideClaimRequestRequest) string {
@@ -221,10 +222,7 @@ func claimFailure(err error, notFound string) (apiError, error) {
 		return apiError{status: http.StatusForbidden, code: "not_entra_owner", message: message}, nil
 	}
 	if limited, ok := errors.AsType[*claims.RequestRateLimitedError](err); ok {
-		wait := max(int(limited.RetryAfter.Seconds()), 1)
-		return apiError{status: http.StatusTooManyRequests, code: "claim_requests_rate_limited", retryAfter: wait, message: fmt.Sprintf(
-			"You've submitted %d claim requests in this Organization in the last hour, and each emails every Organization admin. Try again in %d minutes, or ask an Organization admin directly.",
-			claims.RequestsPerWindow, (wait+59)/60)}, nil
+		return requestsRateLimited(limited, "claim_requests_rate_limited"), nil
 	}
 	switch {
 	case errors.Is(err, claims.ErrInvalidJustification):
@@ -254,9 +252,15 @@ func claimFailure(err error, notFound string) (apiError, error) {
 	return failure(err, notFound)
 }
 
-func claimRequestJSON(r claims.Request) api.ClaimRequest {
+// claimRequestJSON is a claim request as the member m sees it: only
+// Organization admins decide one, and only its submitter cancels it, while
+// it's pending.
+func claimRequestJSON(m tenancy.Membership, r claims.Request) api.ClaimRequest {
+	pending := r.Status == claims.StatusPending
 	out := api.ClaimRequest{
-		Id: r.ID,
+		CanDecide: pending && m.IsAdmin(),
+		CanCancel: pending && r.RequestedBy != nil && *r.RequestedBy == m.AccountID,
+		Id:        r.ID,
 		AppRegistration: api.ClaimRequestAppRegistration{
 			Id: r.AppRegistrationID, DisplayName: r.AppRegistrationName, AppId: r.AppID, EntraTenantId: r.EntraTenantID,
 		},

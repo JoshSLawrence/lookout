@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { AppRegistration } from "./api/client";
-import { clientSecretBadge, describeCleanup, describeExpiry, expiryTone } from "./labels";
+import type { AppRegistration, AuditEntry } from "./api/client";
+import {
+  auditActionLabel,
+  auditGroupLabel,
+  clientSecretBadge,
+  describeAuditEntry,
+  describeCleanup,
+  describeExpiry,
+  eventKindLabel,
+  expiryTone,
+} from "./labels";
 import { selfRotation } from "./test/handlers";
 
 const now = Date.parse("2026-11-16T12:00:00Z");
@@ -69,6 +78,7 @@ describe("clientSecretBadge", () => {
     endAt: null,
     managed: false,
     superseded: false,
+    orphaned: false,
   };
   const app = (sr: AppRegistration["selfRotation"]) => ({ selfRotation: sr }) as AppRegistration;
 
@@ -85,5 +95,164 @@ describe("clientSecretBadge", () => {
   it("says managed or unmanaged otherwise", () => {
     expect(clientSecretBadge(secret, app(null))).toBe("Unmanaged");
     expect(clientSecretBadge({ ...secret, managed: true }, app(null))).toBe("Managed");
+  });
+});
+
+describe("Membership request labels", () => {
+  const entry = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-16T09:46:00Z",
+    action,
+    actor: {
+      type: "account",
+      account: { id: "b0b0b0b0-0000-4000-8000-000000000001", displayName: "Blake Member" },
+    },
+    actingRole: "team_owner",
+    target: { type: "membership_request", id: "x" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: "a0a0a0a0-0000-4000-8000-000000000001",
+    entraTenantId: null,
+    details,
+  });
+  const dana = { team: "Payments", displayName: "Dana Invitee" };
+
+  it("names the audit group, actions and delivery kinds", () => {
+    expect(auditGroupLabel("membership_requests")).toBe("Membership requests");
+    expect(auditActionLabel("membership_request.submitted")).toBe("Membership request submitted");
+    expect(auditActionLabel("membership_request.approved")).toBe("Membership request approved");
+    expect(auditActionLabel("membership_request.denied")).toBe("Membership request denied");
+    expect(auditActionLabel("membership_request.cancelled")).toBe("Membership request cancelled");
+    expect(eventKindLabel.membership_request_submitted).toBe("Membership request");
+    expect(eventKindLabel.membership_request_decided).toBe("Membership request decided");
+  });
+
+  it("describes each entry, saying when Lookout decided", () => {
+    expect(describeAuditEntry(entry("membership_request.submitted", dana))).toBe(
+      "Asked to join Payments",
+    );
+    expect(
+      describeAuditEntry(entry("membership_request.approved", { ...dana, automatic: false })),
+    ).toBe("Approved Dana Invitee’s request to join Payments");
+    expect(
+      describeAuditEntry(entry("membership_request.approved", { ...dana, automatic: true })),
+    ).toBe("Approved Dana Invitee’s request to join Payments automatically: they were added to it");
+    expect(describeAuditEntry(entry("membership_request.denied", dana))).toBe(
+      "Denied Dana Invitee’s request to join Payments",
+    );
+    expect(
+      describeAuditEntry(entry("membership_request.cancelled", { ...dana, automatic: false })),
+    ).toBe("Cancelled their request to join Payments");
+    expect(
+      describeAuditEntry(entry("membership_request.cancelled", { ...dana, automatic: true })),
+    ).toBe("Cancelled Dana Invitee’s request to join Payments automatically");
+    expect(
+      describeAuditEntry(
+        entry("team.member_added", { ...dana, role: "member", via: "membership_request" }),
+      ),
+    ).toBe("Added Dana Invitee to Payments as Team member, by approving their Membership request");
+  });
+});
+
+describe("overrides a Lock cleared", () => {
+  const entry = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-16T09:46:00Z",
+    action,
+    actor: { type: "system", account: null },
+    actingRole: "system",
+    target: { type: "organization", id: "c0c0c0c0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: null,
+    entraTenantId: null,
+    details,
+  });
+  const cleared = [
+    {
+      kind: "rotation_binding",
+      id: "b1b1b1b1-0000-4000-8000-000000000001",
+      appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+      appRegistration: "Contoso Payroll API",
+      keyVaultSecretName: "payroll-client-secret",
+      field: "rotationThresholdDays",
+      old: 21,
+    },
+    {
+      kind: "app_registration_default",
+      id: "c1c1c1c1-0000-4000-8000-000000000001",
+      appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+      appRegistration: "Contoso Payroll API",
+      field: "lifetimeDays",
+      old: 90,
+    },
+  ];
+  const list =
+    "rotation threshold 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API; Lifetime 90 days on the app registration default of Contoso Payroll API";
+
+  it("lists each with its old value, so it can be set again", () => {
+    const from = { rotationThreshold: { days: 30, locked: false } };
+    const to = { rotationThreshold: { days: 30, locked: true } };
+    expect(describeAuditEntry(entry("organization_defaults.changed", { from, to }))).toBe(
+      "Changed the Organization defaults: rotation threshold",
+    );
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.changed", { from, to, clearedOverrides: cleared }),
+      ),
+    ).toBe(
+      `Changed the Organization defaults: rotation threshold. Locking cleared 2 overrides: ${list}`,
+    );
+    expect(
+      describeAuditEntry(
+        entry("app_registration.overrides_cleared", {
+          appRegistration: "Contoso Payroll API",
+          cleared,
+        }),
+      ),
+    ).toBe(`Cleared overrides of Locked Organization defaults on Contoso Payroll API: ${list}`);
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.overrides_cleared", { clearedOverrides: cleared }),
+      ),
+    ).toBe(
+      `Cleared overrides of Locked Organization defaults, kept from before a Lock cleared them: ${list}`,
+    );
+    expect(auditActionLabel("app_registration.overrides_cleared")).toBe(
+      "Overrides cleared by a Lock",
+    );
+  });
+});
+
+describe("audit log export labels", () => {
+  const exported = (details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-17T09:30:00Z",
+    action: "audit_log.exported",
+    actor: {
+      type: "account",
+      account: { id: "a0a0a0a0-0000-4000-8000-000000000001", displayName: "Avery Admin" },
+    },
+    actingRole: "organization_admin",
+    target: { type: "organization", id: "c0c0c0c0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: null,
+    entraTenantId: null,
+    details,
+  });
+
+  it("names the group and action", () => {
+    expect(auditGroupLabel("audit_log")).toBe("Audit log");
+    expect(auditActionLabel("audit_log.exported")).toBe("Audit log exported");
+  });
+
+  it("says the format, whether it was filtered, and how many entries it held", () => {
+    expect(describeAuditEntry(exported({ format: "csv", filters: {}, entries: 1 }))).toBe(
+      "Exported the audit log as CSV: 1 entry",
+    );
+    expect(
+      describeAuditEntry(exported({ format: "json", filters: { group: "claims" }, entries: 42 })),
+    ).toBe("Exported the audit log as JSON, filtered: 42 entries");
   });
 });

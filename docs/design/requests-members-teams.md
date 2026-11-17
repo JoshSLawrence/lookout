@@ -95,7 +95,7 @@ Invariants: at most one pending request per `(team, account)`; a pending request
 
 Subject lines in the existing voice: `Alex Chen asks to join Payments` / `You've joined Payments` / `Your request to join Payments was denied`.
 
-**Audit.** New group `membership_request` with `membership_request.submitted`, `.approved`, `.denied`, `.cancelled` (actor, Team as related object, requester and reason in details, `automatic` when Lookout decided). Approval also writes `team.member_added` with `details.via = "membership_request"`, so the Team's membership history stays complete in one action.
+**Audit.** New group `membership_requests` (plural, like the other groups) with `membership_request.submitted`, `.approved`, `.denied`, `.cancelled` (actor, Team as related object, requester and reason in details, `automatic` when Lookout decided). Approval also writes `team.member_added` with `details.via = "membership_request"`, so the Team's membership history stays complete in one action.
 
 **Rate limit.** Reuse the claim-request bucket (`00014_claim_request_budget`): an Account may submit 10 Requests of either kind per Organization per hour, and resubmitting for the same Team within the hour emails nobody. One budget is easier to explain than two, and both exist only to stop email floods.
 
@@ -206,7 +206,7 @@ Members see Your Teams first; Organization admins see Organization first (their 
 
 - **Members page** (`/o/:slug/members`, Administration group, admin-only): `Tabs` **Members** (count) · **Invitations** (pending count). Header primary action **Invite** on both tabs (the dialog from `InvitationsPage`). The Members tab is today's table plus a search `Input` (client-side filter over name, email and username, since the list is already loaded) and the status line. The Invitations tab is today's Invitations table. `/invitations` redirects to `/members?tab=invitations`. The member detail page (`/members/:accountId`) stays as the place for transfer and removal with replacements, now admin-only.
 - **Non-admins** lose the Members nav item, `GET members`, `GET members/{id}`, and rosters of Teams they're not on. They keep: Team names, each Team's owners (names, on the Teams page and Team page), the full roster of Teams they are on (with last sign-in, per the spec), names on Requests they can see, actor names on Team-scoped Activity once #52 lands, and their own Account.
-- **Pickers** for Team owners (Add a member, replacement Team owner) and admins (transfer target) move from "select from everyone" to a **member search**: `GET /orgs/{slug}/members/search?q=` (any member, 2–100 characters, matches name, email and username, case-insensitive substring, returns up to 20 `AccountSummary`). It replaces the `<Select>` with an `Input` + results list in the same dialog. That also fixes the "hundreds of members in a native select" problem the maintainer will hit next.
+- **Pickers** for Team owners (Add a member, replacement Team owner) and admins (transfer target) move from "select from everyone" to a **member search**: `GET /orgs/{slug}/member-search?q=` (any member, 2–100 characters, matches name, email and username, case-insensitive substring, returns up to 20 `AccountSummary`). It replaces the `<Select>` with an `Input` + results list in the same dialog. That also fixes the "hundreds of members in a native select" problem the maintainer will hit next.
 
 **Alternatives rejected**
 
@@ -226,7 +226,7 @@ Members see Your Teams first; Organization admins see Organization first (their 
 |---|---|---|
 | `GET /orgs/{slug}/members` | any member | admin-only (remove from `OrgMemberRoutes`) |
 | `GET /orgs/{slug}/members/{accountId}` | any member | admin-only |
-| `GET /orgs/{slug}/members/search?q=&limit=` | — | new; any member; `AccountSummary[]`, 2 ≤ len(q) ≤ 100, limit ≤ 20 |
+| `GET /orgs/{slug}/member-search?q=&limit=` | — | new; any member; `AccountSummary[]`, 2 ≤ len(q) ≤ 100, limit ≤ 20 |
 | `GET /orgs/{slug}/teams/{teamId}/members` | any member | Team members of that Team and admins; others `403 team_member_required` ("Only this Team's members and Organization admins can see who's on it. Ask one of its Team owners, listed on the Team, to add you, or request to join.") |
 | `GET /orgs/{slug}/teams`, `GET .../teams/{teamId}` | any member | unchanged: `owners` (names) and `memberCount` stay |
 | Claim and Membership request listings | scoped | unchanged: names of requester and decider are visible to whoever may see the request |

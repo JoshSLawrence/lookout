@@ -14,9 +14,11 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
-// Teams. Any Organization member can see every Team in the Organization and
-// create one, becoming its first Team owner. Team owners manage their Team's
-// membership, and Organization admins can act as a Team owner of any Team.
+// Teams. Any Organization member can see every Team in the Organization,
+// with its Team owners, and create one, becoming its first Team owner. A
+// Team's full member list is for its own Team members and Organization
+// admins (ADR-0012). Team owners manage their Team's membership, and
+// Organization admins can act as a Team owner of any Team.
 //
 // The HTTP API's authorization layer only checks that the Account is an
 // Organization member. Every change here then locks the Organization
@@ -44,6 +46,9 @@ var (
 	ErrTeamNameTaken     = errors.New("team name already used in this Organization")
 	ErrTeamNameMismatch  = errors.New("confirmation doesn't match the Team name")
 	ErrAlreadyTeamMember = errors.New("already a Team member")
+	// ErrTeamMemberRequired means only the Team's own Team members, and
+	// Organization admins, may see this, such as the Team's member list.
+	ErrTeamMemberRequired = errors.New("only the Team's members and Organization admins")
 	// ErrLastTeamOwner means the change would leave a Team with no Team
 	// owner, and no replacement was named.
 	ErrLastTeamOwner = errors.New("last Team owner")
@@ -94,6 +99,9 @@ type Team struct {
 	// CanManage is whether the asking Account can manage the Team, as a
 	// Team owner or an Organization admin.
 	CanManage bool
+	// MyMembershipRequest is the asking Account's pending request to join
+	// the Team, if it has one.
+	MyMembershipRequest *PendingMembershipRequest
 }
 
 // MemberTeam is a Team an Organization member is on.
@@ -118,6 +126,9 @@ func (s *Service) ListTeams(ctx context.Context, m Membership) ([]Team, error) {
 	if err := s.addOwners(ctx, m.OrgID, teams); err != nil {
 		return nil, err
 	}
+	if err := s.addMyRequests(ctx, m, teams); err != nil {
+		return nil, err
+	}
 	return teams, nil
 }
 
@@ -132,6 +143,9 @@ func (s *Service) GetTeam(ctx context.Context, m Membership, teamID uuid.UUID) (
 	}
 	teams := []Team{teamFromRow(m, row)}
 	if err := s.addOwners(ctx, m.OrgID, teams); err != nil {
+		return Team{}, err
+	}
+	if err := s.addMyRequests(ctx, m, teams); err != nil {
 		return Team{}, err
 	}
 	return teams[0], nil
@@ -167,10 +181,16 @@ func (s *Service) addOwners(ctx context.Context, orgID uuid.UUID, teams []Team) 
 	return nil
 }
 
-// TeamMembers lists a Team's members, by name.
+// TeamMembers lists a Team's members, by name. Only its own Team members
+// and Organization admins may: anyone else gets ErrTeamMemberRequired, and
+// sees only the Team's owners, in the Team (ADR-0012).
 func (s *Service) TeamMembers(ctx context.Context, m Membership, teamID uuid.UUID) ([]dbq.GetTeamMemberRow, error) {
-	if _, err := s.GetTeam(ctx, m, teamID); err != nil {
+	team, err := s.GetTeam(ctx, m, teamID)
+	if err != nil {
 		return nil, err
+	}
+	if team.MyRole == "" && !m.IsAdmin() {
+		return nil, ErrTeamMemberRequired
 	}
 	rows, err := s.q.ListTeamMembers(ctx, dbq.ListTeamMembersParams{OrganizationID: m.OrgID, TeamID: teamID})
 	if err != nil {
@@ -183,8 +203,12 @@ func (s *Service) TeamMembers(ctx context.Context, m Membership, teamID uuid.UUI
 	return out, nil
 }
 
-// MemberTeams returns an Organization member and the Teams they're on.
+// MemberTeams returns an Organization member and the Teams they're on. Only
+// Organization admins may see it (ADR-0012).
 func (s *Service) MemberTeams(ctx context.Context, m Membership, accountID uuid.UUID) (dbq.GetMemberRow, []MemberTeam, error) {
+	if !m.IsAdmin() {
+		return dbq.GetMemberRow{}, nil, ErrForbidden
+	}
 	member, err := s.q.GetMember(ctx, dbq.GetMemberParams{OrganizationID: m.OrgID, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbq.GetMemberRow{}, nil, ErrNotFound
@@ -333,13 +357,15 @@ func lockTeamToManage(ctx context.Context, q *dbq.Queries, m Membership, teamID 
 }
 
 // AddTeamMember adds an Organization member to a Team as a Team member or
-// Team owner. Team owners and Organization admins can.
+// Team owner. Team owners and Organization admins can. If the member had
+// asked to join, their Membership request is approved automatically, and
+// they're emailed.
 func (s *Service) AddTeamMember(ctx context.Context, m Membership, teamID, accountID uuid.UUID, role TeamRole) (dbq.GetTeamMemberRow, error) {
 	if !role.Valid() {
 		return dbq.GetTeamMemberRow{}, fmt.Errorf("unknown Team role %q", role)
 	}
 	var added dbq.GetTeamMemberRow
-	err := s.inTx(ctx, func(q *dbq.Queries) error {
+	err := s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		a, err := lockTeamToManage(ctx, q, m, teamID)
 		if err != nil {
 			return err
@@ -361,9 +387,12 @@ func (s *Service) AddTeamMember(ctx context.Context, m Membership, teamID, accou
 		if added, err = teamMember(ctx, q, m.OrgID, teamID, accountID); err != nil {
 			return err
 		}
-		return recordTeam(ctx, q, m.OrgID, a.managerActor(), audit.TeamMemberAdded, teamID, map[string]any{
+		if err := recordTeam(ctx, q, m.OrgID, a.managerActor(), audit.TeamMemberAdded, teamID, map[string]any{
 			"team": a.team.Name, "accountId": accountID, "displayName": member.DisplayName, "role": string(role),
-		})
+		}); err != nil {
+			return err
+		}
+		return s.approveJoined(ctx, tx, q, m, a.managerActor())
 	})
 	if err != nil {
 		return dbq.GetTeamMemberRow{}, err
@@ -380,7 +409,7 @@ func (s *Service) SetTeamMemberRole(ctx context.Context, m Membership, teamID, a
 		return dbq.GetTeamMemberRow{}, fmt.Errorf("unknown Team role %q", role)
 	}
 	var member dbq.GetTeamMemberRow
-	err := s.inTx(ctx, func(q *dbq.Queries) error {
+	err := s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		a, err := lockTeamToManage(ctx, q, m, teamID)
 		if err != nil {
 			return err
@@ -396,6 +425,10 @@ func (s *Service) SetTeamMemberRole(ctx context.Context, m Membership, teamID, a
 				return ErrReplacementNotNeeded
 			}
 			if err := replaceOwner(ctx, q, m.OrgID, a, target, *replacement); err != nil {
+				return err
+			}
+			// The replacement may have joined the Team to take over.
+			if err := s.approveJoined(ctx, tx, q, m, a.managerActor()); err != nil {
 				return err
 			}
 		}
@@ -427,7 +460,7 @@ func (s *Service) SetTeamMemberRole(ctx context.Context, m Membership, teamID, a
 // ErrLastTeamOwner unless replacement names who becomes a Team owner in
 // their place.
 func (s *Service) RemoveTeamMember(ctx context.Context, m Membership, teamID, accountID uuid.UUID, replacement *uuid.UUID) error {
-	return s.inTx(ctx, func(q *dbq.Queries) error {
+	return s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		a, err := lockTeam(ctx, q, m, teamID)
 		if err != nil {
 			return err
@@ -455,6 +488,10 @@ func (s *Service) RemoveTeamMember(ctx context.Context, m Membership, teamID, ac
 			if err := replaceOwner(ctx, q, m.OrgID, a, target, *replacement); err != nil {
 				return err
 			}
+			// The replacement may have joined the Team to take over.
+			if err := s.approveJoined(ctx, tx, q, m, a.managerActor()); err != nil {
+				return err
+			}
 		}
 		if role == TeamRoleOwner {
 			if err := lastTeamOwnerCheck(ctx, q, m.OrgID, teamID, accountID); err != nil {
@@ -473,15 +510,19 @@ func (s *Service) RemoveTeamMember(ctx context.Context, m Membership, teamID, ac
 // DeleteTeam deletes a Team and every membership of it. Team owners and
 // Organization admins can, and confirmName must be the Team's name. First,
 // in the same transaction, the TeamReleaser releases every app
-// registration the Team claims and cancels its pending claim requests.
+// registration the Team claims and cancels its pending claim requests, and
+// its pending Membership requests are cancelled.
 func (s *Service) DeleteTeam(ctx context.Context, m Membership, teamID uuid.UUID, confirmName string) error {
-	return s.inTx(ctx, func(q *dbq.Queries) error {
+	return s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		a, err := lockTeamToManage(ctx, q, m, teamID)
 		if err != nil {
 			return err
 		}
 		if confirmName != a.team.Name {
 			return ErrTeamNameMismatch
+		}
+		if err := s.cancelTeamRequests(ctx, tx, q, m, a.managerActor(), teamID); err != nil {
+			return err
 		}
 		if s.releaser != nil {
 			if err := s.releaser.ReleaseTeam(ctx, q, a.managerActor(), m.OrgID, teamID); err != nil {

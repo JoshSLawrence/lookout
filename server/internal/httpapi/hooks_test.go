@@ -17,12 +17,12 @@ import (
 type hooks struct {
 	// beforeSetSecret runs before each Key Vault write.
 	beforeSetSecret func()
-	// afterAddPassword runs after each addPassword returns, before the
-	// rotation goes on.
-	afterAddPassword func()
 	// beforeRemovePassword runs before each removePassword, with the key
 	// ID.
 	beforeRemovePassword func(keyID uuid.UUID)
+	// afterAddPassword runs after each addPassword Graph answered, with the
+	// display name asked for, before the rotation goes on.
+	afterAddPassword func(displayName string)
 }
 
 type hookGraph struct {
@@ -39,19 +39,19 @@ type hookTenantGraph struct {
 	h *hooks
 }
 
-func (t hookTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (azure.NewClientSecret, error) {
-	created, err := t.TenantGraph.AddPassword(ctx, objectID, displayName, end)
-	if f := t.h.afterAddPassword; f != nil {
-		f()
-	}
-	return created, err
-}
-
 func (t hookTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uuid.UUID) error {
 	if f := t.h.beforeRemovePassword; f != nil {
 		f(keyID)
 	}
 	return t.TenantGraph.RemovePassword(ctx, objectID, keyID)
+}
+
+func (t hookTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (azure.NewClientSecret, error) {
+	s, err := t.TenantGraph.AddPassword(ctx, objectID, displayName, end)
+	if f := t.h.afterAddPassword; f != nil && err == nil {
+		f(displayName)
+	}
+	return s, err
 }
 
 type hookKeyVault struct {

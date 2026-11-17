@@ -22,6 +22,7 @@ const payments: Team = {
   owners: [{ id: blake.id, displayName: blake.displayName }],
   myRole: "member",
   canManage: false,
+  myMembershipRequest: null,
 };
 
 const app: AppRegistration = {
@@ -166,9 +167,12 @@ describe("a Team's Activity", () => {
     await screen.findByRole("row", { name: /Released Payroll API/ });
     expect(asked[1]?.get("cursor")).toBe("1");
 
-    // The Team is fixed, so there's no Team filter.
+    // The Team is fixed, so there's no Team filter. Nor is there an Actor
+    // filter for a member who isn't an Organization admin: it lists every
+    // member (ADR-0012).
     const filters = screen.getByRole("search", { name: "Filter the Activity of Payments" });
     expect(within(filters).queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
+    expect(within(filters).queryByRole("combobox", { name: "Actor" })).not.toBeInTheDocument();
     await userEvent.selectOptions(
       within(filters).getByRole("combobox", { name: "Action" }),
       "group:claims",
@@ -212,10 +216,15 @@ describe("a Team's Activity", () => {
       handlers.getOrganization(contoso),
       ...teamPage({ ...payments, myRole: null, canManage: true }),
       handlers.teamSubscriptions({ subscriptions: [] }),
-      handlers.members({ members: [] }),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    expect(await screen.findByRole("tab", { name: "Activity" })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    // Organization admins can filter by who did it.
+    const filters = await screen.findByRole("search", { name: "Filter the Activity of Payments" });
+    const actor = await within(filters).findByRole("combobox", { name: "Actor" });
+    expect(within(actor).getByRole("option", { name: "Blake Member" })).toBeInTheDocument();
   });
 });
 

@@ -58,6 +58,35 @@ type ClaimRequestDecidedData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// MembershipRequestSubmittedData is what the email to a Team's owners about
+// a new Membership request says.
+type MembershipRequestSubmittedData struct {
+	OrganizationName string `json:"organizationName"`
+	TeamName         string `json:"teamName"`
+	RequestedBy      string `json:"requestedBy"`
+	// Message is the requester's message, if they wrote one.
+	Message string `json:"message,omitempty"`
+	// RequestsURL is the Requests page, showing the Team's Membership
+	// requests.
+	RequestsURL string `json:"requestsUrl"`
+}
+
+// MembershipRequestDecidedData is what the email to the requester about
+// their decided Membership request says.
+type MembershipRequestDecidedData struct {
+	OrganizationName string `json:"organizationName"`
+	TeamName         string `json:"teamName"`
+	Approved         bool   `json:"approved"`
+	// Automatic is whether Lookout approved it, because someone added the
+	// requester to the Team directly.
+	Automatic bool `json:"automatic"`
+	// DecidedBy is who decided it, or added the requester.
+	DecidedBy string `json:"decidedBy"`
+	Reason    string `json:"reason,omitempty"`
+	// TeamURL is the Team's page.
+	TeamURL string `json:"teamUrl"`
+}
+
 // RotatedData is what the email about a rotated client secret says. It
 // names the client secrets by key ID; their values never reach an event.
 type RotatedData struct {
@@ -245,6 +274,31 @@ type UnmanagedClientSecretData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// OrphanData is what the email about an orphaned client secret Lookout
+// found and left in Entra says, and what a digest says of one it found or
+// deleted. It names the client secret by display name, key ID and hint;
+// Lookout never had its value.
+type OrphanData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	// AppID is the app registration's application (client) ID.
+	AppID string `json:"appId"`
+	// TeamName is the Team that claims the app registration, if one does.
+	TeamName    string `json:"teamName,omitempty"`
+	KeyID       string `json:"keyId"`
+	DisplayName string `json:"displayName,omitempty"`
+	Hint        string `json:"hint,omitempty"`
+	// CreatedAt is when it started, as Entra says, and ExpiresAt when it
+	// expires, if Entra set an expiry.
+	CreatedAt *time.Time `json:"createdAt,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	// Connection is whether the app registration is a connection's own:
+	// the Entra connection's or the Mail connection's.
+	Connection bool `json:"connection"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -284,9 +338,13 @@ var kinds = map[Kind]kind{
 	KindMailConnectionTest:    parse("mail_connection_test", func() any { return &TestData{} }),
 	KindClaimRequestSubmitted: parse("claim_request_submitted", func() any { return &ClaimRequestSubmittedData{} }),
 	KindClaimRequestDecided:   parse("claim_request_decided", func() any { return &ClaimRequestDecidedData{} }),
-	KindRotated:               parse("rotated", func() any { return &RotatedData{} }),
-	KindRotationFailed:        parse("rotation_failed", func() any { return &RotationFailedData{} }),
-	KindConnectionRotated:     parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
+	KindMembershipRequestSubmitted: parse("membership_request_submitted", func() any {
+		return &MembershipRequestSubmittedData{}
+	}),
+	KindMembershipRequestDecided: parse("membership_request_decided", func() any { return &MembershipRequestDecidedData{} }),
+	KindRotated:                  parse("rotated", func() any { return &RotatedData{} }),
+	KindRotationFailed:           parse("rotation_failed", func() any { return &RotationFailedData{} }),
+	KindConnectionRotated:        parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
 	KindConnectionRotationFailed: parse("connection_rotation_failed", func() any {
 		return &ConnectionRotationFailedData{}
 	}),
@@ -299,6 +357,7 @@ var kinds = map[Kind]kind{
 	KindDeletionWarning:         parse("deletion_warning", func() any { return &ManagedClientSecretData{} }),
 	KindExpiryWarning:           parse("expiry_warning", func() any { return &UnmanagedClientSecretData{} }),
 	KindExpired:                 parse("expired", func() any { return &UnmanagedClientSecretData{} }),
+	KindOrphanReported:          parse("orphan_reported", func() any { return &OrphanData{} }),
 	KindTeamDigest:              parse("digest", func() any { return &DigestData{} }),
 	KindOrganizationDigest:      parse("digest", func() any { return &DigestData{} }),
 }

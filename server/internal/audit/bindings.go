@@ -56,6 +56,11 @@ const (
 	// AppRegistrationDefaultChanged is someone changing an app
 	// registration default.
 	AppRegistrationDefaultChanged Action = "app_registration.rotation_default_changed"
+	// AppRegistrationOverridesCleared is locking an Organization default
+	// clearing the overrides of it that an app registration's Rotation
+	// bindings and app registration default kept. details.cleared lists
+	// each, with its old value.
+	AppRegistrationOverridesCleared Action = "app_registration.overrides_cleared"
 )
 
 // TargetRotationBinding is a Rotation binding, identified by Lookout's ID

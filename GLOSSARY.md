@@ -20,7 +20,7 @@ An offer to an email-style address to join an Organization. Only an Account whos
 _Avoid_: Invite link
 
 **Default Organization**:
-The Organization an Account lands in after signing in. It starts as the Account's first Organization and the Account can change it.
+The Organization an Account lands in after signing in, unless sign-in started from another page of Lookout, which it returns to. It starts as the Account's first Organization and the Account can change it.
 
 **Entra tenant**:
 A Microsoft Entra directory registered to an Organization so that Lookout can see its app registrations. It belongs to exactly one Organization.
@@ -56,7 +56,11 @@ _Avoid_: Group, squad
 A Team member who can manage the Team's membership, claim and release app registrations, and configure rotation. Every Team has at least one Team owner.
 
 **Team member**:
-A user who belongs to a Team, can edit notes on the Team's app registrations, and receives their notifications by default.
+A user who belongs to a Team, can edit notes on the Team's app registrations, and receives their notifications by default. Someone becomes one when a Team owner adds them, or approves their Membership request.
+
+**Membership request**:
+An Organization member's request to join a Team as a Team member. It waits for one of that Team's Team owners, or an Organization admin, to approve or deny it.
+_Avoid_: Join request, access request, team request
 
 ## Azure objects
 
@@ -83,6 +87,9 @@ _Avoid_: Adopt, associate, take ownership
 
 **Claim request**:
 A Team's request to claim an app registration that it cannot claim directly. It waits for an Organization admin to approve or deny it.
+
+**Request**:
+A Claim request or a Membership request. The Requests view lists the ones a person can decide, the ones they submitted and the ones already decided.
 
 **Release**:
 To end a Team's claim on an app registration so that it becomes unclaimed.
