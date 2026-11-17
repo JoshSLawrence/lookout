@@ -33,6 +33,18 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
 
+  // Beside the sidebar and the rail the members table scrolls sideways, but
+  // each row's menu, the way to Remove or Leave, stays in view.
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const who of ["Avery Operator", "Dana Invitee"]) {
+      await expect(page.getByRole("button", { name: `More actions for ${who}` })).toBeInViewport({
+        ratio: 1,
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+
   // On her own member page, she previews handing her Teams to Dana.
   await orgTab(page, "Members").click();
   await page.getByRole("link", { name: "Avery Operator" }).click();

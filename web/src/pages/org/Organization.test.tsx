@@ -150,7 +150,7 @@ describe("Organizations", () => {
     expect(within(dana).getByText("Member")).toBeInTheDocument();
     expect(within(dana).getByRole("time")).toHaveAttribute("datetime", "2026-11-14T08:30:00Z");
 
-    await userEvent.click(screen.getByRole("button", { name: "Demote Avery Operator" }));
+    await userEvent.click(screen.getByRole("button", { name: "Make member: Avery Operator" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "must keep at least one Organization admin",
     );

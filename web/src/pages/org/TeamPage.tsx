@@ -44,6 +44,8 @@ import {
   buttonStyles,
   linkStyles,
   pageWidth,
+  stickyActions,
+  stickyActionsHead,
   useToast,
   type Column,
 } from "../../components/ui";
@@ -60,7 +62,7 @@ const memberColumns: Column[] = [
   "Name",
   "Team role",
   "Last sign-in",
-  { label: "Actions", kind: "actions", hidden: true },
+  { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
 ];
 
 /**
@@ -428,11 +430,11 @@ function MemberRow({
         }
       }}
     >
-      {/* Its name is "Make <name> a Team owner", and starts with what it shows.
-          One span, so the button's gap doesn't split the words. */}
+      {/* Its name, "Make Team owner: <name>", starts with what it shows. One
+          span, so the button's gap doesn't split it. */}
       <span>
-        Make <span className="sr-only">{name} a</span>{" "}
-        {role === "member" ? "Team owner" : "Team member"}
+        {role === "member" ? "Make Team owner" : "Make Team member"}
+        <span className="sr-only">: {name}</span>
       </span>
     </Button>
   );
@@ -456,7 +458,7 @@ function MemberRow({
       <Cell className="whitespace-nowrap text-fg-2">
         <Time at={member.lastSignInAt} />
       </Cell>
-      <Cell actions>
+      <Cell actions className={stickyActions}>
         <div className="inline-flex items-center gap-1">
           {roleAction}
           {canRemove &&

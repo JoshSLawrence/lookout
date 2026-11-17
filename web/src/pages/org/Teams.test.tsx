@@ -111,9 +111,7 @@ describe("Teams", () => {
     const danaRow = await screen.findByRole("row", { name: /Dana Invitee/ });
     expect(within(danaRow).getByRole("time")).toHaveAttribute("datetime", "2026-11-14T08:30:00Z");
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Make Avery Operator a Team member" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Make Team member: Avery Operator" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Make Avery Operator a Team member?",
     });

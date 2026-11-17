@@ -19,8 +19,9 @@ import {
   SkeletonRows,
   Table,
   Time,
-  Tooltip,
   pageWidth,
+  stickyActions,
+  stickyActionsHead,
   type Column,
 } from "../../components/ui";
 import { roleLabel } from "../../labels";
@@ -54,7 +55,9 @@ export function MembersPage() {
     "Name",
     "Role",
     "Last sign-in",
-    ...(isAdmin ? [{ label: "Actions", kind: "actions", hidden: true } as const] : []),
+    ...(isAdmin
+      ? [{ label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead } as const]
+      : []),
   ];
 
   return (
@@ -135,7 +138,7 @@ function MemberRow({
         <Time at={member.lastSignInAt} />
       </Cell>
       {isAdmin && (
-        <Cell actions>
+        <Cell actions className={stickyActions}>
           <MemberActions member={member} busy={busy} onRole={onRole} onRemove={onRemove} />
         </Cell>
       )}
@@ -161,29 +164,23 @@ function MemberActions({
   const menuButton = useRef<HTMLButtonElement>(null);
   return (
     <div className="inline-flex items-center gap-1">
-      <Tooltip
-        content={
-          role === "admin"
-            ? `Make ${name} a ${roleLabel.member}`
-            : `Make ${name} an ${roleLabel.admin}`
-        }
+      <Button
+        size="sm"
+        variant="ghost"
+        // The hidden part of its name stays inside it, not off the side of the page.
+        className="relative"
+        disabled={busy}
+        onClick={() => {
+          onRole(role === "admin" ? "member" : "admin");
+        }}
       >
-        <Button
-          size="sm"
-          variant="ghost"
-          // The hidden part of its name stays inside it, not off the side of the page.
-          className="relative"
-          disabled={busy}
-          onClick={() => {
-            onRole(role === "admin" ? "member" : "admin");
-          }}
-        >
-          {/* Its name, "Demote <name>", starts with what it shows. */}
-          <span>
-            {role === "admin" ? "Demote" : "Promote"} <span className="sr-only">{name}</span>
-          </span>
-        </Button>
-      </Tooltip>
+        {/* Its name, "Make member: <name>", starts with what it shows. One
+              span, so the button's gap doesn't split it. */}
+        <span>
+          {role === "admin" ? "Make member" : "Make Organization admin"}
+          <span className="sr-only">: {name}</span>
+        </span>
+      </Button>
       <DropdownMenu
         align="end"
         label={`More actions for ${name}`}

@@ -77,6 +77,18 @@ export const linkStyles = "text-link underline decoration-1 underline-offset-2 h
  */
 export const pageWidth = "w-full max-w-[1280px] px-4 min-[860px]:px-6 min-[1024px]:px-8";
 
+/**
+ * A table's actions column, kept in view at the right when the table
+ * scrolls sideways: on its cells, and with stickyActionsHead on its
+ * heading. It's opaque, so cells scrolling under it don't show through,
+ * and on a hovered row it takes the colour the row's other cells do.
+ */
+export const stickyActions =
+  "sticky right-0 bg-surface [tr:hover>&]:bg-[color-mix(in_srgb,var(--surface-2)_60%,var(--surface))]!";
+
+/** The heading of a stickyActions column, above the sticky header row's cells. */
+export const stickyActionsHead = "right-0 z-[2]";
+
 /** One tab, routed or local. Active: --fg text with a 2px accent bar. */
 export const tabStyles = cx(
   "relative shrink-0 cursor-pointer rounded-t-sm px-2 pt-2 pb-2.5 text-[13.5px] font-medium whitespace-nowrap text-fg-2 hover:bg-surface-2 hover:text-fg",

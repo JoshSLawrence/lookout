@@ -24,6 +24,8 @@ export {
   inputStyles,
   linkStyles,
   pageWidth,
+  stickyActions,
+  stickyActionsHead,
   tabStyles,
   type ButtonSize,
   type ButtonVariant,
