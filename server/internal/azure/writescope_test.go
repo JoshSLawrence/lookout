@@ -216,17 +216,82 @@ func goFiles(t *testing.T, dir string) (*token.FileSet, map[string]*ast.File) {
 	return fset, files
 }
 
+// outboundDirs are the only packages that may build outbound HTTP
+// requests or clients: the Azure clients and their fakes (Graph and Key
+// Vault), the Mail connection's Graph sendMail client, and Entra sign-in's
+// OpenID Connect client (discovery, signing keys and the code exchange).
+// Code anywhere else that calls out over HTTP could reach Key Vault or
+// Graph past the clients these tests pin.
+var outboundDirs = []string{
+	azureDir,
+	filepath.Join(serverRoot, "internal", "mail"),
+	filepath.Join(serverRoot, "internal", "auth"),
+}
+
+// inboundDirs handle Lookout's own API's requests: the generated router,
+// whose routes name every method the API serves, and the handlers, which
+// tell safe methods (GET, HEAD, OPTIONS) from unsafe ones for CSRF. They
+// name methods of requests they receive, never of ones they send: the
+// outbound rule already stops them sending any.
+var inboundDirs = []string{
+	filepath.Join(serverRoot, "internal", "api"),
+	filepath.Join(serverRoot, "internal", "httpapi"),
+}
+
+// outboundHTTP are the net/http names that build an outbound request or
+// client.
+var outboundHTTP = []string{
+	"NewRequest", "NewRequestWithContext", "Client", "DefaultClient", "Get", "Head", "Post", "PostForm",
+	"Transport", "DefaultTransport", "RoundTripper",
+}
+
+// importNames are the names file f imports path under: none if it doesn't,
+// several if it imports it more than once.
+func importNames(f *ast.File, path string) []string {
+	var out []string
+	for _, imp := range f.Imports {
+		if imp.Path.Value != `"`+path+`"` {
+			continue
+		}
+		if imp.Name != nil {
+			out = append(out, imp.Name.Name)
+		} else {
+			out = append(out, path[strings.LastIndex(path, "/")+1:])
+		}
+	}
+	return out
+}
+
 // TestNoCodeReachesAKeyVaultDelete scans every non-test Go file of the
-// server for anything that could delete Key Vault data: a URL path of Key
-// Vault's delete, purge or recover operations, or, in this package, an
-// HTTP method other than GET, POST and PUT. In this package each vault
-// request (do) is a GET or a PUT, and each Graph POST (post) goes to
-// addPassword or removePassword.
+// server for anything that could delete Key Vault data:
+//
+//   - a URL path of Key Vault's delete, purge or recover operations;
+//   - an outbound HTTP request or client, or a client credentials token
+//     source, outside outboundDirs;
+//   - an HTTP method other than GET, POST, PUT and PATCH anywhere but the
+//     inbound API packages (inboundDirs), and in this package other than
+//     GET, POST and PUT;
+//   - in this package, a vault request (do) that isn't a GET, or a PUT of
+//     /secrets/{name}, or a Graph POST (post) to anything but addPassword
+//     or removePassword.
 func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
 	fset, files := goFiles(t, serverRoot)
 	forbidden := []string{"deletedsecrets", "/purge", "/recover", "/backup", "/restore"}
+	outboundSeen := map[string]bool{}
 	for path, f := range files {
-		inAzure := filepath.Dir(path) == azureDir
+		dir := filepath.Dir(path)
+		inAzure := dir == azureDir
+		inRouter := slices.Contains(inboundDirs, dir)
+		mayCallOut := slices.Contains(outboundDirs, dir)
+		httpNames := importNames(f, "net/http")
+		if len(importNames(f, "golang.org/x/oauth2/clientcredentials")) > 0 && !mayCallOut {
+			t.Errorf("%s: imports clientcredentials, which fetches tokens over HTTP, outside the packages that may call out", path)
+		}
+		methods := []string{"MethodGet", "MethodPost", "MethodPut", "MethodPatch"}
+		literals := []string{`"GET"`, `"POST"`, `"PUT"`, `"PATCH"`}
+		if inAzure {
+			methods, literals = methods[:3], literals[:3]
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.BasicLit:
@@ -239,13 +304,26 @@ func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
 						t.Errorf("%s: string %s names a Key Vault operation Lookout must never call", fset.Position(n.Pos()), n.Value)
 					}
 				}
-				if inAzure && slices.Contains([]string{`"DELETE"`, `"PATCH"`, `"PURGE"`}, strings.ToUpper(n.Value)) {
+				method := strings.ToUpper(n.Value)
+				if !inRouter && slices.Contains([]string{`"DELETE"`, `"PATCH"`, `"PURGE"`, `"HEAD"`, `"OPTIONS"`, `"TRACE"`, `"CONNECT"`}, method) &&
+					!slices.Contains(literals, method) {
 					t.Errorf("%s: HTTP method %s", fset.Position(n.Pos()), n.Value)
 				}
 			case *ast.SelectorExpr:
-				if x, ok := n.X.(*ast.Ident); inAzure && ok && x.Name == "http" && strings.HasPrefix(n.Sel.Name, "Method") &&
-					!slices.Contains([]string{"MethodGet", "MethodPost", "MethodPut"}, n.Sel.Name) {
-					t.Errorf("%s: http.%s: the Azure clients only GET, POST to Graph's addPassword and removePassword, and PUT Key Vault versions", fset.Position(n.Pos()), n.Sel.Name)
+				x, ok := n.X.(*ast.Ident)
+				if !ok || !slices.Contains(httpNames, x.Name) {
+					return true
+				}
+				if strings.HasPrefix(n.Sel.Name, "Method") && !inRouter && !slices.Contains(methods, n.Sel.Name) {
+					t.Errorf("%s: http.%s: Lookout only makes GET, POST, PUT and PATCH requests, and its Azure clients only GET, POST and PUT",
+						fset.Position(n.Pos()), n.Sel.Name)
+				}
+				if slices.Contains(outboundHTTP, n.Sel.Name) {
+					if !mayCallOut {
+						t.Errorf("%s: http.%s outside the packages that may call out over HTTP (outboundDirs): add the package there only after a security review",
+							fset.Position(n.Pos()), n.Sel.Name)
+					}
+					outboundSeen[dir] = true
 				}
 			case *ast.CallExpr:
 				if !inAzure {
@@ -280,6 +358,13 @@ func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
 			}
 			return true
 		})
+	}
+	// The scan sees the clients it allows, so it's looking in the right
+	// places.
+	for _, d := range outboundDirs {
+		if !outboundSeen[d] {
+			t.Errorf("no outbound HTTP found in %s: the scan or outboundDirs is out of date", d)
+		}
 	}
 }
 

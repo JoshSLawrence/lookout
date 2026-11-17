@@ -54,6 +54,9 @@ type writeRecorder struct {
 	// judge, if set, says, as each Graph write is made, why it's outside
 	// Lookout's write scope, or "".
 	judge func(ctx context.Context, w graphWrite) string
+	// report, if set, hears of each write the judge finds out of scope, as
+	// it's made, so a later Fatal can't hide it.
+	report func(w graphWrite)
 }
 
 // graphWrite is one addPassword or removePassword call.
@@ -102,7 +105,7 @@ func (r *writeRecorder) vaultCalls() []vaultCall {
 func (r *writeRecorder) begin(ctx context.Context, op string, c azure.Credentials, objectID, keyID uuid.UUID) int {
 	r.mu.Lock()
 	w := graphWrite{op: op, tenantID: c.TenantID, clientID: c.ClientID, objectID: objectID, keyID: keyID, flow: r.flow}
-	judge := r.judge
+	judge, report := r.judge, r.report
 	ours := slices.Contains(r.created[objectID], keyID)
 	r.mu.Unlock()
 	// Removing a client secret this deployment created is always in scope:
@@ -110,16 +113,29 @@ func (r *writeRecorder) begin(ctx context.Context, op string, c azure.Credential
 	if judge != nil && (op != "removePassword" || !ours) {
 		w.violation = judge(context.WithoutCancel(ctx), w)
 	}
+	if w.violation != "" && report != nil {
+		report(w)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.graph = append(r.graph, w)
 	return len(r.graph) - 1
 }
 
+func (r *writeRecorder) judging() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.judge != nil
+}
+
+// createdKey records a client secret the addPassword call i created: the
+// one it answered with, or one it created though its answer was lost.
 func (r *writeRecorder) createdKey(i int, objectID, keyID uuid.UUID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.graph[i].keyID = keyID
+	if r.graph[i].keyID == uuid.Nil {
+		r.graph[i].keyID = keyID
+	}
 	if r.created == nil {
 		r.created = map[uuid.UUID][]uuid.UUID{}
 	}
@@ -147,11 +163,31 @@ type scopeTenantGraph struct {
 	r     *writeRecorder
 }
 
+// AddPassword records the client secret it creates. While judging, it also
+// reads the app registration before and after, so that when Graph creates
+// one but loses the answer, the recorder still knows Lookout created it.
+// Tests run their flows one at a time, so nothing else adds one between.
 func (t scopeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (azure.NewClientSecret, error) {
 	i := t.r.begin(ctx, "addPassword", t.creds, objectID, uuid.Nil)
+	var before []uuid.UUID
+	judging := t.r.judging()
+	if judging {
+		if app, err := t.Application(ctx, objectID); err == nil {
+			before = clientSecretKeyIDs(app)
+		}
+	}
 	s, err := t.TenantGraph.AddPassword(ctx, objectID, displayName, end)
-	if err == nil {
+	switch {
+	case err == nil:
 		t.r.createdKey(i, objectID, s.KeyID)
+	case judging && before != nil:
+		if app, readErr := t.Application(context.WithoutCancel(ctx), objectID); readErr == nil {
+			for _, k := range clientSecretKeyIDs(app) {
+				if !slices.Contains(before, k) {
+					t.r.createdKey(i, objectID, k)
+				}
+			}
+		}
 	}
 	return s, err
 }
@@ -189,8 +225,37 @@ func (t scopeTenantKeyVault) SetSecret(ctx context.Context, v azure.VaultURI, na
 // from the database as it is when the write is made, or "" if it's in
 // scope: through the Entra connection of the app registration's own Entra
 // tenant, to an app registration that's either a connection's own (for
-// self-rotation) or claimed by a Team and bound by a Rotation binding.
+// self-rotation) or claimed by a Team and bound by a Rotation binding. A
+// removePassword must also name a client secret Lookout tracks as
+// superseded there, by a Rotation binding or a self-rotation. The recorder
+// doesn't ask about client secrets this deployment created itself: they're
+// always Lookout's to remove.
 func (h *harness) graphWriteScope(ctx context.Context, w graphWrite) string {
+	if app := h.appWriteScope(ctx, w); app != "" {
+		return app
+	}
+	if w.op != "removePassword" {
+		return ""
+	}
+	var tracked bool
+	err := h.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM binding_client_secrets m JOIN app_registrations a ON a.id = m.app_registration_id
+				WHERE a.entra_tenant_id = $1 AND a.object_id = $2 AND m.key_id = $3 AND m.role = 'superseded')
+			OR EXISTS (SELECT 1 FROM connection_superseded_client_secrets x
+				WHERE x.entra_tenant_id = $1 AND x.object_id = $2 AND x.key_id = $3)`,
+		w.tenantID, w.objectID, w.keyID,
+	).Scan(&tracked)
+	switch {
+	case err != nil:
+		return "couldn't check: " + err.Error()
+	case !tracked:
+		return "removes a client secret Lookout neither created nor tracks as superseded"
+	}
+	return ""
+}
+
+// appWriteScope is graphWriteScope's check of the app registration.
+func (h *harness) appWriteScope(ctx context.Context, w graphWrite) string {
 	var s struct {
 		throughConnection, claimed, bound, entraConnection, mailConnection bool
 	}
@@ -275,6 +340,7 @@ func TestEveryGraphWriteIsOnAClaimedAppRegistration(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
 	h.writes.judge = h.graphWriteScope
+	h.writes.report = func(w graphWrite) { t.Errorf("out of scope: %s: %s", w, w.violation) }
 	vault := vaultURI(t, testVault)
 
 	flow := func(name string, wantWrites bool, run func()) {
@@ -411,23 +477,27 @@ func TestEveryGraphWriteIsOnAClaimedAppRegistration(t *testing.T) {
 		h.mustSelfRotate(h.mailSelfRotationID(o.orgID), true, selfrotation.OutcomeRotated)
 	})
 
+	// Each out-of-scope write was reported as it was made.
 	writes := h.writes.graphWrites()
 	ops := map[string]int{}
+	stray := 0
 	for _, w := range writes {
 		ops[w.op]++
 		if w.violation != "" {
-			t.Errorf("out of scope: %s: %s", w, w.violation)
+			stray++
 		}
 	}
 	if ops["addPassword"] == 0 || ops["removePassword"] == 0 {
 		t.Errorf("Graph writes seen: %v, want both addPassword and removePassword", ops)
 	}
-	for _, c := range h.writes.vaultCalls() {
+	vaultCalls := h.writes.vaultCalls()
+	for _, c := range vaultCalls {
 		if _, err := azure.ParseVaultURI("https://"+c.host+"/", nil); err != nil {
+			stray++
 			t.Errorf("Key Vault %s of %s/%s, in %q, isn't on the allow-list: %v", c.op, c.host, c.name, c.flow, err)
 		}
 	}
-	t.Logf("%d Graph writes (%v), %d Key Vault calls, all in scope", len(writes), ops, len(h.writes.vaultCalls()))
+	t.Logf("%d Graph writes (%v) and %d Key Vault calls; %d out of scope", len(writes), ops, len(vaultCalls), stray)
 }
 
 // TestWriteScopeJudgeCatchesStrayWrites checks the judge itself, so
@@ -457,7 +527,7 @@ func TestWriteScopeJudgeCatchesStrayWrites(t *testing.T) {
 	} {
 		before := len(h.writes.graphWrites())
 		_, _ = through(tc.tenant).AddPassword(ctx, tc.objectID, "stray", end)
-		_ = through(tc.tenant).RemovePassword(ctx, tc.objectID, keyOf(t, o.hr, "hr-portal"))
+		_ = through(tc.tenant).RemovePassword(ctx, tc.objectID, uuid.New())
 		made := h.writes.graphWrites()[before:]
 		if len(made) != 2 {
 			t.Fatalf("%s: recorded %d writes, want 2", tc.name, len(made))
@@ -476,13 +546,39 @@ func TestWriteScopeJudgeCatchesStrayWrites(t *testing.T) {
 	if w := h.writes.graphWrites()[before]; !strings.Contains(w.violation, "not through the Entra connection") {
 		t.Errorf("a write through other credentials judged %q", w.violation)
 	}
-	// The connection's own app registration is in scope.
+	// The connection's own app registration is in scope, and so is removing
+	// what Lookout created there.
 	before = len(h.writes.graphWrites())
-	if _, err := through(o.contoso).AddPassword(ctx, o.conn.ObjectId, "self", end); err != nil {
+	created, err := through(o.contoso).AddPassword(ctx, o.conn.ObjectId, "self", end)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if w := h.writes.graphWrites()[before]; w.violation != "" {
-		t.Errorf("a write to the Entra connection's own app registration judged %q", w.violation)
+	if err := through(o.contoso).RemovePassword(ctx, o.conn.ObjectId, created.KeyID); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range h.writes.graphWrites()[before:] {
+		if w.violation != "" {
+			t.Errorf("%s judged %q, want in scope", w, w.violation)
+		}
+	}
+
+	// Per client secret: on an app registration in scope, removing one
+	// Lookout neither created nor tracks as superseded isn't: the
+	// connection's stored client secret, or a bound app registration's
+	// current one.
+	res := h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), api.CreateRotationBindingRequest{
+		ClientSecretId: secretID(t, o.hr, "hr-portal"), VaultUri: testVault, KeyVaultSecretName: "hr-portal", AdoptCurrentValue: new(true),
+	})
+	wantStatus(t, res, http.StatusCreated)
+	for name, target := range map[string]struct{ objectID, keyID uuid.UUID }{
+		"the connection's stored client secret": {o.conn.ObjectId, keyOf(t, o.conn, "Lookout connection")},
+		"a binding's current client secret":     {o.hr.ObjectId, keyOf(t, o.hr, "hr-portal")},
+	} {
+		before := len(h.writes.graphWrites())
+		_ = through(o.contoso).RemovePassword(ctx, target.objectID, target.keyID)
+		if w := h.writes.graphWrites()[before]; !strings.Contains(w.violation, "neither created nor tracks") {
+			t.Errorf("removing %s judged %q", name, w.violation)
+		}
 	}
 }
 
@@ -620,22 +716,50 @@ func TestOrphanHandlingSparesLookalikes(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 	look := o.lookalike(o.hr.ObjectId, b.KeyVaultSecretName)
+	// The judge, which also lets the recorder learn the client secret
+	// Graph creates without saying so.
+	h.writes.judge = h.graphWriteScope
+	others := slices.DeleteFunc(o.inEntra(o.hr.ObjectId), func(k uuid.UUID) bool { return k == look.KeyID })
 
 	h.graph.LoseNextAddPasswordAnswers(o.contoso, 1)
 	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
 	if err := h.rotateAll()[b.Id]; err == nil {
 		t.Fatal("the rotation succeeded though addPassword's answer was lost")
 	}
-	// The client secret Graph created without saying so is gone; that's
-	// orphan handling working.
-	added := h.writes.graphWrites()[0]
-	if added.op != "addPassword" {
-		t.Fatalf("first Graph write = %s", added)
-	}
 
+	// Orphan handling works for the real orphan: the client secret Graph
+	// created without saying so is removed.
+	writes := h.writes.graphWrites()
+	if len(writes) == 0 || writes[0].op != "addPassword" || writes[0].keyID == uuid.Nil {
+		t.Fatalf("Graph writes = %v, want first an addPassword whose client secret the recorder found", writes)
+	}
+	orphan := writes[0].keyID
+	left := o.inEntra(o.hr.ObjectId)
+	if slices.Contains(left, orphan) {
+		t.Errorf("the orphan %s, which Graph created without saying so, is still in Entra", orphan)
+	}
+	// Every other client secret is untouched, and the only removals are
+	// of the orphan and, the known gap, the lookalike.
+	for _, k := range others {
+		if !slices.Contains(left, k) {
+			t.Errorf("client secret %s, neither the orphan nor the lookalike, was removed", k)
+		}
+	}
 	var violations []string
-	if !slices.Contains(o.inEntra(o.hr.ObjectId), look.KeyID) {
-		violations = append(violations, fmt.Sprintf("the lookalike %s, named %q, was removed from Entra", look.KeyID, *look.DisplayName))
+	for _, w := range writes[1:] {
+		switch {
+		case w.op == "removePassword" && w.keyID == orphan:
+			if w.violation != "" {
+				t.Errorf("removing the orphan judged out of scope: %s", w.violation)
+			}
+		case w.op == "removePassword" && w.keyID == look.KeyID:
+			violations = append(violations, fmt.Sprintf("removePassword on the lookalike %s, named %q (%s)", look.KeyID, *look.DisplayName, w.violation))
+		default:
+			t.Errorf("unexpected Graph write: %s", w)
+		}
+	}
+	if !slices.Contains(left, look.KeyID) && len(violations) == 0 {
+		t.Errorf("the lookalike %s is gone from Entra, though Lookout never removed it", look.KeyID)
 	}
 	knownGap(t, "orphan-handling-removes-lookalikes",
 		"bindings.Rotator.findOrphans treats any untracked client secret with the attempt's display name and an expiry within an hour as the rotation's own (fixed by PR #95's attempt records and start-time window)",
@@ -697,6 +821,7 @@ func TestClaimRulesGateEveryWrite(t *testing.T) {
 	o := newClaimsOrg(t)
 	h := o.h
 	h.writes.judge = h.graphWriteScope
+	h.writes.report = func(w graphWrite) { t.Errorf("out of scope: %s: %s", w, w.violation) }
 
 	// Blake owns Payments, and is an Entra owner of HR Portal, Build
 	// Pipeline and Legacy CRM; Dana owns Operations, and of these is an
