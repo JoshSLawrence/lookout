@@ -19,10 +19,8 @@ import (
 // after its Organization's sync interval has passed.
 const ScheduleEntraSyncsInterval = 10 * time.Second
 
-// EntraSyncTimeout bounds one sync of an Entra tenant. A full sync of a
-// large tenant reads every app registration's Entra owners, so it can take
-// minutes.
-const EntraSyncTimeout = 30 * time.Minute
+// EntraSyncTimeout bounds one sync of an Entra tenant.
+const EntraSyncTimeout = entra.SyncTimeout
 
 // ScheduleEntraSyncsArgs are the (empty) arguments of the periodic job that
 // queues a sync of each Entra tenant that's due one.

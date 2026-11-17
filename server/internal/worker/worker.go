@@ -22,7 +22,12 @@
 //   - every bindings.ScheduleCleanupsInterval, a job that queues a cleanup
 //     of each Rotation binding with superseded client secrets that have
 //     expired, and the cleanup jobs themselves, which forced cleanup also
-//     queues;
+//     queues; with a syncer, the same job queues a re-read of each Entra
+//     tenant's app registrations that have a Rotation binding, which reads
+//     their client secrets live, drops those gone from Entra from the
+//     mirror and reconciles the bindings, so a Broken binding is found
+//     within a cleanup run even when delta sync misses the deletion
+//     (bindings.RereadWorker);
 //   - after each sync of an Entra tenant, reconciling its Rotation
 //     bindings' states with the mirror: Broken bindings, and pausing and
 //     resuming those whose app registration is deleted in Entra or
@@ -167,8 +172,13 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		if err := river.AddWorkerSafely(workers, &bindings.CleanupWorker{Rotator: rotator}); err != nil {
 			return nil, fmt.Errorf("register cleanup worker: %w", err)
 		}
-		if err := river.AddWorkerSafely(workers, &bindings.ScheduleCleanupsWorker{Queries: dbq.New(pool), Log: log}); err != nil {
+		if err := river.AddWorkerSafely(workers, &bindings.ScheduleCleanupsWorker{Queries: dbq.New(pool), Log: log, Reread: syncer != nil}); err != nil {
 			return nil, fmt.Errorf("register cleanup scheduler: %w", err)
+		}
+		if syncer != nil {
+			if err := river.AddWorkerSafely(workers, &bindings.RereadWorker{Syncer: syncer, Rotator: rotator, Log: log}); err != nil {
+				return nil, fmt.Errorf("register client secret re-read worker: %w", err)
+			}
 		}
 		periodic = append(periodic,
 			river.NewPeriodicJob(
