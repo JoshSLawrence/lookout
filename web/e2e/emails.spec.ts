@@ -6,10 +6,11 @@ import { expect, test } from "@playwright/test";
 
 // The email samples, as `mise run test:emails` renders them with the real
 // templates (server/internal/notify/samples_test.go) into the directory
-// LOOKOUT_EMAIL_SAMPLES names: each one's screenshots at a desktop and a
+// LOOKOUT_EMAIL_SAMPLES names: axe's checks on every one, in light and dark,
+// and, for the samples in screenshotted, screenshots at a desktop and a
 // phone width, in light and dark, against the baselines in
-// __screenshots__/emails.spec.ts, and axe's checks. No server: each is
-// loaded with setContent. Its browser is the pinned Playwright container's
+// __screenshots__/emails.spec.ts. No server: each is loaded with
+// setContent. Its browser is the pinned Playwright container's
 // (playwright.config.ts), so the baselines match on every machine.
 
 const dir = process.env.LOOKOUT_EMAIL_SAMPLES ?? "";
@@ -49,6 +50,24 @@ const axeRules = [
   "td-has-header",
 ];
 
+// The samples whose screenshots are compared: between them, every tone of
+// pill and callout, every component and the frame, plus the edge cases
+// most likely to break a layout. The baselines stay in git for good, so the
+// rest, whose templates differ only in words, rely on the Go golden files.
+const screenshotted = [
+  "heads_up", // info pill, definition table, h2, button
+  "rotation_failed", // danger pill and callout
+  "deleted_in_entra", // warning pill, a row per Rotation binding
+  "expiry_warning_soon", // the expiry pill under 7 days
+  "connection_expiry_unknown", // warning callout
+  "claim_request_submitted_long", // accent pill, a long neutral callout
+  "membership_request_denied", // neutral pill and callout
+  "invitation_long_name", // long names in the header, title and table
+  "hostile_names", // names HTML must escape
+  "team_digest_more", // the worst-case digest: counts, items, more, skipped
+  "organization_digest", // another time zone, Teams named per item
+];
+
 const widths = [600, 375] as const;
 const schemes = ["light", "dark"] as const;
 
@@ -66,6 +85,7 @@ test.describe("email samples", () => {
     expect(dir, "Set LOOKOUT_EMAIL_SAMPLES: run these with 'mise run test:emails'.").not.toBe("");
     // One per Kind and variant: TestSamplesCoverEveryKind keeps it so.
     expect(names.length).toBeGreaterThan(20);
+    for (const name of screenshotted) expect(names, "a screenshotted sample").toContain(name);
   });
 
   for (const name of names) {
@@ -76,9 +96,11 @@ test.describe("email samples", () => {
         for (const width of widths) {
           await page.setViewportSize({ width, height: 800 });
           await page.setContent(html, { waitUntil: "load" });
-          await expect(page).toHaveScreenshot(`${name}-${String(width)}-${scheme}.png`, {
-            fullPage: true,
-          });
+          if (screenshotted.includes(name)) {
+            await expect(page).toHaveScreenshot(`${name}-${String(width)}-${scheme}.png`, {
+              fullPage: true,
+            });
+          }
         }
         const { violations } = await new AxeBuilder({ page }).withRules(axeRules).analyze();
         expect(
