@@ -1,6 +1,7 @@
 package entra_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -38,6 +39,36 @@ func passTime(t *testing.T, pool *pgxpool.Pool, limit entra.RefreshLimit, subjec
 		WHERE scope = $1 AND subject_id = $2`, string(limit), subject, d.Seconds()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// fixedClock is a clock for tests that count what many refreshes at once
+// are allowed: those counts mustn't depend on how long the test takes, as a
+// slow run would give refreshes back partway through. It's a minute past
+// Postgres's clock, so budgets the test creates, which start full by
+// Postgres's clock, are full by it too.
+func fixedClock(t *testing.T, pool *pgxpool.Pool) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now.Add(time.Minute)
+}
+
+// lacks is how long a refresh budget is short of full at the clock at,
+// which is a refresh for every minute / budget.
+func lacks(t *testing.T, pool *pgxpool.Pool, limit entra.RefreshLimit, subject uuid.UUID, at time.Time) time.Duration {
+	t.Helper()
+	var fullAt time.Time
+	err := pool.QueryRow(t.Context(), `SELECT full_at FROM refresh_budgets WHERE scope = $1 AND subject_id = $2`,
+		string(limit), subject).Scan(&fullAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return max(fullAt.Sub(at), 0)
 }
 
 var budgets = []struct {
@@ -133,6 +164,38 @@ func TestRefreshBudgetWait(t *testing.T) {
 	}
 }
 
+// TestRefreshBudgetReadsTheClockOnceLocked covers a refresh whose
+// transaction began before the refreshes that took from the budget ahead of
+// it, as when it waits on the budget's lock: it's judged by the clock once
+// it holds the lock, not as of when its transaction began, so it gets the
+// budget's last refresh rather than being refused one the budget has.
+func TestRefreshBudgetReadsTheClockOnceLocked(t *testing.T) {
+	pool := dbtest.Pool(t)
+	for _, b := range budgets {
+		t.Run(string(b.limit), func(t *testing.T) {
+			subject := uuid.New()
+			early, err := pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = early.Rollback(context.Background()) }()
+			for i := range b.n - 1 {
+				if wait := takeRefresh(t, pool, b.limit, subject); wait != 0 {
+					t.Fatalf("refresh %d of a full budget of %d was refused", i+1, b.n)
+				}
+			}
+			wait, err := entra.TakeRefreshBudget(t.Context(), dbq.New(early), b.limit, subject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if wait != 0 {
+				t.Errorf("refresh %d of a full budget of %d, in a transaction begun before the others, was refused: wait %s",
+					b.n, b.n, wait)
+			}
+		})
+	}
+}
+
 // TestRefreshBudgetUnderConcurrency covers many refreshes at once, as from
 // several API replicas: each budget hands out exactly its size.
 func TestRefreshBudgetUnderConcurrency(t *testing.T) {
@@ -140,6 +203,7 @@ func TestRefreshBudgetUnderConcurrency(t *testing.T) {
 	for _, b := range budgets {
 		t.Run(string(b.limit), func(t *testing.T) {
 			subject := uuid.New()
+			at := fixedClock(t, pool)
 			const tries = 50
 			var (
 				wg      sync.WaitGroup
@@ -153,7 +217,7 @@ func TestRefreshBudgetUnderConcurrency(t *testing.T) {
 					var wait time.Duration
 					err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
 						var err error
-						wait, err = entra.TakeRefreshBudget(t.Context(), dbq.New(tx), b.limit, subject)
+						wait, err = entra.TakeRefreshBudgetAt(t.Context(), dbq.New(tx), b.limit, subject, at)
 						return err
 					})
 					if err != nil {
@@ -183,6 +247,7 @@ func TestRefreshBudgetUnderConcurrency(t *testing.T) {
 // takes nothing from the other.
 func TestTenantAndAccountBudgetsUnderConcurrency(t *testing.T) {
 	pool := dbtest.Pool(t)
+	at := fixedClock(t, pool)
 	tenant := uuid.New()
 	accounts := make([]uuid.UUID, 4)
 	for i := range accounts {
@@ -203,7 +268,7 @@ func TestTenantAndAccountBudgetsUnderConcurrency(t *testing.T) {
 			wg.Go(func() {
 				<-start
 				err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-					return entra.TakeRefreshBudgets(t.Context(), dbq.New(tx), tenant, account)
+					return entra.TakeRefreshBudgetsAt(t.Context(), dbq.New(tx), tenant, account, at)
 				})
 				if _, ok := errors.AsType[*entra.RefreshLimitedError](err); ok {
 					return
@@ -229,23 +294,17 @@ func TestTenantAndAccountBudgetsUnderConcurrency(t *testing.T) {
 			t.Errorf("an Account had %d refreshes, over its %d", allowed[account], entra.RefreshesPerAccount)
 		}
 	}
-	// What each budget lacks is what was allowed: refused refreshes took
-	// nothing.
-	lacks := func(scope string, subject uuid.UUID, budget int) int {
-		t.Helper()
-		var n int
-		if err := pool.QueryRow(t.Context(), `SELECT coalesce((SELECT round(greatest(extract(epoch FROM full_at - now()), 0) / (60.0 / $3))
-			FROM refresh_budgets WHERE scope = $1 AND subject_id = $2), 0)::integer`, scope, subject, budget).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
+	// What each budget lacks is exactly what was allowed: refused refreshes
+	// took nothing.
+	everyTenant := time.Minute / entra.RefreshesPerTenant
+	if got, want := lacks(t, pool, entra.LimitEntraTenant, tenant, at), time.Duration(total)*everyTenant; got != want {
+		t.Errorf("the Entra tenant's budget lacks %s, %.2f refreshes, want %d", got, got.Seconds()/everyTenant.Seconds(), total)
 	}
-	if got := lacks("entra_tenant", tenant, entra.RefreshesPerTenant); got != total {
-		t.Errorf("the Entra tenant's budget lacks %d, want %d", got, total)
-	}
+	everyAccount := time.Minute / entra.RefreshesPerAccount
 	for _, account := range accounts {
-		if got := lacks("account", account, entra.RefreshesPerAccount); got != allowed[account] {
-			t.Errorf("an Account's budget lacks %d, want the %d it was allowed", got, allowed[account])
+		if got, want := lacks(t, pool, entra.LimitAccount, account, at), time.Duration(allowed[account])*everyAccount; got != want {
+			t.Errorf("an Account's budget lacks %s, %.2f refreshes, want the %d it was allowed",
+				got, got.Seconds()/everyAccount.Seconds(), allowed[account])
 		}
 	}
 }
