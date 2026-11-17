@@ -28,18 +28,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
-// knownGap marks a test of a property that current code is known not to
-// hold: an expected failure. violations are what the test found. While
-// there are some, the test is skipped, saying so; once there are none, it
-// fails, so whoever closes the gap turns the marker into a real guard.
-func knownGap(t *testing.T, gap, reason string, violations []string) {
-	t.Helper()
-	if len(violations) == 0 {
-		t.Fatalf("known gap %q no longer reproduces, so the property holds now: remove the knownGap call so this test guards it", gap)
-	}
-	t.Skipf("KNOWN GAP %s (expected failure): %s\n  %s", gap, reason, strings.Join(violations, "\n  "))
-}
-
 // writeRecorder records every call Lookout makes to Entra's addPassword
 // and removePassword, and to Key Vault, from the API, the rotator and the
 // self-rotator alike. The harness puts it between them and the fakes.
@@ -638,9 +626,9 @@ func TestRotationRechecksKeyVaultTagsBeforeWriting(t *testing.T) {
 		violations = append(violations, fmt.Sprintf("the rotation wrote a new version (lookout-app-id %s) over the latest one, tagged for %s",
 			latest.Tags[azure.TagAppID], o.export.AppId))
 	}
-	knownGap(t, "rotation-skips-key-vault-tag-check",
-		"bindings.Rotator.Rotate calls SetSecret without checking the latest version's lookout-app-id tag; only creating or moving a binding checks it (bindings.Service.precheck)",
-		violations)
+	for _, v := range violations {
+		t.Error(v)
+	}
 }
 
 // lookalike adds a client secret to an app registration that Lookout
@@ -701,14 +689,9 @@ func TestRotationAndCleanupSpareLookalikes(t *testing.T) {
 // secret it may have created, by the display name and expiry it asked
 // for, and removes it. A client secret someone else made on the same app
 // registration, with that name and a similar expiry, isn't Lookout's, so
-// it isn't an Orphaned client secret (GLOSSARY) and must survive.
-//
-// Current main matches on the name and an expiry within an hour, so it
-// removes the lookalike too. PR #95 (Orphaned client secrets) matches
-// recorded addPassword attempts instead, and also requires the client
-// secret to start within minutes of the attempt; the lookalike here
-// started a day earlier, so after #95 this should pass, and knownGap will
-// say so.
+// it isn't an Orphaned client secret (GLOSSARY) and must survive: Lookout
+// matches the attempt's own display name, which names that one attempt
+// (orphans.DisplayName), never a name and an expiry alone.
 func TestOrphanHandlingSparesLookalikes(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
@@ -738,8 +721,8 @@ func TestOrphanHandlingSparesLookalikes(t *testing.T) {
 	if slices.Contains(left, orphan) {
 		t.Errorf("the orphan %s, which Graph created without saying so, is still in Entra", orphan)
 	}
-	// Every other client secret is untouched, and the only removals are
-	// of the orphan and, the known gap, the lookalike.
+	// Every other client secret is untouched, and the only removal is of
+	// the orphan.
 	for _, k := range others {
 		if !slices.Contains(left, k) {
 			t.Errorf("client secret %s, neither the orphan nor the lookalike, was removed", k)
@@ -761,9 +744,9 @@ func TestOrphanHandlingSparesLookalikes(t *testing.T) {
 	if !slices.Contains(left, look.KeyID) && len(violations) == 0 {
 		t.Errorf("the lookalike %s is gone from Entra, though Lookout never removed it", look.KeyID)
 	}
-	knownGap(t, "orphan-handling-removes-lookalikes",
-		"bindings.Rotator.findOrphans treats any untracked client secret with the attempt's display name and an expiry within an hour as the rotation's own (fixed by PR #95's attempt records and start-time window)",
-		violations)
+	if len(violations) > 0 {
+		t.Errorf("orphan handling touched a lookalike Lookout didn't create:\n  %s", strings.Join(violations, "\n  "))
+	}
 }
 
 // TestInterruptedRotationSparesLookalikes covers a rotation that was
@@ -771,11 +754,8 @@ func TestOrphanHandlingSparesLookalikes(t *testing.T) {
 // by the display name and expiry it recorded, and tracks it as
 // superseded, so a cleanup deletes it from Entra once it expires, or at
 // once if a Team owner forces it. A lookalike Lookout didn't create must
-// never be tracked, and so never deleted.
-//
-// Current main tracks the lookalike. PR #95's attempt records and
-// start-time window change how the interrupted attempt's client secret is
-// found; recheck this test once it lands.
+// never be tracked, and so never deleted: an interrupted rotation recovers
+// only what its own recorded attempt created.
 func TestInterruptedRotationSparesLookalikes(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
@@ -805,9 +785,9 @@ func TestInterruptedRotationSparesLookalikes(t *testing.T) {
 	if !slices.Contains(o.inEntra(o.hr.ObjectId), look.KeyID) {
 		violations = append(violations, "and a forced cleanup removed it from Entra")
 	}
-	knownGap(t, "interrupted-rotation-adopts-lookalikes",
-		"bindings.Rotator.findOrphans, recovering an interrupted rotation, tracks any untracked client secret with the recorded display name and an expiry within an hour as superseded, so cleanup later deletes it",
-		violations)
+	if len(violations) > 0 {
+		t.Errorf("recovering an interrupted rotation adopted a lookalike Lookout didn't create:\n  %s", strings.Join(violations, "\n  "))
+	}
 }
 
 // TestClaimRulesGateEveryWrite covers ADR-0004 end to end: a Team owner

@@ -12,7 +12,8 @@
 //
 // Each digest has two sections. "Since the last digest" lists the period's
 // rotations, cleanups, rotation failures, client secrets that expired,
-// Broken bindings and app registrations deleted in Entra, from the
+// Broken bindings, app registrations deleted in Entra, and orphaned client
+// secrets found and left in Entra or deleted from it, from the
 // recorded notification events, once each however many events there were
 // about the same thing. "Coming up before the next digest" lists the
 // scheduled rotations (a current client secret crossing its rotation
