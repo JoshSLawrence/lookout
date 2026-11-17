@@ -169,11 +169,18 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", expect: adminOnly},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/audit", expect: adminOnly},
+	// The audit log export is the whole audit log, so for admins alone too.
+	{op: "GET /api/v1/orgs/{orgSlug}/audit/export", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/audit/actions", expect: anyMember},
 	{op: "GET /api/v1/orgs/{orgSlug}/defaults", expect: anyMember},
 	{op: "PUT /api/v1/orgs/{orgSlug}/defaults", expect: adminOnly},
+	// Which overrides a Lock would clear: Organization admins only (#131).
+	{op: "GET /api/v1/orgs/{orgSlug}/defaults/overrides", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/time-zone", expect: anyMember},
 	{op: "PUT /api/v1/orgs/{orgSlug}/time-zone", expect: adminOnly},
+	// Any member reads the Orphan handling; only admins change it (#95).
+	{op: "GET /api/v1/orgs/{orgSlug}/orphan-handling", expect: anyMember},
+	{op: "PUT /api/v1/orgs/{orgSlug}/orphan-handling", expect: adminOnly},
 	// Each member's own.
 	{op: "GET /api/v1/orgs/{orgSlug}/organization-digest", expect: anyMember},
 	{op: "PUT /api/v1/orgs/{orgSlug}/organization-digest", expect: anyMember},
