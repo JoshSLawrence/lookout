@@ -43,6 +43,7 @@ func (s *Server) validText(routes *http.ServeMux, next http.Handler) http.Handle
 					". Send UTF-8 text without NUL characters.")
 			return
 		case err != nil:
+			// badRequest answers 413 for a body over MaxRequestBody.
 			s.badRequest(w, r, err)
 			return
 		}
