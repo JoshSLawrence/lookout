@@ -1,4 +1,10 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">This is a test email from Lookout</h1>
-<p>{{.SentBy}} sent it to check the Mail connection of <strong>{{.OrganizationName}}</strong>. It arrived, so Lookout can send notification email through it.</p>
+{{define "preheader"}}It arrived, so Lookout can send notification email through the Mail connection of {{.OrganizationName}}.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "info" "Test email") "Mail connection")}}
+{{template "title" "This is a test email from Lookout"}}
+{{template "lede" (printf "%s sent it to check the Mail connection of %s. It arrived, so Lookout can send notification email through it." .SentBy .OrganizationName)}}
+{{- if .SettingsURL}}
+{{template "button" (button "Open the Mail connection’s settings" .SettingsURL)}}
+{{- end}}
 {{- end}}

@@ -3,7 +3,8 @@ The frame of every HTML email: docs/design/email.md §3.3–3.10.
 
 render executes "layout" with an emailView: .Subject, .To,
 .OrganizationName and .BaseURL for the frame, and .Data, the kind's data,
-for its "content" (and, optionally, "preheader") templates.
+for its "content" (and, optionally, "preheader") templates, which call the
+partials in components.html.tmpl.
 
 Colours are inline light hex values from emailTokens (tokens.go). Every
 element with one carries the emailClasses class that sets the same property
@@ -53,7 +54,9 @@ corners.
     </style>
   </head>
   <body class="lo-bg" style="margin:0;padding:0;background-color:#f7f5f2;" bgcolor="#f7f5f2">
-    <div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">{{block "preheader" .Data}}{{end}}</div>
+    {{- if .HasPreheader}}
+    <div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">{{template "preheader" .Data}}{{preheaderFill}}</div>
+    {{- end}}
     <div role="article" aria-roledescription="email" aria-label="{{.Subject}}" lang="en" dir="ltr">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-bg" style="width:100%;background-color:#f7f5f2;" bgcolor="#f7f5f2">
         <tr>
@@ -92,17 +95,4 @@ corners.
     </div>
   </body>
 </html>
-{{- end}}
-
-{{- /*
-button is the one primary button of an email (email.md §3.5), from
-(button "Label" URL). The <td> carries the colour, and the padding for
-Outlook for Windows, which ignores padding on <a>.
-*/}}
-{{define "button" -}}
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 16px;border-collapse:separate;">
-  <tr>
-    <td align="center" class="lo-btn" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#c2410c"><a class="lo-btn-label" href="{{.URL}}" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">{{.Label}}</a></td>
-  </tr>
-</table>
 {{- end}}

@@ -31,6 +31,19 @@
         .lo-btn { background-color: #fb923c !important; border-color: #fb923c !important; }
         .lo-btn-label { color: #1c0a00 !important; }
         .lo-mark { background-color: #fb923c !important; }
+        .lo-surface2 { background-color: #23201d !important; border-color: #2e2a26 !important; }
+        .lo-pill-info { background-color: #12233f !important; color: #93c5fd !important; }
+        .lo-pill-success { background-color: #0f2e1a !important; color: #86efac !important; }
+        .lo-pill-warning { background-color: #3a2a08 !important; color: #fcd34d !important; }
+        .lo-pill-danger { background-color: #3b1414 !important; color: #fca5a5 !important; }
+        .lo-pill-neutral { background-color: #2c2824 !important; color: #d6d0c8 !important; }
+        .lo-pill-accent { background-color: #3a1f0f !important; color: #fdba74 !important; }
+        .lo-callout-info { background-color: #12233f !important; color: #93c5fd !important; }
+        .lo-callout-success { background-color: #0f2e1a !important; color: #86efac !important; }
+        .lo-callout-warning { background-color: #3a2a08 !important; color: #fcd34d !important; }
+        .lo-callout-danger { background-color: #3b1414 !important; color: #fca5a5 !important; }
+        .lo-callout-neutral { background-color: #2c2824 !important; color: #d6d0c8 !important; }
+        .lo-callout-accent { background-color: #3a1f0f !important; color: #fdba74 !important; }
       }
     </style>
     <style>
@@ -42,14 +55,39 @@
       [data-ogsc] .lo-rule { border-color: #2e2a26 !important; }
       [data-ogsc] .lo-btn { border-color: #fb923c !important; }
       [data-ogsc] .lo-btn-label { color: #1c0a00 !important; }
+      [data-ogsc] .lo-surface2 { border-color: #2e2a26 !important; }
+      [data-ogsc] .lo-pill-info { color: #93c5fd !important; }
+      [data-ogsc] .lo-pill-success { color: #86efac !important; }
+      [data-ogsc] .lo-pill-warning { color: #fcd34d !important; }
+      [data-ogsc] .lo-pill-danger { color: #fca5a5 !important; }
+      [data-ogsc] .lo-pill-neutral { color: #d6d0c8 !important; }
+      [data-ogsc] .lo-pill-accent { color: #fdba74 !important; }
+      [data-ogsc] .lo-callout-info { color: #93c5fd !important; }
+      [data-ogsc] .lo-callout-success { color: #86efac !important; }
+      [data-ogsc] .lo-callout-warning { color: #fcd34d !important; }
+      [data-ogsc] .lo-callout-danger { color: #fca5a5 !important; }
+      [data-ogsc] .lo-callout-neutral { color: #d6d0c8 !important; }
+      [data-ogsc] .lo-callout-accent { color: #fdba74 !important; }
       [data-ogsb] .lo-bg { background-color: #0f0e0d !important; }
       [data-ogsb] .lo-card { background-color: #1a1816 !important; }
       [data-ogsb] .lo-btn { background-color: #fb923c !important; }
       [data-ogsb] .lo-mark { background-color: #fb923c !important; }
+      [data-ogsb] .lo-surface2 { background-color: #23201d !important; }
+      [data-ogsb] .lo-pill-info { background-color: #12233f !important; }
+      [data-ogsb] .lo-pill-success { background-color: #0f2e1a !important; }
+      [data-ogsb] .lo-pill-warning { background-color: #3a2a08 !important; }
+      [data-ogsb] .lo-pill-danger { background-color: #3b1414 !important; }
+      [data-ogsb] .lo-pill-neutral { background-color: #2c2824 !important; }
+      [data-ogsb] .lo-pill-accent { background-color: #3a1f0f !important; }
+      [data-ogsb] .lo-callout-info { background-color: #12233f !important; }
+      [data-ogsb] .lo-callout-success { background-color: #0f2e1a !important; }
+      [data-ogsb] .lo-callout-warning { background-color: #3a2a08 !important; }
+      [data-ogsb] .lo-callout-danger { background-color: #3b1414 !important; }
+      [data-ogsb] .lo-callout-neutral { background-color: #2c2824 !important; }
+      [data-ogsb] .lo-callout-accent { background-color: #3a1f0f !important; }
     </style>
   </head>
   <body class="lo-bg" style="margin:0;padding:0;background-color:#f7f5f2;" bgcolor="#f7f5f2">
-    <div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;"></div>
     <div role="article" aria-roledescription="email" aria-label="Deleted: a superseded client secret of Payroll API" lang="en" dir="ltr">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-bg" style="width:100%;background-color:#f7f5f2;" bgcolor="#f7f5f2">
         <tr>
@@ -76,12 +114,12 @@
   <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Key ID</td><td><code>9a8b0000-0000-4000-8000-000000000002</code></td></tr>
 </table>
 <p>The Rotation binding <strong>payroll-client-secret</strong> in <code>https://contoso-payments.vault.azure.net/</code>, for the <strong>Payments</strong> Team, had superseded it. Anything still using it can’t sign in with it any more: it should read the current value from that Key Vault secret.</p>
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 16px;border-collapse:separate;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 12px;border-collapse:separate;">
   <tr>
     <td align="center" class="lo-btn" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#c2410c"><a class="lo-btn-label" href="https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the app registration</a></td>
   </tr>
 </table>
-<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e" style="color:#b43b0a;">https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e</a></p>
+<p class="lo-fg3" style="margin:0;font-size:12px;line-height:18px;color:#6f685f;">If the button doesn’t open, copy this link: <a class="lo-link" href="https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e" style="color:#b43b0a;text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e</a></p>
                 </td>
               </tr>
               <tr>

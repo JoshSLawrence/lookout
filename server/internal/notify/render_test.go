@@ -53,7 +53,7 @@ func TestLifecycleTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "blake@contoso.example", "")
+			msg, err := render(c.kind, raw, "blake@contoso.example", "", sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +92,7 @@ func TestOrphanReportedTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", "")
+		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", "", sampleNow)
 		if err != nil {
 			t.Fatal(err)
 		}

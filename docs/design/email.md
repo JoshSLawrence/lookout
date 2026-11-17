@@ -4,7 +4,7 @@
 
 The design system for Lookout's notification emails, and the review that led to it. **§3 is the design system**: the email counterpart of [`direction.md`](direction.md), which it derives its colours from. §1, §2, §4 and §6 record what the review found, the per-template work and the prototypes; §7 the decisions taken on it; §8 says how the emails are tested.
 
-The code lives in `server/internal/notify`: the token table in `tokens.go`, the frame in `templates/layout.html.tmpl`, and the sample set in `samples_test.go`. Tests keep §3.1 in step with `tokens.go` and with the web app's `web/src/index.css`, so a colour can't change in one place only.
+The code lives in `server/internal/notify`: the token table in `tokens.go`, the frame in `templates/layout.html.tmpl`, the components in `templates/components.html.tmpl` (§3.14), and the sample set in `samples_test.go`. Tests keep §3.1 in step with `tokens.go` and with the web app's `web/src/index.css`, so a colour can't change in one place only.
 
 Reviewed against `docs/design/direction.md` (the approved web design system), `docs/design/mockup.html` and `GLOSSARY.md`, on 16 Nov 2026. The notify package is identical in the worktree and in `the demo checkout` (commit `842a0d2`), so the findings apply to the deployed demo.
 
@@ -118,20 +118,20 @@ Every text colour on every background an email uses, with its WCAG 2.x contrast 
 | `link` | `bg` | 5.40:1 | 11.44:1 | footer links |
 | `fg` | `surface` | 17.49:1 | 15.43:1 | title, body |
 | `fg-2` | `surface` | 7.33:1 | 7.88:1 | detail lines |
-| `fg-3` | `surface` | 5.50:1 | 5.03:1 | eyebrow, copyable link line |
+| `fg-3` | `surface` | 5.50:1 | 5.03:1 | eyebrow context, copyable link line |
 | `link` | `surface` | 5.88:1 | 10.50:1 | links in the card |
 | `danger` | `surface` | 6.47:1 | 6.40:1 | "Rotation failed" in a digest row |
 | `accent-fg` | `accent` | 5.18:1 | 8.49:1 | button |
 | `fg` | `surface-2` | 15.64:1 | 14.12:1 | definition table values |
 | `fg-2` | `surface-2` | 6.56:1 | 7.21:1 | vault URIs in a definition table |
 | `fg-3` | `surface-2` | 4.92:1 | 4.60:1 | definition table labels |
-| `info-soft-fg` | `info-soft` | 7.61:1 | 8.70:1 | info pill |
-| `success-soft-fg` | `success-soft` | 6.36:1 | 10.49:1 | success pill |
+| `info-soft-fg` | `info-soft` | 7.61:1 | 8.70:1 | info pill and callout |
+| `success-soft-fg` | `success-soft` | 6.36:1 | 10.49:1 | success pill and callout |
 | `warning-soft-fg` | `warning-soft` | 6.16:1 | 9.62:1 | warning pill and callout |
 | `danger-soft-fg` | `danger-soft` | 7.28:1 | 8.54:1 | danger pill and callout |
-| `neutral-soft-fg` | `neutral-soft` | 8.21:1 | 9.55:1 | neutral pill |
-| `fg` | `neutral-soft` | 14.96:1 | 12.74:1 | Justification and Reason callouts |
-| `accent-soft-fg` | `accent-soft` | 6.44:1 | 9.01:1 | accent pill |
+| `neutral-soft-fg` | `neutral-soft` | 8.21:1 | 9.55:1 | neutral pill, neutral callout title |
+| `fg` | `neutral-soft` | 14.96:1 | 12.74:1 | neutral callout body: Justification and Reason |
+| `accent-soft-fg` | `accent-soft` | 6.44:1 | 9.01:1 | accent pill and callout |
 
 #### Classes
 
@@ -146,8 +146,10 @@ An element whose inline style (or `bgcolor`) uses a token carries the class that
 | `lo-rule` | border `border` (the quote bar beside a Reason, Error or Justification, until callouts replace it) |
 | `lo-btn` / `lo-btn-label` | background and border `accent` on the button's `<td>` / text `accent-fg` on its `<a>` |
 | `lo-mark` | background `mark-tile` |
+| `lo-surface2` | background `surface-2`, border `border` (the definition table) |
+| `lo-pill-<tone>`, `lo-callout-<tone>` | background `<tone>-soft`, text `<tone>-soft-fg`, for each of the six tones in §3.6 |
 
-Components add their own (`lo-pill-*`, `lo-callout-*`, `lo-surface2`) to `emailClasses` with their markup.
+The components' classes (the last two rows) are in `emailClasses` too; the tone classes are generated from `emailTones`. A component's partial inlines the light values from `emailTokens` through its func (§3.14), so templates hold no tone hex of their own.
 
 ### 3.2 Typography
 
@@ -192,7 +194,7 @@ bg (#f7f5f2), 24px gutter (16px on phones)
 
 Mechanics: a 100 % outer `<table role="presentation">` with `bgcolor`; an `<!--[if mso]><table width="600">` wrapper so Outlook for Windows gets a fixed 600 px; the inner table `style="width:100%;max-width:600px"` for everyone else. The card is one `<td>` with `bgcolor`, `border` and `border-radius` (Outlook squares the corners; acceptable); its table sets `border-collapse:separate`, because browsers square a bordered cell's corners in a collapsed table. A `<style>` block carries only progressive enhancement: `@media (max-width:480px)` for 16 px gutters, 20/16 px card padding and a full-width button, and the dark overrides in §3.10.
 
-The frame wraps everything in `<div role="article" aria-roledescription="email" aria-label="<subject>" lang="en" dir="ltr">`, after a hidden preheader `<div>`. A kind's template defines `content`, the card's inside, and may define `preheader`, the inbox preview line; the layout supplies the header, card, footer, `<title>` and `<style>`. html/template drops comments, so Outlook's conditional comments come from Go constants in `layout.go`, which also set 96 DPI and fall back to Segoe UI, not Times New Roman, when the font stack's first font is missing.
+The frame wraps everything in `<div role="article" aria-roledescription="email" aria-label="<subject>" lang="en" dir="ltr">`, after a hidden preheader `<div>`. A kind's template defines `content`, the card's inside, built from the components in §3.14, and may define `preheader`, the inbox preview line; the layout supplies the header, card, footer, `<title>` and `<style>`. The hidden preheader `<div>` is only there when a kind defines one, and ends in invisible padding (`&#847;&zwnj;&nbsp;` repeated) so the inbox preview stops after it; without one, the preview is the email's first lines. html/template drops comments, so Outlook's conditional comments come from Go constants in `layout.go`, which also set 96 DPI and fall back to Segoe UI, not Times New Roman, when the font stack's first font is missing.
 
 ### 3.4 Header and the brand mark
 
@@ -208,9 +210,9 @@ The header row also shows the Organization name on the right in `fg-3` 12 px, so
 
 ### 3.5 Buttons
 
-One primary button per email, never two: `{{template "button" (button "Open the app registration" .AppRegistrationURL)}}`, defined in `layout.html.tmpl`. Bulletproof form: `<table role="presentation"><tr><td bgcolor="#c2410c" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px"><a href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none">Label</a></td></tr></table>`. The `<td>` carries colour and (through `mso-padding-alt`) padding for Outlook; the `<a>` carries padding for everyone else. No VML needed: a square-cornered 34 px button in Outlook is fine. Labels stay verbs from the web app: "Open the app registration", "Open the Requests page", "Open your Account page", "Open the connection's settings".
+One primary button per email, never two: `{{template "button" (button "Open the app registration" .AppRegistrationURL)}}`, defined in `components.html.tmpl` (§3.14). Bulletproof form: `<table role="presentation"><tr><td bgcolor="#c2410c" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px"><a href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none">Label</a></td></tr></table>`. The `<td>` carries colour and (through `mso-padding-alt`) padding for Outlook; the `<a>` carries padding for everyone else. No VML needed: a square-cornered 34 px button in Outlook is fine. Labels stay verbs from the web app: "Open the app registration", "Open the Requests page", "Open your Account page", "Open the connection's settings".
 
-Under it, one 12 px `fg-3` line: "If the button doesn't open, copy this link:" followed by the URL as a link in `link` colour with `word-break: break-all`. This replaces "Or open this link:", which read as a second call to action.
+Under it, one 12 px `fg-3` line: "If the button doesn't open, copy this link:" followed by the URL as a link in `link` colour with `overflow-wrap: anywhere` (and `word-break: break-word` for older WebKit), so it moves to its own line before it breaks, and breaks anywhere only when it must. The `button` partial draws both, so a template never writes the line itself. This replaces "Or open this link:", which read as a second call to action.
 
 No secondary or danger buttons in email: anything destructive happens in the app after sign-in.
 
@@ -241,12 +243,12 @@ Tone map (the web app's rule: red for < 7 days, destructive and errors; amber fo
 | `mail_connection_test` | `Test email` | info |
 | digests | `Weekly digest` / `Daily digest`; count pills per section (Rotations success, Cleanups neutral, Failures danger, Expiries warning, Rotations-upcoming info) | neutral |
 
-"Expires in N days" needs a reference time, so `render` takes `now` (tests pass a fixed one); today it has none.
+"Expires in N days" needs a reference time, so `render(kind, raw, to, baseURL, now)` takes one: the Deliverer passes `time.Now()` when it sends, and tests a fixed clock. Templates read it through two funcs: `expiryPill .ExpiresAt` makes the pill, with the web app's wording and rounding ("Expires in 12 days", "Expires in 36 hours" under two days, "Expired") and its tone (danger once expired or under 7 days by the days it shows, so "Expires in 7 days" is never danger; warning otherwise), and `daysUntil .ExpiresAt` is the whole days to a time. A template run without render's clock fails rather than counting from year one.
 
 ### 3.7 Definition table, callouts and the digest list
 
-- **Definition table** (client secret facts, binding facts): a real data table on `surface-2` with a 10 px radius and 1 px border, `<th scope="row">` labels in 12/16 500 `fg-3`, values 14/20 `fg`, IDs and vault URIs in mono 13 px with `word-break: break-all`, a hidden `<caption>`. Rows for the lifecycle emails: Client secret, Key ID, Hint, Expires, Writes to (Key Vault secret name over its vault URI). Rotated: New key ID, Expires, Superseded key ID, Writes to. This replaces the bare `<code>` vault URIs in running copy.
-- **Callouts** for `Reason`, `Error`, `Justification` and "Why Lookout isn't rotating it": a `<td>` with tone `bgcolor`, 10 px radius, 12–14 px padding, a 13/18 600 title line and `white-space: pre-wrap` body. Danger tone for errors, neutral for a person's justification or an admin's reason, warning for "why Lookout isn't rotating it".
+- **Definition table** (client secret facts, binding facts): a real data table on `surface-2` with a 10 px radius and 1 px border, `<th scope="row">` labels in 12 px 500 `fg-3` on the values' 20 px line, so label and value share a baseline, values 14/20 `fg`, IDs and vault URIs in mono 13 px with `word-break: break-all`, a hidden `<caption>`. Rows for the lifecycle emails: Client secret, Key ID, Hint, Expires, Writes to (Key Vault secret name over its vault URI). Rotated: New key ID, Expires, Superseded key ID, Writes to. This replaces the bare `<code>` vault URIs in running copy.
+- **Callouts** for `Reason`, `Error`, `Justification` and "Why Lookout isn't rotating it": a `<td>` with tone `bgcolor`, 10 px radius, 12/14 px padding, no border, an optional 13/18 600 title line and a 14/20 `white-space: pre-wrap` body, in the tone's `-soft-fg`. Each line break of the body is also a `<br>`, because Outlook for Windows ignores `white-space`. Danger tone for errors, neutral for a person's justification or an admin's reason (its body in `fg`, since it quotes a person), warning for "why Lookout isn't rotating it".
 - **Digest list**: a two-column table per section, `When` (12/18 `fg-3`, nowrap, 112 px) and the item (`What` 14/20 600 · app registration as a link · Team in `fg-2`, then `Detail` 13/18 `fg-2`), 1 px `border` rules between rows. Section header: `h2` left, period right in `fg-3` 12 px; under 480 px the period drops under the heading and the `When` cell stacks above the item (`display:block`). Count pills in a row under the heading. Link text "See all 28 upcoming in Lookout, including the 26 not listed here" instead of "…and 26 more: see them in Lookout". "Rotation failed" rows use `danger` text for `What`.
 
 ### 3.8 Footer
@@ -328,6 +330,93 @@ One format for one-off emails, close to the web app's `16 Nov 2026, 09:46`: `2 D
 - `multipart/related` (HTML + the mark) inside `multipart/alternative`? No: the correct nesting is `multipart/related` on the outside with the `multipart/alternative` as its first part and the image second, so text-only clients still see the text part.
 - Subjects stay as they are (they're good), except `heads_up` text's title should match the subject's day.
 
+### 3.14 Components
+
+The partials in `templates/components.html.tmpl`, which every kind's HTML is parsed with. A kind's `content` is built from them, so it carries no styles of its own. Each takes one argument, made by a func that checks it: an unknown tone or row kind fails the render, rather than sending an unstyled email. Every value is printed as text, or through html/template's URL filter in an `href`, so names people or Entra chose are escaped. The markup below is what they render, in light; each colour sits on the class that switches it to dark (§3.10). `mail_connection_test` is the reference kind that uses them; `component_<name>.html` in `testdata/golden` shows every variant of each.
+
+**Eyebrow**, the line above the title: `{{template "eyebrow" (eyebrow (pill "info" "Rotates on 2 Nov 2026") "Payments Team · Payroll API")}}`. The context may be `""`. The pill sits in a table of its own, so it keeps its height when a long context wraps beside it on a phone.
+
+```html
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 10px;border-collapse:separate;">
+  <tr>
+    <td valign="top">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
+        <tr>
+          <td class="lo-pill-info" style="background-color:#e8f0fe;color:#1e40af;border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="#e8f0fe">Rotates on 2 Nov 2026</td>
+        </tr>
+      </table>
+    </td>
+    <td valign="top" class="lo-fg3" style="padding:3px 0 0 10px;font-size:12px;line-height:16px;font-weight:500;color:#6f685f;">Payments Team · Payroll API</td>
+  </tr>
+</table>
+```
+
+**Pill**: `(pill "<tone>" "Text")`, or `(expiryPill .ExpiresAt)` (§3.6). As a cell, `{{template "pill-td" …}}` is the innermost `<td>` above, for the eyebrow and a digest's count row; Outlook for Windows keeps its padding and squares its corners. Inline, `{{template "pill" …}}` is a `<span>`; Outlook for Windows ignores its padding and radius, so it shows as a tight rectangle of colour:
+
+```html
+<span class="lo-pill-warning" style="display:inline-block;background-color:#fdf3dc;color:#8a4b06;border-radius:999px;padding:3px 9px;font-size:11.5px;line-height:16px;font-weight:500;white-space:nowrap;">Expires in 12 days</span>
+```
+
+**Title, lede and section heading**: `{{template "title" "…"}}`, `{{template "lede" "…"}}`, `{{template "h2" "…"}}`.
+
+```html
+<h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#1c1917;">A client secret of Payroll API rotates soon</h1>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout will rotate …</p>
+<h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">What happens next</h2>
+```
+
+**Definition table**: `{{template "deftable" (deftable "Client secret" (row "Client secret" "text" .DisplayName) (row "Key ID" "mono" .KeyID) (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}`. The caption names the table for screen readers and is hidden by size, not `display:none`, which they skip too. The first and last rows get 10 px of padding outside them, the others 4 px.
+
+```html
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#f4f2ee;border:1px solid #e4e1dc;border-radius:10px;border-collapse:separate;" bgcolor="#f4f2ee">
+  <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">Client secret</caption>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:104px;padding:10px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Client secret</th>
+    <td valign="top" class="lo-fg" style="padding:10px 14px 4px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">payroll-prod</td>
+  </tr>
+  <tr>
+    <th scope="row" …>Key ID</th>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 4px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#1c1917;word-break:break-all;">5f0c…</td>
+  </tr>
+  <tr>
+    <th scope="row" …>Writes to</th>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 10px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;"><strong>payroll-client-secret</strong><br><span class="lo-fg2" style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:18px;color:#5c554e;word-break:break-all;">https://contoso-payments.vault.azure.net/</span></td>
+  </tr>
+</table>
+```
+
+**Callout**: `{{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}`; the title may be `""`.
+
+```html
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
+  <tr>
+    <td class="lo-callout-danger" style="background-color:#fdecec;color:#991b1b;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#fdecec">
+      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">What went wrong, and what to do</p>
+      <p style="margin:0;white-space:pre-wrap;">Key Vault answered HTTP 403 …<br>Grant it the Key Vault Secrets Officer role …</p>
+    </td>
+  </tr>
+</table>
+```
+
+A neutral callout's body carries `class="lo-fg"` and `color:#1c1917`.
+
+**Button**: `{{template "button" (button "Open the app registration" .AppRegistrationURL)}}` (§3.5). Under 480 px it fills the card's width.
+
+```html
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 12px;border-collapse:separate;">
+  <tr>
+    <td align="center" class="lo-btn" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#c2410c"><a class="lo-btn-label" href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the app registration</a></td>
+  </tr>
+</table>
+<p class="lo-fg3" style="margin:0;font-size:12px;line-height:18px;color:#6f685f;">If the button doesn’t open, copy this link: <a class="lo-link" href="…" style="color:#b43b0a;text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">https://lookout.contoso.example/…</a></p>
+```
+
+**Preheader**: a kind defines it rather than calling it: `{{define "preheader"}}It arrived, so Lookout can send notification email through the Mail connection of {{.OrganizationName}}.{{end}}`. The layout puts it first in the body (§3.3):
+
+```html
+<div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">It arrived, …&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;…</div>
+```
+
 ## 4. Template-by-template fix list
 
 All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.8), button (§3.5), tokens (§3.1), type (§3.2), dark block (§3.10), `<title>` from the subject, a preheader from the lede, dates (§3.12). Then per kind:
@@ -388,5 +477,7 @@ Decided on 17 Nov 2026:
 ## 8. Testing
 
 - **Golden files.** `server/internal/notify/samples_test.go` holds the sample set: one sample per kind, plus the variants a kind's templates branch on, rendered for `blake@contoso.example` relative to a fixed clock. `TestGolden` renders each and compares it byte for byte with `testdata/golden/<sample>.{subject.txt,txt,html}`. After changing a template, run `go test ./internal/notify -update` and review the diff. `TestSamplesCoverEveryKind` fails a kind without a sample.
-- **Samples for review.** `mise run email:samples [dir]` renders the same set, through the real `render`, into `dir` (default `email-samples/`, which git ignores). Open the HTML in a browser at 600 px and 375 px, light and dark, or send it to real mail clients.
-- **Design checks over every sample.** `TestEmailFrame` (title, colour-scheme metas, style blocks, Outlook wrapper, article wrapper, footer), `TestLayoutTablesArePresentation`, `TestDarkModeCoversEveryColour`, `TestTextContrast`; and over the sources, `TestTemplateHexesAreTokens`, `TestEmailTokensMatchWeb`, `TestEmailTokensMatchDoc` and `TestEmailContrast`.
+- **Component galleries.** `testdata/components/<name>.html.tmpl` shows every variant of each component in §3.14, every tone included, in the frame, with names HTML must escape. `TestGolden` keeps each in `testdata/golden/component_<name>.html`, and `TestGalleriesCoverEveryComponent` fails a partial without one.
+- **Samples for review.** `mise run email:samples [dir]` renders the same set and the galleries, through the real `render` and frame, into `dir` (default `email-samples/`, which git ignores). Open the HTML in a browser at 600 px and 375 px, light and dark, or send it to real mail clients.
+- **Design checks over every sample and gallery.** `TestEmailFrame` (title, colour-scheme metas, style blocks, Outlook wrapper, article wrapper, footer), `TestDarkModeCoversEveryColour`, `TestTextContrast`; and over the sources, `TestLayoutTablesArePresentation`, `TestTemplateHexesAreTokens`, `TestEmailTokensMatchWeb`, `TestEmailTokensMatchDoc` and `TestEmailContrast`.
+- **Components.** `TestComponentTones` renders each tone's pill (both forms) and callout and checks each one's text and fill against the text pairs table, in light and dark. `TestExpiryPill` and `TestTemplatesReadRendersClock` cover the clock, `TestComponentArguments` the funcs' checks, `TestComponentsEscape` the escaping and `TestPreheader` the preheader.

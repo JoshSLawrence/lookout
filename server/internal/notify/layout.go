@@ -15,13 +15,25 @@ type emailView struct {
 	OrganizationName string
 	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links.
 	BaseURL string
-	Data    any
+	// HasPreheader is whether the kind's "preheader", the inbox preview
+	// line, says anything.
+	HasPreheader bool
+	Data         any
 }
 
 // buttonView is what the "button" template shows: a label and its link.
 type buttonView struct {
 	Label, URL string
 }
+
+// preheaderFill follows the preheader in its hidden <div>: invisible
+// characters, so that a client filling its inbox preview doesn't run on
+// into the email's first lines.
+const (
+	fill1                           = "&#847;&zwnj;&nbsp;"
+	fill6                           = fill1 + fill1 + fill1 + fill1 + fill1 + fill1
+	preheaderFill htmltemplate.HTML = fill6 + fill6 + fill6 + fill6 + fill6
+)
 
 // Outlook for Windows' conditional comments: 96 DPI, so it doesn't scale
 // the email; Segoe UI, rather than Times New Roman, when the stack's first
@@ -33,7 +45,8 @@ const (
 	msoClose htmltemplate.HTML = `<!--[if mso]></td></tr></table><![endif]-->`
 )
 
-// htmlFuncs are the HTML templates' funcs: funcs, and the layout's.
+// htmlFuncs are the HTML templates' funcs: textFuncs, the layout's and the
+// components'.
 func htmlFuncs() map[string]any {
 	m := map[string]any{
 		// button makes the "button" template's argument:
@@ -44,10 +57,12 @@ func htmlFuncs() map[string]any {
 		"outlookBackgroundRules": outlookBackgroundRules,
 		// html/template drops comments, so Outlook's conditional ones come
 		// from funcs.
-		"msoHead":  func() htmltemplate.HTML { return msoHead },
-		"msoOpen":  func() htmltemplate.HTML { return msoOpen },
-		"msoClose": func() htmltemplate.HTML { return msoClose },
+		"msoHead":       func() htmltemplate.HTML { return msoHead },
+		"msoOpen":       func() htmltemplate.HTML { return msoOpen },
+		"msoClose":      func() htmltemplate.HTML { return msoClose },
+		"preheaderFill": func() htmltemplate.HTML { return preheaderFill },
 	}
-	maps.Copy(m, funcs)
+	maps.Copy(m, componentFuncs())
+	maps.Copy(m, textFuncs())
 	return m
 }

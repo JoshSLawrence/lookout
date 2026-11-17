@@ -1,0 +1,213 @@
+package notify
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The values templates/components.html.tmpl's partials take, and the funcs
+// that make them. Each func checks its arguments, so a template that asks
+// for a tone or a row kind that doesn't exist fails to render rather than
+// sending an unstyled email.
+
+// toneView is a tone's class and its light colours, which the partials
+// inline; the class's dark rule switches them.
+type toneView struct {
+	Tone, Class string
+	// Bg and Fg are the light values of the tone's "-soft" and "-soft-fg"
+	// tokens.
+	Bg, Fg string
+}
+
+func tone(component, name string) (toneView, error) {
+	if !slices.Contains(emailTones, name) {
+		return toneView{}, fmt.Errorf("%s tone %q isn't one of %s", component, name, strings.Join(emailTones, ", "))
+	}
+	return toneView{
+		Tone:  name,
+		Class: "lo-" + component + "-" + name,
+		Bg:    emailTokens[name+"-soft"].Light,
+		Fg:    emailTokens[name+"-soft-fg"].Light,
+	}, nil
+}
+
+// pillView is a status pill: (pill "info" "Test email").
+type pillView struct {
+	toneView
+	Text string
+}
+
+func newPill(name, text string) (pillView, error) {
+	t, err := tone("pill", name)
+	return pillView{toneView: t, Text: text}, err
+}
+
+// eyebrowView is the line above a title: a pill and, after it, what the
+// email is about, such as "Payments Team · Payroll API".
+type eyebrowView struct {
+	Pill    pillView
+	Context string
+}
+
+func newEyebrow(p pillView, context string) eyebrowView {
+	return eyebrowView{Pill: p, Context: context}
+}
+
+// The kinds of definition table row.
+const (
+	// rowText is a value in body text.
+	rowText = "text"
+	// rowMono is an ID, such as a key ID, in monospace, broken anywhere
+	// to fit.
+	rowMono = "mono"
+	// rowStrongWithSub is a value in bold over a monospace line, such as
+	// a Key Vault secret's name over its vault URI.
+	rowStrongWithSub = "strong-with-sub"
+)
+
+// defRow is a row of a definition table: (row "Key ID" "mono" .KeyID), or
+// (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI).
+type defRow struct {
+	Label, Kind, Value, Sub string
+	// First and Last are set by deftable, for the table's inner padding.
+	First, Last bool
+}
+
+func newRow(label, kind, value string, sub ...string) (defRow, error) {
+	r := defRow{Label: label, Kind: kind, Value: value}
+	switch kind {
+	case rowText, rowMono:
+		if len(sub) > 0 {
+			return defRow{}, fmt.Errorf("the %s row %q takes one value, not a sub line too: use %s", kind, label, rowStrongWithSub)
+		}
+	case rowStrongWithSub:
+		if len(sub) != 1 {
+			return defRow{}, fmt.Errorf("the %s row %q takes a value and one sub line", kind, label)
+		}
+		r.Sub = sub[0]
+	default:
+		return defRow{}, fmt.Errorf("row kind %q isn't one of %s, %s, %s", kind, rowText, rowMono, rowStrongWithSub)
+	}
+	return r, nil
+}
+
+// defTable is a definition table: a caption, which only screen readers
+// read, and its rows.
+type defTable struct {
+	Caption string
+	Rows    []defRow
+}
+
+func newDefTable(caption string, rows ...defRow) (defTable, error) {
+	if len(rows) == 0 {
+		return defTable{}, fmt.Errorf("the definition table %q has no rows", caption)
+	}
+	rows = slices.Clone(rows)
+	rows[0].First, rows[len(rows)-1].Last = true, true
+	return defTable{Caption: caption, Rows: rows}, nil
+}
+
+// calloutView is a callout: (callout "danger" "What went wrong" .Error).
+// Title may be empty. Body keeps its line breaks.
+type calloutView struct {
+	toneView
+	Title string
+	Lines []string
+	// BodyClass and BodyText are the body's colour class and light value,
+	// if not the tone's: fg, for a neutral callout, which quotes what a
+	// person wrote.
+	BodyClass, BodyText string
+}
+
+func newCallout(name, title, body string) (calloutView, error) {
+	t, err := tone("callout", name)
+	if err != nil {
+		return calloutView{}, err
+	}
+	c := calloutView{toneView: t, Title: title, Lines: strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")}
+	if name == "neutral" {
+		c.BodyClass, c.BodyText = "lo-fg", emailTokens["fg"].Light
+	}
+	return c, nil
+}
+
+// componentFuncs make the partials' arguments.
+func componentFuncs() map[string]any {
+	return map[string]any{
+		"pill":     newPill,
+		"eyebrow":  newEyebrow,
+		"row":      newRow,
+		"deftable": newDefTable,
+		"callout":  newCallout,
+	}
+}
+
+// clockFuncs are the funcs that read render's clock, now. parse declares
+// them with errClockUnset; render binds them to its now on a clone of the
+// kind's templates.
+func clockFuncs(now time.Time) map[string]any {
+	set := !now.IsZero()
+	return map[string]any{
+		// daysUntil is how many days from now t is, rounded to the
+		// nearest day as the web app does; negative once t has passed.
+		"daysUntil": func(t time.Time) (int, error) {
+			if !set {
+				return 0, errClockUnset
+			}
+			return daysUntil(now, t), nil
+		},
+		// expiryPill is the pill of something that expires at t.
+		"expiryPill": func(t time.Time) (pillView, error) {
+			if !set {
+				return pillView{}, errClockUnset
+			}
+			return expiryPill(now, t)
+		},
+	}
+}
+
+var errClockUnset = errors.New("the template reads the clock, but render didn't set it: render on a clone bound with clockFuncs")
+
+const day = 24 * time.Hour
+
+func daysUntil(now, t time.Time) int {
+	return int(math.Round(float64(t.Sub(now)) / float64(day)))
+}
+
+// expiryTone is the web app's (web/src/labels.ts expiryTone): danger once
+// expired or under 7 days, by the days the pill shows; otherwise warning,
+// because an email about an expiry is a warning however far off it is.
+func expiryTone(now, t time.Time) string {
+	if t.Sub(now) < 2*day || daysUntil(now, t) < 7 {
+		return "danger"
+	}
+	return "warning"
+}
+
+// expiryPill says when t is, from now, the way the web app's describeExpiry
+// does: "Expired", "Expires in 5 hours" under two days, otherwise "Expires
+// in 12 days".
+func expiryPill(now, t time.Time) (pillView, error) {
+	d := t.Sub(now)
+	var text string
+	switch {
+	case d <= 0:
+		text = "Expired"
+	case d < 2*day:
+		text = "Expires in " + plural(max(1, int(math.Round(d.Hours()))), "hour")
+	default:
+		text = "Expires in " + plural(daysUntil(now, t), "day")
+	}
+	return newPill(expiryTone(now, t), text)
+}
+
+func plural(n int, unit string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, unit)
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
+}
