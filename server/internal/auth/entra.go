@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 
@@ -25,6 +28,26 @@ const (
 	entraDiscoveryIssuer = "https://login.microsoftonline.com/{tenantid}/v2.0"
 	entraHTTPTimeout     = 10 * time.Second
 )
+
+// entraLogin is Entra's sign-in host, whose admin-consent endpoint
+// AdminConsentURL names.
+const entraLogin = "https://login.microsoftonline.com"
+
+// AdminConsentURL is Entra's v2.0 admin-consent endpoint for one Entra
+// tenant and the sign-in app registration with clientID. An admin of the
+// tenant opens it to approve, for everyone there, the scopes sign-in
+// requests (Scopes), and Entra then returns to redirectURI, which must be
+// one of the app registration's redirect URIs: the sign-in redirect URI
+// is. It holds nothing secret.
+func AdminConsentURL(tenantID, clientID uuid.UUID, redirectURI string) string {
+	q := url.Values{
+		"client_id":    {clientID.String()},
+		"scope":        {strings.Join(Scopes, " ")},
+		"redirect_uri": {redirectURI},
+	}
+	// Spaces as %20, as Microsoft's examples write them, rather than +.
+	return entraLogin + "/" + url.PathEscape(tenantID.String()) + "/v2.0/adminconsent?" + strings.ReplaceAll(q.Encode(), "+", "%20")
+}
 
 // Entra is the IdentityProvider for real deployments. It reads the
 // authority's discovery document on first use, and caches it and the signing

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -71,11 +73,45 @@ func (s *Service) ListOrganizations(ctx context.Context, operatorID uuid.UUID) (
 	return rows, nil
 }
 
-// Members lists the Organization's members.
+// Members lists the Organization's members: the member directory, which
+// only Organization admins see (ADR-0012). Other members use SearchMembers.
 func (s *Service) Members(ctx context.Context, m Membership) ([]dbq.ListMembersRow, error) {
+	if !m.IsAdmin() {
+		return nil, ErrForbidden
+	}
 	rows, err := s.q.ListMembers(ctx, m.OrgID)
 	if err != nil {
 		return nil, fmt.Errorf("list members: %w", err)
+	}
+	return rows, nil
+}
+
+// Member search limits.
+const (
+	MinMemberSearchLength = 2
+	MaxMemberSearchLength = 100
+	MaxMemberSearchLimit  = 20
+)
+
+// ErrInvalidMemberSearch means a member search's query, not counting spaces
+// at either end, is shorter than MinMemberSearchLength or longer than
+// MaxMemberSearchLength characters, or its limit isn't between 1 and
+// MaxMemberSearchLimit.
+var ErrInvalidMemberSearch = errors.New("invalid member search")
+
+// SearchMembers finds the Organization's members whose display name, email
+// or username contains query, ignoring case: at most limit of them, and only
+// who they are. Any member may, to pick people such as for a Team, without
+// seeing the member directory (ADR-0012).
+func (s *Service) SearchMembers(ctx context.Context, m Membership, query string, limit int) ([]dbq.SearchMembersRow, error) {
+	query = strings.TrimSpace(query)
+	if n := utf8.RuneCountInString(query); n < MinMemberSearchLength || n > MaxMemberSearchLength ||
+		limit < 1 || limit > MaxMemberSearchLimit {
+		return nil, ErrInvalidMemberSearch
+	}
+	rows, err := s.q.SearchMembers(ctx, dbq.SearchMembersParams{OrganizationID: m.OrgID, Query: query, MaxResults: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("search members: %w", err)
 	}
 	return rows, nil
 }
@@ -250,4 +286,90 @@ func (s *Service) OrganizationAudit(ctx context.Context, m Membership, f audit.F
 		return audit.Page{}, ErrForbidden
 	}
 	return audit.ListOrganization(ctx, s.pool, m.OrgID, f, before, size)
+}
+
+// ExportOrganizationAudit reads every entry of the Organization's audit log
+// that f keeps, newest first, for a download in format (csv or json), as
+// audit.Export does: start gets the number of entries, then each gets each
+// entry. Only Organization admins can download it. It fails with
+// audit.ErrExportTooLarge, before calling start, if f keeps more than
+// audit.MaxExportEntries.
+//
+// The whole download uses one database connection, in one REPEATABLE READ
+// transaction, so concurrent downloads can't hold some connections while
+// waiting for more: the count, the Account's role, the download's own audit
+// entry and the entries all go through it. The role is read again in the
+// snapshot the entries come from, without a lock, so a download doesn't
+// hold up membership changes while it streams. The audit entry is written
+// before start is called, and committed even if writing the download fails
+// partway, such as when the client goes away: whatever left is recorded.
+// The download doesn't hold its own record (audit.Export).
+func (s *Service) ExportOrganizationAudit(ctx context.Context, m Membership, f audit.Filter, format string,
+	start func(entries int) error, each func(audit.Row) error,
+) error {
+	if !m.IsAdmin() {
+		return ErrForbidden
+	}
+	// A client that goes away mustn't cancel the commit of the record. A
+	// download is at most audit.MaxExportEntries entries, so it ends soon
+	// regardless.
+	dbCtx := context.WithoutCancel(ctx)
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(dbCtx) }()
+	q := s.q.WithTx(tx)
+
+	// sendErr is the first error writing the download, as opposed to
+	// reading it.
+	var sendErr error
+	send := func(err error) error {
+		sendErr = err
+		return err
+	}
+	err = audit.Export(dbCtx, tx, m.OrgID, f, func(entries int) error {
+		me, err := q.GetMembership(dbCtx, dbq.GetMembershipParams{ID: m.OrgID, AccountID: m.AccountID})
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && Role(me.Role) != RoleAdmin {
+			return ErrForbidden
+		}
+		if err != nil {
+			return fmt.Errorf("read your role: %w", err)
+		}
+		// The audit log takes any ID, and finds nothing for another
+		// Organization's, so a filter may name one. The entry never does:
+		// it relates to nothing but the Organization, and its details
+		// record such an ID as unknown.
+		filters, err := f.RecordedParams(dbCtx, tx, m.OrgID)
+		if err != nil {
+			return err
+		}
+		err = audit.Record(dbCtx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.Actor(),
+			Action:       audit.AuditLogExported,
+			TargetType:   audit.TargetOrganization,
+			TargetID:     m.OrgID.String(),
+			Details:      map[string]any{"format": format, "filters": filters, "entries": entries},
+		})
+		if err != nil {
+			return err
+		}
+		if err := start(entries); err != nil {
+			return send(err)
+		}
+		return nil
+	}, func(r audit.Row) error {
+		if err := each(r); err != nil {
+			return send(err)
+		}
+		return nil
+	})
+	if err != nil && sendErr == nil {
+		return err
+	}
+	if err := tx.Commit(dbCtx); err != nil {
+		return fmt.Errorf("commit the download's audit entry: %w", err)
+	}
+	return sendErr
 }

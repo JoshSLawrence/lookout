@@ -1,14 +1,22 @@
-{{if .Expired}}Expired{{else}}Expiry warning{{end}}: {{.Connection}}
+{{define "title"}}The client secret of {{.Connection}} {{if .Expired}}has expired{{else}}expires soon{{end}}{{end}}
 
-The client secret of {{.Connection}} in {{.OrganizationName}}{{if .AppRegistrationName}}, on the app
-registration {{.AppRegistrationName}},{{end}} {{if .Expired}}expired{{else}}expires{{end}} {{date .ExpiresAt}}.
-{{if .Expired}}Lookout can't use the connection until an Organization admin enters a
-new client secret.{{else}}Once it expires, Lookout can't use the connection until an
-Organization admin enters a new client secret.{{end}}
+{{- define "body" -}}
+{{if .Expired -}}
+The client secret of {{.Connection}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}},{{end}} expired on {{date .ExpiresAt}}. Lookout can’t use the connection until an Organization admin enters a new client secret.
+{{- else -}}
+The client secret of {{.Connection}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}},{{end}} expires on {{date .ExpiresAt}}. Once it expires, Lookout can’t use the connection until an Organization admin enters a new client secret.
+{{- end}}
 
-Why Lookout isn't rotating it:
-{{.Reason}}{{if .SettingsURL}}
+{{deflist
+  (row "Connection" "text" (withoutArticle .Connection))
+  (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
+  (row (or (and .Expired "Expired") "Expires") "text" (date .ExpiresAt))}}
 
-Open the connection's settings:
+Why Lookout isn’t rotating it:
+{{.Reason}}
+{{- if .SettingsURL}}
 
-{{.SettingsURL}}{{end}}
+Open the connection’s settings:
+{{.SettingsURL}}
+{{- end}}
+{{- end}}

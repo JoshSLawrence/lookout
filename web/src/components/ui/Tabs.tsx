@@ -28,14 +28,18 @@ export function TabNav({
 }
 
 /**
- * A count beside a tab's label, such as pending Claim requests. A screen
- * reader reads it after a comma: "Members, 4".
+ * A count beside a tab's label, such as pending Claim requests. It's only
+ * what the eye sees: the tab's aria-label says it, after a comma, as
+ * "Members, 4". A visually hidden ", " inside the tab would do in some
+ * browsers, but Chromium puts a space before anything positioned out of
+ * the flow, which made it "Members , 4". A real space comes before it, so
+ * the visible text, "Members 4", is two words, as the name's are.
  */
 export function TabCount({ children }: { children: ReactNode }) {
   return (
     <>
-      <span className="sr-only">, </span>
-      <span className="ml-1.5 rounded-pill bg-neutral-soft px-1.5 py-px text-[11px] text-neutral-soft-fg">
+      {" "}
+      <span className="ml-0.5 rounded-pill bg-neutral-soft px-1.5 py-px text-[11px] text-neutral-soft-fg">
         {children}
       </span>
     </>
@@ -44,9 +48,17 @@ export function TabCount({ children }: { children: ReactNode }) {
 
 export interface Tab {
   value: string;
-  label: ReactNode;
+  label: string;
   count?: number;
+  /** What the count counts, read after it, such as "pending": "Invitations, 2 pending". */
+  countLabel?: string;
   content: ReactNode;
+}
+
+/** A tab's name with its count, such as "Members, 4" or "Invitations, 2 pending". */
+function tabName({ label, count, countLabel }: Tab): string | undefined {
+  if (count === undefined) return undefined;
+  return `${label}, ${String(count)}${countLabel === undefined ? "" : ` ${countLabel}`}`;
 }
 
 /**
@@ -83,7 +95,12 @@ export function Tabs({
     >
       <RadixTabs.List aria-label={label} className={cx(listStyles, "border-b border-border")}>
         {tabs.map((t) => (
-          <RadixTabs.Trigger key={t.value} value={t.value} className={tabStyles}>
+          <RadixTabs.Trigger
+            key={t.value}
+            value={t.value}
+            aria-label={tabName(t)}
+            className={tabStyles}
+          >
             {t.label}
             {t.count !== undefined && <TabCount>{t.count}</TabCount>}
           </RadixTabs.Trigger>

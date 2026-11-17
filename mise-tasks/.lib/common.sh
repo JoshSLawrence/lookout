@@ -131,9 +131,13 @@ try() {
 # ---------------------------------------------------------------------------
 
 _CLEANUP_PATHS=()
+_CLEANUP_CMDS=()
 
 _cleanup() {
-  local p
+  local p c
+  for c in "${_CLEANUP_CMDS[@]+"${_CLEANUP_CMDS[@]}"}"; do
+    eval "$c" || log_warn "Cleanup command failed: $c"
+  done
   for p in "${_CLEANUP_PATHS[@]+"${_CLEANUP_PATHS[@]}"}"; do
     rm -rf -- "$p"
   done
@@ -148,6 +152,13 @@ _on_err() {
 # track_cleanup PATH... -> remove these paths when the task exits.
 track_cleanup() {
   _CLEANUP_PATHS+=("$@")
+}
+
+# on_exit COMMAND -> run COMMAND, a shell command line, when the task exits,
+# before the tracked paths are removed. Quote any values in it with %q.
+#   on_exit "docker rm --force $(printf '%q' "$name")"
+on_exit() {
+  _CLEANUP_CMDS+=("$1")
 }
 
 # make_tmpdir VARNAME -> creates a temp dir, assigns its path to VARNAME, and

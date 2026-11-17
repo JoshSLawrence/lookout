@@ -1,0 +1,1 @@
+Heads-up: a client secret of Payroll API rotates soon

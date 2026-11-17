@@ -1,16 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
-import { ApiError, type Member, type Team, type TeamMember, type TeamRole } from "../../api/client";
+import {
+  ApiError,
+  type AccountSummary,
+  type Team,
+  type TeamMember,
+  type TeamRole,
+} from "../../api/client";
 import {
   addTeamMember,
   appRegistrationCountQuery,
   deleteTeam,
   meQuery,
-  membersQuery,
   orgQuery,
   removeTeamMember,
   setTeamMemberRole,
@@ -19,7 +24,10 @@ import {
   teamSubscriptionsQuery,
 } from "../../api/queries";
 import { TeamActivity } from "../../components/Activity";
+import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
+import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
+import { RequestToJoin } from "../../components/RequestToJoin";
 import { SubscriptionsPanel } from "../../components/Subscriptions";
 import {
   Avatar,
@@ -53,26 +61,31 @@ import {
   type Column,
 } from "../../components/ui";
 import { teamRoleLabel } from "../../labels";
+import { validateTeamSearch, type TeamTab } from "../../teamSearch";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { useOrgSlug } from "./useOrgSlug";
 
-type TabValue = "members" | "app-registrations" | "digest" | "subscriptions" | "activity";
+type TabValue = TeamTab;
 
 /** A change to a Team member that may need a replacement Team owner. */
 type MemberChange = "demote" | "remove";
 
-const memberColumns: Column[] = [
-  "Name",
-  "Team role",
-  "Last sign-in",
-  { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
-];
+/** The Team members table's columns. Only Organization admins see last sign-ins (ADR-0012). */
+function memberColumns(showSignIns: boolean): Column[] {
+  return [
+    "Name",
+    "Team role",
+    ...(showSignIns ? ["Last sign-in"] : []),
+    { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
+  ];
+}
 
 /**
  * A Team: its members, and the app registrations it claims (the master list
  * scoped to the Team). Team owners and Organization admins add, promote,
  * demote and remove members, and delete the Team; any Team member can
  * leave it. Its Team members and Organization admins see its Activity.
+ * Anyone else in the Organization sees only its Team owners (ADR-0012).
  */
 export function TeamPage() {
   const orgSlug = useOrgSlug();
@@ -84,8 +97,10 @@ export function TeamPage() {
   const org = useQuery(orgQuery(orgSlug));
   const canSeeActivity =
     (team.data !== undefined && team.data.myRole !== null) || org.data?.role === "admin";
-  const members = useQuery(teamMembersQuery(orgSlug, teamId));
-  const orgMembers = useQuery({ ...membersQuery(orgSlug), enabled: canManage });
+  // A Team's member list is for its own members and Organization admins,
+  // who can manage every Team.
+  const canSeeMembers = team.data !== undefined && (team.data.myRole !== null || canManage);
+  const members = useQuery({ ...teamMembersQuery(orgSlug, teamId), enabled: canSeeMembers });
   const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId }));
   // A Team's Subscriptions are for its Team owners and Organization admins.
   const subscriptions = useQuery({
@@ -93,9 +108,13 @@ export function TeamPage() {
     enabled: canManage,
   });
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<TabValue>("members");
+  // The tab the link asked for, if any, opens first.
+  const { tab: linkedTab = "members" } = validateTeamSearch(useSearch({ strict: false }));
+  const [tab, setTab] = useState<TabValue>(linkedTab);
   // A panel loads once it's first opened, then keeps its state.
-  const [opened, setOpened] = useState<ReadonlySet<TabValue>>(() => new Set(["members"]));
+  const [opened, setOpened] = useState<ReadonlySet<TabValue>>(
+    () => new Set(["members", linkedTab]),
+  );
   const digestPanel = useRef<HTMLDivElement>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
@@ -142,9 +161,9 @@ export function TeamPage() {
     setOpened((o) => (o.has(value) ? o : new Set([...o, value])));
   };
   const ownerCount = t.owners.length;
-  const candidates = (orgMembers.data ?? []).filter(
-    (o) => !members.data?.some((m) => m.account.id === o.account.id),
-  );
+  const onTeam = new Set((members.data ?? []).map((m) => m.account.id));
+  const showSignIns = org.data?.role === "admin";
+  const columns = memberColumns(showSignIns);
 
   const panel = (value: TabValue, content: ReactNode) => (opened.has(value) ? content : null);
 
@@ -166,14 +185,9 @@ export function TeamPage() {
         }
         actions={
           <>
+            <RequestToJoin orgSlug={orgSlug} team={t} placement="header" />
             {canManage && (
-              <AddMemberDialog
-                orgSlug={orgSlug}
-                team={t}
-                candidates={candidates}
-                loading={orgMembers.isPending || members.isPending}
-                onAdded={refresh}
-              />
+              <AddMemberDialog orgSlug={orgSlug} team={t} onTeam={onTeam} onAdded={refresh} />
             )}
             <Link
               to="/o/$orgSlug/subscriptions"
@@ -194,7 +208,12 @@ export function TeamPage() {
         <Tabs
           label="Team"
           className="min-w-0"
-          value={tab}
+          // A linked tab this person can't see opens Members instead.
+          value={
+            (tab === "subscriptions" && !canManage) || (tab === "activity" && !canSeeActivity)
+              ? "members"
+              : tab
+          }
           onValueChange={(v) => {
             openTab(v as TabValue);
           }}
@@ -202,25 +221,27 @@ export function TeamPage() {
             {
               value: "members",
               label: "Members",
-              count: members.data?.length,
-              content: (
+              count: canSeeMembers ? members.data?.length : t.memberCount,
+              content: !canSeeMembers ? (
+                <TeamOwners team={t} />
+              ) : (
                 <>
+                  <MembershipRequestsCallout orgSlug={orgSlug} teamId={teamId} className="mb-3" />
                   <ErrorAlert error={members.error} />
                   {!members.isError && (
-                    <Table head={memberColumns} label={`Members of ${t.name}`}>
+                    <Table head={columns} label={`Members of ${t.name}`}>
                       {members.data === undefined ? (
-                        <SkeletonRows columns={memberColumns.length} />
+                        <SkeletonRows columns={columns.length} />
                       ) : (
                         members.data.map((m) => (
                           <MemberRow
                             key={m.account.id}
                             member={m}
                             team={t}
+                            showSignIn={showSignIns}
                             self={m.account.id === me.data?.account.id}
                             lastOwner={m.role === "owner" && ownerCount === 1}
-                            candidates={(orgMembers.data ?? []).filter(
-                              (o) => o.account.id !== m.account.id,
-                            )}
+                            orgSlug={orgSlug}
                             busy={setRole.isPending}
                             onPromote={() => {
                               setRole.mutate({ accountId: m.account.id, role: "owner" });
@@ -333,6 +354,35 @@ export function TeamPage() {
   );
 }
 
+/**
+ * What someone outside the Team sees in place of its members: its Team
+ * owners, whom to ask about it (ADR-0012).
+ */
+function TeamOwners({ team }: { team: Team }) {
+  return (
+    <>
+      <Callout tone="info">
+        <p>
+          Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team
+          owners to add you, or request to join.
+        </p>
+      </Callout>
+      <Table head={["Team owner"]} label={`Team owners of ${team.name}`} className="mt-4">
+        {team.owners.map((o) => (
+          <tr key={o.id}>
+            <Cell>
+              <div className="flex items-center gap-2.5">
+                <Avatar name={o.displayName} size="sm" />
+                <span className="font-medium">{o.displayName}</span>
+              </div>
+            </Cell>
+          </tr>
+        ))}
+      </Table>
+    </>
+  );
+}
+
 /** A count for At a glance, with a placeholder while it loads. */
 function GlanceCount({ count, failed }: { count: number | undefined; failed: boolean }) {
   if (count !== undefined) return <>{count.toLocaleString()}</>;
@@ -407,9 +457,10 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
 function MemberRow({
   member,
   team,
+  showSignIn,
   self,
   lastOwner,
-  candidates,
+  orgSlug,
   busy,
   onPromote,
   onDemote,
@@ -417,11 +468,13 @@ function MemberRow({
 }: {
   member: TeamMember;
   team: Team;
+  /** Whether to show their last sign-in, which only Organization admins see. */
+  showSignIn: boolean;
   self: boolean;
   /** Whether they're its only Team owner, so a change needs a replacement. */
   lastOwner: boolean;
-  /** Who could replace them as Team owner. */
-  candidates: Member[];
+  /** The Organization to search for a replacement Team owner in. */
+  orgSlug: string;
   busy: boolean;
   onPromote: () => void;
   onDemote: () => void;
@@ -438,14 +491,15 @@ function MemberRow({
   const canRemove = team.canManage || self;
   const removeLabel = self ? "Leave Team" : "Remove";
 
+  const roleLabel = role === "member" ? "Make Team owner" : "Make Team member";
   const roleAction = team.canManage && (
     <Button
       ref={roleButton}
       size="sm"
       variant="ghost"
-      // The hidden part of its name stays inside it, not off the side of the page.
-      className="relative"
       disabled={busy}
+      // Its name, "Make Team owner: <name>", starts with what it shows.
+      aria-label={`${roleLabel}: ${name}`}
       onClick={() => {
         if (role === "member") {
           onPromote();
@@ -457,12 +511,7 @@ function MemberRow({
         }
       }}
     >
-      {/* Its name, "Make Team owner: <name>", starts with what it shows. One
-          span, so the button's gap doesn't split it. */}
-      <span>
-        {role === "member" ? "Make Team owner" : "Make Team member"}
-        <span className="sr-only">: {name}</span>
-      </span>
+      {roleLabel}
     </Button>
   );
 
@@ -482,9 +531,11 @@ function MemberRow({
       <Cell>
         <Pill tone={role === "owner" ? "accent" : "neutral"}>{teamRoleLabel[role]}</Pill>
       </Cell>
-      <Cell className="whitespace-nowrap text-fg-2">
-        <Time at={member.lastSignInAt} />
-      </Cell>
+      {showSignIn && (
+        <Cell className="whitespace-nowrap text-fg-2">
+          {member.lastSignInAt && <Time at={member.lastSignInAt} />}
+        </Cell>
+      )}
       <Cell actions className={stickyActions}>
         <div className="inline-flex items-center gap-1">
           {roleAction}
@@ -535,7 +586,7 @@ function MemberRow({
             self={self}
             action={changing}
             lastOwner={lastOwner}
-            candidates={candidates}
+            orgSlug={orgSlug}
             onConfirm={(replacement) => onChange(changing, replacement)}
             onClose={() => {
               setChanging(null);
@@ -566,7 +617,7 @@ function MemberChangeDialog({
   self,
   action,
   lastOwner,
-  candidates,
+  orgSlug,
   onConfirm,
   onClose,
   onCloseAutoFocus,
@@ -576,17 +627,17 @@ function MemberChangeDialog({
   self: boolean;
   action: MemberChange;
   lastOwner: boolean;
-  candidates: Member[];
+  orgSlug: string;
   onConfirm: (replacement: string | undefined) => Promise<void>;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const formId = useId();
   const [open, setOpen] = useState(true);
-  const [replacement, setReplacement] = useState("");
+  const [replacement, setReplacement] = useState<AccountSummary>();
   const name = member.account.displayName;
   const confirm = useMutation({
-    mutationFn: () => onConfirm(lastOwner ? replacement : undefined),
+    mutationFn: () => onConfirm(lastOwner ? replacement?.id : undefined),
     onSuccess: () => {
       setOpen(false);
     },
@@ -624,7 +675,7 @@ function MemberChangeDialog({
             type="submit"
             form={formId}
             variant="danger-solid"
-            disabled={lastOwner && replacement === ""}
+            disabled={lastOwner && replacement === undefined}
             loading={confirm.isPending}
           >
             {verb}
@@ -650,22 +701,13 @@ function MemberChangeDialog({
                 it.
               </p>
             </Callout>
-            <Field label="Replacement Team owner">
-              <Select
-                required
-                value={replacement}
-                onChange={(e) => {
-                  setReplacement(e.target.value);
-                }}
-              >
-                <option value="">Choose a member…</option>
-                {candidates.map((c) => (
-                  <option key={c.account.id} value={c.account.id}>
-                    {c.account.displayName}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <MemberSearch
+              orgSlug={orgSlug}
+              label="Replacement Team owner"
+              exclude={new Set([member.account.id])}
+              value={replacement}
+              onChange={setReplacement}
+            />
           </>
         )}
         <ErrorAlert error={confirm.error} />
@@ -678,33 +720,30 @@ function MemberChangeDialog({
 function AddMemberDialog({
   orgSlug,
   team,
-  candidates,
-  loading,
+  onTeam,
   onAdded,
 }: {
   orgSlug: string;
   team: Team;
-  /** The Organization's members who aren't on the Team. */
-  candidates: Member[];
-  loading: boolean;
+  /** The IDs of the Team's members, whom it doesn't offer. */
+  onTeam: ReadonlySet<string>;
   onAdded: () => Promise<unknown>;
 }) {
   const formId = useId();
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const [accountId, setAccountId] = useState("");
+  const [account, setAccount] = useState<AccountSummary>();
   const [role, setRole] = useState<TeamRole>("member");
   const add = useMutation({
-    mutationFn: () => addTeamMember(orgSlug, team.id, accountId, role),
-    onSuccess: async () => {
+    mutationFn: (a: AccountSummary) => addTeamMember(orgSlug, team.id, a.id, role),
+    onSuccess: async (_, a) => {
       await onAdded();
-      const name = candidates.find((c) => c.account.id === accountId)?.account.displayName;
       toast.show({
-        title: `Added ${name ?? "them"} to ${team.name}`,
+        title: `Added ${a.displayName} to ${team.name}`,
         description: `As ${teamRoleLabel[role]}.`,
       });
       setOpen(false);
-      setAccountId("");
+      setAccount(undefined);
       setRole("member");
     },
   });
@@ -732,7 +771,7 @@ function AddMemberDialog({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={accountId === ""}
+            disabled={account === undefined}
             loading={add.isPending}
             loadingLabel="Adding…"
           >
@@ -746,31 +785,16 @@ function AddMemberDialog({
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          add.mutate();
+          if (account) add.mutate(account);
         }}
       >
-        {!loading && candidates.length === 0 && (
-          <Callout tone="info">
-            <p>Everyone in this Organization is already on {team.name}.</p>
-          </Callout>
-        )}
-        <Field label="Organization member">
-          <Select
-            required
-            value={accountId}
-            disabled={candidates.length === 0}
-            onChange={(e) => {
-              setAccountId(e.target.value);
-            }}
-          >
-            <option value="">Choose a member…</option>
-            {candidates.map((c) => (
-              <option key={c.account.id} value={c.account.id}>
-                {c.account.displayName}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <MemberSearch
+          orgSlug={orgSlug}
+          label="Organization member"
+          exclude={onTeam}
+          value={account}
+          onChange={setAccount}
+        />
         <Field label="Team role">
           <Select
             value={role}

@@ -58,6 +58,10 @@ const (
 	EnvMasterKey         = secretbox.EnvKey
 	EnvMasterKeyFile     = secretbox.EnvKeyFile
 	EnvFakeMailSMTPAddr  = "LOOKOUT_FAKE_MAIL_SMTP_ADDR"
+	// EnvAllowFakeOnPublicHost lets fake mode run with a public base URL
+	// other than localhost, for a throwaway demo. Without it, fake mode
+	// refuses one, since anyone who reaches it can sign in.
+	EnvAllowFakeOnPublicHost = "LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST"
 	// EnvKeyVaultSuffixes lists DNS suffixes, besides vault.azure.net,
 	// that Rotation bindings' vault URIs may use, for sovereign clouds.
 	EnvKeyVaultSuffixes  = "LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"
@@ -120,12 +124,15 @@ type Config struct {
 	// worker's emails link back to Lookout; Load leaves it empty.
 	PublicBaseURL string
 
-	// The sign-in settings below are read only by LoadAPI; Load and
+	// SignInClientID is the client ID of the deployment's sign-in app
+	// registration. LoadAPI requires it in real mode. LoadWorker reads it if
+	// it's set, to check which Entra tenants have approved the sign-in app
+	// registration; Load leaves it empty.
+	SignInClientID string
+
+	// The other sign-in settings below are read only by LoadAPI; Load and
 	// LoadWorker leave them empty.
 
-	// SignInClientID is the client ID of the deployment's sign-in app
-	// registration.
-	SignInClientID string
 	// SignInClientSecret is a client secret of the sign-in app registration.
 	// It's empty in fake mode unless configured.
 	SignInClientSecret logging.Secret
@@ -150,7 +157,14 @@ type Config struct {
 // SignInRedirectURI is the redirect URI to register on the sign-in app
 // registration.
 func (c Config) SignInRedirectURI() string {
-	return c.PublicBaseURL + "/api/v1/auth/callback"
+	return SignInRedirectURI(c.PublicBaseURL)
+}
+
+// SignInRedirectURI is the sign-in redirect URI of the deployment at
+// publicBaseURL. Entra also returns there from an Entra tenant's
+// admin-consent link.
+func SignInRedirectURI(publicBaseURL string) string {
+	return publicBaseURL + "/api/v1/auth/callback"
 }
 
 // Load reads the configuration every command needs, with the app role's
@@ -172,17 +186,19 @@ func LoadAPI(getenv func(string) string) (Config, error) {
 	return load(getenv, needs{signIn: true, masterKey: true, mail: true})
 }
 
-// LoadWorker is Load plus the master key, the mail settings and the public
-// base URL, which `lookout worker` needs to reach Entra and Key Vault
-// through each Entra connection and to send notifications that link back
-// to Lookout.
+// LoadWorker is Load plus the master key, the mail settings, the public
+// base URL and the sign-in client ID, which `lookout worker` needs to reach
+// Entra and Key Vault through each Entra connection, to send notifications
+// that link back to Lookout, and to check which Entra tenants have approved
+// the sign-in app registration.
 func LoadWorker(getenv func(string) string) (Config, error) {
 	return load(getenv, needs{masterKey: true, mail: true, baseURL: true})
 }
 
 // needs are the settings beyond the common ones that a command reads.
-// signIn includes the public base URL. migrate swaps the app role's database
-// URL for the owner role's.
+// signIn includes the public base URL. baseURL, for the worker, reads the
+// public base URL and the sign-in client ID if they're set. migrate swaps
+// the app role's database URL for the owner role's.
 type needs struct{ signIn, masterKey, mail, baseURL, migrate bool }
 
 func load(getenv func(string) string, n needs) (Config, error) {
@@ -259,9 +275,15 @@ func load(getenv func(string) string, n needs) (Config, error) {
 			}
 			cfg.PublicBaseURL = base
 		}
+		// Optional too: without it, the worker checks no Entra tenant's
+		// sign-in approval, and each shows as unknown.
+		errs = append(errs, loadSignInClientID(&cfg, get, false)...)
 	}
 	if n.mail {
 		errs = append(errs, loadMail(&cfg, get)...)
+	}
+	if err := checkFakeHost(cfg, get); err != nil {
+		errs = append(errs, err)
 	}
 
 	if len(errs) > 0 {
@@ -343,14 +365,7 @@ func loadSignIn(cfg *Config, get func(name, fallback string) string) []error {
 	}
 	cfg.PublicBaseURL = base
 
-	cfg.SignInClientID = get(EnvSignInClientID, inFake(FakeSignInClientID))
-	if _, err := uuid.Parse(cfg.SignInClientID); err != nil {
-		if cfg.SignInClientID == "" {
-			errs = append(errs, fmt.Errorf("%s is not set: set it to the client ID (a GUID) of the sign-in app registration", EnvSignInClientID))
-		} else {
-			errs = append(errs, fmt.Errorf("%s is %q, which is not a GUID: set it to the client ID of the sign-in app registration", EnvSignInClientID, cfg.SignInClientID))
-		}
-	}
+	errs = append(errs, loadSignInClientID(cfg, get, true)...)
 
 	secret, err := readSecret(get, EnvSignInSecret, EnvSignInSecretFile)
 	switch {
@@ -375,6 +390,27 @@ func loadSignIn(cfg *Config, get func(name, fallback string) string) []error {
 	return errs
 }
 
+// loadSignInClientID reads the sign-in app registration's client ID into
+// cfg. Fake mode falls back to the fake sign-in app registration's. Real
+// mode requires it only if required is set.
+func loadSignInClientID(cfg *Config, get func(name, fallback string) string, required bool) []error {
+	fallback := ""
+	if cfg.Azure == AzureFake {
+		fallback = FakeSignInClientID
+	}
+	cfg.SignInClientID = get(EnvSignInClientID, fallback)
+	if cfg.SignInClientID == "" && !required {
+		return nil
+	}
+	if _, err := uuid.Parse(cfg.SignInClientID); err != nil {
+		if cfg.SignInClientID == "" {
+			return []error{fmt.Errorf("%s is not set: set it to the client ID (a GUID) of the sign-in app registration", EnvSignInClientID)}
+		}
+		return []error{fmt.Errorf("%s is %q, which is not a GUID: set it to the client ID of the sign-in app registration", EnvSignInClientID, cfg.SignInClientID)}
+	}
+	return nil
+}
+
 // loadMail reads, in fake mode, the SMTP server that stands in for Graph.
 // Real mode needs no deployment-level mail settings: each Organization's
 // Mail connection holds what Graph sendMail needs.
@@ -387,6 +423,34 @@ func loadMail(cfg *Config, get func(name, fallback string) string) []error {
 		return []error{fmt.Errorf("%s is %q, which is not a host:port: set it to the SMTP address of Mailpit, such as %q", EnvFakeMailSMTPAddr, cfg.FakeMailSMTPAddr, "mailpit:1025")}
 	}
 	return nil
+}
+
+// checkFakeHost refuses fake mode on a public base URL other than
+// localhost, unless EnvAllowFakeOnPublicHost is true: the fake sign-in
+// page lets anyone sign in, as the seeded Platform operator too, and the
+// fake master key is public. A deployment that left LOOKOUT_AZURE at fake
+// by mistake then fails at start-up rather than opening itself to anyone.
+func checkFakeHost(cfg Config, get func(name, fallback string) string) error {
+	if cfg.Azure != AzureFake || cfg.PublicBaseURL == "" {
+		return nil
+	}
+	u, err := url.Parse(cfg.PublicBaseURL)
+	if err != nil {
+		return fmt.Errorf("%s is %q: %w", EnvPublicBaseURL, cfg.PublicBaseURL, err)
+	}
+	if isLoopback(u.Hostname()) {
+		return nil
+	}
+	switch allow := strings.ToLower(get(EnvAllowFakeOnPublicHost, "")); allow {
+	case "true":
+		return nil
+	case "", "false":
+	default:
+		return fmt.Errorf("%s is %q: set it to true or false", EnvAllowFakeOnPublicHost, allow)
+	}
+	return fmt.Errorf("%s is fake, which lets anyone sign in, but %s is %q, which isn't localhost: for a real deployment set %s to real; "+
+		"to run fake mode there anyway, as a throwaway demo with no real data, set %s to true",
+		EnvAzure, EnvPublicBaseURL, cfg.PublicBaseURL, EnvAzure, EnvAllowFakeOnPublicHost)
 }
 
 func parsePublicBaseURL(raw string) (string, error) {

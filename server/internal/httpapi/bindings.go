@@ -302,9 +302,13 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 			message: "Lookout checked the vault before saving, and the check failed. " + pre.KeyVault.Advice()}, nil
 	}
 	if inUse, ok := errors.AsType[*bindings.SecretInUseError](err); ok {
-		return apiError{status: http.StatusConflict, code: "key_vault_secret_in_use", message: fmt.Sprintf(
-			"This Key Vault secret holds the client secret of another app registration (application ID %s), which Lookout rotates into it. Binding it here would overwrite that app's credential: choose another Key Vault secret name.",
-			inUse.AppID)}, nil
+		// AppID is an application ID or "", never the tag's text.
+		whose := "another app registration"
+		if inUse.AppID != "" {
+			whose += " (application ID " + inUse.AppID + ")"
+		}
+		return apiError{status: http.StatusConflict, code: "key_vault_secret_in_use", message: "This Key Vault secret holds the client secret of " + whose +
+			", which Lookout rotates into it. Binding it here would overwrite that app's credential: choose another Key Vault secret name."}, nil
 	}
 	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
 		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.WriteModeAdvice(wm.Mode)}, nil

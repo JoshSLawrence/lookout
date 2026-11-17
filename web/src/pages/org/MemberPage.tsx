@@ -2,10 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { ApiError, type MemberDetail, type OwnershipTransfer } from "../../api/client";
+import {
+  ApiError,
+  type AccountSummary,
+  type MemberDetail,
+  type OwnershipTransfer,
+} from "../../api/client";
 import {
   memberQuery,
-  membersQuery,
   orgQuery,
   previewOwnershipTransfer,
   removeMember,
@@ -20,18 +24,18 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorAlert,
-  Field,
   Loading,
   Notice,
   PageHeader,
   Pill,
   Section,
-  Select,
   Table,
   Time,
   pageWidth,
 } from "../../components/ui";
+import { MemberSearch } from "../../components/MemberSearch";
 import { describeTransferTeam, roleLabel, teamRoleLabel } from "../../labels";
+import { AdminsOnly } from "./MembersPage";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -46,10 +50,11 @@ export function MemberPage() {
     throw new Error("MemberPage is only for /o/$orgSlug/members/$accountId");
   }
   const org = useQuery(orgQuery(orgSlug));
-  const detail = useQuery(memberQuery(orgSlug, accountId));
   const isAdmin = org.data?.role === "admin";
-  const others = useQuery({ ...membersQuery(orgSlug), enabled: isAdmin });
+  // A member's page is for Organization admins (ADR-0012).
+  const detail = useQuery({ ...memberQuery(orgSlug, accountId), enabled: isAdmin });
 
+  if (org.data && !isAdmin) return <AdminsOnly title="Member" />;
   if (detail.isPending) {
     return (
       <main className={`${pageWidth} py-8`}>
@@ -68,9 +73,8 @@ export function MemberPage() {
   }
 
   const { member, teams } = detail.data;
-  const candidates = (others.data ?? [])
-    .filter((m) => m.account.id !== accountId)
-    .map((m) => ({ id: m.account.id, name: m.account.displayName }));
+  // Who can take over: anyone in the Organization but this member.
+  const exclude = new Set([accountId]);
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -133,13 +137,13 @@ export function MemberPage() {
           <TransferSection
             orgSlug={orgSlug}
             detail={detail.data}
-            candidates={candidates}
+            exclude={exclude}
             key={`transfer-${accountId}`}
           />
           <RemoveSection
             orgSlug={orgSlug}
             detail={detail.data}
-            candidates={candidates}
+            exclude={exclude}
             key={`remove-${accountId}`}
           />
         </div>
@@ -148,61 +152,27 @@ export function MemberPage() {
   );
 }
 
-interface Candidate {
-  id: string;
-  name: string;
-}
-
-function CandidateSelect({
-  label,
-  value,
-  candidates,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  candidates: Candidate[];
-  onChange: (id: string) => void;
-}) {
-  return (
-    <Field label={label} className="w-64 max-w-full">
-      <Select
-        required
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-        }}
-      >
-        <option value="">Choose a member…</option>
-        {candidates.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>
-        ))}
-      </Select>
-    </Field>
-  );
-}
-
 /** Transfer Team ownership: preview, then apply. */
 function TransferSection({
   orgSlug,
   detail,
-  candidates,
+  exclude,
 }: {
   orgSlug: string;
   detail: MemberDetail;
-  candidates: Candidate[];
+  /** Who can't take over. */
+  exclude: ReadonlySet<string>;
 }) {
   const queryClient = useQueryClient();
   const accountId = detail.member.account.id;
-  const [target, setTarget] = useState("");
+  const [target, setTarget] = useState<AccountSummary>();
   const [removeSource, setRemoveSource] = useState(false);
   const [preview, setPreview] = useState<OwnershipTransfer | null>(null);
   const [done, setDone] = useState<OwnershipTransfer | null>(null);
 
   const plan = useMutation({
-    mutationFn: () => previewOwnershipTransfer(orgSlug, accountId, target, removeSource),
+    mutationFn: (to: AccountSummary) =>
+      previewOwnershipTransfer(orgSlug, accountId, to.id, removeSource),
     onSuccess: (p) => {
       setDone(null);
       setPreview(p);
@@ -215,7 +185,7 @@ function TransferSection({
       transferOwnership(
         orgSlug,
         accountId,
-        target,
+        previewed.target.id,
         removeSource,
         previewed.teams.map((t) => t.team.id),
       ),
@@ -239,23 +209,24 @@ function TransferSection({
       description={`Make another member Team owner of every Team ${name} is a Team owner of. ${name} then becomes a Team member there, or leaves those Teams.`}
     >
       <form
-        className="flex flex-wrap items-end gap-3"
+        className="flex flex-col items-start gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          plan.mutate();
+          if (target) plan.mutate(target);
         }}
       >
-        <CandidateSelect
+        <MemberSearch
+          orgSlug={orgSlug}
           label="New Team owner"
+          className="w-96 max-w-full"
+          exclude={exclude}
           value={target}
-          candidates={candidates}
-          onChange={(id) => {
-            setTarget(id);
+          onChange={(a) => {
+            setTarget(a);
             reset();
           }}
         />
         <Checkbox
-          className="pb-2"
           label={`Remove ${name} from those Teams`}
           checked={removeSource}
           onChange={(e) => {
@@ -265,7 +236,7 @@ function TransferSection({
         />
         <Button
           type="submit"
-          disabled={target === ""}
+          disabled={target === undefined}
           loading={plan.isPending}
           loadingLabel="Previewing…"
         >
@@ -326,22 +297,28 @@ function TransferTable({ transfer }: { transfer: OwnershipTransfer }) {
 function RemoveSection({
   orgSlug,
   detail,
-  candidates,
+  exclude,
 }: {
   orgSlug: string;
   detail: MemberDetail;
-  candidates: Candidate[];
+  /** Who can't take over. */
+  exclude: ReadonlySet<string>;
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const accountId = detail.member.account.id;
   const name = detail.member.account.displayName;
   const needOwner = detail.teams.filter((t) => t.lastTeamOwner);
-  const [replacements, setReplacements] = useState<Record<string, string>>({});
+  const [replacements, setReplacements] = useState<Record<string, AccountSummary>>({});
   const ready = needOwner.every((t) => replacements[t.team.id]);
 
   const remove = useMutation({
-    mutationFn: () => removeMember(orgSlug, accountId, replacements),
+    mutationFn: () =>
+      removeMember(
+        orgSlug,
+        accountId,
+        Object.fromEntries(Object.entries(replacements).map(([teamId, a]) => [teamId, a.id])),
+      ),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug] }),
@@ -365,13 +342,15 @@ function RemoveSection({
             Choose who takes over each one; they join the Team if they aren’t on it.
           </p>
           {needOwner.map((t) => (
-            <CandidateSelect
+            <MemberSearch
               key={t.team.id}
+              orgSlug={orgSlug}
               label={`Team owner of ${t.team.name}`}
-              value={replacements[t.team.id] ?? ""}
-              candidates={candidates}
-              onChange={(id) => {
-                setReplacements((r) => ({ ...r, [t.team.id]: id }));
+              className="w-96 max-w-full"
+              exclude={exclude}
+              value={replacements[t.team.id]}
+              onChange={(a) => {
+                setReplacements((r) => ({ ...r, [t.team.id]: a }));
               }}
             />
           ))}

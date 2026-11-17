@@ -1,0 +1,20 @@
+Lookout · Contoso
+
+The Payments Team’s claim request for Fabrikam Connector was denied
+===================================================================
+
+The Payments Team’s request to claim the app registration Fabrikam
+Connector was denied automatically.
+
+Reason:
+The Ledger Team claimed this app registration.
+
+Open the app registration:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a Team owner of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

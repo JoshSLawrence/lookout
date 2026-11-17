@@ -13,6 +13,17 @@ const galleryPort = Number(
   process.env.LOOKOUT_E2E_GALLERY_PORT ?? Number(process.env.LOOKOUT_WEB_PORT ?? "8080") + 15,
 );
 
+// The email samples' project, emails, runs only when `mise run test:emails`
+// has rendered the samples into LOOKOUT_EMAIL_SAMPLES; it needs no server.
+// Its browser is in the pinned Playwright container that task starts
+// (start_screenshot_browser in mise-tasks/.lib/lookout.sh), so its
+// baselines match on every machine and in CI. They render in the same
+// container they're compared in, so the comparison is strict: Playwright's
+// default per-pixel threshold, 0.2, lets a darker or lighter accent through
+// unseen.
+const emailSamples = process.env.LOOKOUT_EMAIL_SAMPLES;
+const screenshotBrowser = process.env.LOOKOUT_E2E_BROWSER_WS;
+
 /**
  * Whether this run includes the components project: with no --project, or
  * with one naming it.
@@ -40,7 +51,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: "components.spec.ts",
+      testIgnore: ["components.spec.ts", "emails.spec.ts"],
       use: { ...devices["Desktop Chrome"] },
     },
     {
@@ -48,6 +59,23 @@ export default defineConfig({
       testMatch: "components.spec.ts",
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${String(galleryPort)}` },
     },
+    ...(emailSamples
+      ? [
+          {
+            name: "emails",
+            testMatch: "emails.spec.ts",
+            // No platform in the name: every baseline comes from the container.
+            snapshotPathTemplate: "{testDir}/__screenshots__/{testFilePath}/{arg}{ext}",
+            expect: { toHaveScreenshot: { threshold: 0.1, maxDiffPixels: 50 } },
+            use: {
+              ...devices["Desktop Chrome"],
+              connectOptions: screenshotBrowser ? { wsEndpoint: screenshotBrowser } : undefined,
+              locale: "en-US",
+              timezoneId: "UTC",
+            },
+          },
+        ]
+      : []),
   ],
   webServer: runsComponents(process.argv)
     ? {

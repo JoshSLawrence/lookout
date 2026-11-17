@@ -128,8 +128,9 @@ func TestMembersRolesAndTheLastAdmin(t *testing.T) {
 	org := h.createOrg(avery, "Contoso", "contoso")
 	dana := h.join(avery, "contoso", "invitee")
 
-	// Members see the member list, with last sign-in, but can't change it.
-	members := h.members(dana, "contoso")
+	// The Organization admin sees the member list, with last sign-in.
+	// Members neither see it (ADR-0012) nor change it.
+	members := h.members(avery, "contoso")
 	if len(members) != 2 {
 		t.Fatalf("%d members, want 2", len(members))
 	}
@@ -138,6 +139,7 @@ func TestMembersRolesAndTheLastAdmin(t *testing.T) {
 			t.Errorf("member %s last signed in %v, want about now", m.Account.DisplayName, m.LastSignInAt)
 		}
 	}
+	wantError(t, h.get(dana.Client, "/api/v1/orgs/contoso/members"), http.StatusForbidden, "organization_admin_required")
 	wantError(t, h.setRole(dana, "contoso", dana.accountID, api.RoleAdmin), http.StatusForbidden, "organization_admin_required")
 	wantError(t, h.call(dana, http.MethodDelete, "/api/v1/orgs/contoso/members/"+avery.accountID.String(), nil), http.StatusForbidden, "organization_admin_required")
 

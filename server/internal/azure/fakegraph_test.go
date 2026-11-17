@@ -11,8 +11,53 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
+
+// The seeded tenants' connections can read service principals, as their
+// Application.Read.All lets them: Contoso and Fabrikam have approved the
+// fake sign-in app registration, and Tailspin hasn't.
+func TestFakeGraphSignInApproval(t *testing.T) {
+	g := azure.NewFakeGraph()
+	signIn := uuid.MustParse(config.FakeSignInClientID)
+	contoso, fabrikam, tailspin := azure.FakeTenants[0], azure.FakeTenants[1], azure.FakeTenants[2]
+	has := func(s azure.FakeTenantSeed, appID uuid.UUID) (bool, error) {
+		return g.Tenant(azure.FakeConnection(s.TenantID)).HasServicePrincipal(t.Context(), appID)
+	}
+	if ok, err := has(contoso, signIn); err != nil || !ok {
+		t.Errorf("Contoso: %v, %v; want a service principal", ok, err)
+	}
+	if ok, err := has(tailspin, signIn); err != nil || ok {
+		t.Errorf("Tailspin: %v, %v; want none", ok, err)
+	}
+	// Owned-only has Application.Read.All too.
+	if ok, err := has(fabrikam, signIn); err != nil || !ok {
+		t.Errorf("Fabrikam: %v, %v; want a service principal", ok, err)
+	}
+	// The connection's own app registration always has one.
+	if ok, err := has(tailspin, tailspin.ClientID); err != nil || !ok {
+		t.Errorf("Tailspin's connection: %v, %v; want a service principal", ok, err)
+	}
+
+	g.SetServicePrincipal(tailspin.TenantID, signIn, true)
+	g.SetServicePrincipal(contoso.TenantID, signIn, false)
+	g.DenyServicePrincipalReads(fabrikam.TenantID, true)
+	if ok, err := has(tailspin, signIn); err != nil || !ok {
+		t.Errorf("Tailspin, approved: %v, %v", ok, err)
+	}
+	if ok, err := has(contoso, signIn); err != nil || ok {
+		t.Errorf("Contoso, removed: %v, %v", ok, err)
+	}
+	if _, err := has(fabrikam, signIn); azure.ProblemOf(err) != azure.ProblemConsentMissing {
+		t.Errorf("Fabrikam, denied: err = %v, want consent_missing", err)
+	}
+	// Without Application.Read.All, Graph refuses the read.
+	g.SetWriteMode(tailspin.TenantID, azure.WriteModeInsufficient)
+	if _, err := has(tailspin, signIn); azure.ProblemOf(err) != azure.ProblemConsentMissing {
+		t.Errorf("Tailspin, insufficient: err = %v, want consent_missing", err)
+	}
+}
 
 // The fake Entra tenants are the fake sign-in identities' home tenants, so
 // registering one with "users may sign in" lets its people in.

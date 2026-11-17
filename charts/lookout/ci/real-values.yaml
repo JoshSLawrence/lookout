@@ -1,0 +1,58 @@
+# A real-mode deployment with every optional part on, for the chart checks
+# (mise run lint:chart).
+config:
+  azure: real
+  publicBaseUrl: https://lookout.contoso.example
+  signinClientId: 00000000-0000-0000-0000-000000000000
+  platformOperators: 00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000
+  trustedProxies: 10.244.0.0/16
+  keyVaultExtraSuffixes: vault.azure.cn
+secrets:
+  databaseUrl:
+    name: lookout
+  migrateDatabaseUrl:
+    name: lookout-migrate
+  masterKey:
+    name: lookout
+  signinClientSecret:
+    name: lookout
+database:
+  roleSetup:
+    enabled: true
+    adminServiceFile:
+      name: lookout-postgres-admin
+    ownerPassword:
+      name: lookout-role-passwords
+    appPassword:
+      name: lookout-role-passwords
+image:
+  server:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+ingress:
+  enabled: true
+  className: nginx
+  tlsSecretName: lookout-tls
+networkPolicy:
+  webFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  apiMetricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  postgres:
+    podSelector:
+      app.kubernetes.io/name: postgres
+    to:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: postgres
+  azureTo:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8]

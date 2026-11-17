@@ -33,23 +33,39 @@ export type ButtonVariant = keyof typeof buttonVariants;
 
 /** 34, 28 and 24px: headers, table rows, and inline in cards. */
 export const buttonSizes = {
-  md: "h-[34px] px-3 text-[13.5px]",
-  sm: "h-7 px-2.5 text-[12.5px]",
-  xs: "h-6 px-2 text-xs",
+  md: "h-[34px] text-[13.5px]",
+  sm: "h-7 text-[12.5px]",
+  xs: "h-6 text-xs",
 } as const;
 
 export type ButtonSize = keyof typeof buttonSizes;
 
-/** The square of an icon-only button of each size. */
-export const iconButtonSizes = { md: "w-[34px] px-0", sm: "w-7 px-0", xs: "w-6 px-0" } as const;
+/** The side padding of a button with a label, at each size. */
+const buttonPadding = { md: "px-3", sm: "px-2.5", xs: "px-2" } as const;
 
-/** The classes of a button, for a link or a trigger that looks like one. */
-export function buttonStyles(variant: ButtonVariant = "secondary", size: ButtonSize = "md") {
+/**
+ * The square of an icon-only button of each size, with no side padding.
+ * The padding is left out rather than reset: px-0 can't override px-3,
+ * which comes after it in the built CSS.
+ */
+const iconButtonSizes = { md: "w-[34px]", sm: "w-7", xs: "w-6" } as const;
+
+/**
+ * The classes of a button, for a link or a trigger that looks like one.
+ * With iconOnly, it's a square icon button, as a Button with an icon and
+ * no children is.
+ */
+export function buttonStyles(
+  variant: ButtonVariant = "secondary",
+  size: ButtonSize = "md",
+  { iconOnly = false }: { iconOnly?: boolean } = {},
+) {
   return cx(
     "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm border font-medium whitespace-nowrap select-none active:translate-y-[0.5px] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0",
     controlMotion,
     buttonVariants[variant],
     buttonSizes[size],
+    iconOnly ? iconButtonSizes[size] : buttonPadding[size],
   );
 }
 
