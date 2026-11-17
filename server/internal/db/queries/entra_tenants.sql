@@ -59,6 +59,9 @@ SET client_id = @client_id,
     password_lifetime_status = 'unknown',
     password_max_lifetime = NULL,
     password_lifetime_days = NULL,
+    sign_in_approval = 'unknown',
+    sign_in_approval_client_id = NULL,
+    sign_in_approval_checked_at = NULL,
     delta_link = NULL,
     last_sync_finished_at = NULL,
     last_sync_error = NULL,
@@ -88,6 +91,18 @@ SET write_mode = @write_mode,
     granted_permissions = @granted_permissions,
     service_principal_id = @service_principal_id,
     write_mode_checked_at = sqlc.arg(checked_at)::timestamptz
+WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
+
+-- name: RecordSignInApproval :exec
+-- Stores whether the Entra tenant has approved the sign-in app registration
+-- with client_id, as checked at checked_at through the connection whose
+-- client secret was set at connection_set_at, unless the connection has
+-- changed since. client_id is NULL when the worker doesn't know the sign-in
+-- client ID.
+UPDATE entra_tenants
+SET sign_in_approval = @status,
+    sign_in_approval_client_id = sqlc.narg(client_id)::uuid,
+    sign_in_approval_checked_at = sqlc.arg(checked_at)::timestamptz
 WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
 
 -- name: RecordPasswordLifetime :exec

@@ -28,6 +28,7 @@ export type RegisterEntraTenantRequest = Schemas["RegisterEntraTenantRequest"];
 export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
 export type ConnectionTest = Schemas["ConnectionTest"];
 export type SelfRotation = Schemas["SelfRotation"];
+export type SignInApproval = Schemas["SignInApproval"];
 export type WriteMode = NonNullable<Schemas["WriteMode"]>;
 export type AppRegistration = Schemas["AppRegistration"];
 export type AppRegistrationPage = Schemas["AppRegistrationPage"];
@@ -46,6 +47,9 @@ export type TeamRole = Schemas["TeamRole"];
 export type TeamMember = Schemas["TeamMember"];
 export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
+/** What Lookout does with an orphaned client secret it finds. */
+export type OrphanHandling = Schemas["OrphanHandling"]["handling"];
+export type RotationOverride = Schemas["RotationOverride"];
 export type Violation = Schemas["Violation"];
 export type MailConnection = Schemas["MailConnection"];
 export type ClientSecretUnreadable = Schemas["ClientSecretUnreadable"];

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -381,6 +382,40 @@ func TestKeyVaultCheckReadsLatestTags(t *testing.T) {
 	}
 	if _, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret"); KeyVaultProblemOf(err) != KeyVaultFailed || len(f.requests) != 1 {
 		t.Errorf("Check followed a link elsewhere: %v, %d requests", err, len(f.requests))
+	}
+
+	// A listing that goes on past the pages Check reads fails closed: the
+	// latest version may be on a page it hasn't read. One that ends on the
+	// last page it reads is fine.
+	for _, tc := range []struct {
+		pages int
+		want  KeyVaultProblem
+	}{{maxVersionPages, ""}, {maxVersionPages + 1, KeyVaultTooManyVersions}} {
+		f = newFakeVaultServer(t)
+		f.handle = func(w http.ResponseWriter, r *http.Request) {
+			page, _ := strconv.Atoi(r.URL.Query().Get("$skiptoken"))
+			next := "null"
+			if page+1 < tc.pages {
+				next = fmt.Sprintf(`"https://contoso-prod.vault.azure.net/secrets/contoso-secret/versions?$skiptoken=%d"`, page+1)
+			}
+			_, _ = fmt.Fprintf(w, `{"value":[{"id":"x/%d","attributes":{"created":%d},"tags":{"lookout-app-id":"v%d"}}],"nextLink":%s}`,
+				page, 100+page, page, next)
+		}
+		state, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
+		switch {
+		case tc.want == "" && (err != nil || state.Tags[TagAppID] != fmt.Sprintf("v%d", tc.pages-1)):
+			t.Errorf("%d pages: Check = %+v, %v; want the last page's tags", tc.pages, state, err)
+		case tc.want != "" && (KeyVaultProblemOf(err) != tc.want || state.Exists):
+			t.Errorf("%d pages: Check = %+v, %v; want %s", tc.pages, state, err, tc.want)
+		case len(f.requests) != min(tc.pages, maxVersionPages):
+			t.Errorf("%d pages: %d requests", tc.pages, len(f.requests))
+		}
+		if tc.want != "" {
+			var kv *KeyVaultError
+			if !errors.As(err, &kv) || !strings.Contains(kv.Advice(), "another Key Vault secret name") {
+				t.Errorf("advice for too many versions: %v", err)
+			}
+		}
 	}
 
 	// No secret yet.

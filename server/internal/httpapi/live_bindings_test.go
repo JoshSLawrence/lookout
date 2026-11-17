@@ -264,12 +264,12 @@ func TestLiveRotation(t *testing.T) {
 		}
 		return fresh != nil
 	})
-	wantName := "Lookout: " + name + " " + start.Format(time.DateOnly)
+	wantName := "Lookout: " + name + " " + start.Format(time.DateOnly) + " · "
 	switch {
 	case fresh == nil:
 		t.Fatal("Entra doesn't have the new client secret")
-	case fresh.DisplayName == nil || *fresh.DisplayName != wantName:
-		t.Errorf("new client secret's displayName = %v, want %q", fresh.DisplayName, wantName)
+	case fresh.DisplayName == nil || !strings.HasPrefix(*fresh.DisplayName, wantName):
+		t.Errorf("new client secret's displayName = %v, want %q and its attempt's ID", fresh.DisplayName, wantName)
 	case fresh.End == nil || fresh.End.Sub(start.AddDate(0, 0, 180)).Abs() > 5*time.Minute:
 		t.Errorf("new client secret ends %v, want about %s", fresh.End, start.AddDate(0, 0, 180))
 	}
