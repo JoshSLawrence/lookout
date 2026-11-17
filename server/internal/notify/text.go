@@ -26,14 +26,30 @@ const textWidth = 72
 type textView struct {
 	// Title is the kind's "title", on one line; Body is its "body".
 	Title, Body string
-	// To is the recipient's address, which the footer names.
+	// To is the recipient's address, which the footer names, and Reason
+	// why they got the email.
 	To               string
+	Reason           reasonView
 	OrganizationName string
 	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links.
 	BaseURL string
 	// FooterLink, if its URL is set, is a link of the kind's own that the
 	// footer shows first, as the HTML's does.
 	FooterLink buttonView
+}
+
+// Sent is the footer's first sentence: who Lookout sent the email to,
+// through which Mail connection, and why.
+func (v textView) Sent() string {
+	s := "Lookout sent this to " + v.To + " through " + v.OrganizationName + "’s Mail connection"
+	if v.Reason.Because != "" {
+		s += " " + v.Reason.Because
+	}
+	s += "."
+	if v.Reason.Advice != "" {
+		s += " " + v.Reason.Advice
+	}
+	return s
 }
 
 // textTemplateFuncs are the text part's funcs: textFuncs, the layout's,

@@ -22,6 +22,9 @@ https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
-connection.
-Manage your notifications: https://lookout.contoso.example/account
+connection because a Subscription of the Ledger Team, which you’re a
+member of, matched it. Ask a Team owner to change the Ledger Team’s
+Subscriptions.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
 Open Lookout: https://lookout.contoso.example

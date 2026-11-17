@@ -110,8 +110,8 @@ func TestTextFrame(t *testing.T) {
 			flat := strings.Join(strings.Fields(footer), " ")
 			for _, want := range []string{
 				"Lookout sent this to " + sampleTo + " through ",
-				"’s Mail connection.",
-				"Manage your notifications: " + sampleBaseURL + "/account",
+				"’s Mail connection",
+				"Manage your notifications: " + sampleBaseURL + ManageNotificationsPath,
 				"Open Lookout: " + sampleBaseURL,
 			} {
 				if !strings.Contains(flat, want) {

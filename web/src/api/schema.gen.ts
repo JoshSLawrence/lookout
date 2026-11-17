@@ -3702,6 +3702,23 @@ export interface components {
              */
             eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired";
             recipient: string;
+            /**
+             * @description Why the email went to the recipient, which its footer says too:
+             *     the first recipient path that reached them. `team_member`,
+             *     `team_owner`: a Team member, or Team owner, of the Team the event
+             *     names. `team_recipient`: an extra address in a Rotation
+             *     binding's Recipients. `subscription`: a matching Subscription,
+             *     their own or a Team's they're on; which, and what it matches,
+             *     isn't said, since a Subscription's rules belong to its owner.
+             *     `organization_admin`, `organization_digest`: an Organization
+             *     admin, or a member who chose the Organization digest.
+             *     `invitee`, `requester`, `test`: the address an Invitation
+             *     invites, the Account that made a Membership request, or the
+             *     address a test email went to. Null for emails recorded before
+             *     Lookout kept reasons.
+             * @enum {string|null}
+             */
+            reason: "team_member" | "team_owner" | "team_recipient" | "subscription" | "organization_admin" | "organization_digest" | "invitee" | "requester" | "test" | null;
             /** @description Empty if Lookout couldn't render the email. */
             subject: string;
             /**

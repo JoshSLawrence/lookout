@@ -10,8 +10,10 @@ import (
 type emailView struct {
 	// Subject is the email's, for <title> and the article's label.
 	Subject string
-	// To is the recipient's address, which the footer names.
+	// To is the recipient's address, which the footer names, and Reason
+	// why they got the email.
 	To               string
+	Reason           reasonView
 	OrganizationName string
 	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links.
 	BaseURL string

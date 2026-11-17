@@ -309,9 +309,10 @@ describe("My Subscriptions", () => {
   it("is linked from the Account page for each Organization", async () => {
     server.use(handlers.getMe(testMeWithOrgs), handlers.myInvitations());
     renderApp("/account");
-    expect(
-      await screen.findByRole("link", { name: "Your Subscriptions in Contoso" }),
-    ).toHaveAttribute("href", "/o/contoso/subscriptions");
+    const link = await screen.findByRole("link", { name: "Your Subscriptions in Contoso" });
+    expect(link).toHaveAttribute("href", "/o/contoso/subscriptions");
+    // Every email's "Manage your notifications" opens /account#subscriptions.
+    expect(link.closest("#subscriptions")).not.toBeNull();
   });
 });
 
