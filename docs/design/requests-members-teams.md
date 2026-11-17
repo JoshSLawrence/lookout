@@ -95,7 +95,7 @@ Invariants: at most one pending request per `(team, account)`; a pending request
 
 Subject lines in the existing voice: `Alex Chen asks to join Payments` / `You've joined Payments` / `Your request to join Payments was denied`.
 
-**Audit.** New group `membership_request` with `membership_request.submitted`, `.approved`, `.denied`, `.cancelled` (actor, Team as related object, requester and reason in details, `automatic` when Lookout decided). Approval also writes `team.member_added` with `details.via = "membership_request"`, so the Team's membership history stays complete in one action.
+**Audit.** New group `membership_requests` (plural, like the other groups) with `membership_request.submitted`, `.approved`, `.denied`, `.cancelled` (actor, Team as related object, requester and reason in details, `automatic` when Lookout decided). Approval also writes `team.member_added` with `details.via = "membership_request"`, so the Team's membership history stays complete in one action.
 
 **Rate limit.** Reuse the claim-request bucket (`00014_claim_request_budget`): an Account may submit 10 Requests of either kind per Organization per hour, and resubmitting for the same Team within the hour emails nobody. One budget is easier to explain than two, and both exist only to stop email floods.
 

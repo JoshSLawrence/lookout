@@ -239,12 +239,13 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 
 	digestSettings := digest.New(pool, log)
 	h := httpapi.NewHandler(&httpapi.Server{
-		Version:         "1.2.3",
-		Log:             log,
-		PublicBaseURL:   base,
-		Identity:        idp,
-		Sessions:        sessions,
-		Tenancy:         tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc)),
+		Version:       "1.2.3",
+		Log:           log,
+		PublicBaseURL: base,
+		Identity:      idp,
+		Sessions:      sessions,
+		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
+			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: base})),
 		Entra:           entraTenants,
 		MailConnections: conns,
 		Notifications:   notify.NewService(pool, deliverer, conns),
