@@ -231,8 +231,25 @@ export const handlers = {
       onRequest,
     ),
 
-  teams: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/teams", 200, body),
+  /**
+   * The Organization's Teams, filtered and bounded by the request's q, mine
+   * and limit as the API does, with total counting every match.
+   */
+  teams: (
+    { teams }: { teams: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>["teams"] },
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/teams"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const q = (search.get("q") ?? "").trim().toLowerCase();
+      const mine = search.get("mine") === "true";
+      const limit = Number(search.get("limit") ?? 200);
+      const matches = teams.filter(
+        (t) => t.name.toLowerCase().includes(q) && (!mine || t.myRole !== null),
+      );
+      return HttpResponse.json({ teams: matches.slice(0, limit), total: matches.length });
+    }),
 
   createTeam: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "post", 201>,
@@ -365,6 +382,10 @@ export const handlers = {
   orgDefaults: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/defaults", 200, body),
 
+  rotationOverrides: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults/overrides", "get", 200> = { overrides: [] },
+  ) => json("get", "/api/v1/orgs/{orgSlug}/defaults/overrides", 200, body),
+
   /** Answers each PUT with the defaults it was sent. */
   setOrgDefaults: (onRequest: (body: unknown, request: Request) => void = () => undefined) =>
     http.put(apiPath("/api/v1/orgs/{orgSlug}/defaults"), async ({ request }) => {
@@ -382,6 +403,17 @@ export const handlers = {
   /** Answers each PUT with the time zone it was sent. */
   setOrgTimeZone: (onRequest: (body: unknown) => void = () => undefined) =>
     http.put(apiPath("/api/v1/orgs/{orgSlug}/time-zone"), async ({ request }) => {
+      const body: unknown = await request.clone().json();
+      onRequest(body);
+      return HttpResponse.json(body as object, { status: 200 });
+    }),
+
+  orphanHandling: (handling: "delete" | "report_only") =>
+    json("get", "/api/v1/orgs/{orgSlug}/orphan-handling", 200, { handling }),
+
+  /** Answers each PUT with the Orphan handling it was sent. */
+  setOrphanHandling: (onRequest: (body: unknown) => void = () => undefined) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/orphan-handling"), async ({ request }) => {
       const body: unknown = await request.clone().json();
       onRequest(body);
       return HttpResponse.json(body as object, { status: 200 });
@@ -737,6 +769,12 @@ export const handlers = {
       const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
       return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
     }),
+
+  /** Answers a download of the audit log as respond says, given its URL. */
+  orgAuditExport: (respond: (url: URL) => Response | Promise<Response>) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/audit/export"), ({ request }) =>
+      respond(new URL(request.url)),
+    ),
 
   /** Answers a Team's Activity a page at a time, as orgAudit does. */
   teamActivity: (

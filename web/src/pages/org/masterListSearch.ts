@@ -13,6 +13,7 @@ const yesNoKeys = [
   "managed",
   "hasUnmanagedClientSecrets",
   "hasExpiredClientSecrets",
+  "hasOrphanedClientSecrets",
   "writeAccess",
 ] as const;
 

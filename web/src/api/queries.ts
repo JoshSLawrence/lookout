@@ -19,6 +19,7 @@ import {
   type MailConnection,
   type RegisterEntraTenantRequest,
   type OrganizationDefaults,
+  type OrphanHandling,
   type Role,
   type SetMailConnectionRequest,
   type SubscriptionRequest,
@@ -411,14 +412,57 @@ export async function deleteSubscription(orgSlug: string, subscriptionId: string
 
 // --- Teams --------------------------------------------------------------------
 
+/** The most Teams the API lists at once. */
+const MAX_TEAMS = 500;
+
+/** How many Teams the Teams page lists before it asks for a narrower search. */
+export const TEAMS_PAGE_LIMIT = 200;
+
+/** Every Team, up to the API's limit, for pickers and filters. */
 export const teamsQuery = (orgSlug: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams"],
     queryFn: async () =>
       unwrap(
         "Loading Teams",
-        await api.GET("/api/v1/orgs/{orgSlug}/teams", { params: { path: { orgSlug } } }),
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { limit: MAX_TEAMS } },
+        }),
       ).teams,
+    retry: retryTransient,
+  });
+
+/** The Teams page's filters, as GET .../teams takes them. */
+export interface TeamFilters {
+  q?: string;
+  mine?: boolean;
+}
+
+/** The Teams page's list: the Teams that match, up to TEAMS_PAGE_LIMIT, and how many match. */
+export const teamListQuery = (orgSlug: string, filters: TeamFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "list", filters],
+    queryFn: async () =>
+      unwrap(
+        "Loading Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { ...filters, limit: TEAMS_PAGE_LIMIT } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** How many Teams match the filters. */
+export const teamCountQuery = (orgSlug: string, filters: TeamFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "count", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { ...filters, limit: 1 } },
+        }),
+      ).total,
     retry: retryTransient,
   });
 
@@ -576,6 +620,38 @@ export const orgAuditQuery = (orgSlug: string, filters: AuditQuery = {}) =>
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     retry: retryTransient,
   });
+
+/** A file the API gave to download, and the name it suggested. */
+export interface Download {
+  blob: Blob;
+  fileName: string;
+}
+
+/** The file name in a Content-Disposition header, if it names one. */
+export function attachmentName(header: string | null): string | undefined {
+  return header ? /filename="([^"]+)"/.exec(header)?.[1] : undefined;
+}
+
+/**
+ * Downloads the Organization's audit log that the filters keep, as CSV or
+ * JSON. Over the API's cap, it throws an ApiError that says how to narrow
+ * it.
+ */
+export async function exportOrgAudit(
+  orgSlug: string,
+  filters: AuditQuery,
+  format: "csv" | "json",
+): Promise<Download> {
+  const result = await api.GET("/api/v1/orgs/{orgSlug}/audit/export", {
+    params: { path: { orgSlug }, query: { ...filters, format } },
+    parseAs: "blob",
+  });
+  const blob = unwrap("Downloading the audit log", result);
+  const fileName =
+    attachmentName(result.response.headers.get("Content-Disposition")) ??
+    `lookout-audit-${orgSlug}.${format}`;
+  return { blob, fileName };
+}
 
 /** Whose Activity: a Team's, or an app registration's. */
 export type ActivityOf = { teamId: string } | { appRegistrationId: string };
@@ -1092,6 +1168,24 @@ export const orgDefaultsQuery = (orgSlug: string) =>
     retry: retryTransient,
   });
 
+/**
+ * Every override of the Organization defaults that Rotation bindings and
+ * app registration defaults keep: what locking a default would clear.
+ * Organization admins only.
+ */
+export const rotationOverridesQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "defaults", "overrides"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the overrides of the Organization defaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/defaults/overrides", {
+          params: { path: { orgSlug } },
+        }),
+      ).overrides,
+    retry: retryTransient,
+  });
+
 /** Saves the Organization defaults. Broken rules throw ValidationFailedError. */
 export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefaults) {
   return unwrap(
@@ -1126,6 +1220,34 @@ export async function setOrgTimeZone(orgSlug: string, timeZone: string) {
       body: { timeZone },
     }),
   ).timeZone;
+}
+
+// --- Orphan handling ----------------------------------------------------------
+
+/**
+ * What Lookout does with an orphaned client secret it finds: delete it, or
+ * report it only. Any member reads it.
+ */
+export const orphanHandlingQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "orphan-handling"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Organization’s Orphan handling",
+        await api.GET("/api/v1/orgs/{orgSlug}/orphan-handling", { params: { path: { orgSlug } } }),
+      ).handling,
+    retry: retryTransient,
+  });
+
+/** Changes the Organization's Orphan handling. Organization admins only. */
+export async function setOrphanHandling(orgSlug: string, handling: OrphanHandling) {
+  return unwrap(
+    "Saving the Organization’s Orphan handling",
+    await api.PUT("/api/v1/orgs/{orgSlug}/orphan-handling", {
+      params: { path: { orgSlug } },
+      body: { handling },
+    }),
+  ).handling;
 }
 
 export const teamDigestQuery = (orgSlug: string, teamId: string) =>

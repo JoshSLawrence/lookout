@@ -91,6 +91,10 @@ func TestLiveSync(t *testing.T) {
 	}
 
 	syncer := entra.NewSyncer(pool, keys, graph, nil, log)
+	// The deployment's sign-in app registration, if given, whose approval
+	// the sync checks.
+	signInClientID, _ := uuid.Parse(os.Getenv("LOOKOUT_SIGNIN_CLIENT_ID"))
+	syncer.SignInClientID = signInClientID
 	full, err := syncer.Sync(ctx, tenantID)
 	if err != nil {
 		t.Fatalf("full sync: %v", err)
@@ -123,6 +127,23 @@ func TestLiveSync(t *testing.T) {
 			tenant.WriteMode, tenant.LastSyncError, tenant.DeltaLink != nil, tenant.PasswordLifetimeStatus)
 	}
 	t.Logf("password lifetime: %s", tenant.PasswordLifetimeStatus)
+
+	// The connection reads service principals: its own app registration
+	// has one, and a client ID nobody uses has none.
+	if ok, err := tg.HasServicePrincipal(ctx, clientID); err != nil || !ok {
+		t.Errorf("the connection's own service principal: %v, %v; want one", ok, err)
+	}
+	if ok, err := tg.HasServicePrincipal(ctx, uuid.New()); err != nil || ok {
+		t.Errorf("a made-up client ID's service principal: %v, %v; want none", ok, err)
+	}
+	if signInClientID != uuid.Nil {
+		if tenant.SignInApproval == string(entra.SignInApprovalUnknown) || tenant.SignInApprovalClientID == nil ||
+			*tenant.SignInApprovalClientID != signInClientID || tenant.SignInApprovalCheckedAt == nil {
+			t.Errorf("sign-in approval %s for %v, checked at %v; want it checked for the sign-in client ID",
+				tenant.SignInApproval, tenant.SignInApprovalClientID, tenant.SignInApprovalCheckedAt)
+		}
+		t.Logf("sign-in approval: %s", tenant.SignInApproval)
+	}
 }
 
 // checkMirror asserts the lookout-test-* app registrations are mirrored,
