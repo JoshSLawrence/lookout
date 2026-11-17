@@ -138,10 +138,12 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/me/invitations/{invitationId}/decline", variant: "someone else's", expect: everyAccountGets(notFound)},
 
 	{op: "GET /api/v1/orgs/{orgSlug}", expect: anyMember},
-	// Issue #100 makes the member directory admin-only: these two become
-	// adminOnly.
-	{op: "GET /api/v1/orgs/{orgSlug}/members", expect: anyMember},
-	{op: "GET /api/v1/orgs/{orgSlug}/members/{accountId}", expect: anyMember},
+	// The member directory is for Organization admins (ADR-0012); every
+	// member may search for someone by name, which says only who they are,
+	// rate-limited unless they're an admin.
+	{op: "GET /api/v1/orgs/{orgSlug}/members", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/members/{accountId}", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/member-search", expect: anyMember},
 	{op: "DELETE /api/v1/orgs/{orgSlug}/members/{accountId}", expect: adminOnly},
 	{op: "PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer", expect: adminOnly},
@@ -151,9 +153,8 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/teams", expect: anyMember},
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}", expect: anyMember},
 	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/delete", expect: teamOwners},
-	// Issue #100: a member who isn't on the Team gets 403
-	// team_member_required.
-	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members", expect: anyMember},
+	// A Team's roster is for its Team members and Organization admins.
+	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members", expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/members", expect: teamOwners},
 	{op: "DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", variant: "another Team member", expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role", expect: teamOwners},
@@ -290,6 +291,7 @@ var (
 	ownRequest                = outcome{status: http.StatusForbidden, code: "own_request"}
 	notRequester              = outcome{status: http.StatusForbidden, code: "not_requester"}
 	activityNotFound          = outcome{status: http.StatusNotFound, code: "activity_not_found"}
+	teamMemberRequired        = outcome{status: http.StatusForbidden, code: "team_member_required"}
 	notEntraOwner             = outcome{status: http.StatusForbidden, code: "not_entra_owner", refreshesFirst: true}
 )
 

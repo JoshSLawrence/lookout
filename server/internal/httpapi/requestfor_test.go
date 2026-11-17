@@ -15,6 +15,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -107,7 +108,9 @@ type matrixOrg struct {
 
 func newMatrixScene(t *testing.T) *matrixScene {
 	t.Helper()
-	h := newHarness(t, harnessOptions{})
+	// Member searches are rate-limited as in production. Each persona
+	// searches once per test, well within a burst.
+	h := newHarness(t, harnessOptions{memberSearches: httpapi.NewMemberSearchLimiter(nil)})
 	s := &matrixScene{h: h, as: map[persona]*browser{}}
 	avery := h.signedIn("operator")
 	s.as[asOperator] = avery
@@ -631,8 +634,9 @@ var requestBuilders = map[string]requestBuilder{
 		return opRequest{method: http.MethodPost, path: "/api/v1/me/invitations/" + tg.o.freshInvitation().Id.String() + "/decline"}
 	},
 
-	"GET /api/v1/orgs/{orgSlug}":         orgStatic(http.MethodGet, "", nil),
-	"GET /api/v1/orgs/{orgSlug}/members": orgStatic(http.MethodGet, "/members", nil),
+	"GET /api/v1/orgs/{orgSlug}":               orgStatic(http.MethodGet, "", nil),
+	"GET /api/v1/orgs/{orgSlug}/members":       orgStatic(http.MethodGet, "/members", nil),
+	"GET /api/v1/orgs/{orgSlug}/member-search": orgStatic(http.MethodGet, "/member-search?q=Member", nil),
 	"GET /api/v1/orgs/{orgSlug}/members/{accountId}": func(tg target) opRequest {
 		return tg.at(http.MethodGet, "/members/"+tg.o.memberID.String(), nil)
 	},
