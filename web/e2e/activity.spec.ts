@@ -68,10 +68,12 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
   const teamURL = page.url();
+  // Avery finds Dana by name: the picker searches members (ADR-0012).
   await page.getByRole("button", { name: "Add a member" }).click();
-  await page.getByRole("combobox", { name: "Organization member" }).selectOption({
-    label: "Dana Invitee",
-  });
+  await page.getByRole("searchbox", { name: "Search members" }).fill("dana");
+  const member = page.getByRole("combobox", { name: "Organization member" });
+  await expect(member.getByRole("option", { name: /^Dana Invitee/ })).toBeAttached();
+  await member.selectOption({ label: "Dana Invitee (Dana@Fabrikam.example)" });
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(page.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
 

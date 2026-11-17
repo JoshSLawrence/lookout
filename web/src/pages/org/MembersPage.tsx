@@ -8,6 +8,7 @@ import { membersQuery, orgQuery, removeMember, setMemberRole } from "../../api/q
 import {
   Avatar,
   Button,
+  Callout,
   Cell,
   Dialog,
   DialogClose,
@@ -31,7 +32,9 @@ import { useOrgSlug } from "./useOrgSlug";
 export function MembersPage() {
   const orgSlug = useOrgSlug();
   const org = useQuery(orgQuery(orgSlug));
-  const members = useQuery(membersQuery(orgSlug));
+  const isAdmin = org.data?.role === "admin";
+  // The member directory is for Organization admins (ADR-0012).
+  const members = useQuery({ ...membersQuery(orgSlug), enabled: isAdmin });
   const queryClient = useQueryClient();
 
   // A change to your own role or membership changes what you can see.
@@ -49,7 +52,6 @@ export function MembersPage() {
     mutationFn: (accountId: string) => removeMember(orgSlug, accountId),
     onSuccess: refresh,
   });
-  const isAdmin = org.data?.role === "admin";
   const busy = roleMutation.isPending || removeMutation.isPending;
   const head: Column[] = [
     "Name",
@@ -60,15 +62,13 @@ export function MembersPage() {
       : []),
   ];
 
+  if (org.data && !isAdmin) return <AdminsOnly title="Members" />;
+
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Members"
-        description={
-          isAdmin
-            ? "An Organization always keeps at least one Organization admin. Open a member to see their Teams, transfer their Team ownership, or remove someone who is the last Team owner of a Team."
-            : "Everyone in this Organization. Open a member to see their Teams."
-        }
+        description="An Organization always keeps at least one Organization admin. Open a member to see their Teams, transfer their Team ownership, or remove someone who is the last Team owner of a Team."
       />
       <ErrorAlert error={roleMutation.error ?? removeMutation.error} />
       <ErrorAlert error={members.error} />
@@ -94,6 +94,24 @@ export function MembersPage() {
           )}
         </Table>
       )}
+    </main>
+  );
+}
+
+/**
+ * What the member directory's pages show anyone but an Organization admin,
+ * instead of asking for what the API would refuse (ADR-0012).
+ */
+export function AdminsOnly({ title }: { title: string }) {
+  return (
+    <main className={`${pageWidth} py-8`}>
+      <PageHeader title={title} />
+      <Callout tone="info">
+        <p>
+          Only Organization admins can see the Organization’s members. To add someone to a Team you
+          own, use Add a member on the Team’s page, which finds them by name.
+        </p>
+      </Callout>
     </main>
   );
 }

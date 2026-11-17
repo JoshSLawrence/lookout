@@ -173,6 +173,24 @@ export const handlers = {
   members: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/members", 200, body),
 
+  /** Answers member searches. Put it before member, whose path also matches. */
+  searchMembers: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/member-search", "get", 200>,
+    onRequest?: (r: Request) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/member-search", 200, body, onRequest),
+
+  /** Refuses member searches with 429, as once an Account has searched too often. */
+  searchMembersRateLimited: (retryAfter: number) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/member-search"), () =>
+      HttpResponse.json(
+        {
+          code: "member_search_rate_limited",
+          message: "You've searched members too often in a short time.",
+        } satisfies ResponseBody<"/api/v1/orgs/{orgSlug}/member-search", "get", 429>,
+        { status: 429, headers: { "Retry-After": String(retryAfter) } },
+      ),
+    ),
+
   setMemberRoleConflict: (message: string) =>
     json("put", "/api/v1/orgs/{orgSlug}/members/{accountId}/role", 409, {
       code: "last_organization_admin",
