@@ -1,4 +1,6 @@
 {{define "content" -}}
 {{template "lede" "Lookout will rotate the current client secret of the app registration Payroll API, claimed by the Payments Team, on 2 Nov 2026, 09:30 UTC."}}
 {{template "lede" (printf "%s sent it to check the Mail connection of %s." .Hostile .Hostile)}}
+{{template "lede" (rich "Lookout will rotate the current client secret of the app registration " (strong "Payroll API") ", claimed by the Payments Team, " (or (and .In12Days (rich "on " (strong (date .In12Days)))) "soon") ".")}}
+{{template "lede" (rich (strong .Hostile) " sent it, and " (strong .HostileShort) " stays text" (or (and .Absent (rich " " (strong .Absent))) "") ".")}}
 {{- end}}

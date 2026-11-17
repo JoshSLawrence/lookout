@@ -6,7 +6,7 @@ Payroll API in Contoso, now that it has expired.
 Client secret: payroll-prod
 Key ID: 9a8b0000-0000-4000-8000-000000000002
 Hint: Ab1
-Expiry: 2 Dec 2026, 09:30 UTC
+Expired: 16 Nov 2026, 07:46 UTC
 
 The Rotation binding payroll-client-secret in https://contoso-payments.vault.azure.net/, for the
 Payments Team, had superseded it. Anything still using it can't sign in

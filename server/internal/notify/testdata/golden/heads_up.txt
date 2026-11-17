@@ -1,13 +1,13 @@
-Heads-up: a client secret of Payroll API rotates soon
+Heads-up: a client secret of Payroll API rotates on 23 Nov 2026
 
 Lookout will rotate the current client secret of the app registration
 Payroll API in Contoso, for the Payments Team,
-on 2 Nov 2026, 09:30 UTC.
+on 23 Nov 2026, 09:30 UTC.
 
 Client secret: payroll-prod
 Key ID: 5f0c0000-0000-4000-8000-000000000001
 Hint: Ab1
-Expiry: 2 Dec 2026, 09:30 UTC
+Expires: 2 Dec 2026, 09:30 UTC
 
 What happens next: Lookout creates a new client secret, writes its value to
 the Key Vault secret payroll-client-secret in https://contoso-payments.vault.azure.net/, and marks this

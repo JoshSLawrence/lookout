@@ -9,7 +9,8 @@ payroll-client-secret in https://contoso-payments.vault.azure.net/. It expires 3
 
 The client secret it replaced (key ID 9a8b0000-0000-4000-8000-000000000002) is superseded: it
 stays valid until it expires, so anything still using it keeps working
-until then. Make sure everything reads the new value from Key Vault.
+until then, and Lookout then deletes it. Make sure everything reads the new
+value from Key Vault.
 
 Open the app registration:
 

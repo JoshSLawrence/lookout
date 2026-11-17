@@ -64,7 +64,8 @@ func TestEmailFrame(t *testing.T) {
 const markBudget = 6 << 10
 
 // TestEveryEmailCarriesTheMark: each sample's HTML shows the mark once, as
-// cid:lookout-mark with alt text, and render attaches it as the one inline
+// cid:lookout-mark with an empty alt, because the wordmark beside it says
+// "Lookout", and render attaches it as the one inline
 // part, which adds under markBudget to the message.
 func TestEveryEmailCarriesTheMark(t *testing.T) {
 	img := regexp.MustCompile(`<img [^>]*>`)
@@ -72,8 +73,8 @@ func TestEveryEmailCarriesTheMark(t *testing.T) {
 		t.Run(s.name, func(t *testing.T) {
 			msg := renderSample(t, s)
 			imgs := img.FindAllString(msg.HTML, -1)
-			if len(imgs) != 1 || !strings.Contains(imgs[0], `src="cid:`+markContentID+`"`) || !strings.Contains(imgs[0], `alt="Lookout"`) {
-				t.Errorf("images = %q, want one, cid:%s with alt=\"Lookout\"", imgs, markContentID)
+			if len(imgs) != 1 || !strings.Contains(imgs[0], `src="cid:`+markContentID+`"`) || !strings.Contains(imgs[0], `alt=""`) {
+				t.Errorf("images = %q, want one, cid:%s with alt=\"\"", imgs, markContentID)
 			}
 			if n := strings.Count(msg.HTML, "cid:"+markContentID); n != 1 {
 				t.Errorf("the HTML references cid:%s %d times, want once", markContentID, n)
