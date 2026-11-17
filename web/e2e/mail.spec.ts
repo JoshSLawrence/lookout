@@ -31,12 +31,30 @@ async function emailTo(request: APIRequestContext, address: string) {
   if (!found) throw new Error(`no email to ${address}`);
   const res = await request.get(`${mailpit}/api/v1/message/${found.ID}`);
   expect(res.ok()).toBe(true);
-  return (await res.json()) as {
-    Subject: string;
-    Text: string;
-    HTML: string;
-    From: { Address: string };
+  const headers = await request.get(`${mailpit}/api/v1/message/${found.ID}/headers`);
+  expect(headers.ok()).toBe(true);
+  return {
+    ...((await res.json()) as {
+      Subject: string;
+      Text: string;
+      HTML: string;
+      From: { Name: string; Address: string };
+      Inline: { ContentID: string; ContentType: string }[];
+    }),
+    Headers: (await headers.json()) as Record<string, string[]>,
   };
+}
+
+/** Checks an email carries the brand mark inline, From's display name and
+ * the headers that stop automatic replies. */
+function expectBranded(email: Awaited<ReturnType<typeof emailTo>>) {
+  expect(email.From.Name).toBe("Lookout");
+  expect(email.Inline).toEqual([
+    expect.objectContaining({ ContentID: "lookout-mark", ContentType: "image/png" }),
+  ]);
+  expect(email.HTML).toContain('src="cid:lookout-mark"');
+  expect(email.Headers["Auto-Submitted"]).toEqual(["auto-generated"]);
+  expect(email.Headers["X-Auto-Response-Suppress"]).toEqual(["OOF, AutoReply"]);
 }
 
 test("an Organization admin sets up the Mail connection, and Invitations are emailed", async ({
@@ -65,6 +83,7 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
   const testEmail = await emailTo(request, admin);
   expect(testEmail.Subject).toBe(`Lookout test email for ${org.name}`);
   expect(testEmail.From.Address).toBe(sender);
+  expectBranded(testEmail);
 
   // The worker delivers the Invitation email through the pipeline.
   const invitee = `invitee-${org.suffix}@fabrikam.example`;
@@ -77,6 +96,7 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
   expect(invitation.Subject).toBe(`You're invited to join ${org.name} on Lookout`);
   expect(invitation.Text).toContain(`${baseURL ?? ""}/account`);
   expect(invitation.HTML).toContain(`href="${baseURL ?? ""}/account"`);
+  expectBranded(invitation);
 
   await orgTab(page, "Email deliveries").click();
   await expect(page.getByRole("row", { name: new RegExp(invitee) })).toContainText("Sent");

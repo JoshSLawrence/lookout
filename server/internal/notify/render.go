@@ -282,6 +282,22 @@ type UnmanagedClientSecretData struct {
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
+// markPNG is the brand mark the layout's header shows, a 56 px (2x) render
+// of assets/icon.svg made by `mise run icons`. Every email carries it as an
+// inline part (docs/design/email.md §3.4).
+//
+//go:embed templates/mark-56.png
+var markPNG []byte
+
+// markContentID is the mark's Content-ID: layout.html.tmpl shows it as
+// cid:lookout-mark.
+const markContentID = "lookout-mark"
+
+// markPart is the mark as an inline part of an email.
+func markPart() mail.InlinePart {
+	return mail.InlinePart{ContentID: markContentID, ContentType: "image/png", Filename: "lookout.png", Data: markPNG}
+}
+
 // kind is how one Kind of event is rendered. Each has three templates in
 // templates/: <kind>.subject.tmpl and <kind>.txt.tmpl (text/template) and
 // <kind>.html.tmpl (html/template), which defines "content", and may define
@@ -398,7 +414,8 @@ var kinds = map[Kind]kind{
 // render renders an event of kind k, whose data is raw, for one recipient.
 // baseURL is LOOKOUT_PUBLIC_BASE_URL, which the footer links to; without
 // it, the footer has no links. now is the clock the templates read, such
-// as an expiry pill's "Expires in 12 days".
+// as an expiry pill's "Expires in 12 days". Every email carries the brand
+// mark as an inline part, which the layout's header shows.
 func render(k Kind, raw []byte, to, baseURL string, now time.Time) (mail.Message, error) {
 	spec, ok := kinds[k]
 	if !ok {
@@ -434,5 +451,6 @@ func render(k Kind, raw []byte, to, baseURL string, now time.Time) (mail.Message
 		Subject: subj,
 		Text:    text,
 		HTML:    html,
+		Inline:  []mail.InlinePart{markPart()},
 	}, nil
 }
