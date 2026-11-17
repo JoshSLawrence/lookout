@@ -194,6 +194,37 @@ describe("a Team's Activity", () => {
     expect(searched.find((q) => q.get("name") === "Pay")?.get("teamId")).toBe(payments.id);
   });
 
+  it("opens first from a link with ?tab=activity, as a Team digest's", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage(payments),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    const table = await screen.findByRole("table", { name: "Activity of Payments" });
+    // The table shows skeleton rows until its entries load.
+    expect(
+      await within(table).findByRole("row", { name: /Claimed Payroll API/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens Members instead for a link to Activity someone can't see", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage({ ...payments, myRole: null }),
+      handlers.teamActivity([]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    expect(await screen.findByRole("tab", { name: /^Members/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   it("isn't offered to a member who isn't on the Team", async () => {
     let asked = false;
     server.use(

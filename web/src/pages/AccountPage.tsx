@@ -93,16 +93,19 @@ export function AccountPage() {
 
 /** A titled part of a card. */
 function CardPart({
+  id,
   title,
   description,
   children,
 }: {
+  /** Its anchor, such as the Subscriptions' that every email links to. */
+  id?: string;
   title: string;
   description?: string;
   children: ReactNode;
 }) {
   return (
-    <div>
+    <div id={id} className="scroll-mt-6">
       <h3 className="text-[13.5px] font-semibold">{title}</h3>
       {description !== undefined && <p className="mt-0.5 text-sm text-fg-2">{description}</p>}
       <div className="mt-2.5">{children}</div>
@@ -251,6 +254,7 @@ function PendingInvitations() {
 function Subscriptions({ me }: { me: Me }) {
   return (
     <CardPart
+      id="subscriptions"
       title="Subscriptions"
       description="Choose which notification events you’re emailed about. Each Organization has its own Subscriptions."
     >

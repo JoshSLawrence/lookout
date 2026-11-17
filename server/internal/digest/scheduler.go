@@ -81,8 +81,8 @@ type target struct {
 }
 
 // Run sends every digest due by the Scheduler's clock that hasn't been
-// sent, and returns how many it sent. A due digest with nothing to report
-// is recorded as run but not sent. It's safe to run concurrently and to
+// sent, and returns how many it sent. A due digest with nothing to report,
+// not even events it couldn't read, is recorded as run but not sent. It's safe to run concurrently and to
 // repeat.
 func (s *Scheduler) Run(ctx context.Context) (int, error) {
 	now := s.Now()
@@ -207,8 +207,10 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("build %s: %w", t.describe, err)
 	}
-	if data.Since.Total == 0 && data.Upcoming.Total == 0 {
-		// An empty digest isn't sent, but its period has run.
+	if data.Since.Total == 0 && data.Upcoming.Total == 0 && data.Since.Skipped == 0 {
+		// An empty digest isn't sent, but its period has run. One that
+		// left out events it couldn't read is sent, so the count of them
+		// isn't lost with the period.
 		if err := tx.Commit(ctx); err != nil {
 			return false, fmt.Errorf("commit: %w", err)
 		}

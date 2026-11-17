@@ -28,18 +28,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
-// knownGap marks a test of a property that current code is known not to
-// hold: an expected failure. violations are what the test found. While
-// there are some, the test is skipped, saying so; once there are none, it
-// fails, so whoever closes the gap turns the marker into a real guard.
-func knownGap(t *testing.T, gap, reason string, violations []string) {
-	t.Helper()
-	if len(violations) == 0 {
-		t.Fatalf("known gap %q no longer reproduces, so the property holds now: remove the knownGap call so this test guards it", gap)
-	}
-	t.Skipf("KNOWN GAP %s (expected failure): %s\n  %s", gap, reason, strings.Join(violations, "\n  "))
-}
-
 // writeRecorder records every call Lookout makes to Entra's addPassword
 // and removePassword, and to Key Vault, from the API, the rotator and the
 // self-rotator alike. The harness puts it between them and the fakes.
@@ -638,9 +626,9 @@ func TestRotationRechecksKeyVaultTagsBeforeWriting(t *testing.T) {
 		violations = append(violations, fmt.Sprintf("the rotation wrote a new version (lookout-app-id %s) over the latest one, tagged for %s",
 			latest.Tags[azure.TagAppID], o.export.AppId))
 	}
-	knownGap(t, "rotation-skips-key-vault-tag-check",
-		"bindings.Rotator.Rotate calls SetSecret without checking the latest version's lookout-app-id tag; only creating or moving a binding checks it (bindings.Service.precheck)",
-		violations)
+	for _, v := range violations {
+		t.Error(v)
+	}
 }
 
 // lookalike adds a client secret to an app registration that Lookout

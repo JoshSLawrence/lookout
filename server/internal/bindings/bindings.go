@@ -34,7 +34,10 @@
 // The transitions:
 //
 //	active  → failing  MaxFailures rotations fail in a row, or one does with
-//	                   the current client secret within FailingWithin of expiry
+//	                   the current client secret within FailingWithin of
+//	                   expiry, or one is refused because something else
+//	                   wrote the Key Vault secret's latest version
+//	                   (checkVaultSecret)
 //	failing → active   a rotation succeeds
 //	any     → broken   a sync, or a cleanup run's re-read (Reread), no
 //	                   longer finds the current client secret in Entra
@@ -809,14 +812,33 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 	if err != nil || !state.Exists {
 		return err
 	}
-	owner := strings.TrimSpace(state.Tags[azure.TagAppID])
-	switch {
-	case owner != "" && !strings.EqualFold(owner, app.AppID.String()):
+	if inUse := checkOwner(state, app.AppID); inUse != nil {
 		s.log.WarnContext(ctx, "refused to bind a Key Vault secret another app registration's rotation writes",
-			"organization_id", m.OrgID, "app_registration_id", app.ID, "vault", c.vault.String(), "secret_app_id", owner)
-		return &SecretInUseError{AppID: owner}
-	case owner == "" && !c.overwrite:
+			"organization_id", m.OrgID, "app_registration_id", app.ID, "vault", c.vault.String(), "secret_app_id", inUse.AppID)
+		return inUse
+	}
+	if strings.TrimSpace(state.Tags[azure.TagAppID]) == "" && !c.overwrite {
 		return ErrVaultSecretExists
+	}
+	return nil
+}
+
+// checkOwner is the overwrite-tag check, which every write to a Key Vault
+// secret must pass: creating or moving a binding (precheck), and each
+// rotation before it writes (checkVaultSecret). It refuses a Key Vault
+// secret whose latest version's lookout-app-id tag names another app
+// registration than appID, so Lookout never writes over that app
+// registration's credential. A latest version with no lookout-app-id tag
+// passes here: precheck asks the person to confirm overwriting it, and a
+// rotation refuses it once the binding has written to the Key Vault
+// secret.
+func checkOwner(state azure.SecretState, appID uuid.UUID) *SecretInUseError {
+	if !state.Exists {
+		return nil
+	}
+	owner := strings.TrimSpace(state.Tags[azure.TagAppID])
+	if owner != "" && !strings.EqualFold(owner, appID.String()) {
+		return &SecretInUseError{AppID: owner}
 	}
 	return nil
 }

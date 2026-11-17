@@ -561,7 +561,11 @@ export function SubscriptionForm({
             </div>
           )}
           {teamMode === "pattern" && (
-            <Field label="Team name pattern" className="mt-3 max-w-xs">
+            <Field
+              label="Team name pattern"
+              help="Matched against the Team’s name when each email is sent, so renaming a Team changes what it matches."
+              className="mt-3 max-w-xs"
+            >
               <Input
                 value={teamPattern}
                 maxLength={MAX_TEAM_NAME_PATTERN}
