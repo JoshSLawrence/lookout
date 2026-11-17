@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 
-import { actAsNewClient, openAccountMenu, openAccountPage } from "./helpers";
+import {
+  actAsNewClient,
+  createOrganization,
+  openAccountMenu,
+  openAccountPage,
+  signIn,
+  unique,
+} from "./helpers";
 
 // These run against the Compose stack in fake mode, whose fake sign-in page
 // stands in for Entra. Everything after it is the real code path.
@@ -15,11 +22,10 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
   await page.getByRole("link", { name: /Avery Operator/ }).click();
 
-  // Sign-in lands on the home page, or in the Default Organization once the
-  // operator has one (other tests create them).
-  await expect(page).toHaveURL(/\/($|o\/[a-z0-9-]+$)/);
-  await openAccountPage(page);
+  // Sign-in returns to the page it started from.
+  await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await openAccountPage(page);
   const account = page.getByRole("main");
   await expect(account).toContainText("Avery Operator");
   await expect(account).toContainText("avery@contoso.example");
@@ -50,14 +56,80 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
 
   // The session is gone, and this tab signed out: opening a page shows the
   // signed-out page rather than signing straight back in, until the person
-  // signs in themselves.
+  // signs in themselves, which returns to the page.
   await page.goto("/account");
-  await expect(page).toHaveURL(/\/sign-in\?signedOut=true$/);
+  await expect(page).toHaveURL(/\/sign-in\?signedOut=true&returnTo=%2Faccount$/);
   await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
   await page.getByRole("link", { name: /Avery Operator/ }).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(page).toHaveURL(/\/account$/);
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+});
+
+test("a deep link opened signed out returns there once signed in", async ({ page, browser }) => {
+  const org = unique("E2E Return");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+
+  // In a browser with no session, the link starts sign-in by itself, and
+  // returns to the page, query and all, rather than the Default
+  // Organization.
+  const context = await browser.newContext();
+  const fresh = await context.newPage();
+  await actAsNewClient(fresh);
+  const deepLink = `/o/${org.slug}/app-registrations?name=payments`;
+  await fresh.goto(deepLink);
+  await expect(fresh.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
+  await fresh.getByRole("link", { name: /Avery Operator/ }).click();
+  await expect(fresh.getByRole("heading", { name: "App registrations" })).toBeVisible();
+  const landed = new URL(fresh.url());
+  expect(landed.pathname + landed.search).toBe(deepLink);
+  await context.close();
+});
+
+test("a deep link to an Organization someone can't see is not found once signed in", async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await actAsNewClient(page);
+  const deepLink = `/o/${unique("E2E Hidden").slug}/teams`;
+  await page.goto(deepLink);
+  await page.getByRole("link", { name: /Avery Operator/ }).click();
+  await expect(page.getByRole("heading", { name: "Organization not found" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(deepLink);
+  await context.close();
+});
+
+// Whether the web app or the API gets it, a return-to page that isn't a
+// page of the app is dropped, and sign-in stays on Lookout's own origin.
+test("sign-in never returns to another site", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL ?? "http://unset.invalid").origin;
+  const unsafe = [
+    "//evil.example/",
+    "/%2F%2Fevil.example",
+    "/\\evil.example",
+    "https://evil.example/",
+  ];
+  for (const start of ["/sign-in", "/api/v1/auth/login"]) {
+    for (const returnTo of unsafe) {
+      await actAsNewClient(page);
+      await page.context().clearCookies();
+      await page.goto(`${start}?returnTo=${encodeURIComponent(returnTo)}`);
+      await page.getByRole("link", { name: /Avery Operator/ }).click();
+      await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+      const landed = new URL(page.url());
+      expect(landed.origin).toBe(origin);
+      // The home page, or the Default Organization once the operator has
+      // one (other tests create them).
+      expect(landed.pathname).toMatch(/^\/($|o\/[a-z0-9-]+$)/);
+      // Let the next round start sign-in by itself again.
+      await page.evaluate(() => {
+        sessionStorage.clear();
+      });
+    }
+  }
 });
 
 test("opening Lookout at another address signs in at the public URL", async ({ page, baseURL }) => {
@@ -75,7 +147,7 @@ test("opening Lookout at another address signs in at the public URL", async ({ p
   await page.getByRole("link", { name: /Avery Operator/ }).click();
 
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
-  expect(new URL(page.url()).origin).toBe(publicURL.origin);
+  expect(page.url()).toBe(new URL("/account", publicURL).href);
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   // With a session at the public URL, the other address goes straight in.
