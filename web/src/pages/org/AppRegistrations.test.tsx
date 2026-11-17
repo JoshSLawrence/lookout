@@ -408,6 +408,7 @@ describe("the master list", () => {
             owners: [{ id: testMeWithOrgs.account.id, displayName: "Avery Operator" }],
             myRole: "owner",
             canManage: true,
+            myMembershipRequest: null,
           },
         ],
       }),

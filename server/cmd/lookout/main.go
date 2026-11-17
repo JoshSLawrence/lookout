@@ -186,13 +186,14 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
-		Version:         version.Version,
-		Log:             log,
-		PublicBaseURL:   cfg.PublicBaseURL,
-		Identity:        set.Identity,
-		Sessions:        sessions,
-		SignIn:          signIn,
-		Tenancy:         tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc)),
+		Version:       version.Version,
+		Log:           log,
+		PublicBaseURL: cfg.PublicBaseURL,
+		Identity:      set.Identity,
+		Sessions:      sessions,
+		SignIn:        signIn,
+		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
+			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL})),
 		Entra:           entraTenants,
 		MailConnections: conns,
 		Notifications:   notify.NewService(pool, deliverer, conns),
