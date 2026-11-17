@@ -12,6 +12,7 @@ import type { ComponentType } from "react";
 
 import { UnauthorizedError } from "./api/client";
 import { meQuery } from "./api/queries";
+import { validateAuditSearch, type AuditFilters } from "./auditFilters";
 import { AppShell } from "./components/AppShell";
 import {
   AppRegistrationCrumb,
@@ -252,10 +253,13 @@ const requestsRoute = createRoute({
   component: RequestsPage,
 });
 
+// The audit log. Its filters live in the URL, so a filtered log can be
+// shared.
 const orgAuditRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/audit",
   staticData: { crumb: "Audit log" },
+  validateSearch: (search: Record<string, unknown>): AuditFilters => validateAuditSearch(search),
   component: OrgAuditPage,
 });
 

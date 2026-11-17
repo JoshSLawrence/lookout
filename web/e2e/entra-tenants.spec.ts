@@ -56,7 +56,8 @@ test("an Organization admin registers an Entra tenant, which syncs", async ({ pa
   await expect(card.getByRole("status")).toContainText("Connection works.");
 
   await card.getByRole("button", { name: `Remove ${name}` }).click();
-  const remove = card.getByRole("form", { name: `Remove ${name}` });
+  // It asks in a dialog, outside the card.
+  const remove = page.getByRole("dialog").getByRole("form", { name: `Remove ${name}` });
   await remove.getByRole("textbox").fill(name);
   await remove.getByRole("button", { name: "Remove Entra tenant" }).click();
   await expect(page.getByRole("region", { name })).toHaveCount(0);

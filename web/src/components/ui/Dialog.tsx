@@ -19,6 +19,7 @@ export function Dialog({
   title,
   description,
   footer,
+  form,
   className,
   children,
 }: {
@@ -32,9 +33,20 @@ export function Dialog({
   description?: ReactNode;
   /** Cancel (a DialogClose) and the verb, right-aligned. */
   footer?: ReactNode;
+  /**
+   * Makes the fields and footer one form, named label, so the verb can be
+   * its submit button and Enter in a field submits it.
+   */
+  form?: { label: string; onSubmit: () => void };
   className?: string;
   children?: ReactNode;
 }) {
+  const body = (
+    <>
+      {children !== undefined && <div className="px-[18px] py-3">{children}</div>}
+      {footer !== undefined && <DialogFooter>{footer}</DialogFooter>}
+    </>
+  );
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       {trigger !== undefined && <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
@@ -57,8 +69,19 @@ export function Dialog({
               </RadixDialog.Description>
             )}
           </div>
-          {children !== undefined && <div className="px-[18px] py-3">{children}</div>}
-          {footer !== undefined && <DialogFooter>{footer}</DialogFooter>}
+          {form ? (
+            <form
+              aria-label={form.label}
+              onSubmit={(e) => {
+                e.preventDefault();
+                form.onSubmit();
+              }}
+            >
+              {body}
+            </form>
+          ) : (
+            body
+          )}
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
