@@ -100,6 +100,10 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrTeamNameTaken, http.StatusConflict, "team_name_taken", "Another Team in this Organization already has this name, ignoring case. Choose a different one."},
 		{tenancy.ErrTeamNameMismatch, http.StatusBadRequest, "team_name_mismatch", "Type the Team's name exactly as it's shown to confirm deleting it."},
 		{tenancy.ErrAlreadyTeamMember, http.StatusConflict, "already_team_member", "This member is already on the Team. Change their Team role instead."},
+		{tenancy.ErrTeamMemberRequired, http.StatusForbidden, "team_member_required", "Only this Team's members and Organization admins can see who's on it. Its Team owners are listed on the Team: ask one of them to add you."},
+		{tenancy.ErrInvalidMemberSearch, http.StatusBadRequest, "invalid_member_search", fmt.Sprintf(
+			"Search with %d to %d characters of a member's name, email or username, not counting spaces at either end, and a limit of 1 to %d.",
+			tenancy.MinMemberSearchLength, tenancy.MaxMemberSearchLength, tenancy.MaxMemberSearchLimit)},
 		{tenancy.ErrLastTeamOwner, http.StatusConflict, "last_team_owner", "Every Team keeps at least one Team owner. Name a replacement Team owner, or make someone else a Team owner first."},
 		{tenancy.ErrReplacementIsSame, http.StatusConflict, "replacement_is_same", "The Account taking over as Team owner must be someone other than the one handing over. Choose another member."},
 		{tenancy.ErrReplacementNotMember, http.StatusConflict, "replacement_not_member", "The Account you named to take over as Team owner isn't a member of this Organization. Reload the list of members and choose another."},
@@ -151,6 +155,7 @@ func (e apiError) VisitAcceptInvitationResponse(w http.ResponseWriter) error    
 func (e apiError) VisitDeclineInvitationResponse(w http.ResponseWriter) error      { return e.visit(w) }
 func (e apiError) VisitGetOrganizationResponse(w http.ResponseWriter) error        { return e.visit(w) }
 func (e apiError) VisitListMembersResponse(w http.ResponseWriter) error            { return e.visit(w) }
+func (e apiError) VisitSearchMembersResponse(w http.ResponseWriter) error          { return e.visit(w) }
 func (e apiError) VisitSetMemberRoleResponse(w http.ResponseWriter) error          { return e.visit(w) }
 func (e apiError) VisitRemoveMemberResponse(w http.ResponseWriter) error           { return e.visit(w) }
 func (e apiError) VisitListInvitationsResponse(w http.ResponseWriter) error        { return e.visit(w) }
@@ -197,6 +202,9 @@ func (e apiError) VisitGetOrganizationDefaultsResponse(w http.ResponseWriter) er
 	return e.visit(w)
 }
 func (e apiError) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 func (e apiError) VisitGetAppRegistrationResponse(w http.ResponseWriter) error { return e.visit(w) }

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, test } from "@playwright/test";
 
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
@@ -44,4 +46,44 @@ test("an Organization admin filters the audit log, and the filters stay in the U
   await expect(page).not.toHaveURL(/\?/);
   await expect(created).toBeVisible();
   await expect(timeZone).toBeVisible();
+});
+
+test("an Organization admin downloads the filtered audit log, and the download is audited", async ({
+  page,
+}) => {
+  const org = unique("E2E Audit export");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+
+  await orgTab(page, "Defaults").click();
+  await page
+    .getByRole("form", { name: "Organization defaults" })
+    .getByRole("combobox", { name: "Organization time zone" })
+    .selectOption("Europe/London");
+  await page.getByRole("button", { name: "Save defaults" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+
+  await orgTab(page, "Audit log").click();
+  const filters = page.getByRole("search", { name: "Filter the audit log" });
+  await filters.getByRole("combobox", { name: "Action" }).selectOption("group:settings");
+  await expect(page.getByRole("status")).toHaveText("1 entry matches these filters.");
+
+  const downloading = page.waitForEvent("download");
+  await filters.getByRole("button", { name: "Export" }).click();
+  await page.getByRole("menuitem", { name: "Download CSV" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/^lookout-audit-[a-z0-9-]+-\d{8}T\d{6}Z\.csv$/);
+  const csv = await readFile(await download.path(), "utf8");
+  const [header, ...rows] = csv.trim().split("\n");
+  expect(header).toBe(
+    "id,at,actorType,actorId,actorDisplayName,actingRole,action,targetType,targetId,appRegistrationId,teamId,entraTenantId,details",
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toContain("organization.time_zone_changed");
+
+  // The download shows in the audit log, under its own action group.
+  await filters.getByRole("combobox", { name: "Action" }).selectOption("group:audit_log");
+  await expect(
+    page.getByRole("row", { name: /Exported the audit log as CSV, filtered: 1 entry/ }),
+  ).toBeVisible();
 });

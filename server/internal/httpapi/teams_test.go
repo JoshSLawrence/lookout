@@ -315,15 +315,20 @@ func TestTeamOwnersManageMembership(t *testing.T) {
 	wantError(t, h.setTeamRole(o.dana, "contoso", team, o.dana.accountID, api.TeamRoleOwner, nil), http.StatusForbidden, "forbidden")
 	wantError(t, h.removeTeamMember(o.dana, "contoso", team, o.blake.accountID, nil), http.StatusForbidden, "forbidden")
 
-	// Member lists show last sign-in.
-	members := decode[api.TeamMemberList](t, h.get(o.dana.Client, teamPath("contoso", team)+"/members")).Members
+	// Member lists show last sign-in to Organization admins only (ADR-0012).
+	members := decode[api.TeamMemberList](t, h.get(o.avery.Client, teamPath("contoso", team)+"/members")).Members
 	if len(members) != 2 {
 		t.Fatalf("members = %+v", members)
 	}
 	for _, m := range members {
-		if time.Since(m.LastSignInAt) > time.Minute {
+		if m.LastSignInAt == nil || time.Since(*m.LastSignInAt) > time.Minute {
 			t.Errorf("%s last signed in %v, want about now", m.Account.DisplayName, m.LastSignInAt)
 		}
+	}
+	res = h.get(o.dana.Client, teamPath("contoso", team)+"/members")
+	wantStatus(t, res, http.StatusOK)
+	if strings.Contains(string(res.Body), "lastSignInAt") {
+		t.Errorf("a Team member sees last sign-ins:\n%s", res.Body)
 	}
 
 	// The Organization admin acts as a Team owner of any Team.
@@ -441,8 +446,9 @@ func TestRemovingAMemberFromTheOrganizationReplacesTheirTeamOwnership(t *testing
 	other := h.createTeam(o.dana, "contoso", "Identity").Id
 	wantStatus(t, h.addTeamMember(o.dana, "contoso", other, o.blake.accountID, api.TeamRoleMember), http.StatusCreated)
 
-	// Blake's member page marks the Team that needs a replacement.
-	detail := decode[api.MemberDetail](t, h.get(o.dana.Client, "/api/v1/orgs/contoso/members/"+o.blake.accountID.String()))
+	// Blake's member page, which the Organization admin opens, marks the
+	// Team that needs a replacement.
+	detail := decode[api.MemberDetail](t, h.get(o.avery.Client, "/api/v1/orgs/contoso/members/"+o.blake.accountID.String()))
 	last := map[string]bool{}
 	for _, mt := range detail.Teams {
 		last[mt.Team.Name] = mt.LastTeamOwner

@@ -27,6 +27,18 @@ import (
 var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/members", nil),
+	{
+		// Searching your own Organization for another's member, by name,
+		// finds nothing of them.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/member-search",
+		attacks: func(from, to *orgFixture) []attack {
+			q := "/member-search?q=" + url.QueryEscape(to.memberName)
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + q, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + q, want: []int{http.StatusOK}},
+			}
+		},
+	},
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/members/{accountId}/role", func(*orgFixture) any {
 		return api.SetMemberRoleRequest{Role: api.RoleAdmin}
 	}),
@@ -104,6 +116,11 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "appRegistrationId={appRegistrationId}", nil),
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "entraTenantId={tenantId}", nil),
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "actor={adminId}", nil),
+	// Downloading the audit log, filtered or not, holds nothing of another
+	// Organization's.
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/export", "format=csv", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/export", "format=json&teamId={teamId}", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/export", "format=csv&actor={adminId}", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/actions", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/activity", nil).with(func(from, to *orgFixture) []attack {
 		// Filtering your own Team's Activity by another Organization's app
@@ -305,6 +322,10 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.DecideClaimRequestRequest{Reason: new("Hijacked")}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/orphan-handling", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/orphan-handling", func(*orgFixture) any {
+		return api.OrphanHandling{Handling: api.ReportOnly}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", func(*orgFixture) any {
 		return api.CreateMembershipRequestRequest{Message: new("Hijacked")}
 	}),
@@ -341,6 +362,7 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-digest", func(*orgFixture) any {
 		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, TimeZone: "Asia/Tokyo"}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults/overrides", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
 		// Valid, within every fixture Entra tenant's passwordLifetime
@@ -472,7 +494,7 @@ var isolationEndpoints = []isolationEndpoint{
 var notOrgScoped = map[string]string{
 	"GET /api/v1/meta":                "deployment metadata",
 	"GET /api/v1/auth/login":          "starts sign-in; no session or Organization",
-	"GET /api/v1/auth/callback":       "finishes sign-in; lands in the Account's own Default Organization",
+	"GET /api/v1/auth/callback":       "finishes sign-in; lands on the page it started from, which the web app checks like any other, or in the Account's own Default Organization",
 	"GET /api/v1/auth/fake/authorize": "the fake identity provider's page",
 	"POST /api/v1/auth/logout":        "ends the caller's own session",
 	// The operator console is platform-level by design: it lists every
@@ -573,7 +595,10 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 type orgFixture struct {
 	id, memberID, invitationID, teamID uuid.UUID
 	slug, name, inviteEmail, teamName  string
-	admin, member                      *browser
+	// memberName is the display name of the member memberID names, which
+	// no other Organization's member has.
+	memberName    string
+	admin, member *browser
 	// An Entra tenant, synced from the fake Graph, one of its app
 	// registrations, and one of that app registration's client secrets.
 	tenantID          uuid.UUID
@@ -632,7 +657,7 @@ func crossOrgRules(f *orgFixture) []api.SubscriptionRequest {
 // Organization may contain.
 func (f *orgFixture) secrets() []string {
 	return []string{
-		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
+		f.id.String(), f.memberID.String(), f.memberName, f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
 		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
 		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
 		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
@@ -681,7 +706,10 @@ func TestOrganizationIsolation(t *testing.T) {
 	// member.
 	h.createOrg(avery, "Alpha Widgets", "alpha")
 	blake := h.join(avery, "alpha", "member")
-	alpha := &orgFixture{slug: "alpha", name: "Alpha Widgets", admin: avery, member: blake, memberID: blake.accountID, inviteEmail: "pending-alpha@contoso.example"}
+	alpha := &orgFixture{
+		slug: "alpha", name: "Alpha Widgets", admin: avery, member: blake, memberID: blake.accountID, memberName: fakeIdentity("member").DisplayName,
+		inviteEmail: "pending-alpha@contoso.example",
+	}
 	alpha.invitationID = h.invite(avery, "alpha", alpha.inviteEmail).Id
 
 	// Bravo: Avery creates it, hands it to Dana and leaves, so Avery is a
@@ -693,7 +721,8 @@ func TestOrganizationIsolation(t *testing.T) {
 	wantStatus(t, h.call(avery, http.MethodDelete, "/api/v1/orgs/bravo/members/"+avery.accountID.String(), nil), http.StatusNoContent)
 	bravo := &orgFixture{slug: "bravo", name: "Bravo Gadgets", admin: dana, inviteEmail: "pending-bravo@fabrikam.example"}
 	bravo.invitationID = h.invite(dana, "bravo", bravo.inviteEmail).Id
-	bravo.memberID = h.seedMember(t, "bravo", "Erin Member")
+	bravo.memberName = "Erin Member"
+	bravo.memberID = h.seedMember(t, "bravo", bravo.memberName)
 
 	// Both have saved, Locked defaults, so there's something to read and
 	// change.
@@ -867,6 +896,41 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 			method, path, _ := strings.Cut(pattern, " ")
 			if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {
 				t.Errorf("%s lists %q, which isn't in openapi.yaml", name, pattern)
+			}
+		}
+	}
+}
+
+// TestNoPathParameterCapturesAnotherPath fails when one path in openapi.yaml
+// has a literal segment where another, otherwise the same, has a parameter,
+// such as /members/search beside /members/{accountId}. ServeMux would route
+// the literal one's other methods to the parameter's operations, so it
+// would answer them with the wrong Allow header, or worse.
+func TestNoPathParameterCapturesAnotherPath(t *testing.T) {
+	spec, err := apitest.Spec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	param := func(s string) bool { return strings.HasPrefix(s, "{") }
+	paths := spec.Paths.InMatchingOrder()
+	for _, a := range paths {
+		for _, b := range paths {
+			as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+			if a == b || len(as) != len(bs) {
+				continue
+			}
+			captured, same := false, true
+			for i := range as {
+				switch {
+				case as[i] == bs[i] || (param(as[i]) && param(bs[i])):
+				case param(bs[i]):
+					captured = true
+				default:
+					same = false
+				}
+			}
+			if same && captured {
+				t.Errorf("%s captures %s: give the literal segment a path no parameter can match, such as /orgs/{orgSlug}/member-search", b, a)
 			}
 		}
 	}

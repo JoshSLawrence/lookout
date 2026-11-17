@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -23,6 +24,22 @@ import (
 
 // testSecret is random, so no credential-like literal is checked in.
 var testSecret = rand.Text()
+
+// The admin-consent link is Entra's v2.0 endpoint for the tenant, asking for
+// exactly the scopes sign-in does, and returning to the sign-in redirect
+// URI.
+func TestAdminConsentURL(t *testing.T) {
+	tenant := uuid.MustParse("11111111-1111-4111-8111-111111111111")
+	client := uuid.MustParse("22222222-2222-4222-8222-222222222222")
+	got := AdminConsentURL(tenant, client, "https://lookout.contoso.example/api/v1/auth/callback")
+	want := "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0/adminconsent?" +
+		"client_id=22222222-2222-4222-8222-222222222222" +
+		"&redirect_uri=https%3A%2F%2Flookout.contoso.example%2Fapi%2Fv1%2Fauth%2Fcallback" +
+		"&scope=openid%20profile%20email"
+	if got != want {
+		t.Errorf("AdminConsentURL =\n%s\nwant\n%s", got, want)
+	}
+}
 
 // entraStub serves the parts of the Entra multi-tenant authority Lookout
 // uses: discovery, signing keys and the token endpoint.

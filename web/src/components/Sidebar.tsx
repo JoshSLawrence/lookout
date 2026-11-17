@@ -139,9 +139,12 @@ export function Sidebar({ onSignOut, signingOut }: { onSignOut: () => void; sign
             <NavItem to="/o/$orgSlug/teams" params={{ orgSlug: org.slug }} icon={Users}>
               Teams
             </NavItem>
-            <NavItem to="/o/$orgSlug/members" params={{ orgSlug: org.slug }} icon={User}>
-              Members
-            </NavItem>
+            {/* The member directory is for Organization admins (ADR-0012). */}
+            {org.role === "admin" && (
+              <NavItem to="/o/$orgSlug/members" params={{ orgSlug: org.slug }} icon={User}>
+                Members
+              </NavItem>
+            )}
             <NavItem to="/o/$orgSlug/subscriptions" params={{ orgSlug: org.slug }} icon={Bell}>
               Subscriptions
             </NavItem>

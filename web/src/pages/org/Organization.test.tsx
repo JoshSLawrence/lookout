@@ -76,6 +76,29 @@ describe("Organizations", () => {
     expect(screen.queryByRole("link", { name: "Invitations" })).not.toBeInTheDocument();
   });
 
+  // The member directory is for Organization admins (ADR-0012). Avery is a
+  // plain member of Fabrikam: the pages explain instead of asking for it,
+  // and any request without a handler fails the test.
+  it.each([
+    ["/o/fabrikam/members", "Members"],
+    ["/o/fabrikam/members/d0d0d0d0-0000-4000-8000-000000000001", "Member"],
+  ])(
+    "tells a member who isn't an Organization admin that %s is for admins",
+    async (path, title) => {
+      server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(fabrikam));
+      renderApp(path);
+      expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+      expect(
+        screen.getByText(/^Only Organization admins can see the Organization’s members\./),
+      ).toBeInTheDocument();
+      expect(
+        screen
+          .getByRole("navigation", { name: "Organization" })
+          .querySelector('a[href$="/members"]'),
+      ).toBeNull();
+    },
+  );
+
   it("shows an overview of the Organization's app registrations and Claim requests", async () => {
     const counted: string[] = [];
     server.use(

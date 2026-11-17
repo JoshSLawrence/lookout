@@ -26,11 +26,12 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
   await expect(teamRole(page, /Avery Operator/)).toHaveText("Team owner");
 
-  // She adds Dana as a Team member.
+  // She finds Dana by name and adds her as a Team member.
   await page.getByRole("button", { name: "Add a member" }).click();
-  await page.getByRole("combobox", { name: "Organization member" }).selectOption({
-    label: "Dana Invitee",
-  });
+  await page.getByRole("searchbox", { name: "Search members" }).fill("dana");
+  const member = page.getByRole("combobox", { name: "Organization member" });
+  await expect(member.getByRole("option", { name: /^Dana Invitee/ })).toBeAttached();
+  await member.selectOption({ label: "Dana Invitee (Dana@Fabrikam.example)" });
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
 
