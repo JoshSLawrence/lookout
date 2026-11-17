@@ -56,7 +56,7 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run lint`         | golangci-lint, ESLint, Prettier, Redocly, actionlint, zizmor and shellcheck |
 | `mise run fmt`          | Format Go, web and shell code                                       |
 | `mise run test`         | Go tests (with Postgres from Compose), web unit tests, shell helper tests and Compose hardening checks |
-| `mise run audit`        | Known vulnerabilities: govulncheck, `pnpm audit` and a Trivy scan of the built images |
+| `mise run audit`        | Known vulnerabilities: govulncheck, `pnpm audit` of the production dependencies and a Trivy scan of the built images |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |

@@ -88,8 +88,12 @@ start in fake mode when `LOOKOUT_PUBLIC_BASE_URL` is anything but
 `localhost` or a loopback address, since anyone who reaches the fake
 sign-in page can sign in as the seeded Platform operator. Only for a
 throwaway demo with no real data, set `LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST`
-to `true` to run it there anyway. Never expose `/api/v1/auth/fake/*`
-anywhere else.
+to `true` to run it there anyway. The check only reads
+`LOOKOUT_PUBLIC_BASE_URL`: it catches a misconfiguration, but it can't see
+how the stack is actually reached. A fake-mode stack left at
+`http://localhost:8080` behind a reverse proxy or a tunnel is still open
+to anyone who reaches it, so never put one behind either, and never expose
+`/api/v1/auth/fake/*` anywhere else.
 
 ### Server settings
 
