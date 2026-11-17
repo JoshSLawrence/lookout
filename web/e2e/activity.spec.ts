@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, inviteDana, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
 // copy of the fake Contoso tenant, so each run registers an Entra tenant of
@@ -70,10 +70,7 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   const teamURL = page.url();
   // Avery finds Dana by name: the picker searches members (ADR-0012).
   await page.getByRole("button", { name: "Add a member" }).click();
-  await page.getByRole("searchbox", { name: "Search members" }).fill("dana");
-  const member = page.getByRole("combobox", { name: "Organization member" });
-  await expect(member.getByRole("option", { name: /^Dana Invitee/ })).toBeAttached();
-  await member.selectOption({ label: "Dana Invitee (Dana@Fabrikam.example)" });
+  await pickMember(page, "Organization member", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(page.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
 

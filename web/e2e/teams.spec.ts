@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, inviteDana, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
 
 /** The Team role cell of the Team member whose row matches who. */
 function teamRole(page: Page, who: RegExp) {
@@ -28,10 +28,7 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
 
   // She finds Dana by name and adds her as a Team member.
   await page.getByRole("button", { name: "Add a member" }).click();
-  await page.getByRole("searchbox", { name: "Search members" }).fill("dana");
-  const member = page.getByRole("combobox", { name: "Organization member" });
-  await expect(member.getByRole("option", { name: /^Dana Invitee/ })).toBeAttached();
-  await member.selectOption({ label: "Dana Invitee (Dana@Fabrikam.example)" });
+  await pickMember(page, "Organization member", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
 
@@ -51,9 +48,7 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   await orgTab(page, "Members").click();
   await page.getByRole("link", { name: "Avery Operator" }).click();
   await expect(page.getByRole("heading", { name: "Avery Operator" })).toBeVisible();
-  await page.getByRole("combobox", { name: "New Team owner" }).selectOption({
-    label: "Dana Invitee",
-  });
+  await pickMember(page, "New Team owner", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(
     page.getByRole("cell", {
@@ -73,9 +68,7 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   // A second transfer has nothing left to do.
   await orgTab(page, "Members").click();
   await page.getByRole("link", { name: "Avery Operator" }).click();
-  await page.getByRole("combobox", { name: "New Team owner" }).selectOption({
-    label: "Dana Invitee",
-  });
+  await pickMember(page, "New Team owner", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByText("isn’t a Team owner of any Team")).toBeVisible();
 
