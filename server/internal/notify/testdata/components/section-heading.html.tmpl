@@ -1,0 +1,9 @@
+{{define "content" -}}
+{{template "lede" "A section heading with its period on the right, which drops under it on a phone."}}
+{{template "section-heading" (sectionHeading "Since the last digest" "Mon 9 Nov – Mon 16 Nov, 09:46 GMT")}}
+{{template "lede" "Without an aside, it's an h2 alone."}}
+{{template "section-heading" (sectionHeading "Coming up before the next digest" "")}}
+{{template "lede" "A long heading wraps beside its aside."}}
+{{template "section-heading" (sectionHeading .Hostile "Until Mon 23 Nov, 09:46 GMT")}}
+{{template "section-heading" (sectionHeading "Hostile aside" .HostileShort)}}
+{{- end}}

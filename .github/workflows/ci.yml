@@ -1,9 +1,13 @@
 name: CI
 
+# Only pull requests run CI. The ruleset merges a pull request only by
+# squashing it once it's up to date with main and every check has passed, so
+# main always gets the exact tree its pull request tested, and running CI
+# again after the merge would catch nothing new. Run it by hand on main
+# ("Run workflow") to refresh the caches that pull requests restore from main.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,7 +23,8 @@ env:
 jobs:
   # Decides whether the code jobs run. A pull request that only touches docs
   # skips them; skipped jobs still satisfy required checks, where
-  # `paths-ignore` would leave them pending. Pushes to main run everything.
+  # `paths-ignore` would leave them pending. A run started by hand runs
+  # everything.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -52,11 +57,33 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli helm kubeconform yq
+          tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli zizmor jq go:golang.org/x/vuln/cmd/govulncheck helm kubeconform yq
           go: "true"
           web: "true"
       - run: mise run lint
       - run: mise run test:shell
+      - run: mise run test:compose
+      - name: Check Go modules for known vulnerabilities
+        run: mise run audit:go
+      - name: Check web dependencies for known vulnerabilities
+        run: mise run audit:web
+
+  # Scans the images api, worker and web run. Not yet a required check in the
+  # branch ruleset.
+  image-scan:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: trivy
+      - uses: ./.github/actions/build-images
+      - run: mise run audit:images --no-build
 
   test-go:
     needs: changes

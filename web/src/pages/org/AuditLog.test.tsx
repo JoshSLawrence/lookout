@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { HttpResponse } from "msw";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AuditEntry, Team } from "../../api/client";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, manyTeams, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -65,6 +66,7 @@ function useAudit(pages: Parameters<typeof handlers.orgAudit>[0], onRequest?: (u
       ],
     }),
     handlers.teams({ teams: [payments] }),
+    handlers.teamsById([payments]),
     handlers.entraTenants({ entraTenants: [] }),
     handlers.auditActions({
       groups: [
@@ -133,7 +135,7 @@ describe("the Organization audit log", () => {
     expect(within(filters).getByRole("combobox", { name: "Actor" })).toHaveValue(blake.id);
     const chips = within(filters).getByRole("list", { name: "Filters" });
     expect(within(chips).getByText("By Blake Member")).toBeInTheDocument();
-    expect(within(chips).getByText("Team: Payments")).toBeInTheDocument();
+    expect(await within(chips).findByText("Team: Payments")).toBeInTheDocument();
     // Its date range is set, so More filters starts open.
     expect(within(filters).getByLabelText("From")).toHaveValue("2026-11-01");
 
@@ -173,6 +175,39 @@ describe("the Organization audit log", () => {
     expect(new URLSearchParams(window.location.search).get("actor")).toBe("system");
   });
 
+  it("filters by any of more Teams than the API lists at once, found by name", async () => {
+    const asked: URLSearchParams[] = [];
+    const teams = manyTeams(600).map((t) => ({ ...t, canManage: true }));
+    const linked = teams[549];
+    const found = teams[576];
+    if (!linked || !found) throw new Error("too few Teams");
+    useAudit([{ entries: [claimed], nextCursor: null }], (url) => asked.push(url.searchParams));
+    server.use(handlers.teams({ teams }), handlers.teamsById(teams));
+    // From a link, a Team past the first 500 shows by name.
+    renderApp(`/o/contoso/audit?teamId=${linked.id}`);
+    const filters = await screen.findByRole("search", { name: "Filter the audit log" });
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("Team: Team 0550")).toBeInTheDocument();
+
+    // Its Team is set, so More filters starts open, to find another.
+    const search = within(filters).getByRole("combobox", { name: "Team" });
+    await userEvent.type(search, "0577");
+    await userEvent.click(await within(filters).findByRole("option", { name: "Team 0577" }));
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("teamId")).toBe(found.id);
+    });
+    expect(new URLSearchParams(window.location.search).get("teamId")).toBe(found.id);
+    expect(await within(chips).findByText("Team: Team 0577")).toBeInTheDocument();
+    expect(search).toHaveValue("");
+  });
+
+  it("says when the Team filtered by has been deleted", async () => {
+    useAudit([{ entries: [], nextCursor: null }]);
+    renderApp("/o/contoso/audit?teamId=7e7e7e7e-0000-4000-8000-0000000000dd");
+    const chips = await screen.findByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("Team: a deleted Team")).toBeInTheDocument();
+  });
+
   it("says when nothing matches, and clears the filters", async () => {
     useAudit([{ entries: [], nextCursor: null }]);
     renderApp(`/o/contoso/audit?teamId=${payments.id}`);
@@ -195,5 +230,135 @@ describe("the Organization audit log", () => {
     expect(to).toHaveAccessibleDescription("Choose a To date on or after the From date.");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(asked).toEqual([]);
+    expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
+  });
+});
+
+describe("exporting the Organization audit log", () => {
+  /** Catches the file the page hands the browser to save. */
+  function catchSaves() {
+    const saved: { name: string; blob: Blob }[] = [];
+    const blobs = new Map<string, Blob>();
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      const url = `blob:test/${String(blobs.size)}`;
+      blobs.set(url, blob as Blob);
+      return url;
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      const blob = blobs.get(this.href);
+      if (blob) saved.push({ name: this.download, blob });
+    });
+    return saved;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("downloads what the filters keep, in the format chosen", async () => {
+    const saved = catchSaves();
+    const asked: URLSearchParams[] = [];
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    server.use(
+      handlers.orgAuditExport((url) => {
+        asked.push(url.searchParams);
+        return new HttpResponse("id,action\r\n3,app_registration.claimed\r\n", {
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition":
+              'attachment; filename="lookout-audit-contoso-20261117T093000Z.csv"',
+          },
+        });
+      }),
+    );
+    renderApp(`/o/contoso/audit?group=claims&teamId=${payments.id}`);
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+
+    await userEvent.click(screen.getByRole("button", { name: "Export" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Download CSV" }));
+
+    await waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    expect(saved[0]?.name).toBe("lookout-audit-contoso-20261117T093000Z.csv");
+    expect(await saved[0]?.blob.text()).toBe("id,action\r\n3,app_registration.claimed\r\n");
+    expect(asked[0]?.get("format")).toBe("csv");
+    expect(asked[0]?.get("group")).toBe("claims");
+    expect(asked[0]?.get("teamId")).toBe(payments.id);
+  });
+
+  it("keeps focus on Export while a format chosen with the keyboard downloads", async () => {
+    const saved = catchSaves();
+    let respond: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    server.use(
+      handlers.orgAuditExport(async () => {
+        await answered;
+        return HttpResponse.json([claimed], {
+          headers: { "Content-Disposition": 'attachment; filename="audit.json"' },
+        });
+      }),
+    );
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+
+    const exportButton = screen.getByRole("button", { name: "Export" });
+    exportButton.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("menuitem", { name: "Download CSV" });
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "Download JSON" })).toHaveFocus();
+    });
+    await userEvent.keyboard("{Enter}");
+
+    // While it downloads, Export is busy but keeps focus.
+    await waitFor(() => {
+      expect(exportButton).toHaveAttribute("aria-busy", "true");
+    });
+    expect(exportButton).toHaveFocus();
+    expect(exportButton).not.toBeDisabled();
+    expect(exportButton).toHaveAttribute("aria-disabled", "true");
+
+    respond();
+    await waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(exportButton).not.toHaveAttribute("aria-busy");
+    });
+    expect(exportButton).toHaveFocus();
+    expect(saved[0]?.name).toBe("audit.json");
+  });
+
+  it("says how to narrow a download that's over the cap", async () => {
+    catchSaves();
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    const message =
+      "These filters keep more than 10,000 audit entries, the most one download holds. Narrow the date range, or add filters, and download again.";
+    server.use(
+      handlers.orgAuditExport(() =>
+        HttpResponse.json({ code: "audit_export_too_large", message }, { status: 400 }),
+      ),
+    );
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+
+    await userEvent.click(screen.getByRole("button", { name: "Export" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Download JSON" }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+
+    // Changing the filters clears it.
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Actor" }), "system");
+    await waitFor(() => {
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    });
   });
 });
