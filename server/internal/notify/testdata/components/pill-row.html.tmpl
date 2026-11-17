@@ -1,0 +1,8 @@
+{{define "content" -}}
+{{template "lede" "A digest section's counts, one pill each."}}
+{{template "pill-row" (pills (pill "success" "Rotations 3") (pill "neutral" "Cleanups 1") (pill "danger" "Rotation failures 1"))}}
+{{template "lede" "More than fit on a line wrap onto the next."}}
+{{template "pill-row" (pills (pill "success" "Rotations 29") (pill "danger" "Rotation failures 1") (pill "danger" "Expired client secrets 2") (pill "danger" "Broken bindings 1") (pill "warning" "Deleted in Entra 1") (pill "info" "Scheduled rotations 4") (pill "warning" "Unmanaged client secrets expiring 26") (pill "neutral" .Hostile))}}
+{{template "lede" "A single pill."}}
+{{template "pill-row" (pills (pill "info" "Scheduled rotations 2"))}}
+{{- end}}

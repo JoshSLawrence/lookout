@@ -128,6 +128,7 @@ var specs = []spec{
 	{RotationForced, GroupRotation, relApp},
 	{BindingRotated, GroupRotation, relApp},
 	{RotationFailed, GroupRotation, relApp},
+	{RotationRefused, GroupRotation, relApp},
 	{BindingBroken, GroupRotation, relApp},
 	{BindingRecovered, GroupRotation, relApp},
 	{BindingRepaired, GroupRotation, relApp},

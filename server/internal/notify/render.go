@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	htmltemplate "html/template"
+	"maps"
+	"slices"
 	"strings"
 	texttemplate "text/template"
 	"time"
@@ -27,6 +29,9 @@ type InvitationData struct {
 type TestData struct {
 	OrganizationName string `json:"organizationName"`
 	SentBy           string `json:"sentBy"`
+	// SettingsURL is the Mail connection's page, if Lookout knows its
+	// LOOKOUT_PUBLIC_BASE_URL.
+	SettingsURL string `json:"settingsUrl,omitempty"`
 }
 
 // ClaimRequestSubmittedData is what the email to Organization admins about
@@ -302,9 +307,32 @@ type OrphanData struct {
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
+// markPNG is the brand mark the layout's header shows, a 56 px (2x) render
+// of assets/icon.svg made by `mise run icons`. Every email carries it as an
+// inline part (docs/design/email.md §3.4).
+//
+//go:embed templates/mark-56.png
+var markPNG []byte
+
+// markContentID is the mark's Content-ID: layout.html.tmpl shows it as
+// cid:lookout-mark.
+const markContentID = "lookout-mark"
+
+// markPart is the mark as an inline part of an email.
+func markPart() mail.InlinePart {
+	return mail.InlinePart{ContentID: markContentID, ContentType: "image/png", Filename: "lookout.png", Data: markPNG}
+}
+
 // kind is how one Kind of event is rendered. Each has three templates in
-// templates/: <kind>.subject.tmpl and <kind>.txt.tmpl (text/template) and
-// <kind>.html.tmpl (html/template, inside layout.html.tmpl).
+// templates/: <kind>.subject.tmpl and <kind>.txt.tmpl (text/template),
+// which defines "title" and "body" for layout.txt.tmpl's frame, and
+// <kind>.html.tmpl (html/template), which defines "content", and may define
+// "preheader", for layout.html.tmpl's frame, using the partials in
+// components.html.tmpl.
+//
+// The templates are never executed themselves: render executes a clone,
+// bound to its clock (clockFuncs), and html/template can't clone a
+// template once it has executed.
 type kind struct {
 	// data returns a pointer to a new value of the Kind's data type.
 	data    func() any
@@ -313,24 +341,91 @@ type kind struct {
 	html    *htmltemplate.Template
 }
 
-var funcs = map[string]any{
-	"date": func(t time.Time) string { return t.UTC().Format("2 January 2006 at 15:04 UTC") },
-	"day":  func(t time.Time) string { return t.UTC().Format("2 January 2006") },
-	// local formats a time in an IANA time zone, such as a digest's.
-	"local": localTime,
-	// section pairs a digest section with the digest's time zone, for the
-	// section template.
-	"section": digestSection,
+// htmlFiles are the templates every kind's HTML is parsed with, before its
+// own: the layout and the components, so that a kind's "preheader"
+// replaces the components' empty one.
+var htmlFiles = []string{"templates/layout.html.tmpl", "templates/components.html.tmpl"}
+
+// textLayout is the template every kind's text is parsed with, before its
+// own: the frame around its "title" and "body".
+const textLayout = "templates/layout.txt.tmpl"
+
+// textFuncs are the funcs of every template: funcs, and clockFuncs, which
+// render binds to its clock.
+func textFuncs() map[string]any {
+	m := clockFuncs(time.Time{})
+	maps.Copy(m, funcs)
+	return m
 }
+
+var funcs = map[string]any{
+	// manageNotificationsPath is where the footer's "Manage your
+	// notifications" goes, under LOOKOUT_PUBLIC_BASE_URL: the Account
+	// page's Subscriptions.
+	"manageNotificationsPath": func() string { return ManageNotificationsPath },
+	// date is a moment: 2 Dec 2026, 09:30 UTC.
+	"date": func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
+	// day is a day, for subjects and deadlines: 2 Dec 2026.
+	"day": func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
+	// digest is what a digest's templates show, built from its data.
+	"digest": newDigestView,
+	// failingAfter is FailingAfter, so that Rotation failed can say which
+	// rule made the binding failing.
+	"failingAfter": func() int { return FailingAfter },
+}
+
+// ManageNotificationsPath is the Account page's Subscriptions section,
+// which every email's footer links to as "Manage your notifications".
+const ManageNotificationsPath = "/account#subscriptions"
+
+// FailingAfter is how many rotations of a Rotation binding may fail in a
+// row before it's failing, as bindings.MaxFailures is. A binding is also
+// failing at its first failure once its current client secret expires
+// within three days (bindings.FailingWithin), so Rotation failed with
+// fewer failures is that rule's.
+const FailingAfter = 5
 
 func parse(name string, data func() any) kind {
 	return kind{
 		data:    data,
-		subject: texttemplate.Must(texttemplate.New(name+".subject.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/"+name+".subject.tmpl")),
-		text:    texttemplate.Must(texttemplate.New(name+".txt.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/"+name+".txt.tmpl")),
-		html: htmltemplate.Must(htmltemplate.New(name+".html.tmpl").Funcs(funcs).
-			ParseFS(templateFS, "templates/layout.html.tmpl", "templates/"+name+".html.tmpl")),
+		subject: texttemplate.Must(texttemplate.New(name+".subject.tmpl").Funcs(textFuncs()).ParseFS(templateFS, "templates/"+name+".subject.tmpl")),
+		text: texttemplate.Must(texttemplate.New(name+".txt.tmpl").Funcs(textTemplateFuncs()).
+			ParseFS(templateFS, textLayout, "templates/"+name+".txt.tmpl")),
+		html: htmltemplate.Must(htmltemplate.New(name+".html.tmpl").Funcs(htmlFuncs()).
+			ParseFS(templateFS, append(slices.Clone(htmlFiles), "templates/"+name+".html.tmpl")...)),
 	}
+}
+
+// executeText executes a clone of t, bound to now.
+func executeText(t *texttemplate.Template, now time.Time, data any) (string, error) {
+	c, err := t.Clone()
+	if err != nil {
+		return "", err
+	}
+	var b bytes.Buffer
+	if err := c.Funcs(clockFuncs(now)).Execute(&b, data); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// executeHTML executes the "layout" of a clone of t, bound to now: the
+// kind's "preheader", then the frame around its "content".
+func executeHTML(t *htmltemplate.Template, now time.Time, view emailView) (string, error) {
+	c, err := t.Clone()
+	if err != nil {
+		return "", err
+	}
+	c.Funcs(clockFuncs(now))
+	var pre, b bytes.Buffer
+	if err := c.ExecuteTemplate(&pre, "preheader", view.Data); err != nil {
+		return "", err
+	}
+	view.HasPreheader = strings.TrimSpace(pre.String()) != ""
+	if err := c.ExecuteTemplate(&b, "layout", view); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 var kinds = map[Kind]kind{
@@ -362,8 +457,50 @@ var kinds = map[Kind]kind{
 	KindOrganizationDigest:      parse("digest", func() any { return &DigestData{} }),
 }
 
-// render renders an event of kind k, whose data is raw, for one recipient.
-func render(k Kind, raw []byte, to string) (mail.Message, error) {
+// maxHTMLBytes is the most HTML an email that lists items may have: under
+// the 102 KB at which Gmail clips a message, hiding its footer, with room
+// to spare for what a client adds.
+const maxHTMLBytes = 90 * 1024
+
+// itemLimiter is a kind's data that lists items, such as a digest's, and
+// can list fewer to fit maxHTMLBytes, counting the rest as more.
+type itemLimiter interface {
+	// listed is the most items any of its lists has.
+	listed() int
+	// withItems is a copy that lists at most n items in each list.
+	withItems(n int) any
+}
+
+// fitItems renders l with as many items as fit maxHTMLBytes, the most n
+// for which the HTML does, found by bisection; with none if even that
+// doesn't fit.
+func fitItems(l itemLimiter, body func(data any) (text, html string, err error)) (text, html string, err error) {
+	lo, hi := 0, l.listed()-1
+	for lo <= hi {
+		n := (lo + hi) / 2
+		t, h, err := body(l.withItems(n))
+		if err != nil {
+			return "", "", err
+		}
+		if len(h) <= maxHTMLBytes {
+			text, html, lo = t, h, n+1
+		} else {
+			hi = n - 1
+		}
+	}
+	if html == "" {
+		return body(l.withItems(0))
+	}
+	return text, html, nil
+}
+
+// render renders an event of kind k, whose data is raw, for one recipient,
+// to, whose footer says why they got it (reason). baseURL is
+// LOOKOUT_PUBLIC_BASE_URL, which the footer links to; without it, the
+// footer has no links. now is the clock the templates read, such
+// as an expiry pill's "Expires in 12 days". Every email carries the brand
+// mark as an inline part, which the layout's header shows.
+func render(k Kind, raw []byte, to string, reason Reason, baseURL string, now time.Time) (mail.Message, error) {
 	spec, ok := kinds[k]
 	if !ok {
 		return mail.Message{}, fmt.Errorf("notification kind %q has no templates", k)
@@ -372,20 +509,51 @@ func render(k Kind, raw []byte, to string) (mail.Message, error) {
 	if err := json.Unmarshal(raw, data); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
 	}
-	var subject, text, html bytes.Buffer
-	if err := spec.subject.Execute(&subject, data); err != nil {
+	// Every kind's data names its Organization, which the frame shows.
+	var org struct {
+		OrganizationName string `json:"organizationName"`
+	}
+	if err := json.Unmarshal(raw, &org); err != nil {
+		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
+	}
+	subject, err := executeText(spec.subject, now, data)
+	if err != nil {
 		return mail.Message{}, fmt.Errorf("render the %s subject: %w", k, err)
 	}
-	if err := spec.text.Execute(&text, data); err != nil {
-		return mail.Message{}, fmt.Errorf("render the %s text: %w", k, err)
+	subj := strings.Join(strings.Fields(subject), " ")
+	why := reason.view(org.OrganizationName)
+	body := func(data any) (text, html string, err error) {
+		view := emailView{
+			Subject: subj, To: to, Reason: why,
+			OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data,
+		}
+		if f, ok := data.(footerLinker); ok {
+			view.FooterLink = f.footerLink()
+		}
+		if text, err = executeTextEmail(spec.text, now, textView{
+			To: to, Reason: why, OrganizationName: org.OrganizationName, BaseURL: baseURL, FooterLink: view.FooterLink,
+		}, data); err != nil {
+			return "", "", fmt.Errorf("render the %s text: %w", k, err)
+		}
+		if html, err = executeHTML(spec.html, now, view); err != nil {
+			return "", "", fmt.Errorf("render the %s HTML: %w", k, err)
+		}
+		return text, html, nil
 	}
-	if err := spec.html.Execute(&html, data); err != nil {
-		return mail.Message{}, fmt.Errorf("render the %s HTML: %w", k, err)
+	text, html, err := body(data)
+	if err != nil {
+		return mail.Message{}, err
+	}
+	if l, ok := data.(itemLimiter); ok && len(html) > maxHTMLBytes {
+		if text, html, err = fitItems(l, body); err != nil {
+			return mail.Message{}, err
+		}
 	}
 	return mail.Message{
 		To:      to,
-		Subject: strings.Join(strings.Fields(subject.String()), " "),
-		Text:    text.String(),
-		HTML:    html.String(),
+		Subject: subj,
+		Text:    text,
+		HTML:    html,
+		Inline:  []mail.InlinePart{markPart()},
 	}, nil
 }

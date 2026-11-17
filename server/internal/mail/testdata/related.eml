@@ -1,0 +1,38 @@
+From: "Lookout" <lookout@contoso.example>
+To: <dana@fabrikam.example>
+Subject: =?utf-8?q?You're_invited_to_Contoso_=E2=80=94_on_Lookout_Bcc:_evil@exampl?= =?utf-8?q?e.com?=
+Date: Sun, 15 Nov 2026 09:00:00 +0000
+Message-ID: <golden@contoso.example>
+Auto-Submitted: auto-generated
+X-Auto-Response-Suppress: OOF, AutoReply
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="BOUNDARY-1"; type="multipart/alternative"
+
+--BOUNDARY-1
+Content-Type: multipart/alternative; boundary="BOUNDARY-2"
+
+--BOUNDARY-2
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/plain; charset=utf-8
+
+Hello Dana,
+Open https://lookout.contoso.example/account to accept.
+--BOUNDARY-2
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/html; charset=utf-8
+
+<p>Hello Dana, <a href=3D"https://lookout.contoso.example/account">accept</=
+a>.</p>
+--BOUNDARY-2--
+
+--BOUNDARY-1
+Content-Disposition: inline; filename=lookout.png
+Content-ID: <lookout-mark>
+Content-Transfer-Encoding: base64
+Content-Type: image/png
+
+iVBORwD/EIlQTkcA/xCJUE5HAP8QiVBORwD/EIlQTkcA/xCJUE5HAP8QiVBORwD/EIlQTkcA/xCJ
+UE5HAP8QiVBORwD/EIlQTkcA/xCJUE5HAP8QiVBORwD/EIlQTkcA/xCJUE5HAP8QiVBORwD/EIlQ
+TkcA/xCJUE5HAP8QiVBORwD/EIlQTkcA/xCJUE5HAP8QiVBORwD/EIlQTkcA/xCJUE5HAP8QiVBO
+RwD/EIlQTkcA/xCJUE5HAP8QiVBORwD/EIlQTkcA/xCJUE5HAP8Q
+--BOUNDARY-1--

@@ -1,0 +1,30 @@
+Lookout · Contoso
+
+An unmanaged client secret of Fabrikam Connector expires soon
+=============================================================
+
+A client secret of the app registration Fabrikam Connector, claimed by
+the Payments Team, expires on 21 Nov 2026, 09:46 UTC.
+
+  Client secret  fabrikam-sync
+  Key ID         5f0c0000-0000-4000-8000-000000000001
+  Hint           Qz9
+  Expires        21 Nov 2026, 09:46 UTC
+
+What happens next
+-----------------
+It’s unmanaged, so Lookout won’t replace it, and anything still using it
+can’t sign in with it once it expires. A Team owner of Payments can
+create a Rotation binding for it, so that Lookout rotates it into Key
+Vault, or replace it in Entra before then.
+
+Open the app registration:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team. Ask a Team
+owner to change the Payments Team’s Recipients.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example
