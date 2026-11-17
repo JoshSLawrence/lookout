@@ -14,6 +14,13 @@ COPY . .
 RUN pnpm build
 
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+# The pinned base can lag Alpine's security fixes, so take the fixed
+# packages at build time (`mise run audit:images` scans the result). Only
+# this step runs as root; nginx runs as the base image's unprivileged
+# user, 101.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 # Where /api is proxied to. The nginx image substitutes it into the
 # templates under /etc/nginx/templates when the container starts.
 ENV LOOKOUT_API_UPSTREAM=http://api:8081

@@ -1,20 +1,30 @@
-Expiry warning: a client secret of Fabrikam Connector
+Lookout · Contoso
 
-A client secret of the app registration Fabrikam Connector in
-Contoso expires on
-2 Dec 2026, 09:30 UTC.
+An unmanaged client secret of Fabrikam Connector expires soon
+=============================================================
 
-Client secret: (no display name)
-Key ID: 5f0c0000-0000-4000-8000-000000000001
-Hint: Qz9
-Expires: 2 Dec 2026, 09:30 UTC
+A client secret of the app registration Fabrikam Connector expires on 2
+Dec 2026, 09:30 UTC.
 
-What happens next: it's unmanaged, so Lookout won't replace it, and anything
-still using it can't sign in with it once it expires. The app registration
-is unclaimed: a Team can claim it and create a Rotation binding for it, so
-that Lookout rotates it into Key Vault, or someone can replace it in Entra
-before then.
+  Client secret  (no display name)
+  Key ID         5f0c0000-0000-4000-8000-000000000001
+  Hint           Qz9
+  Expires        2 Dec 2026, 09:30 UTC
+
+What happens next
+-----------------
+It’s unmanaged, so Lookout won’t replace it, and anything still using it
+can’t sign in with it once it expires. The app registration is
+unclaimed: a Team can claim it and create a Rotation binding for it, so
+that Lookout rotates it into Key Vault, or someone can replace it in
+Entra before then.
 
 Open the app registration:
-
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because one of your Subscriptions matched it.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

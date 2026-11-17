@@ -349,6 +349,45 @@ func (e NotificationDeliveryEventKind) Valid() bool {
 	}
 }
 
+// Defines values for NotificationDeliveryReason.
+const (
+	NotificationDeliveryReasonInvitee            NotificationDeliveryReason = "invitee"
+	NotificationDeliveryReasonOrganizationAdmin  NotificationDeliveryReason = "organization_admin"
+	NotificationDeliveryReasonOrganizationDigest NotificationDeliveryReason = "organization_digest"
+	NotificationDeliveryReasonRequester          NotificationDeliveryReason = "requester"
+	NotificationDeliveryReasonSubscription       NotificationDeliveryReason = "subscription"
+	NotificationDeliveryReasonTeamMember         NotificationDeliveryReason = "team_member"
+	NotificationDeliveryReasonTeamOwner          NotificationDeliveryReason = "team_owner"
+	NotificationDeliveryReasonTeamRecipient      NotificationDeliveryReason = "team_recipient"
+	NotificationDeliveryReasonTest               NotificationDeliveryReason = "test"
+)
+
+// Valid indicates whether the value is a known member of the NotificationDeliveryReason enum.
+func (e NotificationDeliveryReason) Valid() bool {
+	switch e {
+	case NotificationDeliveryReasonInvitee:
+		return true
+	case NotificationDeliveryReasonOrganizationAdmin:
+		return true
+	case NotificationDeliveryReasonOrganizationDigest:
+		return true
+	case NotificationDeliveryReasonRequester:
+		return true
+	case NotificationDeliveryReasonSubscription:
+		return true
+	case NotificationDeliveryReasonTeamMember:
+		return true
+	case NotificationDeliveryReasonTeamOwner:
+		return true
+	case NotificationDeliveryReasonTeamRecipient:
+		return true
+	case NotificationDeliveryReasonTest:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NotificationDeliveryStatus.
 const (
 	NotificationDeliveryStatusFailed  NotificationDeliveryStatus = "failed"
@@ -1918,9 +1957,24 @@ type NotificationDelivery struct {
 	Id        openapi_types.UUID            `json:"id"`
 
 	// LastError Why the last attempt failed, and what to do about it.
-	LastError *string    `json:"lastError"`
-	Recipient string     `json:"recipient"`
-	SentAt    *time.Time `json:"sentAt"`
+	LastError *string `json:"lastError"`
+
+	// Reason Why the email went to the recipient, which its footer says too:
+	// the first recipient path that reached them. `team_member`,
+	// `team_owner`: a Team member, or Team owner, of the Team the event
+	// names. `team_recipient`: an extra address in a Rotation
+	// binding's Recipients. `subscription`: a matching Subscription,
+	// their own or a Team's they're on; which, and what it matches,
+	// isn't said, since a Subscription's rules belong to its owner.
+	// `organization_admin`, `organization_digest`: an Organization
+	// admin, or a member who chose the Organization digest.
+	// `invitee`, `requester`, `test`: the address an Invitation
+	// invites, the Account that made a Membership request, or the
+	// address a test email went to. Null for emails recorded before
+	// Lookout kept reasons.
+	Reason    *NotificationDeliveryReason `json:"reason"`
+	Recipient string                      `json:"recipient"`
+	SentAt    *time.Time                  `json:"sentAt"`
 
 	// Status `pending` until it's sent, including while a retry is scheduled;
 	// `sending` while an attempt is sending it; `sent` once Graph
@@ -1937,6 +1991,21 @@ type NotificationDelivery struct {
 
 // NotificationDeliveryEventKind What the email is about.
 type NotificationDeliveryEventKind string
+
+// NotificationDeliveryReason Why the email went to the recipient, which its footer says too:
+// the first recipient path that reached them. `team_member`,
+// `team_owner`: a Team member, or Team owner, of the Team the event
+// names. `team_recipient`: an extra address in a Rotation
+// binding's Recipients. `subscription`: a matching Subscription,
+// their own or a Team's they're on; which, and what it matches,
+// isn't said, since a Subscription's rules belong to its owner.
+// `organization_admin`, `organization_digest`: an Organization
+// admin, or a member who chose the Organization digest.
+// `invitee`, `requester`, `test`: the address an Invitation
+// invites, the Account that made a Membership request, or the
+// address a test email went to. Null for emails recorded before
+// Lookout kept reasons.
+type NotificationDeliveryReason string
 
 // NotificationDeliveryStatus `pending` until it's sent, including while a retry is scheduled;
 // `sending` while an attempt is sending it; `sent` once Graph
@@ -2721,6 +2790,9 @@ type TeamDigest struct {
 // TeamList defines model for TeamList.
 type TeamList struct {
 	Teams []Team `json:"teams"`
+
+	// Total How many Teams match the filters. It's more than the number listed when `limit` cut the list short.
+	Total int `json:"total"`
 }
 
 // TeamMember defines model for TeamMember.
@@ -2991,6 +3063,9 @@ type KeyVaultFailed = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
+
+// PayloadTooLarge defines model for PayloadTooLarge.
+type PayloadTooLarge = Error
 
 // TooManyRequests defines model for TooManyRequests.
 type TooManyRequests = Error
@@ -3267,6 +3342,18 @@ type ListMembershipRequestsParams struct {
 
 // ListMembershipRequestsParamsStatus defines parameters for ListMembershipRequests.
 type ListMembershipRequestsParamsStatus string
+
+// ListTeamsParams defines parameters for ListTeams.
+type ListTeamsParams struct {
+	// Q Only Teams whose name contains this, ignoring case.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Mine Only Teams the signed-in Account is on.
+	Mine *bool `form:"mine,omitempty" json:"mine,omitempty"`
+
+	// Limit How many Teams to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
 
 // ListTeamActivityParams defines parameters for ListTeamActivity.
 type ListTeamActivityParams struct {
@@ -3665,7 +3752,7 @@ type ServerInterface interface {
 	UpdateMySubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, subscriptionId SubscriptionId)
 	// ListTeams List the Organization's Teams
 	// (GET /api/v1/orgs/{orgSlug}/teams)
-	ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListTeamsParams)
 	// CreateTeam Create a Team
 	// (POST /api/v1/orgs/{orgSlug}/teams)
 	CreateTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -6876,8 +6963,50 @@ func (siw *ServerInterfaceWrapper) ListTeams(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTeamsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mine" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mine", r.URL.Query(), &params.Mine, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mine"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mine", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListTeams(w, r, orgSlug)
+		siw.Handler.ListTeams(w, r, orgSlug, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7989,6 +8118,8 @@ type KeyVaultFailedJSONResponse Error
 
 type NotFoundJSONResponse Error
 
+type PayloadTooLargeJSONResponse Error
+
 type TooManyRequestsResponseHeaders struct {
 	RetryAfter *int
 }
@@ -8124,6 +8255,20 @@ func (response StartSignIn302Response) VisitStartSignInResponse(w http.ResponseW
 	return nil
 }
 
+type StartSignIn400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response StartSignIn400JSONResponse) VisitStartSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StartSignIn429ResponseHeaders struct {
 	RetryAfter int
 }
@@ -8159,6 +8304,20 @@ type SignOut204Response struct {
 func (response SignOut204Response) VisitSignOutResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type SignOut400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SignOut400JSONResponse) VisitSignOutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type SignOut401JSONResponse struct{ UnauthorizedJSONResponse }
@@ -8206,6 +8365,20 @@ func (response GetMe200JSONResponse) VisitGetMeResponse(w http.ResponseWriter) e
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMe400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetMe400JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8296,6 +8469,20 @@ func (response SetDefaultOrganization404JSONResponse) VisitSetDefaultOrganizatio
 	return err
 }
 
+type SetDefaultOrganization413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetDefaultOrganization413JSONResponse) VisitSetDefaultOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMyInvitationsRequestObject struct {
 }
 
@@ -8313,6 +8500,20 @@ func (response ListMyInvitations200JSONResponse) VisitListMyInvitationsResponse(
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyInvitations400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListMyInvitations400JSONResponse) VisitListMyInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8516,6 +8717,20 @@ func (response ListMyTeams200JSONResponse) VisitListMyTeamsResponse(w http.Respo
 	return err
 }
 
+type ListMyTeams400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListMyTeams400JSONResponse) VisitListMyTeamsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMyTeams401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response ListMyTeams401JSONResponse) VisitListMyTeamsResponse(w http.ResponseWriter) error {
@@ -8547,6 +8762,20 @@ func (response GetMeta200JSONResponse) VisitGetMetaResponse(w http.ResponseWrite
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMeta400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetMeta400JSONResponse) VisitGetMetaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8905,6 +9134,20 @@ func (response CreateRotationBinding409JSONResponse) VisitCreateRotationBindingR
 	return err
 }
 
+type CreateRotationBinding413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateRotationBinding413JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateRotationBinding422JSONResponse struct{ ValidationFailedJSONResponse }
 
 func (response CreateRotationBinding422JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
@@ -9024,6 +9267,20 @@ func (response UpdateRotationBinding409JSONResponse) VisitUpdateRotationBindingR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response UpdateRotationBinding413JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9152,6 +9409,20 @@ func (response ForceCleanup409JSONResponse) VisitForceCleanupResponse(w http.Res
 	return err
 }
 
+type ForceCleanup413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response ForceCleanup413JSONResponse) VisitForceCleanupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetRotationBindingNoteRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
@@ -9247,6 +9518,20 @@ func (response SetRotationBindingNote409JSONResponse) VisitSetRotationBindingNot
 	return err
 }
 
+type SetRotationBindingNote413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetRotationBindingNote413JSONResponse) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RepairRotationBindingRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
@@ -9338,6 +9623,20 @@ func (response RepairRotationBinding409JSONResponse) VisitRepairRotationBindingR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RepairRotationBinding413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response RepairRotationBinding413JSONResponse) VisitRepairRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9530,6 +9829,20 @@ func (response ClaimAppRegistration409JSONResponse) VisitClaimAppRegistrationRes
 	return err
 }
 
+type ClaimAppRegistration413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response ClaimAppRegistration413JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ClaimAppRegistration429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response ClaimAppRegistration429JSONResponse) VisitClaimAppRegistrationResponse(w http.ResponseWriter) error {
@@ -9655,6 +9968,20 @@ func (response CreateClaimRequest409JSONResponse) VisitCreateClaimRequestRespons
 	return err
 }
 
+type CreateClaimRequest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateClaimRequest413JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateClaimRequest429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response CreateClaimRequest429JSONResponse) VisitCreateClaimRequestResponse(w http.ResponseWriter) error {
@@ -9767,6 +10094,20 @@ func (response SetClientSecretNote409JSONResponse) VisitSetClientSecretNoteRespo
 	return err
 }
 
+type SetClientSecretNote413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetClientSecretNote413JSONResponse) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetAppRegistrationNoteRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
@@ -9857,6 +10198,20 @@ func (response SetAppRegistrationNote409JSONResponse) VisitSetAppRegistrationNot
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationNote413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetAppRegistrationNote413JSONResponse) VisitSetAppRegistrationNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10163,6 +10518,20 @@ func (response SetAppRegistrationDefault409JSONResponse) VisitSetAppRegistration
 	return err
 }
 
+type SetAppRegistrationDefault413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetAppRegistrationDefault413JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetAppRegistrationDefault422JSONResponse struct{ ValidationFailedJSONResponse }
 
 func (response SetAppRegistrationDefault422JSONResponse) VisitSetAppRegistrationDefaultResponse(w http.ResponseWriter) error {
@@ -10274,6 +10643,20 @@ func (response ListOrganizationAuditActions200JSONResponse) VisitListOrganizatio
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAuditActions400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListOrganizationAuditActions400JSONResponse) VisitListOrganizationAuditActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10596,6 +10979,20 @@ func (response ApproveClaimRequest409JSONResponse) VisitApproveClaimRequestRespo
 	return err
 }
 
+type ApproveClaimRequest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response ApproveClaimRequest413JSONResponse) VisitApproveClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CancelClaimRequestRequestObject struct {
 	OrgSlug        OrgSlug        `json:"orgSlug"`
 	ClaimRequestId ClaimRequestId `json:"claimRequestId"`
@@ -10783,6 +11180,20 @@ func (response DenyClaimRequest409JSONResponse) VisitDenyClaimRequestResponse(w 
 	return err
 }
 
+type DenyClaimRequest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response DenyClaimRequest413JSONResponse) VisitDenyClaimRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOrganizationDefaultsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -10922,6 +11333,20 @@ func (response SetOrganizationDefaults404JSONResponse) VisitSetOrganizationDefau
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDefaults413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetOrganizationDefaults413JSONResponse) VisitSetOrganizationDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11175,6 +11600,20 @@ func (response RegisterEntraTenant409JSONResponse) VisitRegisterEntraTenantRespo
 	return err
 }
 
+type RegisterEntraTenant413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response RegisterEntraTenant413JSONResponse) VisitRegisterEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RemoveEntraTenantRequestObject struct {
 	OrgSlug  OrgSlug       `json:"orgSlug"`
 	TenantId EntraTenantId `json:"tenantId"`
@@ -11408,6 +11847,20 @@ func (response UpdateEntraTenant409JSONResponse) VisitUpdateEntraTenantResponse(
 	return err
 }
 
+type UpdateEntraTenant413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response UpdateEntraTenant413JSONResponse) VisitUpdateEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetEntraSelfRotationRequestObject struct {
 	OrgSlug  OrgSlug       `json:"orgSlug"`
 	TenantId EntraTenantId `json:"tenantId"`
@@ -11484,6 +11937,20 @@ func (response SetEntraSelfRotation404JSONResponse) VisitSetEntraSelfRotationRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetEntraSelfRotation413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetEntraSelfRotation413JSONResponse) VisitSetEntraSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11751,6 +12218,20 @@ func (response CreateInvitation409JSONResponse) VisitCreateInvitationResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInvitation413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateInvitation413JSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12112,6 +12593,20 @@ func (response SetMailConnection409JSONResponse) VisitSetMailConnectionResponse(
 	return err
 }
 
+type SetMailConnection413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetMailConnection413JSONResponse) VisitSetMailConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetMailSelfRotationRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Body    *SetMailSelfRotationJSONRequestBody
@@ -12191,6 +12686,20 @@ func (response SetMailSelfRotation404JSONResponse) VisitSetMailSelfRotationRespo
 	return err
 }
 
+type SetMailSelfRotation413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetMailSelfRotation413JSONResponse) VisitSetMailSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SendTestEmailRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Body    *SendTestEmailJSONRequestBody
@@ -12266,6 +12775,20 @@ func (response SendTestEmail404JSONResponse) VisitSendTestEmailResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTestEmail413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SendTestEmail413JSONResponse) VisitSendTestEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12807,6 +13330,20 @@ func (response TransferOwnership409JSONResponse) VisitTransferOwnershipResponse(
 	return err
 }
 
+type TransferOwnership413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response TransferOwnership413JSONResponse) VisitTransferOwnershipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetMemberRoleRequestObject struct {
 	OrgSlug   OrgSlug   `json:"orgSlug"`
 	AccountId AccountId `json:"accountId"`
@@ -12897,6 +13434,20 @@ func (response SetMemberRole409JSONResponse) VisitSetMemberRoleResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMemberRole413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetMemberRole413JSONResponse) VisitSetMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13056,6 +13607,20 @@ func (response ApproveMembershipRequest409JSONResponse) VisitApproveMembershipRe
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveMembershipRequest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response ApproveMembershipRequest413JSONResponse) VisitApproveMembershipRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13243,6 +13808,20 @@ func (response DenyMembershipRequest409JSONResponse) VisitDenyMembershipRequestR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyMembershipRequest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response DenyMembershipRequest413JSONResponse) VisitDenyMembershipRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13464,6 +14043,20 @@ func (response SetOrganizationDigest404JSONResponse) VisitSetOrganizationDigestR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetOrganizationDigest413JSONResponse) VisitSetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13690,6 +14283,20 @@ func (response PreviewSubscription404JSONResponse) VisitPreviewSubscriptionRespo
 	return err
 }
 
+type PreviewSubscription413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response PreviewSubscription413JSONResponse) VisitPreviewSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMySubscriptionsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -13847,6 +14454,20 @@ func (response CreateMySubscription409JSONResponse) VisitCreateMySubscriptionRes
 	return err
 }
 
+type CreateMySubscription413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateMySubscription413JSONResponse) VisitCreateMySubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteMySubscriptionRequestObject struct {
 	OrgSlug        OrgSlug        `json:"orgSlug"`
 	SubscriptionId SubscriptionId `json:"subscriptionId"`
@@ -14000,8 +14621,23 @@ func (response UpdateMySubscription404JSONResponse) VisitUpdateMySubscriptionRes
 	return err
 }
 
+type UpdateMySubscription413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response UpdateMySubscription413JSONResponse) VisitUpdateMySubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTeamsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListTeamsParams
 }
 
 type ListTeamsResponseObject interface {
@@ -14153,6 +14789,20 @@ func (response CreateTeam409JSONResponse) VisitCreateTeamResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTeam413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateTeam413JSONResponse) VisitCreateTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -14376,6 +15026,20 @@ func (response DeleteTeam409JSONResponse) VisitDeleteTeamResponse(w http.Respons
 	return err
 }
 
+type DeleteTeam413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response DeleteTeam413JSONResponse) VisitDeleteTeamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetTeamDigestRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	TeamId  TeamId  `json:"teamId"`
@@ -14517,6 +15181,20 @@ func (response SetTeamDigest404JSONResponse) VisitSetTeamDigestResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamDigest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetTeamDigest413JSONResponse) VisitSetTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -14690,6 +15368,20 @@ func (response AddTeamMember409JSONResponse) VisitAddTeamMemberResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamMember413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response AddTeamMember413JSONResponse) VisitAddTeamMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -14878,6 +15570,20 @@ func (response SetTeamMemberRole409JSONResponse) VisitSetTeamMemberRoleResponse(
 	return err
 }
 
+type SetTeamMemberRole413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetTeamMemberRole413JSONResponse) VisitSetTeamMemberRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateMembershipRequestRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	TeamId  TeamId  `json:"teamId"`
@@ -14968,6 +15674,20 @@ func (response CreateMembershipRequest409JSONResponse) VisitCreateMembershipRequ
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateMembershipRequest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateMembershipRequest413JSONResponse) VisitCreateMembershipRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15162,6 +15882,20 @@ func (response CreateTeamSubscription409JSONResponse) VisitCreateTeamSubscriptio
 	return err
 }
 
+type CreateTeamSubscription413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateTeamSubscription413JSONResponse) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteTeamSubscriptionRequestObject struct {
 	OrgSlug        OrgSlug        `json:"orgSlug"`
 	TeamId         TeamId         `json:"teamId"`
@@ -15317,6 +16051,20 @@ func (response UpdateTeamSubscription404JSONResponse) VisitUpdateTeamSubscriptio
 	return err
 }
 
+type UpdateTeamSubscription413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response UpdateTeamSubscription413JSONResponse) VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOrganizationTimeZoneRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -15460,6 +16208,20 @@ func (response SetOrganizationTimeZone404JSONResponse) VisitSetOrganizationTimeZ
 	return err
 }
 
+type SetOrganizationTimeZone413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetOrganizationTimeZone413JSONResponse) VisitSetOrganizationTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPlatformAuditRequestObject struct {
 	Params ListPlatformAuditParams
 }
@@ -15541,6 +16303,20 @@ func (response ListPlatformOperators200JSONResponse) VisitListPlatformOperatorsR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlatformOperators400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListPlatformOperators400JSONResponse) VisitListPlatformOperatorsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15665,6 +16441,20 @@ func (response GrantPlatformOperator409JSONResponse) VisitGrantPlatformOperatorR
 	return err
 }
 
+type GrantPlatformOperator413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response GrantPlatformOperator413JSONResponse) VisitGrantPlatformOperatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokePlatformOperatorRequestObject struct {
 	AccountId AccountId `json:"accountId"`
 }
@@ -15772,6 +16562,20 @@ func (response ListAllOrganizations200JSONResponse) VisitListAllOrganizationsRes
 	return err
 }
 
+type ListAllOrganizations400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListAllOrganizations400JSONResponse) VisitListAllOrganizationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListAllOrganizations401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response ListAllOrganizations401JSONResponse) VisitListAllOrganizationsResponse(w http.ResponseWriter) error {
@@ -15874,6 +16678,20 @@ func (response CreateOrganization409JSONResponse) VisitCreateOrganizationRespons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateOrganization413JSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -18390,10 +19208,11 @@ func (sh *strictHandler) UpdateMySubscription(w http.ResponseWriter, r *http.Req
 }
 
 // ListTeams operation middleware
-func (sh *strictHandler) ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+func (sh *strictHandler) ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListTeamsParams) {
 	var request ListTeamsRequestObject
 
 	request.OrgSlug = orgSlug
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ListTeams(ctx, request.(ListTeamsRequestObject))

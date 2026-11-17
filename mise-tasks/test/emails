@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#MISE description="Screenshot and check every email sample in the pinned Playwright container (web/e2e/emails.spec.ts)"
+#MISE depends=["deps:web"]
+#USAGE flag "--update-snapshots" help="Rewrite the baselines that changed, in web/e2e/__screenshots__/emails.spec.ts"
+set -euo pipefail
+
+# Renders the email samples with the real templates (mise run
+# email:samples), then runs Playwright's emails project over them: each
+# sample's screenshots at 600 and 375 px, in light and dark, against the
+# committed baselines, and axe's checks. No stack or server: the spec loads
+# each sample's HTML itself.
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd go "Run 'mise install' first."
+
+samples="" # pre-declare: shellcheck cannot see assignments made by name
+make_tmpdir samples
+run mise run email:samples "$samples"
+
+log_step "Playwright: the emails project"
+cd web
+start_screenshot_browser
+export LOOKOUT_EMAIL_SAMPLES="$samples"
+if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
+  run pnpm exec playwright test --project emails --update-snapshots=changed
+  log_ok "Email baselines updated in web/e2e/__screenshots__/emails.spec.ts. Review the changed images before committing them."
+else
+  run pnpm exec playwright test --project emails
+  log_ok "Every email sample matches its screenshots and passes axe."
+fi

@@ -1,9 +1,20 @@
+Lookout · Contoso
+
 Sam Rivera asks to join the Payments Team
+=========================================
 
-Sam Rivera asked to join the Payments Team in Contoso
-as a Team member. One of its Team owners, or an Organization admin, must
-approve or deny the request.
+Sam Rivera asked to join the Payments Team as a Team member. One of its
+Team owners, or an Organization admin, must approve or deny the request.
 
-Approve or deny it on the Requests page:
+  Team          Payments
+  Requested by  Sam Rivera
 
+Open the Requests page:
 https://lookout.contoso.example/o/contoso/requests?kind=membership&teamId=1
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a Team owner of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

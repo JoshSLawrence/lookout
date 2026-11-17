@@ -1,9 +1,17 @@
-Claim request approved: Fabrikam Connector
+Lookout · Contoso
 
-Alex Morgan approved the Payments Team's request to claim the app
-registration Fabrikam Connector in Contoso. The Team now
-claims it.
+The Payments Team’s claim request for Fabrikam Connector was approved
+=====================================================================
+
+Alex Morgan approved the Payments Team’s request to claim the app
+registration Fabrikam Connector. The Team now claims it.
 
 Open the app registration:
-
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a Team owner of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

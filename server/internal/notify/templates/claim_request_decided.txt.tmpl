@@ -1,20 +1,19 @@
-Claim request {{if .Approved}}approved{{else}}denied{{end}}: {{.AppRegistrationName}}
+{{define "title"}}The {{.TeamName}} Team’s claim request for {{.AppRegistrationName}} was {{if .Approved}}approved{{else}}denied{{end}}{{end}}
 
+{{- define "body" -}}
 {{if .Approved -}}
-{{.DecidedBy}} approved the {{.TeamName}} Team's request to claim the app
-registration {{.AppRegistrationName}} in {{.OrganizationName}}. The Team now
-claims it.
+{{.DecidedBy}} approved the {{.TeamName}} Team’s request to claim the app registration {{.AppRegistrationName}}. The Team now claims it.
 {{- else if .Automatic -}}
-The {{.TeamName}} Team's request to claim the app registration
-{{.AppRegistrationName}} in {{.OrganizationName}} was denied automatically.
+The {{.TeamName}} Team’s request to claim the app registration {{.AppRegistrationName}} was denied automatically.
 {{- else -}}
-{{.DecidedBy}} denied the {{.TeamName}} Team's request to claim the app
-registration {{.AppRegistrationName}} in {{.OrganizationName}}.
+{{.DecidedBy}} denied the {{.TeamName}} Team’s request to claim the app registration {{.AppRegistrationName}}.
 {{- end}}
-{{if .Reason}}
+{{- if .Reason}}
+
 Reason:
 {{.Reason}}
-{{end}}
-Open the app registration:
+{{- end}}
 
+Open the app registration:
 {{.AppRegistrationURL}}
+{{- end}}

@@ -260,24 +260,30 @@ Tone map (the web app's rule: red for < 7 days, destructive and errors; amber fo
 
 Outside the card, 12/18 `fg-3`, two lines:
 
-1. "Lookout sent this to blake@contoso.example through Contoso's Mail connection because you're a member of the Payments Team." The address is known (`render` receives `to`); the reason needs the resolver to pass why the recipient matched (Team member, Team Recipient address, Subscription, Organization admin, Organization digest opt-in, Invitation). Until then: "Lookout sent this to blake@contoso.example through Contoso's Mail connection."
-2. Links: "Manage your notifications" (`LOOKOUT_PUBLIC_BASE_URL/account`) · "Open Lookout" (`LOOKOUT_PUBLIC_BASE_URL`). The worker may run without a base URL; then the footer has no links. The digest's "Change this digest's settings" goes here, not in the card.
+1. "Lookout sent this to blake@contoso.example through Contoso’s Mail connection because you’re a member of the Payments Team. Ask a Team owner to change the Payments Team’s Recipients." The address is `render`'s `to`, and the reason the recipient path that reached them: each Resolver tags its recipients with a `Reason`, `Dedupe` keeps the first path's for a person reached by several, and the delivery row records it (`reason`, `reason_team`), so a retry says the same and the Email deliveries page shows it as a neutral pill. The sentences, in `reason.go`:
+   - Team member: "because you’re a member of the Payments Team", then "Ask a Team owner to change the Payments Team’s Recipients."
+   - Team owner (claim and Membership requests): "because you’re a Team owner of the Payments Team".
+   - A Rotation binding's extra address: "because a Team owner of the Payments Team added this address to its Recipients", and the same advice.
+   - Subscription: "because one of your Subscriptions matched it", or "because a Subscription of the Ledger Team, which you’re a member of, matched it", then "Ask a Team owner to change the Ledger Team’s Subscriptions." It never says which Subscription or what it matches: an Account Subscription's rules are its Account's alone, and a Team's are for its Team owners and Organization admins. The Email deliveries page, for Organization admins, says only "Subscription".
+   - Organization admin: "because you’re an Organization admin of Contoso". Organization digest: "because you chose to receive the Organization digest". Invitation: "because this address was invited to join Contoso". Membership request decided: "because you asked to join the Payments Team". Test email: "because an Organization admin sent a test email to this address".
+   - A delivery recorded before reasons were: "Lookout sent this to blake@contoso.example through Contoso’s Mail connection."
+2. Links: "Manage your notifications" (`LOOKOUT_PUBLIC_BASE_URL/account#subscriptions`, the Account page's Subscriptions) · "Open Lookout" (`LOOKOUT_PUBLIC_BASE_URL`). The worker may run without a base URL; then the footer has no links. The digest's "Change this digest's settings" goes here, not in the card.
 
 ### 3.9 Plain-text part
 
-A shared `layout.txt.tmpl` with the same frame as the HTML, so both parts say the same thing in the same order:
+A shared `layout.txt.tmpl` with the same frame as the HTML, so both parts say the same thing in the same order (`testdata/golden/heads_up.txt`):
 
 ```
 Lookout · Contoso
 
-Heads-up: a client secret of Payroll API rotates on 2 Nov 2026
-==============================================================
+A client secret of Payroll API rotates soon
+===========================================
 
 Lookout will rotate the current client secret of the app registration
-Payroll API, claimed by the Payments Team, on 2 Nov 2026, 09:30 UTC.
+Payroll API, claimed by the Payments Team, on 23 Nov 2026, 09:30 UTC.
 
   Client secret  payroll-prod
-  Key ID         5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f
+  Key ID         5f0c0000-0000-4000-8000-000000000001
   Hint           Ab1
   Expires        2 Dec 2026, 09:30 UTC
   Writes to      payroll-client-secret
@@ -291,11 +297,15 @@ Open the app registration:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c…
 
 --
-Lookout sent this to blake@contoso.example through Contoso's Mail
-connection. Manage your notifications: https://lookout.contoso.example/account
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team. Ask a Team
+owner to change the Payments Team’s Recipients.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example
 ```
 
-A `wrap` template func (72 columns, never wrapping inside a URL or a key ID) replaces hand-wrapping, so long names can't push lines past 78. Every kind gets a title line, a labelled link line and the footer. The `--` signature separator is the convention clients recognise.
+Each `<kind>.txt.tmpl` defines `title`, the same words as the HTML's `<h1>`, and `body`, which follows the HTML's card: its lede, definition table, callouts, `h2`s and button. The layout frames them: a header, the title underlined with `=`, the body, and a footer that says what the HTML's does, in the same order, a digest's "Change this digest’s settings" first. The body's paragraphs are written one per line, and the layout's `wrap` wraps them at 72 columns, never inside a word, so a URL, key ID or vault URI is never broken, only moved to a line of its own; a wrapped line keeps its indent. `deflist` takes the same `row`s as the HTML's `deftable` and aligns them two spaces in, wrapping values beside their labels, and the layout doesn't wrap its lines again, so a value wider than its column, such as a 60-character Key Vault secret name, stays beside its label; `h2` underlines a heading with `-`. Each button becomes a labelled link: its label and a colon, then the URL on its own line. The `-- ` signature separator, with its trailing space, is the convention clients recognise.
 
 ### 3.10 Dark-mode handling
 
@@ -473,7 +483,7 @@ All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.
 | `invitation` | Pill `Invitation` (accent); definition rows: Organization, Invited by, Expires; the UPN sentence as its own short paragraph; "If you weren't expecting it…" stays in the footer area of the card. |
 | `mail_connection_test` | Pill `Test email` (info); keep it short; this is the email admins judge the design by, so it should show the header, a pill, a button ("Open the Mail connection's settings") and the footer. |
 | `digest` (Team and Organization) | §3.7 list and count pills; eyebrow `Weekly digest · Payments Team · times in Europe/London`; period and "Until" on the section header line; "N more aren't listed here" and a link that names where it goes; "Nothing." becomes "Nothing to report." in `fg-3`; settings link moves to the footer; the Skipped note stays under the section it applies to. Text part gets the same section frame. |
-| All `*.txt.tmpl` | Share `layout.txt.tmpl` (§3.9); `wrap`; title line, labelled link, footer. |
+| All `*.txt.tmpl` | Share `layout.txt.tmpl` (§3.9); `wrap`, `deflist` and `h2`; the HTML's title, labelled links, footer. |
 
 ## 5. Accessibility
 
@@ -502,7 +512,7 @@ Decided on 17 Nov 2026:
 
 1. Body text is 15 px, one step above the web app's 14 px.
 2. The `From` display name is `Lookout`.
-3. The footer ships without the "why you got this" line, which follows in its own issue.
+3. The footer ships without the "why you got this" line, which follows in its own issue (§3.8, as built since).
 4. The expiry pill's tone takes a clock and turns red under 7 days, as on the web.
 
 ## 8. Testing
@@ -510,7 +520,10 @@ Decided on 17 Nov 2026:
 - **Golden files.** `server/internal/notify/samples_test.go` holds the sample set: one sample per kind, plus the variants a kind's templates branch on, rendered for `blake@contoso.example` relative to a fixed clock. `TestGolden` renders each and compares it byte for byte with `testdata/golden/<sample>.{subject.txt,txt,html}`. After changing a template, run `go test ./internal/notify -update` and review the diff. `TestSamplesCoverEveryKind` fails a kind without a sample.
 - **Component galleries.** `testdata/components/<name>.html.tmpl` shows every variant of each component in §3.14, every tone included, in the frame, with names HTML must escape. `TestGolden` keeps each in `testdata/golden/component_<name>.html`, and `TestGalleriesCoverEveryComponent` fails a partial without one.
 - **Digests.** `TestDigestTemplates` checks a Team and an Organization digest: periods and times in the time zone, the count pills' tones, the item table, the wording under it, the settings link in the footer, escaping and `javascript:` links. `TestDigestSeeAll`, `TestDigestSubject` and `TestDigestClock` cover the wording, the subject and the times, `TestHostileDigestFits` that values of `"` and `&` as long as anything allows stay within the 90 KB budget, `TestFullDigestFits` that a digest of `MaxDigestItems` items per section stays under 100 KB, so Gmail doesn't clip it, and in package `digest`, `TestCountsHaveTones` that every count has a tone.
-- **Samples for review.** `mise run email:samples [dir]` renders the same set and the galleries, through the real `render` and frame, into `dir` (default `email-samples/`, which git ignores). Open the HTML in a browser at 600 px and 375 px, light and dark, or send it to real mail clients.
+- **Samples for review.** `mise run email:samples [dir]` renders the same set and the galleries, through the real `render` and frame, into `dir` (default `email-samples/`, which git ignores), with `index.html`, a gallery page that frames every sample at 600 px with links to its text part and subject. Open it in a browser, light or dark, or send the samples to real mail clients.
+- **Visual regression and accessibility.** `mise run test:emails` renders the samples, then Playwright's `emails` project (`web/e2e/emails.spec.ts`) screenshots eleven of them, which between them show every tone, component and edge case (long names, hostile names, the worst-case digest), at 600 and 375 px, in light and dark, with the mark swapped in for its CID reference, against `web/e2e/__screenshots__/emails.spec.ts/` (about 4 MB, which git keeps for good, so the rest rely on the golden files), and runs axe's `color-contrast`, `heading-order`, `link-name`, `image-alt`, `html-has-lang`, `document-title` and `td-has-header` on every sample, in both schemes; none is relaxed. The browser is the pinned Playwright container's (linux/amd64), locally and in CI, where `mise run test:e2e` runs it after the end-to-end tests, so the baselines match everywhere, and the comparison is strict: a per-pixel `threshold` of 0.1 and at most 50 differing pixels. After a deliberate change, `mise run test:emails --update-snapshots` re-renders them; review the images before committing.
 - **Design checks over every sample and gallery.** `TestEmailFrame` (title, colour-scheme metas, style blocks, Outlook wrapper, article wrapper, footer), `TestDarkModeCoversEveryColour`, `TestTextContrast`; and over the sources, `TestLayoutTablesArePresentation`, `TestTemplateHexesAreTokens`, `TestEmailTokensMatchWeb`, `TestEmailTokensMatchDoc` and `TestEmailContrast`.
+- **Plain text.** Over every sample: `TestTextSaysWhatTheHTMLSays` finds each URL and key ID of the HTML, links and text, in the text part; `TestTextLinesFit` fails a line over 78 columns that isn't only a URL; `TestTextFrame` checks the header, that the title is the HTML's `<h1>` underlined, and the footer; `TestTextSurvivesMIME` composes the email and decodes the quoted-printable text part back to the bytes `render` produced. `TestWrapText`, `TestTextDefList` and `TestUnderline` cover the funcs.
+- **Reasons.** `TestRecipientReasons` (in `resolvers_test.go`, against Postgres) records each reason through the real resolvers, the first path's for a person on several, and checks both footers say it and nothing a Subscription matches. `TestFootersSayWhy`, `TestFooterWithoutReason` and `TestSampleFootersMatch` check the HTML and text footers say the same sentence, escaped in HTML; `TestSamplesCoverEveryReason` that the sample set shows every reason (`sampleReason` in `samples_test.go`).
 - **Components.** `TestComponentTones` renders each tone's pill (both forms) and callout and checks each one's text and fill against the text pairs table, in light and dark. `TestExpiryPill` and `TestTemplatesReadRendersClock` cover the clock, `TestComponentArguments` the funcs' checks, `TestComponentsEscape` the escaping and `TestPreheader` the preheader.
 - **Brand mark and MIME.** `TestEveryEmailCarriesTheMark` and `TestMarkIsTheIcon` (§3.4). In `server/internal/mail`, `TestComposeGolden` compares `Compose`'s output with `testdata/{alternative,related}.eml`, `TestComposeWithInlineParts` parses a message with the mark back with `net/mail` and `mime/multipart`, and `TestGraphSendsTheMarkAndHeaders` checks the base64 body sent to `sendMail` (§3.13). `TestDeliveredEmailCarriesTheMarkAndHeaders` checks what the Deliverer sends, and `web/e2e/mail.spec.ts` checks the same in Mailpit. The samples `mise run email:samples` writes don't carry the mark, so a browser shows the fallback tile.

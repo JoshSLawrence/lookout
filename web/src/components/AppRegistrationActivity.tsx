@@ -1,9 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useId, useState } from "react";
 
 import type { AppRegistration } from "../api/client";
-import { teamsQuery } from "../api/queries";
 import { ActivityLog } from "./Activity";
 import { Button, Section } from "./ui";
 
@@ -28,7 +26,6 @@ export function AppRegistrationActivity({
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
-  const teams = useQuery({ ...teamsQuery(orgSlug), enabled: opened });
   return (
     <Section
       title="Activity"
@@ -60,7 +57,7 @@ export function AppRegistrationActivity({
             orgSlug={orgSlug}
             label={`Activity of ${app.displayName}`}
             of={{ appRegistrationId: app.id }}
-            options={{ teams: teams.data?.map((t) => ({ value: t.id, label: t.name })) }}
+            options={{ teams: true }}
           />
         )}
       </div>

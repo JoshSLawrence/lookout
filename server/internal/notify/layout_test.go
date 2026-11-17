@@ -37,8 +37,8 @@ func TestEmailFrame(t *testing.T) {
 				`<div role="article" aria-roledescription="email" aria-label="`,
 				`" lang="en" dir="ltr">`,
 				"Lookout sent this to " + sampleTo + " through ",
-				"’s Mail connection.",
-				`<a class="lo-link" href="` + sampleBaseURL + `/account" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a>`,
+				"’s Mail connection",
+				`<a class="lo-link" href="` + sampleBaseURL + ManageNotificationsPath + `" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a>`,
 				`<a class="lo-link" href="` + sampleBaseURL + `" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>`,
 			} {
 				if !strings.Contains(h, want) {
@@ -155,7 +155,7 @@ func TestFrameEscapes(t *testing.T) {
 		"<title>Lookout test email for " + escaped + "</title>",
 		`aria-label="Lookout test email for ` + escaped + `"`,
 		`color:#6f685f;">` + escaped + "</td>",
-		"through " + escaped + "’s Mail connection.",
+		"through " + escaped + "’s Mail connection because ",
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("the HTML doesn't have %q", want)
@@ -171,7 +171,7 @@ func TestFrameEscapes(t *testing.T) {
 // TestFooterWithoutBaseURL: without LOOKOUT_PUBLIC_BASE_URL the footer
 // still names the recipient, but has no links.
 func TestFooterWithoutBaseURL(t *testing.T) {
-	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, "", sampleNow)
+	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, Reason{}, "", sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}

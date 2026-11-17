@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -16,8 +16,6 @@ import {
   appRegistrationCountQuery,
   deleteTeam,
   meQuery,
-  memberSearchMinLength,
-  memberSearchQuery,
   orgQuery,
   removeTeamMember,
   setTeamMemberRole,
@@ -26,7 +24,10 @@ import {
   teamSubscriptionsQuery,
 } from "../../api/queries";
 import { TeamActivity } from "../../components/Activity";
+import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
+import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
+import { RequestToJoin } from "../../components/RequestToJoin";
 import { SubscriptionsPanel } from "../../components/Subscriptions";
 import {
   Avatar,
@@ -62,14 +63,7 @@ import {
 import { teamRoleLabel } from "../../labels";
 import { validateTeamSearch, type TeamTab } from "../../teamSearch";
 import { AppRegistrationList } from "./AppRegistrationsPage";
-import { useDebounced } from "../../useDebounced";
 import { useOrgSlug } from "./useOrgSlug";
-
-/**
- * How long member search waits for typing to stop before searching. Each
- * Account may search only about 30 times a minute (ADR-0012).
- */
-const MEMBER_SEARCH_DEBOUNCE_MS = 300;
 
 type TabValue = TeamTab;
 
@@ -191,6 +185,7 @@ export function TeamPage() {
         }
         actions={
           <>
+            <RequestToJoin orgSlug={orgSlug} team={t} placement="header" />
             {canManage && (
               <AddMemberDialog orgSlug={orgSlug} team={t} onTeam={onTeam} onAdded={refresh} />
             )}
@@ -231,6 +226,7 @@ export function TeamPage() {
                 <TeamOwners team={t} />
               ) : (
                 <>
+                  <MembershipRequestsCallout orgSlug={orgSlug} teamId={teamId} className="mb-3" />
                   <ErrorAlert error={members.error} />
                   {!members.isError && (
                     <Table head={columns} label={`Members of ${t.name}`}>
@@ -368,7 +364,7 @@ function TeamOwners({ team }: { team: Team }) {
       <Callout tone="info">
         <p>
           Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team
-          owners to add you.
+          owners to add you, or request to join.
         </p>
       </Callout>
       <Table head={["Team owner"]} label={`Team owners of ${team.name}`} className="mt-4">
@@ -385,102 +381,6 @@ function TeamOwners({ team }: { team: Team }) {
       </Table>
     </>
   );
-}
-
-/**
- * Finds an Organization member by name, email or username, then picks one
- * of the results. Only Organization admins can list every member
- * (ADR-0012), so a Team owner searches instead.
- */
-function MemberPicker({
-  orgSlug,
-  label,
-  exclude,
-  value,
-  onChange,
-}: {
-  orgSlug: string;
-  /** The label of the list of results to pick from. */
-  label: string;
-  /** Members not to offer, such as those already on the Team. */
-  exclude: ReadonlySet<string>;
-  value: AccountSummary | undefined;
-  onChange: (account: AccountSummary | undefined) => void;
-}) {
-  const [query, setQuery] = useState("");
-  // One search once typing stops, not one per keystroke: each Account may
-  // search only about 30 times a minute. memberSearchQuery sends nothing
-  // until there are enough characters.
-  const settled = useDebounced(query.trim(), MEMBER_SEARCH_DEBOUNCE_MS);
-  const ready = settled.length >= memberSearchMinLength;
-  const search = useQuery({
-    ...memberSearchQuery(orgSlug, settled),
-    placeholderData: keepPreviousData,
-  });
-  const limited =
-    search.error instanceof ApiError && search.error.status === 429 ? search.error : undefined;
-  const found = ready ? (search.data ?? []).filter((a) => !exclude.has(a.id)) : [];
-  // The member already chosen stays listed while the search changes.
-  const options = value && !found.some((a) => a.id === value.id) ? [value, ...found] : found;
-  const prompt = !ready
-    ? "Search to list members…"
-    : search.isPending
-      ? "Searching…"
-      : found.length === 0
-        ? "No members match"
-        : "Choose a member…";
-
-  return (
-    <>
-      <Field
-        label="Search members"
-        help={`Type at least ${String(memberSearchMinLength)} characters of a name, email or username.`}
-      >
-        <Input
-          type="search"
-          value={query}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => {
-            setQuery(e.target.value);
-          }}
-        />
-      </Field>
-      <Field label={label}>
-        <Select
-          required
-          value={value?.id ?? ""}
-          disabled={options.length === 0}
-          onChange={(e) => {
-            onChange(options.find((a) => a.id === e.target.value));
-          }}
-        >
-          <option value="">{prompt}</option>
-          {options.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.email ? `${a.displayName} (${a.email})` : a.displayName}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      {limited ? (
-        <Callout tone="warning">
-          <p>{rateLimitedMessage(limited.retryAfter)}</p>
-        </Callout>
-      ) : (
-        <ErrorAlert error={search.error} />
-      )}
-    </>
-  );
-}
-
-/** What member search says once it's searched too often, given Retry-After. */
-function rateLimitedMessage(retryAfter: number | undefined): string {
-  const wait =
-    retryAfter === undefined
-      ? "Wait a moment"
-      : `Wait ${String(retryAfter)} ${retryAfter === 1 ? "second" : "seconds"}`;
-  return `You’ve searched a lot in a short time. ${wait}, then change the search to try again. Typing more of a name finds people in fewer searches.`;
 }
 
 /** A count for At a glance, with a placeholder while it loads. */
@@ -591,14 +491,15 @@ function MemberRow({
   const canRemove = team.canManage || self;
   const removeLabel = self ? "Leave Team" : "Remove";
 
+  const roleLabel = role === "member" ? "Make Team owner" : "Make Team member";
   const roleAction = team.canManage && (
     <Button
       ref={roleButton}
       size="sm"
       variant="ghost"
-      // The hidden part of its name stays inside it, not off the side of the page.
-      className="relative"
       disabled={busy}
+      // Its name, "Make Team owner: <name>", starts with what it shows.
+      aria-label={`${roleLabel}: ${name}`}
       onClick={() => {
         if (role === "member") {
           onPromote();
@@ -610,12 +511,7 @@ function MemberRow({
         }
       }}
     >
-      {/* Its name, "Make Team owner: <name>", starts with what it shows. One
-          span, so the button's gap doesn't split it. */}
-      <span>
-        {role === "member" ? "Make Team owner" : "Make Team member"}
-        <span className="sr-only">: {name}</span>
-      </span>
+      {roleLabel}
     </Button>
   );
 
@@ -805,7 +701,7 @@ function MemberChangeDialog({
                 it.
               </p>
             </Callout>
-            <MemberPicker
+            <MemberSearch
               orgSlug={orgSlug}
               label="Replacement Team owner"
               exclude={new Set([member.account.id])}
@@ -892,7 +788,7 @@ function AddMemberDialog({
           if (account) add.mutate(account);
         }}
       >
-        <MemberPicker
+        <MemberSearch
           orgSlug={orgSlug}
           label="Organization member"
           exclude={onTeam}

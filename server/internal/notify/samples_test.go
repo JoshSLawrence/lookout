@@ -279,6 +279,43 @@ func samples() []sample {
 	}
 }
 
+// sampleReasons are the samples whose footer gives another reason than
+// their kind's usual one, so that the set shows every reason.
+var sampleReasons = map[string]Reason{
+	// A Rotation binding's extra address.
+	"rotated_forced": {Kind: ReasonTeamRecipient, TeamName: "Payments"},
+	// Rotation failed goes to Organization admins too.
+	"rotation_failed_once": {Kind: ReasonOrganizationAdmin},
+	// The recipient's own Subscription, and a Team's.
+	"expiry_warning_unclaimed": {Kind: ReasonSubscription},
+	"deleted_already_gone":     {Kind: ReasonSubscription, TeamName: "Ledger"},
+}
+
+// sampleReason is why s went to sampleTo: sampleReasons', or the usual
+// reason for its kind, as Resolvers find it.
+func sampleReason(s sample) Reason {
+	if r, ok := sampleReasons[s.name]; ok {
+		return r
+	}
+	switch s.kind {
+	case KindInvitation:
+		return Reason{Kind: ReasonInvitee}
+	case KindMailConnectionTest:
+		return Reason{Kind: ReasonTest}
+	case KindOrganizationDigest:
+		return Reason{Kind: ReasonOrganizationDigest}
+	case KindClaimRequestSubmitted, KindConnectionRotated, KindConnectionRotationFailed,
+		KindConnectionExpiryWarning, KindConnectionExpiryUnknown:
+		return Reason{Kind: ReasonOrganizationAdmin}
+	case KindClaimRequestDecided, KindMembershipRequestSubmitted:
+		return Reason{Kind: ReasonTeamOwner, TeamName: "Payments"}
+	case KindMembershipRequestDecided:
+		return Reason{Kind: ReasonRequester, TeamName: "Payments"}
+	default:
+		return Reason{Kind: ReasonTeamMember, TeamName: "Payments"}
+	}
+}
+
 // digestItem is an item of a sample digest, about an app registration
 // claimed by team, which only an Organization digest names.
 func digestItem(what string, when time.Time, app, team, detail string) DigestItem {

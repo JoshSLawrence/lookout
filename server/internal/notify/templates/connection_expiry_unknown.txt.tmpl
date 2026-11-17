@@ -1,11 +1,13 @@
-Expiry unknown: {{.Connection}}
+{{define "title"}}Lookout can’t tell when the client secret of {{.Connection}} expires{{end}}
 
-Lookout can't tell when the client secret of {{.Connection}} in
-{{.OrganizationName}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}},{{end}} expires, so it doesn't rotate it.
+{{- define "body" -}}
+Lookout doesn’t know when the client secret of {{.Connection}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}},{{end}} expires, so it doesn’t rotate it.
 
 Why:
-{{.Reason}}{{if .SettingsURL}}
+{{.Reason}}
+{{- if .SettingsURL}}
 
-Open the connection's settings:
-
-{{.SettingsURL}}{{end}}
+Open the connection’s settings:
+{{.SettingsURL}}
+{{- end}}
+{{- end}}

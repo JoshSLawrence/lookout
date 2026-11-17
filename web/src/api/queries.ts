@@ -412,14 +412,101 @@ export async function deleteSubscription(orgSlug: string, subscriptionId: string
 
 // --- Teams --------------------------------------------------------------------
 
-export const teamsQuery = (orgSlug: string) =>
+/** The most Teams the API lists at once. */
+const MAX_TEAMS = 500;
+
+/** How many Teams the Teams page lists before it asks for a narrower search. */
+export const TEAMS_PAGE_LIMIT = 200;
+
+/** How many Teams a Team search offers at once. */
+export const TEAM_SEARCH_LIMIT = 20;
+
+/**
+ * The Teams the signed-in Account is on, up to the API's limit, which say
+ * which of them it owns. An Organization can have more Teams than the API
+ * lists at once, so pickers search its Teams rather than list them all.
+ */
+export const myOrgTeamsQuery = (orgSlug: string) =>
   queryOptions({
-    queryKey: ["orgs", orgSlug, "teams"],
+    queryKey: ["orgs", orgSlug, "teams", "mine"],
+    queryFn: async () =>
+      unwrap(
+        "Loading your Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { mine: true, limit: MAX_TEAMS } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/**
+ * The first TEAM_SEARCH_LIMIT of the Organization's Teams whose name
+ * contains q, by name, and how many match. An empty q matches every Team.
+ */
+export const teamSearchQuery = (orgSlug: string, q: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "search", q.trim()],
+    queryFn: async () =>
+      unwrap(
+        "Searching Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: {
+            path: { orgSlug },
+            query: { ...(q.trim() ? { q: q.trim() } : {}), limit: TEAM_SEARCH_LIMIT },
+          },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** The Teams page's filters, as GET .../teams takes them. */
+export interface TeamFilters {
+  q?: string;
+  mine?: boolean;
+}
+
+/** The Teams page's list: the Teams that match, up to TEAMS_PAGE_LIMIT, and how many match. */
+export const teamListQuery = (orgSlug: string, filters: TeamFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "list", filters],
     queryFn: async () =>
       unwrap(
         "Loading Teams",
-        await api.GET("/api/v1/orgs/{orgSlug}/teams", { params: { path: { orgSlug } } }),
-      ).teams,
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { ...filters, limit: TEAMS_PAGE_LIMIT } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** How many Teams match the filters. */
+export const teamCountQuery = (orgSlug: string, filters: TeamFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "count", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { ...filters, limit: 1 } },
+        }),
+      ).total,
+    retry: retryTransient,
+  });
+
+/** How many of the Account's Teams the Overview lists. */
+export const YOUR_TEAMS_LIMIT = 10;
+
+/** The Overview's Your Teams: the first of the Account's Teams, by name, and how many it's on. */
+export const yourTeamsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "yours"],
+    queryFn: async () =>
+      unwrap(
+        "Loading your Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: { path: { orgSlug }, query: { mine: true, limit: YOUR_TEAMS_LIMIT } },
+        }),
+      ),
     retry: retryTransient,
   });
 
@@ -1049,6 +1136,79 @@ export async function cancelClaimRequest(orgSlug: string, claimRequestId: string
     "Cancelling the claim request",
     await api.POST("/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", {
       params: { path: { orgSlug, claimRequestId } },
+    }),
+  );
+}
+
+// --- Membership requests ------------------------------------------------------
+
+/**
+ * Asks to join a Team as a Team member, with an optional message for its
+ * Team owners.
+ */
+export async function createMembershipRequest(orgSlug: string, teamId: string, message: string) {
+  return unwrap(
+    "Asking to join the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", {
+      params: { path: { orgSlug, teamId } },
+      body: message.trim() ? { message: message.trim() } : {},
+    }),
+  );
+}
+
+/**
+ * Membership requests: pending ones, oldest first, or decided ones, newest
+ * first. Organization admins see every one; other members those to join
+ * the Teams they're a Team owner of, and their own.
+ */
+export const membershipRequestsQuery = (orgSlug: string, status: "pending" | "decided") =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "membership-requests", status],
+    queryFn: async () =>
+      unwrap(
+        "Loading Membership requests",
+        await api.GET("/api/v1/orgs/{orgSlug}/membership-requests", {
+          params: { path: { orgSlug }, query: { status, limit: 100 } },
+        }),
+      ).membershipRequests,
+    retry: retryTransient,
+  });
+
+/**
+ * Approves or denies a Membership request, as one of the Team's owners or
+ * an Organization admin, with an optional reason for the requester.
+ */
+export async function decideMembershipRequest(
+  orgSlug: string,
+  membershipRequestId: string,
+  decision: "approve" | "deny",
+  reason: string,
+) {
+  const params = { path: { orgSlug, membershipRequestId } };
+  const body = reason.trim() ? { reason: reason.trim() } : {};
+  return decision === "approve"
+    ? unwrap(
+        "Approving the Membership request",
+        await api.POST("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", {
+          params,
+          body,
+        }),
+      )
+    : unwrap(
+        "Denying the Membership request",
+        await api.POST("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny", {
+          params,
+          body,
+        }),
+      );
+}
+
+/** Withdraws your own pending Membership request. */
+export async function cancelMembershipRequest(orgSlug: string, membershipRequestId: string) {
+  return unwrap(
+    "Cancelling the Membership request",
+    await api.POST("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel", {
+      params: { path: { orgSlug, membershipRequestId } },
     }),
   );
 }

@@ -94,6 +94,7 @@
     </style>
   </head>
   <body class="lo-bg" style="margin:0;padding:0;background-color:#f7f5f2;" bgcolor="#f7f5f2">
+    <div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">Lookout found an orphaned client secret on Payroll API: a working credential that nothing uses. As Orphan handling is Report only, it left it in Entra.&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>
     <div role="article" aria-roledescription="email" aria-label="Orphaned client secret: Payroll API" lang="en" dir="ltr">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-bg" style="width:100%;background-color:#f7f5f2;" bgcolor="#f7f5f2">
         <tr>
@@ -113,32 +114,64 @@
               </tr>
               <tr>
                 <td class="lo-card lo-fg" style="background-color:#ffffff;border:1px solid #e4e1dc;border-radius:14px;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:22px;color:#1c1917;text-align:left;" bgcolor="#ffffff">
-                  <h1 style="margin:0 0 16px;font-size:20px;">Orphaned client secret: Payroll API</h1>
-<p>Lookout found an orphaned client secret on the app registration <strong>Payroll API</strong> in Contoso, claimed by the <strong>Payments</strong> Team. Lookout created it, but never received its value, so no Key Vault secret holds it: it’s a working credential that nothing uses.</p>
-<table style="border-collapse:collapse;margin:16px 0;font-size:14px;">
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Client secret</td><td>Lookout: payroll-client-secret 2026-11-14</td></tr>
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Key ID</td><td><code>5f0c0000-0000-4000-8000-000000000001</code></td></tr>
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Hint</td><td><code>Ab1</code></td></tr>
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Created</td><td>14 Nov 2026, 09:46 UTC</td></tr>
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Expiry</td><td>13 May 2027, 09:46 UTC</td></tr>
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 10px;border-collapse:separate;">
+  <tr>
+    <td valign="top">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
+        <tr>
+          <td class="lo-pill-warning" style="background-color:#fdf3dc;color:#8a4b06;border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="#fdf3dc">Orphaned · left in Entra</td>
+        </tr>
+      </table>
+    </td>
+    <td valign="top" class="lo-fg3" style="padding:3px 0 0 10px;font-size:12px;line-height:16px;font-weight:500;color:#6f685f;">Payments Team · Payroll API</td>
+  </tr>
 </table>
-<p>Your Organization’s Orphan handling is Report only, so Lookout left it in Entra. Lookout won’t email about this client secret again.</p>
-<p>Delete it in Entra, for example with the Azure CLI:</p>
-<p><code>az ad app credential delete --id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d --key-id 5f0c0000-0000-4000-8000-000000000001</code></p>
-<p>Or ask an Organization admin to set Orphan handling to Delete, on the Organization defaults page, and Lookout deletes it on its next cleanup run.</p>
+<h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#1c1917;">Orphaned client secret: Payroll API</h1>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout found an orphaned client secret on the app registration <strong>Payroll API</strong> in Contoso, claimed by the Payments Team. Lookout created it, but never received its value, so no Key Vault secret holds it: it’s a working credential that nothing uses.</p>
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#f4f2ee;border:1px solid #e4e1dc;border-radius:10px;border-collapse:separate;" bgcolor="#f4f2ee">
+  <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">Orphaned client secret</caption>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:10px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Client secret</th>
+    <td valign="top" class="lo-fg" style="padding:10px 14px 4px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">Lookout: payroll-client-secret 2026-11-14</td>
+  </tr>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:4px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Key ID</th>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 4px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#1c1917;word-break:break-all;">5f0c0000-0000-4000-8000-000000000001</td>
+  </tr>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:4px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Hint</th>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 4px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#1c1917;word-break:break-all;">Ab1</td>
+  </tr>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:4px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Created</th>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 4px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">14 Nov 2026, 09:46 UTC</td>
+  </tr>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:4px 8px 10px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Expiry</th>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 10px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">13 May 2027, 09:46 UTC</td>
+  </tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
+  <tr>
+    <td class="lo-callout-warning" style="background-color:#fdf3dc;color:#8a4b06;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#fdf3dc">
+      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">Delete it in Entra</p>
+      <p style="margin:0;white-space:pre-wrap;">Your Organization’s Orphan handling is Report only, so Lookout left it in Entra. Lookout won’t email about this client secret again.<br><br>Delete it in Entra, for example with the Azure CLI:<br>az ad app credential delete --id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d --key-id 5f0c0000-0000-4000-8000-000000000001</p>
+    </td>
+  </tr>
+</table>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Or ask an Organization admin to set Orphan handling to Delete, on the Organization defaults page, and Lookout deletes it on its next cleanup run.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 12px;border-collapse:separate;">
   <tr>
     <td align="center" class="lo-btn" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#c2410c"><a class="lo-btn-label" href="https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the app registration</a></td>
   </tr>
 </table>
 <p class="lo-fg3" style="margin:0;font-size:12px;line-height:18px;color:#6f685f;">If the button doesn’t open, copy this link: <a class="lo-link" href="https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e" style="color:#b43b0a;text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e</a></p>
-<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e" style="color:#b43b0a;">https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e</a></p>
                 </td>
               </tr>
               <tr>
                 <td class="lo-fg3" style="padding:16px 4px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6f685f;text-align:left;">
-                  Lookout sent this to blake@contoso.example through Contoso’s Mail connection.<br>
-                  <a class="lo-link" href="https://lookout.contoso.example/account" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a> · <a class="lo-link" href="https://lookout.contoso.example" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>
+                  Lookout sent this to blake@contoso.example through Contoso’s Mail connection because you’re a member of the Payments Team. Ask a Team owner to change the Payments Team’s Recipients.<br>
+                  <a class="lo-link" href="https://lookout.contoso.example/account#subscriptions" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a> · <a class="lo-link" href="https://lookout.contoso.example" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>
                 </td>
               </tr>
             </table>

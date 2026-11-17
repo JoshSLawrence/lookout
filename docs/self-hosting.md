@@ -83,7 +83,17 @@ how to fix it, so a misconfigured deployment fails at once rather than later.
 Microsoft Graph and Key Vault. `fake` swaps them, and sign-in and mail, for
 seeded in-memory fakes for development: anyone can sign in, and nothing
 reaches Azure. Never run a real deployment in fake mode; Lookout logs a
-loud warning at start-up when it's on.
+loud warning at start-up when it's on. `api` and `worker` also refuse to
+start in fake mode when `LOOKOUT_PUBLIC_BASE_URL` is anything but
+`localhost` or a loopback address, since anyone who reaches the fake
+sign-in page can sign in as the seeded Platform operator. Only for a
+throwaway demo with no real data, set `LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST`
+to `true` to run it there anyway. The check only reads
+`LOOKOUT_PUBLIC_BASE_URL`: it catches a misconfiguration, but it can't see
+how the stack is actually reached. A fake-mode stack left at
+`http://localhost:8080` behind a reverse proxy or a tunnel is still open
+to anyone who reaches it, so never put one behind either, and never expose
+`/api/v1/auth/fake/*` anywhere else.
 
 ### Server settings
 
@@ -110,6 +120,7 @@ and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 | `LOOKOUT_TRUSTED_PROXIES`          | `api`                  | No                                               | none; the Compose network's subnet in Compose        | No      | Comma-separated CIDRs, such as `172.16.123.0/24`, of the proxies in front of `api`: the `web` container's nginx, and any reverse proxy in front of `web`. `api` takes a request's client IP from `X-Forwarded-For` only when the request comes from one of them; see [Client IPs](#client-ips). |
 | `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections and Mail connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR`      | `api`, `worker`        | No; fake mode only                               | `localhost:1025` (`mailpit:1025` in Compose)         | No      | The SMTP server, normally Mailpit, that fake mode delivers notification email to instead of Graph. Real mode ignores it: each Organization's Mail connection sends through Graph. |
+| `LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST` | `api`, `worker`       | No; fake mode only                               | `false`                                              | No      | `true` lets fake mode run with a `LOOKOUT_PUBLIC_BASE_URL` other than `localhost` or a loopback address, where anyone who reaches it can sign in. Only for a throwaway demo with no real data. |
 
 **`_FILE` variants.** For the four settings that hold secrets, set either the
 variable or its `_FILE` variant, never both. A `_FILE` variant names a file
@@ -412,9 +423,9 @@ Entra tenants, settings, notifications and audit log.
 3. Optionally, adjust the **Organization defaults**, such as the rotation
    threshold, Lifetime and notification offsets.
 
-To let other people in, invite them by their UPN (user principal name) on
-the **Invitations** page; they accept on their Account page after signing
-in. Invitations match the UPN only, never the email claim
+To let other people in, invite them by their UPN (user principal name) with
+**Invite** on the **Members** page; they accept on their Account page after
+signing in. Invitations match the UPN only, never the email claim
 ([ADR-0010](adr/0010-invitations-match-upn-only.md)). Alternatively, step 6's
 **Users may sign in** lets anyone from a registered Entra tenant sign in,
 though joining an Organization still takes an Invitation.
@@ -1265,6 +1276,11 @@ saved them, with the original key for every version, and see
 
 **`FAKE MODE` in the logs.** `LOOKOUT_AZURE` is `fake`. Unset it, or set it to
 `real`.
+
+**`LOOKOUT_AZURE is fake, which lets anyone sign in`.** Fake mode is on, and
+`LOOKOUT_PUBLIC_BASE_URL` isn't `localhost`. For a real deployment, set
+`LOOKOUT_AZURE` to `real`. Compose defaults it to `fake`, so set it in
+`.env`.
 
 **The browser gets 502 or 504 on `/api/`.** `web` can't reach `api`. Check
 `api` is running and ready, and that `LOOKOUT_API_UPSTREAM` and

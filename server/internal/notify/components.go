@@ -109,6 +109,17 @@ type defTable struct {
 // (and .Hint (row "Hint" "mono" .Hint)): and returns the empty .Hint,
 // without making the row, when there's no hint.
 func newDefTable(caption string, args ...any) (defTable, error) {
+	rows, err := defRows(fmt.Sprintf("the definition table %q", caption), args)
+	if err != nil {
+		return defTable{}, err
+	}
+	rows[0].First, rows[len(rows)-1].Last = true, true
+	return defTable{Caption: caption, Rows: rows}, nil
+}
+
+// defRows collects the rows of what, a definition table or a text
+// definition list, from its arguments, as newDefTable describes.
+func defRows(what string, args []any) ([]defRow, error) {
 	var rows []defRow
 	for i, a := range args {
 		switch v := a.(type) {
@@ -118,15 +129,14 @@ func newDefTable(caption string, args ...any) (defTable, error) {
 			rows = append(rows, v...)
 		default:
 			if a != nil && !reflect.ValueOf(a).IsZero() {
-				return defTable{}, fmt.Errorf("argument %d of the definition table %q is %T %v, not a row: make it with row", i+1, caption, a, a)
+				return nil, fmt.Errorf("argument %d of %s is %T %v, not a row: make it with row", i+1, what, a, a)
 			}
 		}
 	}
 	if len(rows) == 0 {
-		return defTable{}, fmt.Errorf("the definition table %q has no rows", caption)
+		return nil, fmt.Errorf("%s has no rows", what)
 	}
-	rows[0].First, rows[len(rows)-1].Last = true, true
-	return defTable{Caption: caption, Rows: rows}, nil
+	return rows, nil
 }
 
 // bindingRows makes a definition table row, labelled label, for each

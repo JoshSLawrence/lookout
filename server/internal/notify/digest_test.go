@@ -40,7 +40,7 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(KindTeamDigest, raw, "blake@contoso.example", "", sampleNow)
+	msg, err := render(KindTeamDigest, raw, "blake@contoso.example", Reason{}, "", sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestDigestTemplates(t *testing.T) {
 		"26 more aren’t listed here.", "Open the master list",
 		"read 2 more events, so they’re left out", "Since the last digest", "Coming up before the next digest",
 	} {
-		if !strings.Contains(msg.Text, want) || !strings.Contains(msg.HTML, want) {
+		if !strings.Contains(flatText(msg.Text), want) || !strings.Contains(msg.HTML, want) {
 			t.Errorf("the digest doesn't say %q:\n%s", want, msg.Text)
 		}
 	}
@@ -105,7 +105,7 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", sampleBaseURL, sampleNow)
+	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", Reason{}, sampleBaseURL, sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestDigestTemplates(t *testing.T) {
 		t.Errorf("subject = %q, want %q", msg.Subject, want)
 	}
 	for _, want := range []string{"What happened across Contoso", "Daily digest · Contoso · times in America/New_York", "Payroll <API> (Payments Team)"} {
-		if !strings.Contains(msg.Text, want) {
+		if !strings.Contains(flatText(msg.Text), want) {
 			t.Errorf("the text doesn't say %q:\n%s", want, msg.Text)
 		}
 	}
@@ -164,7 +164,7 @@ func TestDigestSkippedHint(t *testing.T) {
 			if !strings.Contains(msg.HTML, `href="`+htmlEscape(c.link)+`" style="color:#b43b0a;text-decoration:underline;">`+c.want+`</a>.`) {
 				t.Errorf("the HTML doesn't link %q to %s", c.want, c.link)
 			}
-			if !strings.Contains(msg.Text, c.want+":\n"+c.link) {
+			if !strings.Contains(flatText(msg.Text), c.want+": "+c.link) {
 				t.Errorf("the text doesn't say %q with the link:\n%s", c.want, msg.Text)
 			}
 		})
@@ -175,7 +175,7 @@ func TestDigestSkippedHint(t *testing.T) {
 func wantMentions(t *testing.T, m mail.Message, want ...string) {
 	t.Helper()
 	for _, w := range want {
-		if !strings.Contains(m.Text, w) || !strings.Contains(m.HTML, w) {
+		if !strings.Contains(flatText(m.Text), w) || !strings.Contains(m.HTML, w) {
 			t.Errorf("%q doesn't mention %q:\n%s", m.Subject, w, m.Text)
 		}
 	}

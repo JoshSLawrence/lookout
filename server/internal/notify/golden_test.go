@@ -25,14 +25,15 @@ const goldenDir = "testdata/golden"
 // sample set into.
 const samplesEnv = "LOOKOUT_EMAIL_SAMPLES"
 
-// renderSample renders s as the Deliverer would for sampleTo.
+// renderSample renders s as the Deliverer would for sampleTo, with its
+// reason (sampleReason).
 func renderSample(t *testing.T, s sample) mail.Message {
 	t.Helper()
 	raw, err := json.Marshal(s.data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(s.kind, raw, sampleTo, sampleBaseURL, sampleNow)
+	msg, err := render(s.kind, raw, sampleTo, sampleReason(s), sampleBaseURL, sampleNow)
 	if err != nil {
 		t.Fatalf("render %s: %v", s.name, err)
 	}
@@ -150,9 +151,10 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 	}
 }
 
-// TestWriteSamples renders the sample set and the component galleries into
-// the existing directory LOOKOUT_EMAIL_SAMPLES names, for `mise run
-// email:samples`. Without it, it's skipped.
+// TestWriteSamples renders the sample set, the component galleries and the
+// gallery page that shows them all (galleryIndexFile) into the existing
+// directory LOOKOUT_EMAIL_SAMPLES names, for `mise run email:samples`.
+// Without it, it's skipped.
 func TestWriteSamples(t *testing.T) {
 	dir := os.Getenv(samplesEnv)
 	if dir == "" {
@@ -165,6 +167,7 @@ func TestWriteSamples(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = root.Close() })
 	files := goldenFiles(t)
+	files[galleryIndexFile] = galleryIndex(t)
 	for name, content := range files {
 		if err := root.WriteFile(name, []byte(content), 0o600); err != nil {
 			t.Fatal(err)

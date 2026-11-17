@@ -1,11 +1,20 @@
-Claim request denied: Fabrikam Connector
+Lookout · Contoso
 
-Alex Morgan denied the Payments Team's request to claim the app
-registration Fabrikam Connector in Contoso.
+The Payments Team’s claim request for Fabrikam Connector was denied
+===================================================================
+
+Alex Morgan denied the Payments Team’s request to claim the app
+registration Fabrikam Connector.
 
 Reason:
 Platform owns this one; ask them to add you as an Entra owner instead.
 
 Open the app registration:
-
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a Team owner of the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example
