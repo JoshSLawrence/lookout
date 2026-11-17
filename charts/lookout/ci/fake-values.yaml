@@ -1,0 +1,11 @@
+# The smallest deployment: fake mode, nothing optional, for the chart
+# checks (mise run lint:chart).
+config:
+  azure: fake
+secrets:
+  databaseUrl:
+    name: lookout
+  migrateDatabaseUrl:
+    name: lookout-migrate
+networkPolicy:
+  enabled: false

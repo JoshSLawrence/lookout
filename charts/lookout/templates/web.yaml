@@ -1,0 +1,80 @@
+{{- $ctx := dict "ctx" $ "component" "web" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "lookout.fullname" . }}-web
+  labels:
+    {{- include "lookout.componentLabels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      {{- include "lookout.componentSelectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "lookout.componentLabels" $ctx | nindent 8 }}
+      {{- with .Values.web.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # 101 is the nginx-unprivileged image's nginx user.
+      {{- include "lookout.podSpec" (dict "ctx" $ "uid" 101) | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ include "lookout.image" (dict "image" .Values.image.web "ctx" $) }}
+          imagePullPolicy: {{ .Values.image.web.pullPolicy }}
+          env:
+            # A fully qualified name: nginx's resolver ignores search domains.
+            - name: LOOKOUT_API_UPSTREAM
+              value: {{ include "lookout.apiUpstream" . | quote }}
+            - name: LOOKOUT_DNS_RESOLVER
+              value: {{ include "lookout.dnsResolver" . | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # nginx proxies only /api/, so it has no health endpoint of its own:
+          # the app's index page shows nginx is serving.
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          {{- include "lookout.containerSecurityContext" . | nindent 10 }}
+          # nginx writes only its pid, temp files and the rendered config.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: cache
+              mountPath: /var/cache/nginx
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
+        - name: conf
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "lookout.fullname" . }}-web
+  labels:
+    {{- include "lookout.componentLabels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "lookout.componentSelectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

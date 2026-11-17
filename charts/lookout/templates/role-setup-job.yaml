@@ -1,0 +1,82 @@
+{{- if .Values.database.roleSetup.enabled -}}
+{{- $ctx := dict "ctx" $ "component" "role-setup" -}}
+{{- $rs := .Values.database.roleSetup -}}
+# Creates the owner role and the app role, as a Postgres administrator,
+# before the migrate Job: the same SQL as "Database roles" in
+# docs/self-hosting.md. It creates only the roles that don't exist, and sets
+# both roles' passwords from their Secrets.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "lookout.fullname" . }}-role-setup
+  labels:
+    {{- include "lookout.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: {{ .Values.migrate.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "lookout.componentLabels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      # 999 is the postgres image's postgres user.
+      {{- include "lookout.podSpec" (dict "ctx" $ "uid" 999) | nindent 6 }}
+      containers:
+        - name: role-setup
+          image: {{ include "lookout.image" (dict "image" $rs.image "ctx" $) }}
+          imagePullPolicy: {{ $rs.image.pullPolicy }}
+          env:
+            - name: OWNER_ROLE
+              value: {{ $rs.ownerRole | quote }}
+            - name: APP_ROLE
+              value: {{ .Values.database.appRole | quote }}
+          command: [bash, -c]
+          # \password hashes each password in psql, so Postgres never sees,
+          # or logs, it in plain text. With no terminal, psql reads the
+          # password, twice, from standard input. Terse errors never quote
+          # the statement.
+          args:
+            - |
+              set -euo pipefail
+              url="$(< /etc/lookout-role-setup/admin-database-url)"
+              psql() {
+                command psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --set VERBOSITY=terse --dbname "$url" "$@"
+              }
+              psql --set owner_role="$OWNER_ROLE" --set app_role="$APP_ROLE" <<'SQL'
+              SELECT format('CREATE ROLE %I LOGIN', r)
+                FROM unnest(ARRAY[:'owner_role', :'app_role']) AS r
+               WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) \gexec
+              REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+              GRANT USAGE, CREATE ON SCHEMA public TO :"owner_role";
+              GRANT USAGE ON SCHEMA public TO :"app_role";
+              SQL
+              set_password() {
+                local pw
+                pw="$(< "$2")"
+                printf '%s\n%s\n' "$pw" "$pw" | psql --command "\\password $1" >/dev/null
+              }
+              set_password "$OWNER_ROLE" /etc/lookout-role-setup/owner-password
+              set_password "$APP_ROLE" /etc/lookout-role-setup/app-password
+              echo "The database roles $OWNER_ROLE and $APP_ROLE are ready."
+          resources:
+            {{- toYaml $rs.resources | nindent 12 }}
+          {{- include "lookout.containerSecurityContext" . | nindent 10 }}
+          volumeMounts:
+            - name: secrets
+              mountPath: /etc/lookout-role-setup
+              readOnly: true
+      volumes:
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- include "lookout.secretSource" (dict "ref" $rs.adminDatabaseUrl "path" "admin-database-url") | nindent 14 }}
+              {{- include "lookout.secretSource" (dict "ref" $rs.ownerPassword "path" "owner-password") | nindent 14 }}
+              {{- include "lookout.secretSource" (dict "ref" $rs.appPassword "path" "app-password") | nindent 14 }}
+{{- end }}

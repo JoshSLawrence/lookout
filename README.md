@@ -8,9 +8,10 @@ and rotates client secrets into Key Vault before they expire.
 
 To run it for real, follow the self-hosting guide,
 [`docs/self-hosting.md`](docs/self-hosting.md): it covers the Entra and
-Exchange setup, every setting, Docker Compose and Kubernetes, master key
-rotation, upgrades and backups. [`GLOSSARY.md`](GLOSSARY.md) defines the
-domain language and [`docs/adr/`](docs/adr) records the decisions behind it.
+Exchange setup, every setting, Docker Compose and the Helm chart for
+Kubernetes, master key rotation, upgrades and backups.
+[`GLOSSARY.md`](GLOSSARY.md) defines the domain language and
+[`docs/adr/`](docs/adr) records the decisions behind it.
 
 ## Quick start
 
@@ -42,6 +43,7 @@ Either way, open <http://localhost:8080>. Mailpit's inbox is at
 | `web/`          | The React web app (Vite, TanStack Router and Query, Tailwind)     |
 | `compose.yaml`  | Postgres, migrate, api, worker, web and Mailpit                   |
 | `compose.test.yaml` | Test-only override that publishes the API for Schemathesis     |
+| `charts/lookout/` | The Helm chart, for Kubernetes                                  |
 | `mise.toml`     | Pinned tool versions and every task                               |
 | `mise-tasks/`   | The scripts behind the longer tasks                               |
 
@@ -53,7 +55,7 @@ Run `mise tasks` for the full list. The main ones:
 | ----------------------- | ------------------------------------------------------------------- |
 | `mise run dev`          | Run the stack from source                                           |
 | `mise run gen`          | Regenerate the Go server, TypeScript client and sqlc code           |
-| `mise run lint`         | golangci-lint, ESLint, Prettier, Redocly, actionlint and shellcheck |
+| `mise run lint`         | golangci-lint, ESLint, Prettier, Redocly, actionlint, shellcheck, and helm lint and kubeconform on the chart |
 | `mise run fmt`          | Format Go, web and shell code                                       |
 | `mise run test`         | Go tests (with Postgres from Compose), web unit tests and shell helper tests |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |

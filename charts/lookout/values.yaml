@@ -1,0 +1,206 @@
+# Values for the Lookout chart. docs/self-hosting.md ("Running on
+# Kubernetes") walks through an install, and its configuration reference
+# describes each server setting.
+#
+# The chart never renders a secret value. Each secret comes from a
+# Kubernetes Secret you create beforehand, and is mounted as a file that a
+# LOOKOUT_*_FILE variable names, into only the pods that use it.
+
+image:
+  # api, worker and migrate.
+  server:
+    repository: ghcr.io/joshslawrence/lookout-server
+    # Empty means the chart's appVersion.
+    tag: ""
+    # A digest, such as sha256:..., pins the image: the tag is then only a
+    # label.
+    digest: ""
+    pullPolicy: IfNotPresent
+  web:
+    repository: ghcr.io/joshslawrence/lookout-web
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Server settings. Secrets don't go here: see `secrets` below.
+config:
+  # LOOKOUT_AZURE: `real`, or `fake` for development only.
+  azure: real
+  # LOOKOUT_LOG_LEVEL: debug, info, warn or error.
+  logLevel: info
+  # LOOKOUT_PUBLIC_BASE_URL: the https URL people open Lookout on, with no
+  # path. Required in real mode.
+  publicBaseUrl: ""
+  # LOOKOUT_SIGNIN_CLIENT_ID: the sign-in app registration's client ID.
+  # Required in real mode.
+  signinClientId: ""
+  # LOOKOUT_PLATFORM_OPERATORS: comma-separated <tenant ID>:<object ID> pairs.
+  platformOperators: ""
+  # LOOKOUT_TRUSTED_PROXIES: comma-separated CIDRs that api believes
+  # X-Forwarded-For from. Set it to the cluster's pod CIDR, which web reaches
+  # api from, plus any proxy in front of web. Left empty, every client
+  # shares one sign-in rate limit.
+  trustedProxies: ""
+  # LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES: Key Vault DNS suffixes for sovereign
+  # clouds, besides vault.azure.net.
+  keyVaultExtraSuffixes: ""
+  # LOOKOUT_FAKE_MAIL_SMTP_ADDR: where fake mode delivers email. Fake mode only.
+  fakeMailSmtpAddr: ""
+
+# Existing Secrets, each named by `name` and the key that holds the value.
+secrets:
+  # The app role's database URL, for api and worker. Required.
+  databaseUrl:
+    name: ""
+    key: database-url
+  # The owner role's database URL, for the migrate Job alone. Required. Keep
+  # it in a Secret of its own.
+  migrateDatabaseUrl:
+    name: ""
+    key: database-url
+  # The master key, or keyring, for api and worker. Required in real mode.
+  masterKey:
+    name: ""
+    key: master-key
+  # The sign-in app registration's client secret, for api. Required in real
+  # mode.
+  signinClientSecret:
+    name: ""
+    key: signin-client-secret
+
+database:
+  # LOOKOUT_DATABASE_APP_ROLE: the app role, which migrate grants api's and
+  # worker's privileges to.
+  appRole: lookout_app
+
+  # An optional Job that creates the owner role and the app role, before the
+  # migrate Job, with a Postgres administrator's URL. Leave it off when the
+  # roles exist already, as when you ran the SQL in docs/self-hosting.md
+  # ("Database roles"). It never changes an existing role except to set its
+  # password, so it's safe to leave on, but turn it off once the roles exist
+  # and delete the administrator's Secret.
+  roleSetup:
+    enabled: false
+    # The owner role's name: the user in secrets.migrateDatabaseUrl.
+    ownerRole: lookout_owner
+    # A Postgres administrator's URL to Lookout's database, which must exist.
+    adminDatabaseUrl:
+      name: ""
+      key: database-url
+    # The passwords to give the roles: the ones in the two database URLs.
+    ownerPassword:
+      name: ""
+      key: owner-password
+    appPassword:
+      name: ""
+      key: app-password
+    image:
+      repository: docker.io/library/postgres
+      tag: 17.12-trixie
+      digest: sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+
+# Runs `lookout migrate` before each install and upgrade, as a Helm hook.
+migrate:
+  backoffLimit: 3
+  # Fail the Job, and so the install or upgrade, if it runs longer.
+  activeDeadlineSeconds: 600
+  # Kubernetes deletes the finished Job after this long. The next install
+  # or upgrade replaces it anyway.
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+api:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+  podAnnotations: {}
+
+worker:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+  podAnnotations: {}
+
+web:
+  replicas: 1
+  # LOOKOUT_API_UPSTREAM: where nginx proxies /api/. nginx's resolver
+  # ignores DNS search domains, so this must be a fully qualified name.
+  # Empty means this release's api Service:
+  # http://<release>-api.<namespace>.svc.<clusterDomain>:8081.
+  apiUpstream: ""
+  # LOOKOUT_DNS_RESOLVER: the DNS server nginx resolves the upstream with,
+  # a name or IP; nginx looks a name up once, as it starts. Empty means the
+  # kube-dns Service: kube-dns.kube-system.svc.<clusterDomain>. Set it if
+  # your cluster's DNS Service has another name.
+  dnsResolver: ""
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+  podAnnotations: {}
+
+# The cluster's DNS domain, for the default web.apiUpstream.
+clusterDomain: cluster.local
+
+# Scheduling, for every pod the chart runs.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Empty means the host of config.publicBaseUrl.
+  host: ""
+  # A Secret holding the TLS certificate for the host. Empty leaves TLS to
+  # the ingress controller's default certificate or to whatever is in front
+  # of it.
+  tlsSecretName: ""
+
+# Only web reaches api, and only Lookout's database clients (api, worker
+# and the Jobs) reach Postgres. Needs a CNI that enforces NetworkPolicy.
+networkPolicy:
+  enabled: true
+  # Who may reach web on port 8080, as NetworkPolicyPeers. Empty means
+  # anyone, such as your ingress controller.
+  webFrom: []
+  # Who may scrape metrics from api (port 8081) and worker (8082), such as
+  # Prometheus. Empty means nobody.
+  metricsFrom: []
+  dns:
+    # The cluster DNS pods. Change it if yours differ, as with NodeLocal
+    # DNSCache.
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+  postgres:
+    port: 5432
+    # Where Postgres is, as NetworkPolicyPeers, such as an ipBlock. Empty
+    # means any address, on the port above.
+    to: []
+    # When Postgres runs in this namespace: labels selecting its pods. The
+    # chart then admits only Lookout's database clients to them, on the port
+    # above, so nothing else in the cluster can connect.
+    podSelector: {}
+  # Entra, Microsoft Graph and Key Vault, over HTTPS (port 443), for api and
+  # worker. Empty means any address.
+  azureTo: []
