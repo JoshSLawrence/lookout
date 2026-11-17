@@ -71,9 +71,9 @@ const time = (at: string | null) => (at === null ? 0 : Date.parse(at));
  * Account can see:
  *
  * - To decide: the pending ones it may approve or deny, oldest first.
- * - Yours: the other pending ones, which are its own or its Teams', plus
- *   any it may both decide and cancel, as an admin may with a claim
- *   request they submitted. Oldest first.
+ * - Yours: the pending ones it submitted, which are exactly those it may
+ *   cancel, oldest first. Beside them, teams: its Teams' other pending
+ *   requests, which it may only see.
  * - Decided: the rest, newest decision first.
  */
 export function partitionRequests(
@@ -85,7 +85,8 @@ export function partitionRequests(
   const open = pending.filter((r) => r.request.status === "pending").sort(oldestFirst);
   return {
     decide: open.filter((r) => r.request.canDecide),
-    yours: open.filter((r) => !r.request.canDecide || r.request.canCancel),
+    yours: open.filter((r) => r.request.canCancel),
+    teams: open.filter((r) => !r.request.canDecide && !r.request.canCancel),
     decided: [...decided]
       .filter((r) => r.request.status !== "pending")
       .sort((a, b) => time(b.request.decidedAt) - time(a.request.decidedAt)),

@@ -24,6 +24,7 @@ import {
   Expander,
   Field,
   PageHeader,
+  Section,
   Pill,
   SkeletonRows,
   Table,
@@ -58,6 +59,7 @@ import {
   type RequestsSearch,
   type RequestsTab,
 } from "../../requests";
+import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 
 const kindTones: Record<RequestKind, PillTone> = { claim: "info", membership: "neutral" };
@@ -77,10 +79,36 @@ const actionsColumn: Column = {
   className: stickyActionsHead,
 };
 
-const columns: Record<RequestsTab, Column[]> = {
-  decide: [expanderColumn, "Kind", "Request", "Requested by", "Submitted", actionsColumn],
-  yours: [expanderColumn, "Kind", "Request", "Status", "Submitted", actionsColumn],
-  decided: ["Kind", "Request", "Outcome", "Decided", "Reason"],
+/**
+ * A table of requests: those to decide, your own, your Teams' others
+ * (beside your own, on Yours), or the decided ones.
+ */
+type Variant = RequestsTab | "teams";
+
+/** Narrower than this, a table keeps only the Request column and what it can't do without. */
+const NARROW_WIDTH = 640;
+
+const wideColumns: Record<Variant, Column[]> = {
+  decide: [expanderColumn, "Request", "Requested by", "Submitted", actionsColumn],
+  yours: [expanderColumn, "Request", "Status", "Submitted", actionsColumn],
+  teams: [expanderColumn, "Request", "Requested by", "Submitted"],
+  decided: ["Request", "Outcome", "Decided", "Reason"],
+};
+
+// On a phone, everything about a request, and its actions, stack in its
+// Request cell, so a sticky actions column never covers what it acts on.
+const narrowColumns: Record<Variant, Column[]> = {
+  decide: [expanderColumn, "Request"],
+  yours: [expanderColumn, "Request"],
+  teams: [expanderColumn, "Request"],
+  decided: ["Request", "Reason"],
+};
+
+const tableLabels: Record<Variant, string> = {
+  decide: "Requests to decide",
+  yours: "Your requests",
+  teams: "Your Teams’ pending requests",
+  decided: "Decided requests",
 };
 
 /** After a Request changes, reload what shows Requests, Teams and claims. */
@@ -129,6 +157,7 @@ export function RequestsPage() {
   const shown = {
     decide: filterRequests(all.decide, search),
     yours: filterRequests(all.yours, search),
+    teams: filterRequests(all.teams, search),
     decided: filterRequests(all.decided, search),
   };
   const pendingLoading = claimPending.isPending || membershipPending.isPending;
@@ -139,7 +168,7 @@ export function RequestsPage() {
   const teamName =
     search.teamId === undefined
       ? undefined
-      : ([...all.decide, ...all.yours, ...all.decided].find(
+      : ([...all.decide, ...all.yours, ...all.teams, ...all.decided].find(
           (r) => r.request.team.id === search.teamId,
         )?.request.team.name ?? "A Team");
   const filtered = search.kind !== undefined || search.teamId !== undefined;
@@ -166,8 +195,8 @@ export function RequestsPage() {
       {loading ? (
         <>
           <p className="sr-only">Loading requests…</p>
-          <Table head={columns[t]}>
-            <SkeletonRows columns={columns[t].length} />
+          <Table head={wideColumns[t]}>
+            <SkeletonRows columns={wideColumns[t].length} />
           </Table>
         </>
       ) : shown[t].length === 0 ? (
@@ -187,7 +216,22 @@ export function RequestsPage() {
           <NothingYet orgSlug={orgSlug} tab={t} />
         )
       ) : (
-        <RequestsTable orgSlug={orgSlug} tab={t} requests={shown[t]} onDecide={onDecide} />
+        <RequestsTable orgSlug={orgSlug} variant={t} requests={shown[t]} onDecide={onDecide} />
+      )}
+      {/* Beside your own, your Teams' other pending requests, which only
+          their submitters can cancel. */}
+      {t === "yours" && !loading && shown.teams.length > 0 && (
+        <Section
+          title="Your Teams’ pending requests"
+          description="Requests your Teams’ other members submitted, waiting for a decision. Only whoever submitted one can cancel it."
+        >
+          <RequestsTable
+            orgSlug={orgSlug}
+            variant="teams"
+            requests={shown.teams}
+            onDecide={onDecide}
+          />
+        </Section>
       )}
     </>
   );
@@ -372,7 +416,8 @@ function NothingYet({ orgSlug, tab }: { orgSlug: string; tab: RequestsTab }) {
           </Link>
         }
       >
-        Your requests to join a Team, and your Teams’ claim requests, wait here for a decision.
+        What you submit, to join a Team or for your Team to claim an app registration, waits here
+        for a decision.
       </EmptyState>
     );
   }
@@ -386,24 +431,31 @@ function NothingYet({ orgSlug, tab }: { orgSlug: string; tab: RequestsTab }) {
 type Decision = "approve" | "deny";
 
 /**
- * One tab's table. Pending requests expand to show what the requester
- * wrote; To decide has Approve and Deny, each opening a dialog for an
- * optional reason, and Yours has Cancel where the Account may cancel.
+ * One table of requests. Pending ones expand to show what the requester
+ * wrote; those to decide have Approve and Deny, each opening a dialog for
+ * an optional reason, and your own have Cancel. On a phone it keeps only
+ * the Request column, with the rest of each request, and its actions,
+ * under the request itself.
  */
 function RequestsTable({
   orgSlug,
-  tab,
+  variant,
   requests,
   onDecide,
 }: {
   orgSlug: string;
-  tab: RequestsTab;
+  variant: Variant;
   requests: RequestItem[];
   /** Opens the dialog that approves or denies it. */
   onDecide: (item: RequestItem, decision: Decision) => void;
 }) {
   const toast = useToast();
   const reload = useReloadRequests(orgSlug);
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  // Unmeasured, such as in a hidden tab, assume room for every column.
+  const narrow = width > 0 && width < NARROW_WIDTH;
+  const head = (narrow ? narrowColumns : wideColumns)[variant];
   const cancel = useMutation({
     mutationFn: (item: RequestItem): Promise<unknown> =>
       item.kind === "claim"
@@ -415,82 +467,95 @@ function RequestsTable({
     },
     onError: reload,
   });
+  const actions = (item: RequestItem): ReactNode => {
+    if (variant === "decide") {
+      return (
+        <ActionGroup>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={Check}
+            aria-label={`Approve ${requestName(item)}`}
+            onClick={() => {
+              onDecide(item, "approve");
+            }}
+          >
+            Approve
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            icon={X}
+            aria-label={`Deny ${requestName(item)}`}
+            onClick={() => {
+              onDecide(item, "deny");
+            }}
+          >
+            Deny
+          </Button>
+        </ActionGroup>
+      );
+    }
+    if (variant === "yours" && item.request.canCancel) {
+      return (
+        <ConfirmDialog
+          size="sm"
+          label="Cancel"
+          triggerLabel={`Cancel ${requestName(item)}`}
+          confirmLabel="Cancel request"
+          title={`Cancel ${requestName(item)}?`}
+          description={
+            item.kind === "claim"
+              ? "Organization admins won’t decide it any more. The Team can request the app registration again later."
+              : "The Team’s owners won’t decide it any more. You can ask to join again later."
+          }
+          disabled={cancel.isPending}
+          onConfirm={() => {
+            cancel.mutate(item);
+          }}
+        />
+      );
+    }
+    return null;
+  };
   return (
-    <>
+    <div ref={root}>
       <ErrorAlert error={cancel.error} />
-      <Table head={columns[tab]} label={tabLabels[tab]} className={cx(cancel.error && "mt-3")}>
+      <Table head={head} label={tableLabels[variant]} className={cx(cancel.error && "mt-3")}>
         {requests.map((item) =>
-          tab === "decided" ? (
-            <DecidedRow key={item.request.id} orgSlug={orgSlug} item={item} />
+          variant === "decided" ? (
+            <DecidedRow key={item.request.id} orgSlug={orgSlug} item={item} narrow={narrow} />
           ) : (
             <PendingRow
               key={item.request.id}
               orgSlug={orgSlug}
               item={item}
-              tab={tab}
-              actions={
-                tab === "decide" ? (
-                  <ActionGroup>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      icon={Check}
-                      aria-label={`Approve ${requestName(item)}`}
-                      onClick={() => {
-                        onDecide(item, "approve");
-                      }}
-                    >
-                      Approve
-                    </Button>
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      icon={X}
-                      aria-label={`Deny ${requestName(item)}`}
-                      onClick={() => {
-                        onDecide(item, "deny");
-                      }}
-                    >
-                      Deny
-                    </Button>
-                  </ActionGroup>
-                ) : (
-                  item.request.canCancel && (
-                    <ConfirmDialog
-                      size="sm"
-                      label="Cancel"
-                      triggerLabel={`Cancel ${requestName(item)}`}
-                      confirmLabel="Cancel request"
-                      title={`Cancel ${requestName(item)}?`}
-                      description={
-                        item.kind === "claim"
-                          ? "Organization admins won’t decide it any more. The Team can request the app registration again later."
-                          : "The Team’s owners won’t decide it any more. You can ask to join again later."
-                      }
-                      disabled={cancel.isPending}
-                      onConfirm={() => {
-                        cancel.mutate(item);
-                      }}
-                    />
-                  )
-                )
-              }
+              variant={variant}
+              narrow={narrow}
+              columns={head.length}
+              actions={actions(item)}
             />
           ),
         )}
       </Table>
-    </>
+    </div>
   );
 }
 
-const tabLabels: Record<RequestsTab, string> = {
-  decide: "Requests to decide",
-  yours: "Your requests",
-  decided: "Decided requests",
-};
-
-/** What a Request asks: the app registration or person, then the Team. */
-function RequestCell({ orgSlug, item }: { orgSlug: string; item: RequestItem }) {
+/**
+ * What a Request asks, which leads every row: the app registration or
+ * person, its kind, then the Team. On a phone, what the row has no column
+ * for goes under it.
+ */
+function RequestCell({
+  orgSlug,
+  item,
+  children,
+}: {
+  orgSlug: string;
+  item: RequestItem;
+  children?: ReactNode;
+}) {
   const team = item.request.team;
   const teamText =
     team.id === null ? (
@@ -505,23 +570,27 @@ function RequestCell({ orgSlug, item }: { orgSlug: string; item: RequestItem }) 
       </Link>
     );
   return (
-    <Cell className="min-w-48">
-      {item.kind === "claim" ? (
-        <Link
-          to="/o/$orgSlug/app-registrations/$appRegistrationId"
-          params={{ orgSlug, appRegistrationId: item.request.appRegistration.id }}
-          className="font-medium text-fg hover:text-link hover:underline"
-        >
-          {item.request.appRegistration.displayName}
-        </Link>
-      ) : (
-        <span className="font-medium">{capitalize(requesterName(item))}</span>
-      )}
+    <Cell className="min-w-44">
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {item.kind === "claim" ? (
+          <Link
+            to="/o/$orgSlug/app-registrations/$appRegistrationId"
+            params={{ orgSlug, appRegistrationId: item.request.appRegistration.id }}
+            className="font-medium text-fg hover:text-link hover:underline"
+          >
+            {item.request.appRegistration.displayName}
+          </Link>
+        ) : (
+          <span className="font-medium">{capitalize(requesterName(item))}</span>
+        )}
+        <Pill tone={kindTones[item.kind]}>{requestKindLabel[item.kind]}</Pill>
+      </span>
       <span className="mt-0.5 block text-xs text-fg-2">
         <span aria-hidden>→ </span>
         <span className="sr-only">{item.kind === "claim" ? "for " : "to join "}</span>
         {teamText}
       </span>
+      {children}
     </Cell>
   );
 }
@@ -530,11 +599,12 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-function KindCell({ item }: { item: RequestItem }) {
+/** Who asked and when, as one line, for a phone's Request cell. */
+function Submitted({ item }: { item: RequestItem }) {
   return (
-    <Cell>
-      <Pill tone={kindTones[item.kind]}>{requestKindLabel[item.kind]}</Pill>
-    </Cell>
+    <span className="mt-1 block text-xs text-fg-2">
+      {capitalize(requesterName(item))} · <Time at={item.request.createdAt} />
+    </span>
   );
 }
 
@@ -542,21 +612,31 @@ function KindCell({ item }: { item: RequestItem }) {
 function PendingRow({
   orgSlug,
   item,
-  tab,
+  variant,
+  narrow,
+  columns,
   actions,
 }: {
   orgSlug: string;
   item: RequestItem;
-  tab: "decide" | "yours";
+  variant: "decide" | "yours" | "teams";
+  narrow: boolean;
+  /** How many columns the table has, for the expanded row to span. */
+  columns: number;
   actions: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const text = requestText(item);
+  const pending = (
+    <Pill tone="warning" dot>
+      Request pending
+    </Pill>
+  );
   return (
     <Fragment>
       <tr>
-        <Cell className="w-9 pr-0">
+        <Cell className={cx("w-9 pr-0", narrow && "align-top")}>
           <Expander
             expanded={open}
             onToggle={() => {
@@ -566,28 +646,34 @@ function PendingRow({
             controls={open ? detailId : undefined}
           />
         </Cell>
-        <KindCell item={item} />
-        <RequestCell orgSlug={orgSlug} item={item} />
-        {tab === "decide" ? (
-          <Cell className="whitespace-nowrap">{capitalize(requesterName(item))}</Cell>
+        {narrow ? (
+          <RequestCell orgSlug={orgSlug} item={item}>
+            {variant === "yours" && <span className="mt-1.5 block">{pending}</span>}
+            <Submitted item={item} />
+            {actions && <div className="mt-2">{actions}</div>}
+          </RequestCell>
         ) : (
-          <Cell>
-            <Pill tone="warning" dot>
-              Request pending
-            </Pill>
-          </Cell>
+          <>
+            <RequestCell orgSlug={orgSlug} item={item} />
+            {variant === "yours" ? (
+              <Cell>{pending}</Cell>
+            ) : (
+              <Cell className="whitespace-nowrap">{capitalize(requesterName(item))}</Cell>
+            )}
+            <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
+              <Time at={item.request.createdAt} />
+            </Cell>
+            {variant !== "teams" && (
+              <Cell actions className={stickyActions}>
+                {actions}
+              </Cell>
+            )}
+          </>
         )}
-        <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
-          <Time at={item.request.createdAt} />
-          {tab === "yours" && <span className="block text-xs">by {requesterName(item)}</span>}
-        </Cell>
-        <Cell actions className={stickyActions}>
-          {actions}
-        </Cell>
       </tr>
       {open && (
         <tr id={detailId}>
-          <td colSpan={columns[tab].length} className="bg-surface-2 py-3 pr-4 pl-12">
+          <td colSpan={columns} className="bg-surface-2 py-3 pr-4 pl-12">
             <p className="text-xs font-medium text-fg-3">
               {item.kind === "claim" ? "Justification" : "Message"}
             </p>
@@ -602,25 +688,47 @@ function PendingRow({
 }
 
 /** An approved, denied or cancelled Request. */
-function DecidedRow({ orgSlug, item }: { orgSlug: string; item: RequestItem }) {
+function DecidedRow({
+  orgSlug,
+  item,
+  narrow,
+}: {
+  orgSlug: string;
+  item: RequestItem;
+  narrow: boolean;
+}) {
   const r = item.request;
+  const outcome = (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <Pill tone={outcomeTones[r.status]} dot>
+        {claimRequestStatusLabel[r.status]}
+      </Pill>
+      {r.automatic && <Pill tone="outline">Automatic</Pill>}
+    </span>
+  );
+  const decided = (
+    <>
+      {r.decidedAt && <Time at={r.decidedAt} />}
+      {r.decidedBy && <span className="block text-xs">by {r.decidedBy.displayName}</span>}
+    </>
+  );
   return (
     <tr>
-      <KindCell item={item} />
-      <RequestCell orgSlug={orgSlug} item={item} />
-      <Cell>
-        <span className="inline-flex flex-wrap items-center gap-1.5">
-          <Pill tone={outcomeTones[r.status]} dot>
-            {claimRequestStatusLabel[r.status]}
-          </Pill>
-          {r.automatic && <Pill tone="outline">Automatic</Pill>}
-        </span>
+      {narrow ? (
+        <RequestCell orgSlug={orgSlug} item={item}>
+          <span className="mt-1.5 block">{outcome}</span>
+          <span className="mt-1 block text-xs text-fg-2">{decided}</span>
+        </RequestCell>
+      ) : (
+        <>
+          <RequestCell orgSlug={orgSlug} item={item} />
+          <Cell>{outcome}</Cell>
+          <Cell className="whitespace-nowrap text-fg-2 tabular-nums">{decided}</Cell>
+        </>
+      )}
+      <Cell className={cx("text-fg-2", narrow ? "min-w-32 align-top" : "min-w-48")}>
+        {r.reason ?? "—"}
       </Cell>
-      <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
-        {r.decidedAt && <Time at={r.decidedAt} />}
-        {r.decidedBy && <span className="block text-xs">by {r.decidedBy.displayName}</span>}
-      </Cell>
-      <Cell className="min-w-48 text-fg-2">{r.reason ?? "—"}</Cell>
     </tr>
   );
 }

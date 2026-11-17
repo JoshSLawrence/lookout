@@ -106,8 +106,14 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   await expect(mallory.getByRole("button", { name: /^(Approve|Deny) / })).toHaveCount(0);
   await mallory.getByRole("tab", { name: /^Yours/ }).click();
   const yours = mallory.getByRole("table", { name: "Your requests" });
+  // Only what she submitted: a header row and her request.
+  await expect(yours.getByRole("row")).toHaveCount(2);
   await expect(yours.getByRole("row", { name: new RegExp(team) })).toContainText("Request pending");
   await expect(yours.getByRole("button", { name: `Cancel ${request}` })).toBeVisible();
+  // Her Teams have no other pending requests, so there's no section for them.
+  await expect(mallory.getByRole("heading", { name: "Your Teams’ pending requests" })).toHaveCount(
+    0,
+  );
   expect(await axeViolations(mallory, "main")).toEqual([]);
 
   // Avery, an Organization admin, may decide it too.
@@ -117,6 +123,39 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   await page.getByRole("button", { name: `Show the message of ${request}` }).click();
   await expect(page.getByText("I run the payments batch.")).toBeVisible();
   expect(await axeViolations(page, "main")).toEqual([]);
+
+  // On a phone, what a request asks stays in view beside its actions,
+  // rather than under them, and the page doesn't scroll sideways.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const row = page
+    .getByRole("table", { name: "Requests to decide" })
+    .getByRole("row", { name: /Mallory Spoofer/ });
+  const approveButton = row.getByRole("button", { name: `Approve ${request}` });
+  const summary = [
+    row.getByText("Mallory Spoofer", { exact: true }),
+    row.getByText("Membership request", { exact: true }),
+    row.getByRole("link", { name: team }),
+  ];
+  await expect(approveButton).toBeInViewport({ ratio: 1 });
+  const button = await approveButton.boundingBox();
+  for (const part of summary) {
+    await expect(part).toBeInViewport({ ratio: 1 });
+    const box = await part.boundingBox();
+    expect(box).not.toBeNull();
+    expect(button).not.toBeNull();
+    if (box && button) {
+      // They don't overlap: the summary sits wholly above or beside the button.
+      const apart =
+        box.y + box.height <= button.y ||
+        button.y + button.height <= box.y ||
+        box.x + box.width <= button.x ||
+        button.x + button.width <= box.x;
+      expect(apart).toBe(true);
+    }
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(await axeViolations(page, "main")).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // Dana, the Team owner, is told on the Team page, and approves it from
   // Requests.

@@ -69,27 +69,34 @@ describe("partitionRequests", () => {
         membership("m-own", { canCancel: true, createdAt: "2026-11-15T12:00:00Z" }),
       ],
     );
-    const { decide, yours } = partitionRequests(pending, []);
+    const { decide, yours, teams } = partitionRequests(pending, []);
     expect(ids(decide)).toEqual(["m-decide", "c-decide"]);
-    expect(ids(yours)).toEqual(["c-team", "m-own"]);
+    expect(ids(yours)).toEqual(["m-own"]);
+    expect(ids(teams)).toEqual(["c-team"]);
   });
 
-  it("shows a plain member nothing to decide, and their own requests under Yours", () => {
-    const { decide, yours } = partitionRequests(
-      mergeRequests([claim("c-team")], [membership("m-own", { canCancel: true })]),
+  it("shows a plain member nothing to decide, and only their own requests under Yours", () => {
+    const { decide, yours, teams } = partitionRequests(
+      mergeRequests(
+        [claim("c-own", { canCancel: true }), claim("c-team")],
+        [membership("m-own", { canCancel: true })],
+      ),
       [],
     );
     expect(decide).toEqual([]);
-    expect(ids(yours)).toEqual(["c-team", "m-own"]);
+    expect(ids(yours)).toEqual(["c-own", "m-own"]);
+    // A teammate's claim request is apart from them.
+    expect(ids(teams)).toEqual(["c-team"]);
   });
 
   it("keeps a request the Account may both decide and cancel in both tabs", () => {
-    const { decide, yours } = partitionRequests(
+    const { decide, yours, teams } = partitionRequests(
       mergeRequests([claim("c-admin-own", { canDecide: true, canCancel: true })], []),
       [],
     );
     expect(ids(decide)).toEqual(["c-admin-own"]);
     expect(ids(yours)).toEqual(["c-admin-own"]);
+    expect(teams).toEqual([]);
   });
 
   it("merges the decided ones, newest decision first", () => {

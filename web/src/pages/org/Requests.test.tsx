@@ -122,8 +122,8 @@ describe("the Requests view", () => {
     const table = screen.getByRole("table", { name: "Requests to decide" });
     const rows = within(table).getAllByRole("row");
     // The oldest first: the claim request, then the Membership request.
-    expect(rows[1]).toHaveTextContent(/Claim request.*Data Export.*Payments.*Avery Operator/);
-    expect(rows[2]).toHaveTextContent(/Membership request.*Alex Chen.*Payments.*Alex Chen/);
+    expect(rows[1]).toHaveTextContent(/Data Export.*Claim request.*Payments.*Avery Operator/);
+    expect(rows[2]).toHaveTextContent(/Alex Chen.*Membership request.*Payments.*Alex Chen/);
     expect(
       within(table).getByRole("button", { name: "Approve Payments’s request for Data Export" }),
     ).toBeInTheDocument();
@@ -269,16 +269,28 @@ describe("the Requests view", () => {
     expect(screen.queryByRole("button", { name: /^Approve|^Deny/ })).toBeNull();
     expect(screen.getByRole("link", { name: "Requests" })).not.toHaveAttribute("aria-label");
 
-    await userEvent.click(screen.getByRole("tab", { name: /^Yours, ?2$/ }));
+    // Yours counts and lists only what they submitted.
+    await userEvent.click(screen.getByRole("tab", { name: /^Yours, ?1$/ }));
     await waitFor(() => {
       expect(window.location.search).toBe("?tab=yours");
     });
     const table = screen.getByRole("table", { name: "Your requests" });
-    expect(within(table).getAllByRole("row")).toHaveLength(3);
-    expect(within(table).getAllByText("Request pending")).toHaveLength(2);
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByRole("row", { name: /Avery Operator/ })).toHaveTextContent(
+      /Billing.*Request pending/,
+    );
+    expect(within(table).queryByText("Data Export")).toBeNull();
+
+    // Their Team's request, apart, with who asked and no Cancel.
+    const panel = screen.getByRole("tabpanel", { name: /Yours/ });
     expect(
-      within(table).queryByRole("button", { name: "Cancel Payments’s request for Data Export" }),
-    ).toBeNull();
+      within(panel).getByRole("heading", { name: "Your Teams’ pending requests" }),
+    ).toBeInTheDocument();
+    const teamsTable = within(panel).getByRole("table", { name: "Your Teams’ pending requests" });
+    expect(within(teamsTable).getAllByRole("row")[1]).toHaveTextContent(
+      /Data Export.*Claim request.*Payments.*Alex Chen/,
+    );
+    expect(within(teamsTable).queryByRole("button", { name: /Cancel/ })).toBeNull();
     await userEvent.click(
       within(table).getByRole("button", {
         name: "Cancel Avery Operator’s request to join Billing",
@@ -292,6 +304,33 @@ describe("the Requests view", () => {
       "Cancelled Avery Operator’s request to join Billing.",
     );
     expect(sent).toEqual([null]);
+  });
+
+  it("says a member hasn't asked for anything, above their Teams' requests", async () => {
+    useOrg(fabrikam);
+    serveRequests({
+      claimPending: [{ ...claimRequest, requestedBy: alex, canDecide: false, canCancel: false }],
+    });
+    renderApp("/o/fabrikam/requests?tab=yours");
+    const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
+    expect(await within(panel).findByText("You haven’t asked for anything")).toBeVisible();
+    expect(screen.getByRole("tab", { name: /^Yours, ?0$/ })).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("table", { name: "Your Teams’ pending requests" }),
+    ).toHaveTextContent(/Data Export.*Alex Chen/);
+  });
+
+  it("leaves out the Teams' section when there's nothing in it", async () => {
+    useOrg(fabrikam);
+    serveRequests({
+      membershipPending: [{ ...membershipRequest, canDecide: false, canCancel: true }],
+    });
+    renderApp("/o/fabrikam/requests?tab=yours");
+    const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
+    expect(await within(panel).findByRole("table", { name: "Your requests" })).toBeVisible();
+    expect(
+      within(panel).queryByRole("heading", { name: "Your Teams’ pending requests" }),
+    ).toBeNull();
   });
 
   it("lists both kinds once decided, newest first, with the outcome", async () => {
@@ -322,10 +361,10 @@ describe("the Requests view", () => {
     const table = await screen.findByRole("table", { name: "Decided requests" });
     const rows = within(table).getAllByRole("row");
     expect(rows[1]).toHaveTextContent(
-      /Membership request.*Alex Chen.*Cancelled.*Automatic.*No longer a member/,
+      /Alex Chen.*Membership request.*Cancelled.*Automatic.*No longer a member/,
     );
     expect(rows[2]).toHaveTextContent(
-      /Claim request.*Data Export.*Approved.*by Avery Operator.*Payments owns it\./,
+      /Data Export.*Claim request.*Approved.*by Avery Operator.*Payments owns it\./,
     );
   });
 
