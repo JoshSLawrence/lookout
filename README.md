@@ -58,7 +58,16 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run test`         | Go tests (with Postgres from Compose), web unit tests and shell helper tests |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
+| `mise run test:emails`  | Screenshot and axe-check every email sample, in the pinned Playwright container |
+| `mise run email:samples`| Render every email sample, and a gallery page of them all, into `email-samples/` |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |
+
+`mise run test:emails` renders the email samples and compares each, at 600
+and 375 px in light and dark, with the baselines in
+`web/e2e/__screenshots__/emails.spec.ts`, in the same pinned Playwright
+container (linux/amd64) that renders them. After a deliberate template
+change, run `mise run test:emails --update-snapshots` and review the changed
+images before committing them.
 
 `LOOKOUT_TEST_LIVE_ENTRA=1 mise run test:go ./internal/auth` also checks the
 real Entra authority's discovery document and signing keys; it needs network
