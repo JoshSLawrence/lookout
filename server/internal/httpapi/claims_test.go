@@ -506,7 +506,7 @@ func TestClaimRequests(t *testing.T) {
 		t.Errorf("the automatic denial emailed %v, want Operations' Team owner", got)
 	}
 	for _, s := range h.mail.Sent() {
-		if strings.Contains(s.Message.Subject, "approved") && !strings.Contains(s.Message.Text, "Payments owns the export job.") {
+		if strings.Contains(s.Message.Subject, "approved") && !strings.Contains(flatText(s.Message.Text), "Payments owns the export job.") {
 			t.Errorf("the approval email doesn't give the reason:\n%s", s.Message.Text)
 		}
 	}
@@ -524,7 +524,7 @@ func TestClaimRequests(t *testing.T) {
 	found := false
 	for _, s := range h.mail.Sent() {
 		if s.Message.Subject == "Claim request denied: Contoso Payroll API" {
-			found = strings.EqualFold(s.Message.To, "dana@fabrikam.example") && strings.Contains(s.Message.Text, "Payroll belongs to HR.")
+			found = strings.EqualFold(s.Message.To, "dana@fabrikam.example") && strings.Contains(flatText(s.Message.Text), "Payroll belongs to HR.")
 		}
 	}
 	if !found {

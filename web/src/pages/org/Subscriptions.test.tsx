@@ -134,6 +134,20 @@ describe("turning the master list's filters into a Subscription", () => {
     expect(draftFromMasterList({}).eventKinds).toHaveLength(9);
   });
 
+  it("cuts a long name to fit the pattern, keeping its closing *", () => {
+    const draft = draftFromMasterList({ name: "a".repeat(250) });
+    expect(draft.appRegistrationNamePattern).toBe(`*${"a".repeat(198)}*`);
+    // It survives the URL whole.
+    expect(
+      validateSubscriptionDraft(JSON.parse(JSON.stringify(draft)) as Record<string, unknown>)
+        .appRegistrationNamePattern,
+    ).toBe(draft.appRegistrationNamePattern);
+    // A character outside the BMP is two code units, and isn't cut in half.
+    expect(draftFromMasterList({ name: `${"a".repeat(197)}🔑` }).appRegistrationNamePattern).toBe(
+      `*${"a".repeat(197)}*`,
+    );
+  });
+
   it("subscribes from the master list, explaining the filters left out", async () => {
     const sent: unknown[] = [];
     useOrg();
@@ -225,9 +239,10 @@ describe("My Subscriptions", () => {
   it("is linked from the Account page for each Organization", async () => {
     server.use(handlers.getMe(testMeWithOrgs), handlers.myInvitations());
     renderApp("/account");
-    expect(
-      await screen.findByRole("link", { name: "Your Subscriptions in Contoso" }),
-    ).toHaveAttribute("href", "/o/contoso/subscriptions");
+    const link = await screen.findByRole("link", { name: "Your Subscriptions in Contoso" });
+    expect(link).toHaveAttribute("href", "/o/contoso/subscriptions");
+    // Every email's "Manage your notifications" opens /account#subscriptions.
+    expect(link.closest("#subscriptions")).not.toBeNull();
   });
 });
 

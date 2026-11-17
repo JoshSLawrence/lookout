@@ -1,22 +1,20 @@
-Deletion warning: a superseded client secret of {{.AppRegistrationName}}
+{{define "title"}}A superseded client secret of {{.AppRegistrationName}} is deleted when it expires{{end}}
 
-Lookout will delete a superseded client secret from the app registration
-{{.AppRegistrationName}} in {{.OrganizationName}} when it expires, on
-{{date .ExpiresAt}}.
+{{- define "body" -}}
+Lookout will delete a superseded client secret from the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, when it expires, on {{date .ExpiresAt}}.
 
-Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
-Key ID: {{.KeyID}}
-{{if .Hint}}Hint: {{.Hint}}
-{{end}}Expiry: {{date .ExpiresAt}}
+{{deflist
+  (row "Client secret" "text" (or .DisplayName "(no display name)"))
+  (row "Key ID" "mono" .KeyID)
+  (and .Hint (row "Hint" "mono" .Hint))
+  (row "Expires" "text" (date .ExpiresAt))
+  (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)}}
 
-The Rotation binding {{.KeyVaultSecretName}} in {{.VaultURI}}, for the
-{{.TeamName}} Team, has superseded it.
+{{h2 "What happens next"}}
+Once it expires, Lookout’s cleanup deletes it from the app registration. Anything still using it can’t sign in with it after that: it should read the current value from the Rotation binding’s Key Vault secret.
+{{- if .AppRegistrationURL}}
 
-What happens next: once it expires, Lookout's cleanup deletes it from the
-app registration. Anything still using it can't sign in with it after that:
-it should read the current value from that Key Vault secret.
-{{if .AppRegistrationURL}}
 Open the app registration:
-
 {{.AppRegistrationURL}}
-{{end}}
+{{- end}}
+{{- end}}

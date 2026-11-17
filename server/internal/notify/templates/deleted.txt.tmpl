@@ -1,26 +1,24 @@
-Deleted: a superseded client secret of {{.AppRegistrationName}}
+{{define "title"}}A superseded client secret of {{.AppRegistrationName}} was {{if .AlreadyGone}}already gone{{else}}deleted{{end}}{{end}}
 
-{{if .AlreadyGone}}Lookout came to clean up a superseded client secret of the app
-registration {{.AppRegistrationName}} in {{.OrganizationName}}, and found it
-already gone from Entra, so it no longer tracks it.
-{{- else if .Forced}}Lookout deleted a superseded client secret from the app
-registration {{.AppRegistrationName}} in {{.OrganizationName}}, as someone asked,
-before it expired.
-{{- else}}Lookout deleted a superseded client secret from the app registration
-{{.AppRegistrationName}} in {{.OrganizationName}}, now that it has expired.
+{{- define "body" -}}
+{{if .AlreadyGone -}}
+Lookout came to clean up a superseded client secret of the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, and found it already gone from Entra, so it no longer tracks it.
+{{- else -}}
+Lookout deleted a superseded client secret from the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, {{if .Forced}}as someone asked, before it expired{{else}}now that it has expired{{end}}.
 {{- end}}
 
-Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
-Key ID: {{.KeyID}}
-{{if .Hint}}Hint: {{.Hint}}
-{{end}}{{if .ExpiresAt}}Expiry: {{date .ExpiresAt}}
-{{end}}
-The Rotation binding {{.KeyVaultSecretName}} in {{.VaultURI}}, for the
-{{.TeamName}} Team, had superseded it. Anything still using it can't sign in
-with it any more: it should read the current value from that Key Vault
-secret.
-{{if .AppRegistrationURL}}
-Open the app registration:
+{{deflist
+  (row "Client secret" "text" (or .DisplayName "(no display name)"))
+  (row "Key ID" "mono" .KeyID)
+  (and .Hint (row "Hint" "mono" .Hint))
+  (and .ExpiresAt (row (or (and .Forced "Would have expired") "Expired") "text" (date .ExpiresAt)))
+  (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)}}
 
+{{h2 "What happens next"}}
+Anything still using it can’t sign in with it any more: it should read the current value from the Rotation binding’s Key Vault secret.
+{{- if .AppRegistrationURL}}
+
+Open the app registration:
 {{.AppRegistrationURL}}
-{{end}}
+{{- end}}
+{{- end}}

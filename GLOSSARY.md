@@ -136,7 +136,7 @@ Deleting a superseded client secret from its app registration. It happens on sch
 A Rotation binding whose current client secret no longer exists in Entra, because something outside Lookout changed it.
 
 **Failing binding**:
-A Rotation binding whose rotations keep failing: five in a row, or one once its current client secret is within three days of expiry. Its current client secret still works, and Lookout keeps trying; it's active again once a rotation succeeds.
+A Rotation binding whose rotations keep failing: five in a row, one once its current client secret is within three days of expiry, or one that Lookout refuses because something else wrote its Key Vault secret's latest version: tagged as another app registration's, or untagged once the binding has written to it. Its current client secret still works, and Lookout keeps trying; it's active again once a rotation succeeds.
 _Avoid_: Failed binding, broken (for this)
 
 **Self-rotation**:
