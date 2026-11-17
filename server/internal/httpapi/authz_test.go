@@ -12,15 +12,16 @@ import (
 // TestMembersUseOnlyMemberRoutes sends a plain Organization member to
 // every Organization-scoped endpoint of their own Organization: the routes
 // in OrgMemberRoutes, TeamRoutes, NoteRoutes, ClaimRoutes, BindingRoutes,
-// SubscriptionRoutes and DigestRoutes get past the authorization layer,
-// and every other one answers 403 organization_admin_required before its
+// SubscriptionRoutes, DigestRoutes and ActivityRoutes get past the
+// authorization layer, and every other one answers 403 organization_admin_required before its
 // handler runs. (Package tenancy then authorizes each of TeamRoutes, as
 // teams_test.go covers, package notes each of NoteRoutes, as TestNotes
 // covers, package claims each of ClaimRoutes, as claims_test.go covers,
 // package bindings each of BindingRoutes, as bindings_test.go covers,
 // package subscriptions each of SubscriptionRoutes, as
-// subscriptions_test.go covers, and package digest each of DigestRoutes,
-// as digests_test.go covers.)
+// subscriptions_test.go covers, package digest each of DigestRoutes, as
+// digests_test.go covers, and package tenancy each of ActivityRoutes, as
+// activity_test.go covers.)
 func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
@@ -39,15 +40,17 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	if httpapi.OrgMemberRoutes["PUT /api/v1/orgs/{orgSlug}/defaults"] || httpapi.TeamRoutes["PUT /api/v1/orgs/{orgSlug}/defaults"] {
 		t.Error("members may change the Organization defaults")
 	}
-	// Only Organization admins decide claim requests, and change the
-	// Organization's time zone.
+	// Only Organization admins decide claim requests, change the
+	// Organization's time zone, and read its whole audit log.
 	for _, route := range []string{
+		"GET /api/v1/orgs/{orgSlug}/audit",
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
 		"PUT /api/v1/orgs/{orgSlug}/time-zone",
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
-			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route] {
+			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route] ||
+			httpapi.ActivityRoutes[route] {
 			t.Errorf("members may reach %s", route)
 		}
 	}
@@ -58,7 +61,8 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		}
 		route := ep.method + " " + ep.path
 		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
-			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route]
+			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route] ||
+			httpapi.ActivityRoutes[route]
 		// The second attack is the one on the attacker's own Organization.
 		a := ep.attacks(own, own)[1]
 		res := h.call(blake, ep.method, a.path, a.body)

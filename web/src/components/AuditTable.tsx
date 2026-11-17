@@ -24,10 +24,13 @@ const columns: Column[] = ["When", "Who", "What"];
  */
 export function AuditTable({
   query,
+  label = "Audit log",
   filtered = false,
   onClearFilters,
 }: {
   query: UseInfiniteQueryResult<InfiniteData<AuditPage>>;
+  /** The table's name, such as Audit log, or Activity of a Team. */
+  label?: string;
   filtered?: boolean;
   onClearFilters?: () => void;
 }) {
@@ -36,7 +39,7 @@ export function AuditTable({
     return (
       <>
         <p className="sr-only">Loading the audit log…</p>
-        <Table head={columns} label="Audit log">
+        <Table head={columns} label={label}>
           <SkeletonRows columns={columns.length} />
         </Table>
       </>
@@ -74,7 +77,7 @@ export function AuditTable({
           ? `The newest ${count}${filtered ? " that match these filters" : ""}. Load older ones below.`
           : `${count}${filtered ? (entries.length === 1 ? " matches" : " match") + " these filters" : ""}.`}
       </p>
-      <Table head={columns} label="Audit log">
+      <Table head={columns} label={label}>
         {entries.map((e) => {
           const outcome = auditOutcome(e.action);
           return (

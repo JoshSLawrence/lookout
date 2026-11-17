@@ -23,5 +23,10 @@ const (
 	ClaimRequestCancelled Action = "claim_request.cancelled"
 )
 
+// ClaimRequestActions are the actions on claim requests. A member who
+// isn't an Organization admin sees only some claim requests (package
+// claims), and so only some of their entries (Filter.ClaimRequestsSeenBy).
+var ClaimRequestActions = []Action{ClaimRequestSubmitted, ClaimRequestApproved, ClaimRequestDenied, ClaimRequestCancelled}
+
 // TargetClaimRequest is a claim request, identified by its ID.
 const TargetClaimRequest = "claim_request"

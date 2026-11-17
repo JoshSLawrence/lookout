@@ -95,6 +95,10 @@ _Avoid_: Tracked, bound
 A single shared piece of text that Lookout stores against an app registration, client secret or Rotation binding and never writes back to Entra.
 _Avoid_: Comment, description (Entra's own field)
 
+**Activity**:
+The part of the audit log that a Team, or the Team that claims an app registration, can see. A Team's Activity holds what happened to the Team, its claims and claim requests, and its app registrations while it claimed them. An app registration's Activity holds its whole history, from before the current claim too, but not other Teams' claim requests for it. Only Organization admins see the whole audit log.
+_Avoid_: History, timeline, feed
+
 ## Rotation
 
 **Rotation binding**:
