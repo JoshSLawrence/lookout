@@ -11,7 +11,11 @@ after layout.html.tmpl and before its own template.
     The email's one <h1>, 22/28.
 
   {{template "lede" "Lookout will rotate …"}}
-    The first paragraph, 15/22.
+  {{template "lede" (rich "Lookout will rotate … " (strong .AppRegistrationName) " on " (strong (date .RotatesAt)) ".")}}
+    A paragraph, 15/22: the first, and any after an h2. Its argument is
+    text, or a (rich …) of text and (strong …) parts, which are bold. A
+    rich argument may itself be a (rich …), so an optional part can be
+    (or (and .RotatesAt (rich "on " (strong (date .RotatesAt)))) "soon").
 
   {{template "h2" "What happens next"}}
     A section heading, 15/22.
@@ -39,7 +43,8 @@ after layout.html.tmpl and before its own template.
     A definition table: a data table on surface-2, a caption only screen
     readers read, and a <th scope="row"> label per row. A row's kind is
     text (body text), mono (an ID, broken anywhere to fit) or
-    strong-with-sub (bold, over a mono line in fg-2). An optional row is
+    strong-with-sub (bold, over a mono line in fg-2, such as a vault URI,
+    which breaks at a hyphen or a dot where it can). An optional row is
     (and .Hint (row "Hint" "mono" .Hint)): left out when .Hint is empty.
 
   {{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
@@ -93,7 +98,7 @@ above, on an element with the class whose dark rule switches it.
 {{- end}}
 
 {{- define "lede" -}}
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">{{.}}</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">{{range parts .}}{{if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
 {{- end}}
 
 {{- define "h2" -}}
@@ -111,7 +116,7 @@ screen readers skip too. */}}
     {{- if eq .Kind "mono"}}
     <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#1c1917;word-break:break-all;">{{.Value}}</td>
     {{- else if eq .Kind "strong-with-sub"}}
-    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;"><strong>{{.Value}}</strong><br><span class="lo-fg2" style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:18px;color:#5c554e;word-break:break-all;">{{.Sub}}</span></td>
+    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;"><strong>{{.Value}}</strong><br><span class="lo-fg2" style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:18px;color:#5c554e;word-break:break-word;overflow-wrap:anywhere;">{{.Sub}}</span></td>
     {{- else}}
     <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">{{.Value}}</td>
     {{- end}}

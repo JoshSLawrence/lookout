@@ -3,7 +3,7 @@
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "warning" (printf "Deletes on %s" (day .ExpiresAt))) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "A superseded client secret of %s is deleted when it expires" .AppRegistrationName)}}
-{{template "lede" (printf "Lookout will delete a superseded client secret from the app registration %s, claimed by the %s Team, when it expires, on %s." .AppRegistrationName .TeamName (date .ExpiresAt))}}
+{{template "lede" (rich "Lookout will delete a superseded client secret from the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, when it expires, on " .TeamName) (strong (date .ExpiresAt)) ".")}}
 {{template "deftable" (deftable "Superseded client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)

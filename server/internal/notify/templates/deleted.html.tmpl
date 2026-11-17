@@ -9,16 +9,16 @@
 {{template "eyebrow" (eyebrow (pill "neutral" (or (and .AlreadyGone "Already gone") "Deleted")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{- if .AlreadyGone}}
 {{template "title" (printf "A superseded client secret of %s was already gone" .AppRegistrationName)}}
-{{template "lede" (printf "Lookout came to clean up a superseded client secret of the app registration %s, claimed by the %s Team, and found it already gone from Entra, so it no longer tracks it." .AppRegistrationName .TeamName)}}
+{{template "lede" (rich "Lookout came to clean up a superseded client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, and found it already gone from Entra, so it no longer tracks it." .TeamName))}}
 {{- else}}
 {{template "title" (printf "A superseded client secret of %s was deleted" .AppRegistrationName)}}
-{{template "lede" (printf "Lookout deleted a superseded client secret from the app registration %s, claimed by the %s Team, %s." .AppRegistrationName .TeamName (or (and .Forced "as someone asked, before it expired") "now that it has expired"))}}
+{{template "lede" (rich "Lookout deleted a superseded client secret from the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, %s." .TeamName (or (and .Forced "as someone asked, before it expired") "now that it has expired")))}}
 {{- end}}
 {{template "deftable" (deftable "Superseded client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
-  (and .ExpiresAt (row (or (and .Forced "Expires") "Expired") "text" (date .ExpiresAt)))
+  (and .ExpiresAt (row (or (and .Forced "Would have expired") "Expired") "text" (date .ExpiresAt)))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{template "h2" "What happens next"}}
 {{template "lede" "Anything still using it can’t sign in with it any more: it should read the current value from the Rotation binding’s Key Vault secret."}}

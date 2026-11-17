@@ -3,7 +3,7 @@
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (expiryPill .ExpiresAt) (or (and .TeamName (printf "%s Team · %s" .TeamName .AppRegistrationName)) .AppRegistrationName))}}
 {{template "title" (printf "An unmanaged client secret of %s expires soon" .AppRegistrationName)}}
-{{template "lede" (printf "A client secret of the app registration %s%s expires on %s." .AppRegistrationName (or (and .TeamName (printf ", claimed by the %s Team," .TeamName)) "") (date .ExpiresAt))}}
+{{template "lede" (rich "A client secret of the app registration " (strong .AppRegistrationName) (or (and .TeamName (printf ", claimed by the %s Team," .TeamName)) "") " expires on " (strong (date .ExpiresAt)) ".")}}
 {{template "deftable" (deftable "Client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)

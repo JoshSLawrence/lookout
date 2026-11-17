@@ -48,7 +48,7 @@ func at(days, hours int) time.Time {
 var expiry = time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC)
 
 func samples() []sample {
-	rotatesAt := time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
+	rotatesAt := time.Date(2026, 11, 23, 9, 30, 0, 0, time.UTC)
 	renewed := time.Date(2027, 5, 31, 9, 30, 0, 0, time.UTC)
 	connExpired := at(0, -2)
 	// justExpired is when the expired samples' client secrets expired.

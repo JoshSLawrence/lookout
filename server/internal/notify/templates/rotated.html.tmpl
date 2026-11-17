@@ -3,7 +3,7 @@
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "success" (or (and .Forced "Rotated on request") "Rotated")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "A client secret of %s was rotated" .AppRegistrationName)}}
-{{template "lede" (printf "%s the client secret of the app registration %s, claimed by the %s Team, into the Key Vault secret %s." (or (and .Forced "As someone asked, Lookout rotated") "Lookout rotated") .AppRegistrationName .TeamName .KeyVaultSecretName)}}
+{{template "lede" (rich (or (and .Forced "As someone asked, Lookout rotated") "Lookout rotated") " the client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, into the Key Vault secret %s." .TeamName .KeyVaultSecretName))}}
 {{template "deftable" (deftable "New client secret"
   (row "New key ID" "mono" .NewKeyID)
   (row "Expires" "text" (date .ExpiresAt))

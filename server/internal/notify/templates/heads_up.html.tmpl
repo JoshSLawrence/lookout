@@ -3,7 +3,7 @@
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "info" (or (and .RotatesAt (printf "Rotates on %s" (day .RotatesAt))) "Rotates soon")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "A client secret of %s rotates soon" .AppRegistrationName)}}
-{{template "lede" (printf "Lookout will rotate the current client secret of the app registration %s, claimed by the %s Team, %s." .AppRegistrationName .TeamName (or (and .RotatesAt (printf "on %s" (date .RotatesAt))) "soon"))}}
+{{template "lede" (rich "Lookout will rotate the current client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, " .TeamName) (or (and .RotatesAt (rich "on " (strong (date .RotatesAt)))) "soon") ".")}}
 {{template "deftable" (deftable "Client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)

@@ -256,6 +256,8 @@ func TestComponentArguments(t *testing.T) {
 		{`{{template "deftable" (deftable "c")}}`, `the definition table "c" has no rows`},
 		{`{{template "deftable" (deftable "c" (and "" (row "Hint" "mono" "")))}}`, `the definition table "c" has no rows`},
 		{`{{template "deftable" (deftable "c" "Key ID")}}`, `argument 1 of the definition table "c" is string Key ID, not a row`},
+		{`{{template "lede" (rich "a" 3)}}`, `argument 2 of rich is int 3: pass text, (strong …) or (rich …)`},
+		{`{{template "lede" (pill "info" "x")}}`, `a paragraph is text or (rich …), not notify.pillView`},
 	} {
 		_, err := renderContent(t, "arguments", `{{define "content"}}`+c.content+`{{end}}`, nil)
 		if err == nil || !strings.Contains(err.Error(), c.err) {

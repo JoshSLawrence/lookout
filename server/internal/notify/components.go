@@ -150,6 +150,59 @@ func newCallout(name, title, body string) (calloutView, error) {
 	return c, nil
 }
 
+// strongText is a part of a paragraph in bold: (strong .AppRegistrationName).
+type strongText string
+
+// textPart is one run of a paragraph's text, in bold or not.
+type textPart struct {
+	Text   string
+	Strong bool
+}
+
+// richText is a paragraph whose parts may be bold, such as a lede that
+// names an app registration and a date: (rich "Lookout will rotate "
+// (strong .AppRegistrationName) "."). Each part is printed as text, so it
+// is escaped.
+type richText struct {
+	Parts []textPart
+}
+
+// newRich joins its arguments into a paragraph: a string is plain text, a
+// strong part bold, and another paragraph's parts are taken as they are, so
+// that (or (and .RotatesAt (rich "on " (strong (date .RotatesAt)))) "soon")
+// can be one of its arguments. Empty strings are left out.
+func newRich(args ...any) (richText, error) {
+	var r richText
+	for i, a := range args {
+		switch v := a.(type) {
+		case string:
+			if v != "" {
+				r.Parts = append(r.Parts, textPart{Text: v})
+			}
+		case strongText:
+			r.Parts = append(r.Parts, textPart{Text: string(v), Strong: true})
+		case richText:
+			r.Parts = append(r.Parts, v.Parts...)
+		default:
+			return richText{}, fmt.Errorf("argument %d of rich is %T %v: pass text, (strong …) or (rich …)", i+1, a, a)
+		}
+	}
+	return r, nil
+}
+
+// textParts are what the lede partial prints: a plain string's one part,
+// or a rich paragraph's parts.
+func textParts(v any) ([]textPart, error) {
+	switch v := v.(type) {
+	case string:
+		return []textPart{{Text: v}}, nil
+	case richText:
+		return v.Parts, nil
+	default:
+		return nil, fmt.Errorf("a paragraph is text or (rich …), not %T", v)
+	}
+}
+
 // componentFuncs make the partials' arguments.
 func componentFuncs() map[string]any {
 	return map[string]any{
@@ -158,6 +211,9 @@ func componentFuncs() map[string]any {
 		"row":      newRow,
 		"deftable": newDefTable,
 		"callout":  newCallout,
+		"rich":     newRich,
+		"strong":   func(s string) strongText { return strongText(s) },
+		"parts":    textParts,
 	}
 }
 
