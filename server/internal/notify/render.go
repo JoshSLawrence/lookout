@@ -279,6 +279,31 @@ type UnmanagedClientSecretData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// OrphanData is what the email about an orphaned client secret Lookout
+// found and left in Entra says, and what a digest says of one it found or
+// deleted. It names the client secret by display name, key ID and hint;
+// Lookout never had its value.
+type OrphanData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	// AppID is the app registration's application (client) ID.
+	AppID string `json:"appId"`
+	// TeamName is the Team that claims the app registration, if one does.
+	TeamName    string `json:"teamName,omitempty"`
+	KeyID       string `json:"keyId"`
+	DisplayName string `json:"displayName,omitempty"`
+	Hint        string `json:"hint,omitempty"`
+	// CreatedAt is when it started, as Entra says, and ExpiresAt when it
+	// expires, if Entra set an expiry.
+	CreatedAt *time.Time `json:"createdAt,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	// Connection is whether the app registration is a connection's own:
+	// the Entra connection's or the Mail connection's.
+	Connection bool `json:"connection"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -419,6 +444,7 @@ var kinds = map[Kind]kind{
 	KindDeletionWarning:         parse("deletion_warning", func() any { return &ManagedClientSecretData{} }),
 	KindExpiryWarning:           parse("expiry_warning", func() any { return &UnmanagedClientSecretData{} }),
 	KindExpired:                 parse("expired", func() any { return &UnmanagedClientSecretData{} }),
+	KindOrphanReported:          parse("orphan_reported", func() any { return &OrphanData{} }),
 	KindTeamDigest:              parse("digest", func() any { return &DigestData{} }),
 	KindOrganizationDigest:      parse("digest", func() any { return &DigestData{} }),
 }
