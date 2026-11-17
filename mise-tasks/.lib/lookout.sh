@@ -142,7 +142,8 @@ wait_for_url() {
 # The Playwright image the screenshot tests' browser runs in, locally and in
 # CI, so the baselines in web/e2e/__screenshots__ match wherever they run.
 # Pinned by its index digest. Its version must be @playwright/test's in
-# web/package.json: bump both together, then run
+# web/package.json: bump both together, then re-render the baselines with
+# 'mise run test:emails --update-snapshots', and, once #151 is merged,
 # 'mise run test:e2e:update-snapshots'.
 LOOKOUT_PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579"
 
@@ -164,7 +165,7 @@ start_screenshot_browser() {
   have="$(pnpm exec playwright --version)"
   have="${have#Version }"
   if [[ "$have" != "$want" ]]; then
-    die "@playwright/test is $have, but LOOKOUT_PLAYWRIGHT_IMAGE in mise-tasks/.lib/lookout.sh is for $want. Pin the image for $have, by its tag and the index digest that 'docker buildx imagetools inspect mcr.microsoft.com/playwright:v$have-noble' shows, then run 'mise run test:e2e:update-snapshots'."
+    die "@playwright/test is $have, but LOOKOUT_PLAYWRIGHT_IMAGE in mise-tasks/.lib/lookout.sh is for $want. Pin the image for $have, by its tag and the index digest that 'docker buildx imagetools inspect mcr.microsoft.com/playwright:v$have-noble' shows, then re-render the baselines: run 'mise run test:emails --update-snapshots', and, once #151 is merged, 'mise run test:e2e:update-snapshots'."
   fi
 
   name="lookout-e2e-browser-$$-$RANDOM"
