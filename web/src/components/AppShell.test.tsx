@@ -281,16 +281,20 @@ describe("the sidebar", () => {
       "App registrations",
       "Teams",
       "Requests",
-      "Members",
       "Subscriptions",
-      "Invitations",
+      "Members",
       "Entra tenants",
       "Defaults",
       "Mail connection",
       "Email deliveries",
       "Audit log",
     ]);
-    expect(within(org).getByRole("list", { name: "Administration" })).toBeInTheDocument();
+    // Members, with its Invitations tab, is an Administration page.
+    expect(
+      within(within(org).getByRole("list", { name: "Administration" })).getByRole("link", {
+        name: "Members",
+      }),
+    ).toHaveAttribute("href", "/o/contoso/members");
     expect(within(org).getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -303,6 +307,7 @@ describe("the sidebar", () => {
     const org = await screen.findByRole("navigation", { name: "Organization" });
     expect(within(org).getByRole("link", { name: "App registrations" })).toBeInTheDocument();
     expect(within(org).queryByRole("list", { name: "Administration" })).not.toBeInTheDocument();
+    expect(within(org).queryByRole("link", { name: "Members" })).not.toBeInTheDocument();
     expect(within(org).queryByRole("link", { name: "Invitations" })).not.toBeInTheDocument();
   });
 

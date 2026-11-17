@@ -28,10 +28,10 @@ import { DeliveriesPage } from "./pages/org/DeliveriesPage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { validateMasterListSearch, type MasterListSearch } from "./pages/org/masterListSearch";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
-import { InvitationsPage } from "./pages/org/InvitationsPage";
 import { MailConnectionPage } from "./pages/org/MailConnectionPage";
 import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
+import { validateMembersSearch, type MembersSearch } from "./pages/org/membersSearch";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
 import { RequestsPage } from "./pages/org/RequestsPage";
@@ -180,10 +180,13 @@ const appRegistrationRoute = createRoute({
   component: AppRegistrationPage,
 });
 
+// The member directory and the Invitations, for Organization admins, in
+// tabs. The open tab lives in the URL, so a link can open Invitations.
 const membersRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/members",
   staticData: { crumb: "Members" },
+  validateSearch: (search: Record<string, unknown>): MembersSearch => validateMembersSearch(search),
   component: MembersPage,
 });
 
@@ -212,11 +215,19 @@ const teamRoute = createRoute({
   component: TeamPage,
 });
 
+// Invitations were a page of their own; they're now a tab of Members.
 const invitationsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/invitations",
-  staticData: { crumb: "Invitations" },
-  component: InvitationsPage,
+  beforeLoad: ({ params }) => {
+    redirect({
+      to: "/o/$orgSlug/members",
+      params: { orgSlug: params.orgSlug },
+      search: { tab: "invitations" },
+      replace: true,
+      throw: true,
+    });
+  },
 });
 
 const entraTenantsRoute = createRoute({
