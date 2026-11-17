@@ -83,7 +83,7 @@ func TestEmailsEscapeEverythingPeopleAndEntraChose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(k, raw, "blake@contoso.example")
+			msg, err := render(k, raw, "blake@contoso.example", Reason{}, "", sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
