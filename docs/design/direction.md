@@ -104,7 +104,7 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 - An **action group** is `inline-flex gap-1.5 whitespace-nowrap`, primary first, then secondary, then a divider, then ghost utilities (Subscribe, Refresh). Rows use `sm`; cards `sm`/`xs`; headers `md`.
 - One primary per view. In the master list the row's `Claim` is primary because it is the row's main verb; the page header then has no primary (`Subscribe to this filter` is secondary).
 - Destructive actions are never primary and never on the same visual weight as the primary: `Release` is a red ghost; `Delete Team` is a secondary with red text inside a danger-zone card.
-- Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`).
+- Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`). A button focus returns to as its action starts, such as a menu's trigger, stays focusable while loading (`keepFocus`: `aria-disabled` rather than `disabled`), so focus doesn't drop to the page.
 
 ### Page header
 
