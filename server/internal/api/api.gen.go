@@ -376,6 +376,24 @@ func (e NotificationDeliveryStatus) Valid() bool {
 	}
 }
 
+// Defines values for OrphanHandlingHandling.
+const (
+	Delete     OrphanHandlingHandling = "delete"
+	ReportOnly OrphanHandlingHandling = "report_only"
+)
+
+// Valid indicates whether the value is a known member of the OrphanHandlingHandling enum.
+func (e OrphanHandlingHandling) Valid() bool {
+	switch e {
+	case Delete:
+		return true
+	case ReportOnly:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OwnerCheckSource.
 const (
 	Live      OwnerCheckSource = "live"
@@ -1254,8 +1272,14 @@ type ClientSecret struct {
 	KeyId openapi_types.UUID `json:"keyId"`
 
 	// Managed Whether it's managed, which is whether it's the current or a superseded client secret of a Rotation binding, or one a rotation has created and not yet recorded.
-	Managed bool       `json:"managed"`
-	StartAt *time.Time `json:"startAt"`
+	Managed bool `json:"managed"`
+
+	// Orphaned Whether it's an orphaned client secret that Lookout found and
+	// left in Entra: one Lookout created but never received the value
+	// of, so nothing holds it. Lookout leaves one under Orphan
+	// handling `report_only`, or while Entra won't delete it.
+	Orphaned bool       `json:"orphaned"`
+	StartAt  *time.Time `json:"startAt"`
 
 	// Superseded Whether it's a superseded client secret: one a Rotation binding,
 	// or a connection's Self-rotation, has replaced. It stays valid
@@ -1702,6 +1726,12 @@ type MemberList struct {
 	Members []Member `json:"members"`
 }
 
+// MemberSearchResults defines model for MemberSearchResults.
+type MemberSearchResults struct {
+	// Accounts The matching Organization members' Accounts.
+	Accounts []AccountSummary `json:"accounts"`
+}
+
 // MemberTeam A Team an Organization member is on, and their role there.
 type MemberTeam struct {
 	// LastTeamOwner Whether they're the Team's only Team owner, so removing them from the Organization needs a replacement.
@@ -1986,6 +2016,25 @@ type OrganizationTimeZone struct {
 	// Example: Europe/London
 	TimeZone TimeZoneName `json:"timeZone"`
 }
+
+// OrphanHandling What Lookout does with an orphaned client secret it finds.
+type OrphanHandling struct {
+	// Handling `delete` deletes it from Entra, audits it and lists it in the
+	// next digests, emailing no one at the time. `report_only` leaves
+	// it in Entra, shows it as orphaned, audits it, emails its app
+	// registration's Recipients once (Organization admins, for a
+	// connection's app registration) and lists it in the next
+	// digests.
+	Handling OrphanHandlingHandling `json:"handling"`
+}
+
+// OrphanHandlingHandling `delete` deletes it from Entra, audits it and lists it in the
+// next digests, emailing no one at the time. `report_only` leaves
+// it in Entra, shows it as orphaned, audits it, emails its app
+// registration's Recipients once (Organization admins, for a
+// connection's app registration) and lists it in the next
+// digests.
+type OrphanHandlingHandling string
 
 // OverwriteExisting Confirms that a Key Vault secret that already exists, and that
 // Lookout didn't write, may be overwritten by this binding's rotations.
@@ -2555,7 +2604,10 @@ type Team struct {
 	MyRole *TeamMyRole `json:"myRole"`
 	Name   string      `json:"name"`
 
-	// Owners The Team owners, by name. There's always at least one.
+	// Owners The Team owners, by name. There's always at least one. Every
+	// Organization member sees them, so they know whom to ask about
+	// the Team; its other members are listed only to its own Team
+	// members and Organization admins (ADR-0012).
 	Owners []AccountName `json:"owners"`
 }
 
@@ -2594,9 +2646,12 @@ type TeamList struct {
 
 // TeamMember defines model for TeamMember.
 type TeamMember struct {
-	Account      AccountSummary `json:"account"`
-	AddedAt      time.Time      `json:"addedAt"`
-	LastSignInAt time.Time      `json:"lastSignInAt"`
+	Account AccountSummary `json:"account"`
+	AddedAt time.Time      `json:"addedAt"`
+
+	// LastSignInAt When they last signed in. Only Organization admins see it
+	// (ADR-0012); for anyone else it's left out.
+	LastSignInAt *time.Time `json:"lastSignInAt,omitempty"`
 
 	// Role A Team member's role in the Team. Team owners manage the Team.
 	Role TeamRole `json:"role"`
@@ -2936,6 +2991,9 @@ type ListAppRegistrationsParams struct {
 	// HasExpiredClientSecrets Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one.
 	HasExpiredClientSecrets *bool `form:"hasExpiredClientSecrets,omitempty" json:"hasExpiredClientSecrets,omitempty"`
 
+	// HasOrphanedClientSecrets Only app registrations with (true), or without (false), an orphaned client secret that Lookout found and left in Entra (`orphaned` on the client secret).
+	HasOrphanedClientSecrets *bool `form:"hasOrphanedClientSecrets,omitempty" json:"hasOrphanedClientSecrets,omitempty"`
+
 	// WriteAccess Only app registrations whose client secrets Lookout can (true),
 	// or can't (false), rotate: see `writeAccess` on each. In an
 	// Owned-only Entra tenant, that's whether Lookout is one of its
@@ -3044,6 +3102,17 @@ type ListClaimRequestsParamsStatus string
 type RemoveEntraTenantParams struct {
 	// Confirm The Entra tenant's display name, as the Organization admin typed it to confirm.
 	Confirm string `form:"confirm" json:"confirm"`
+}
+
+// SearchMembersParams defines parameters for SearchMembers.
+type SearchMembersParams struct {
+	// Q What to look for: 2 to 100 characters, not counting spaces at
+	// either end. It's matched as typed, so `%` and `_` match
+	// themselves.
+	Q string `form:"q" json:"q"`
+
+	// Limit The most members to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // RemoveMemberParams defines parameters for RemoveMember.
@@ -3204,6 +3273,9 @@ type DenyMembershipRequestJSONRequestBody = DecideMembershipRequestRequest
 
 // SetOrganizationDigestJSONRequestBody defines body for SetOrganizationDigest for application/json ContentType.
 type SetOrganizationDigestJSONRequestBody = SetOrganizationDigestRequest
+
+// SetOrphanHandlingJSONRequestBody defines body for SetOrphanHandling for application/json ContentType.
+type SetOrphanHandlingJSONRequestBody = OrphanHandling
 
 // PreviewSubscriptionJSONRequestBody defines body for PreviewSubscription for application/json ContentType.
 type PreviewSubscriptionJSONRequestBody = SubscriptionRule
@@ -3405,6 +3477,9 @@ type ServerInterface interface {
 	// SendTestEmail Send a test email through the Mail connection
 	// (POST /api/v1/orgs/{orgSlug}/mail-connection/test)
 	SendTestEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SearchMembers Search Organization members
+	// (GET /api/v1/orgs/{orgSlug}/member-search)
+	SearchMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params SearchMembersParams)
 	// ListMembers List Organization members
 	// (GET /api/v1/orgs/{orgSlug}/members)
 	ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -3444,6 +3519,12 @@ type ServerInterface interface {
 	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
 	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
 	SetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// GetOrphanHandling Get the Organization's Orphan handling
+	// (GET /api/v1/orgs/{orgSlug}/orphan-handling)
+	GetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetOrphanHandling Change the Organization's Orphan handling
+	// (PUT /api/v1/orgs/{orgSlug}/orphan-handling)
+	SetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// PreviewSubscription Count what a rule would match
 	// (POST /api/v1/orgs/{orgSlug}/subscription-preview)
 	PreviewSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -4040,6 +4121,19 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasExpiredClientSecrets"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasExpiredClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasOrphanedClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasOrphanedClientSecrets", r.URL.Query(), &params.HasOrphanedClientSecrets, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasOrphanedClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasOrphanedClientSecrets", Err: err})
 		}
 		return
 	}
@@ -5720,6 +5814,61 @@ func (siw *ServerInterfaceWrapper) SendTestEmail(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// SearchMembers operation middleware
+func (siw *ServerInterfaceWrapper) SearchMembers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchMembersParams
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchMembers(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMembers operation middleware
 func (siw *ServerInterfaceWrapper) ListMembers(w http.ResponseWriter, r *http.Request) {
 
@@ -6208,6 +6357,58 @@ func (siw *ServerInterfaceWrapper) SetOrganizationDigest(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetOrganizationDigest(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrphanHandling operation middleware
+func (siw *ServerInterfaceWrapper) GetOrphanHandling(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrphanHandling(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrphanHandling operation middleware
+func (siw *ServerInterfaceWrapper) SetOrphanHandling(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrphanHandling(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7392,6 +7593,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/me/invitations/{invitationId}/decline", wrapper.DeclineInvitation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}", wrapper.GetOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members", wrapper.ListMembers)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/member-search", wrapper.SearchMembers)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}", wrapper.RemoveMember)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}", wrapper.GetMember)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/members/{accountId}/role", wrapper.SetMemberRole)
@@ -7420,6 +7622,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults/overrides", wrapper.ListRotationOverrides)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.GetOrganizationTimeZone)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.SetOrganizationTimeZone)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/orphan-handling", wrapper.GetOrphanHandling)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/orphan-handling", wrapper.SetOrphanHandling)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.GetOrganizationDigest)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.SetOrganizationDigest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.ListEntraTenants)
@@ -11656,6 +11860,93 @@ func (response SendTestEmail429JSONResponse) VisitSendTestEmailResponse(w http.R
 	return err
 }
 
+type SearchMembersRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  SearchMembersParams
+}
+
+type SearchMembersResponseObject interface {
+	VisitSearchMembersResponse(w http.ResponseWriter) error
+}
+
+type SearchMembers200JSONResponse MemberSearchResults
+
+func (response SearchMembers200JSONResponse) VisitSearchMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMembers400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SearchMembers400JSONResponse) VisitSearchMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMembers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SearchMembers401JSONResponse) VisitSearchMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMembers404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SearchMembers404JSONResponse) VisitSearchMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMembers429ResponseHeaders struct {
+	RetryAfter int
+}
+
+type SearchMembers429JSONResponse struct {
+	Body    Error
+	Headers SearchMembers429ResponseHeaders
+}
+
+func (response SearchMembers429JSONResponse) VisitSearchMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMembersRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -11702,6 +11993,20 @@ func (response ListMembers401JSONResponse) VisitListMembersResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembers403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListMembers403JSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11855,6 +12160,20 @@ func (response GetMember401JSONResponse) VisitGetMemberResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMember403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetMember403JSONResponse) VisitGetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12711,6 +13030,149 @@ func (response SetOrganizationDigest403JSONResponse) VisitSetOrganizationDigestR
 type SetOrganizationDigest404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response SetOrganizationDigest404JSONResponse) VisitSetOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrphanHandlingRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetOrphanHandlingResponseObject interface {
+	VisitGetOrphanHandlingResponse(w http.ResponseWriter) error
+}
+
+type GetOrphanHandling200JSONResponse OrphanHandling
+
+func (response GetOrphanHandling200JSONResponse) VisitGetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrphanHandling400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOrphanHandling400JSONResponse) VisitGetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrphanHandling401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOrphanHandling401JSONResponse) VisitGetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrphanHandling404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetOrphanHandling404JSONResponse) VisitGetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandlingRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetOrphanHandlingJSONRequestBody
+}
+
+type SetOrphanHandlingResponseObject interface {
+	VisitSetOrphanHandlingResponse(w http.ResponseWriter) error
+}
+
+type SetOrphanHandling200JSONResponse OrphanHandling
+
+func (response SetOrphanHandling200JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandling400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetOrphanHandling400JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandling401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetOrphanHandling401JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandling403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetOrphanHandling403JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrphanHandling404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetOrphanHandling404JSONResponse) VisitSetOrphanHandlingResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -13679,6 +14141,20 @@ func (response ListTeamMembers401JSONResponse) VisitListTeamMembersResponse(w ht
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamMembers403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListTeamMembers403JSONResponse) VisitListTeamMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15133,6 +15609,9 @@ type StrictServerInterface interface {
 	// SendTestEmail Send a test email through the Mail connection
 	// (POST /api/v1/orgs/{orgSlug}/mail-connection/test)
 	SendTestEmail(ctx context.Context, request SendTestEmailRequestObject) (SendTestEmailResponseObject, error)
+	// SearchMembers Search Organization members
+	// (GET /api/v1/orgs/{orgSlug}/member-search)
+	SearchMembers(ctx context.Context, request SearchMembersRequestObject) (SearchMembersResponseObject, error)
 	// ListMembers List Organization members
 	// (GET /api/v1/orgs/{orgSlug}/members)
 	ListMembers(ctx context.Context, request ListMembersRequestObject) (ListMembersResponseObject, error)
@@ -15172,6 +15651,12 @@ type StrictServerInterface interface {
 	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
 	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
 	SetOrganizationDigest(ctx context.Context, request SetOrganizationDigestRequestObject) (SetOrganizationDigestResponseObject, error)
+	// GetOrphanHandling Get the Organization's Orphan handling
+	// (GET /api/v1/orgs/{orgSlug}/orphan-handling)
+	GetOrphanHandling(ctx context.Context, request GetOrphanHandlingRequestObject) (GetOrphanHandlingResponseObject, error)
+	// SetOrphanHandling Change the Organization's Orphan handling
+	// (PUT /api/v1/orgs/{orgSlug}/orphan-handling)
+	SetOrphanHandling(ctx context.Context, request SetOrphanHandlingRequestObject) (SetOrphanHandlingResponseObject, error)
 	// PreviewSubscription Count what a rule would match
 	// (POST /api/v1/orgs/{orgSlug}/subscription-preview)
 	PreviewSubscription(ctx context.Context, request PreviewSubscriptionRequestObject) (PreviewSubscriptionResponseObject, error)
@@ -16824,6 +17309,33 @@ func (sh *strictHandler) SendTestEmail(w http.ResponseWriter, r *http.Request, o
 	}
 }
 
+// SearchMembers operation middleware
+func (sh *strictHandler) SearchMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params SearchMembersParams) {
+	var request SearchMembersRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SearchMembers(ctx, request.(SearchMembersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchMembers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchMembersResponseObject); ok {
+		if err := validResponse.VisitSearchMembersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMembers operation middleware
 func (sh *strictHandler) ListMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
 	var request ListMembersRequestObject
@@ -17201,6 +17713,65 @@ func (sh *strictHandler) SetOrganizationDigest(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrganizationDigestResponseObject); ok {
 		if err := validResponse.VisitSetOrganizationDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOrphanHandling operation middleware
+func (sh *strictHandler) GetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetOrphanHandlingRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOrphanHandling(ctx, request.(GetOrphanHandlingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrphanHandling")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrphanHandlingResponseObject); ok {
+		if err := validResponse.VisitGetOrphanHandlingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetOrphanHandling operation middleware
+func (sh *strictHandler) SetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetOrphanHandlingRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetOrphanHandlingJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetOrphanHandling(ctx, request.(SetOrphanHandlingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetOrphanHandling")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetOrphanHandlingResponseObject); ok {
+		if err := validResponse.VisitSetOrphanHandlingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -596,6 +596,22 @@ func (g *FakeGraph) SetClientSecretHint(tenantID, objectID, keyID uuid.UUID, hin
 	t.changed(a)
 }
 
+// SetClientSecretStart changes when Entra says a client secret started,
+// so tests can make one older or younger than it is.
+func (g *FakeGraph) SetClientSecretStart(tenantID, objectID, keyID uuid.UUID, start time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	a := g.mustApp(t, objectID)
+	for i := range a.app.ClientSecrets {
+		if a.app.ClientSecrets[i].KeyID == keyID {
+			s := start.UTC()
+			a.app.ClientSecrets[i].Start = &s
+		}
+	}
+	t.changed(a)
+}
+
 // RemoveClientSecret deletes a client secret from an app registration.
 func (g *FakeGraph) RemoveClientSecret(tenantID, objectID, keyID uuid.UUID) {
 	g.mu.Lock()

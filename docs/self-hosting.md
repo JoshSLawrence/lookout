@@ -146,6 +146,15 @@ to the sign-in page, which says how many seconds to wait, and answers an API
 client that asks for JSON with 429 and `Retry-After`. Each `api` replica
 counts on its own.
 
+Member search is limited the same way, per Account rather than per client
+IP: each Account that isn't an Organization admin may search members about
+30 times a minute, in bursts of up to 10, across all its Organizations, so
+search can't be used to rebuild the member directory
+([ADR-0012](adr/0012-member-directory-for-organization-admins.md)). Past
+that it answers 429 with `Retry-After`, and `api` logs `rate-limited a
+member search`. The budgets are held in memory, so each `api` replica counts
+on its own, and a restart resets them.
+
 IPv6 clients count by their `/64`, because one site usually holds a whole
 `/64` and could otherwise step around the limit by changing address. A
 holder of a larger prefix, such as a `/48`, gets one budget per `/64` in it;
@@ -1056,6 +1065,23 @@ tenant is rebuilt by sync, so it needs no backup of its own. Restoring an
 older backup does lose what Lookout did since: a rotation it made after the
 backup looks like a change made outside Lookout, so its binding may show as
 broken, to be repaired from the app registration's page.
+
+A backup, or a snapshot you clone, taken in the middle of a rotation can hold
+that rotation's attempt to create a client secret without the record that it
+succeeded. The restored database then sees an attempt that never resolved,
+and its first cleanup run's sweep would take the client secret that rotation
+created, which the original deployment may be using, for an orphaned client
+secret. So when you restore, or clone, set every Organization's **Orphan
+handling** to **Report only** in the restored database before you start the
+worker:
+
+```sql
+UPDATE organizations SET orphan_handling = 'report_only';
+```
+
+After the first cleanup run, ten minutes after the worker starts, check what
+it reported, and set Orphan handling back to Delete, on each Organization's
+defaults page, where you want it.
 
 ## Troubleshooting
 

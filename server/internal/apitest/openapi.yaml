@@ -35,12 +35,18 @@ tags:
   - name: accounts
     description: The signed-in Account, its Organizations and its Invitations.
   - name: organizations
-    description: An Organization and its members. Only its members can see it.
+    description: |
+      An Organization and its members. Only its members can see it. The
+      member directory, every member with their role, sign-ins and Teams,
+      is for Organization admins; other members search it by name
+      (ADR-0012).
   - name: teams
     description: |
       Teams in an Organization, their Team members and Team owners. Any
-      member can see them and create one. Team owners manage their Team, and
-      Organization admins can act as a Team owner of any Team.
+      member can see every Team, with its Team owners, and create one. A
+      Team's full member list is for its own Team members and Organization
+      admins (ADR-0012). Team owners manage their Team, and Organization
+      admins can act as a Team owner of any Team.
   - name: invitations
     description: Invitations to join an Organization, which Organization admins send.
   - name: defaults
@@ -480,6 +486,9 @@ paths:
     get:
       operationId: listMembers
       summary: List Organization members
+      description: |
+        Organization admins only (ADR-0012). Other members find people with
+        GET /api/v1/orgs/{orgSlug}/member-search instead.
       tags:
         - organizations
       parameters:
@@ -495,16 +504,85 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/member-search:
+    get:
+      operationId: searchMembers
+      summary: Search Organization members
+      description: |
+        Any member. Finds Organization members whose display name, email or
+        username contains `q`, ignoring case, such as to pick someone to add
+        to a Team. It returns only who they are: no role, sign-in times or
+        Teams (ADR-0012). Members whose display name starts with `q` come
+        first, then by display name. Only this Organization's members are
+        ever returned.
+
+        Each Account that isn't an Organization admin may search about 30
+        times a minute, in bursts of up to 10, so the search can't rebuild
+        the member directory; past that it answers 429
+        `member_search_rate_limited` with `Retry-After`. Organization admins
+        aren't limited.
+      tags:
+        - organizations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: q
+          in: query
+          required: true
+          description: |
+            What to look for: 2 to 100 characters, not counting spaces at
+            either end. It's matched as typed, so `%` and `_` match
+            themselves.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 100
+        - name: limit
+          in: query
+          description: The most members to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 20
+      responses:
+        "200":
+          description: The matching members, at most `limit` of them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberSearchResults"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          description: This Account searched members too often. The message says when to try again.
+          headers:
+            Retry-After:
+              description: Seconds until this Account can search again.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/orgs/{orgSlug}/members/{accountId}:
     get:
       operationId: getMember
       summary: Get an Organization member and their Teams
       description: |
-        Any member. The member, and each Team they're on with their role
-        there. `lastTeamOwner` marks the Teams where removing them from the
-        Organization needs a replacement Team owner.
+        Organization admins only (ADR-0012). The member, and each Team
+        they're on with their role there. `lastTeamOwner` marks the Teams
+        where removing them from the Organization needs a replacement Team
+        owner.
       tags:
         - organizations
       parameters:
@@ -521,6 +599,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
@@ -862,7 +942,11 @@ paths:
     get:
       operationId: listTeamMembers
       summary: List a Team's members
-      description: Any member. Every Team member and Team owner, with their last sign-in.
+      description: |
+        The Team's own Team members and Team owners, and Organization
+        admins. Every Team member and Team owner, with their last sign-in
+        for Organization admins only. Anyone else in the Organization gets 403 `team_member_required`:
+        they see only the Team's owners, in the Team's `owners` (ADR-0012).
       tags:
         - teams
       parameters:
@@ -879,6 +963,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     post:
@@ -1483,6 +1569,74 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/orphan-handling:
+    get:
+      operationId: getOrphanHandling
+      summary: Get the Organization's Orphan handling
+      description: |
+        Any member. What Lookout does with an orphaned client secret it
+        finds, one it created on an app registration but never received
+        the value of: `delete` it from Entra, the default, or
+        `report_only`, which leaves it in Entra, shows it as orphaned and
+        emails the app registration's Recipients about it once. It applies
+        to every orphaned client secret Lookout finds: in a rotation, in a
+        self-rotation and in the sweep each cleanup run makes. Teams can't
+        override it.
+      tags:
+        - defaults
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Organization's Orphan handling.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrphanHandling"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setOrphanHandling
+      summary: Change the Organization's Orphan handling
+      description: |
+        Organization admins only. It applies from the next orphaned client
+        secret Lookout finds, and the next cleanup run. Switching to
+        `delete` deletes the orphaned client secrets already reported, and
+        switching to `report_only` reports, once, those Entra wouldn't
+        delete. A change is audited; saving the same handling again records
+        nothing.
+      tags:
+        - defaults
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrphanHandling"
+      responses:
+        "200":
+          description: The Organization's Orphan handling, as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrphanHandling"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/organization-digest:
     get:
       operationId: getOrganizationDigest
@@ -1874,6 +2028,11 @@ paths:
         - name: hasExpiredClientSecrets
           in: query
           description: Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one.
+          schema:
+            type: boolean
+        - name: hasOrphanedClientSecrets
+          in: query
+          description: Only app registrations with (true), or without (false), an orphaned client secret that Lookout found and left in Entra (`orphaned` on the client secret).
           schema:
             type: boolean
         - name: writeAccess
@@ -4137,6 +4296,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Member"
+    MemberSearchResults:
+      type: object
+      additionalProperties: false
+      required:
+        - accounts
+      properties:
+        accounts:
+          type: array
+          maxItems: 20
+          description: The matching Organization members' Accounts.
+          items:
+            $ref: "#/components/schemas/AccountSummary"
     SetMemberRoleRequest:
       type: object
       additionalProperties: false
@@ -4223,7 +4394,11 @@ components:
           description: How many Team members and Team owners it has.
         owners:
           type: array
-          description: The Team owners, by name. There's always at least one.
+          description: |
+            The Team owners, by name. There's always at least one. Every
+            Organization member sees them, so they know whom to ask about
+            the Team; its other members are listed only to its own Team
+            members and Organization admins (ADR-0012).
           minItems: 1
           items:
             $ref: "#/components/schemas/AccountName"
@@ -4293,7 +4468,6 @@ components:
         - account
         - role
         - addedAt
-        - lastSignInAt
       properties:
         account:
           $ref: "#/components/schemas/AccountSummary"
@@ -4305,6 +4479,9 @@ components:
         lastSignInAt:
           type: string
           format: date-time
+          description: |
+            When they last signed in. Only Organization admins see it
+            (ADR-0012); for anyone else it's left out.
     TeamMemberList:
       type: object
       additionalProperties: false
@@ -4872,6 +5049,25 @@ components:
       properties:
         timeZone:
           $ref: "#/components/schemas/TimeZoneName"
+    OrphanHandling:
+      type: object
+      additionalProperties: false
+      description: What Lookout does with an orphaned client secret it finds.
+      required:
+        - handling
+      properties:
+        handling:
+          type: string
+          enum:
+            - delete
+            - report_only
+          description: |
+            `delete` deletes it from Entra, audits it and lists it in the
+            next digests, emailing no one at the time. `report_only` leaves
+            it in Entra, shows it as orphaned, audits it, emails its app
+            registration's Recipients once (Organization admins, for a
+            connection's app registration) and lists it in the next
+            digests.
     TeamDigest:
       type: object
       additionalProperties: false
@@ -5492,6 +5688,7 @@ components:
         - endAt
         - managed
         - superseded
+        - orphaned
       properties:
         id:
           type: string
@@ -5525,6 +5722,13 @@ components:
             until it expires and is then cleaned up, so it's expected to
             expire and doesn't count towards `nextExpiryAt` or the master
             list's expiry filters.
+        orphaned:
+          type: boolean
+          description: |
+            Whether it's an orphaned client secret that Lookout found and
+            left in Entra: one Lookout created but never received the value
+            of, so nothing holds it. Lookout leaves one under Orphan
+            handling `report_only`, or while Entra won't delete it.
     Certificate:
       type: object
       additionalProperties: false

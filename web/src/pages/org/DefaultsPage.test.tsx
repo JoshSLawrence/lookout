@@ -16,6 +16,7 @@ function useDefaults(entraTenants: EntraTenant[] = []) {
     handlers.orgDefaults(builtinDefaults()),
     handlers.entraTenants({ entraTenants }),
     handlers.orgTimeZone("UTC"),
+    handlers.orphanHandling("delete"),
     handlers.rotationOverrides(),
   );
 }
@@ -283,6 +284,55 @@ describe("Organization defaults", () => {
       timeZone: [{ timeZone: "Europe/London" }],
     });
     expect(save).toBeDisabled();
+  });
+
+  it("saves the Orphan handling with the save bar, and says what each choice does", async () => {
+    const sent: unknown[] = [];
+    useDefaults();
+    server.use(
+      handlers.setOrphanHandling((body) => {
+        sent.push(body);
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const handling = await screen.findByRole("combobox", { name: "Orphan handling" });
+    expect(handling).toHaveValue("delete");
+    expect(handling).toHaveAccessibleDescription(/Delete removes each orphaned client secret/);
+
+    await userEvent.selectOptions(handling, "report_only");
+    expect(handling).toHaveAccessibleDescription(/emails its app registration’s Recipients/);
+    expect(screen.getByText("You have unsaved changes.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    expect(sent).toEqual([{ handling: "report_only" }]);
+    expect(handling).toHaveValue("report_only");
+  });
+
+  it("says which parts saved when the Orphan handling doesn’t", async () => {
+    useDefaults();
+    server.use(
+      handlers.setOrgTimeZone(),
+      http.put("*/api/v1/orgs/:orgSlug/orphan-handling", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    renderApp("/o/contoso/defaults");
+    await userEvent.selectOptions(
+      await screen.findByRole("combobox", { name: "Organization time zone" }),
+      "Europe/London",
+    );
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Orphan handling" }),
+      "report_only",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Time zone saved; the Orphan handling didn’t save: Lookout couldn’t reach its database. Try again.",
+    );
   });
 
   describe("when one half of a save fails", () => {

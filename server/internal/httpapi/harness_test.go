@@ -43,6 +43,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -93,9 +94,13 @@ type harness struct {
 	// selfRotator looks after connection client secrets, as the worker
 	// does; checkSelfRotations runs it.
 	selfRotator *selfrotation.Rotator
-	// hooks run in the middle of the rotator's calls to Entra and Key
-	// Vault.
+	// hooks run in the middle of the rotator's and the self-rotator's
+	// calls to Entra and Key Vault.
 	hooks *hooks
+	// writes records every call Lookout makes to Entra's addPassword and
+	// removePassword, and to Key Vault, from the API, the rotator and the
+	// self-rotator alike.
+	writes *writeRecorder
 	// recorder records notification events, as the api and worker do, and
 	// lifecycle fires the scheduled ones, as the worker does.
 	recorder  *notify.Recorder
@@ -144,6 +149,9 @@ type harnessOptions struct {
 	// signInStarts, if set, rate-limits sign-in starts. Most tests sign in
 	// often enough to need none.
 	signInStarts *ratelimit.Keyed
+	// memberSearches, if set, rate-limits member searches. Most tests
+	// search too little to need it.
+	memberSearches *ratelimit.Keyed
 	// clientIP finds each request's client IP.
 	clientIP clientip.Resolver
 }
@@ -189,6 +197,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if opts.liveGraph != nil {
 		reach = opts.liveGraph
 	}
+	writes := &writeRecorder{}
+	reach = scopeGraph{Graph: reach, r: writes}
 	entraTenants := entra.New(pool, keys, reach, log)
 	if opts.tenants == nil {
 		opts.tenants = entraTenants
@@ -215,6 +225,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if opts.liveKeyVault != nil {
 		vault = opts.liveKeyVault
 	}
+	vault = scopeKeyVault{KeyVault: vault, r: writes}
 	hk := &hooks{}
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
 		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: hookKeyVault{KeyVault: vault, h: hk},
@@ -227,7 +238,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.OnSynced = rotator.Reconcile
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
-		Keys: keys, Graph: reach, Recorder: recorder, PublicBaseURL: base, Log: log,
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, Recorder: recorder, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +263,9 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
+		Orphans:         orphans.New(pool),
 		SignInStarts:    opts.signInStarts,
+		MemberSearches:  opts.memberSearches,
 		ClientIP:        opts.clientIP,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
@@ -277,7 +290,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		graph: graph, syncer: syncer,
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
 		selfRotator: selfRotator,
-		keyVault:    fakeVault, rotator: rotator, hooks: hk,
+		keyVault:    fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
 		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
 	}

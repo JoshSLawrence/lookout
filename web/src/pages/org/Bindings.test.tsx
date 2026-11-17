@@ -56,6 +56,7 @@ const payrollProd: ClientSecret = {
   endAt: "2027-01-01T00:00:00Z",
   managed: false,
   superseded: false,
+  orphaned: false,
 };
 
 const app: AppRegistration = {
@@ -490,6 +491,7 @@ describe("a Broken binding", () => {
     endAt: "2027-02-01T00:00:00Z",
     managed: false,
     superseded: false,
+    orphaned: false,
   };
 
   it("says so, and repairs it by adopting another client secret", async () => {

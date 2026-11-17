@@ -5,15 +5,18 @@ import {
   ValidationFailedError,
   type EntraTenant,
   type OrganizationDefaults,
+  type OrphanHandling,
 } from "../../api/client";
 import {
   entraTenantsQuery,
   orgDefaultsQuery,
   orgQuery,
   orgTimeZoneQuery,
+  orphanHandlingQuery,
   rotationOverridesQuery,
   setOrgDefaults,
   setOrgTimeZone,
+  setOrphanHandling,
 } from "../../api/queries";
 import { describeOverride, plural } from "../../labels";
 import { timeZoneOptions } from "../../timeZones";
@@ -40,13 +43,15 @@ import {
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
- * The Organization defaults and their locks, and the Organization's time
- * zone, for Organization admins: one form, with one save bar.
+ * The Organization defaults and their locks, the Organization's time zone
+ * and its Orphan handling, for Organization admins: one form, with one save
+ * bar.
  */
 export function DefaultsPage() {
   const orgSlug = useOrgSlug();
   const defaults = useQuery(orgDefaultsQuery(orgSlug));
   const timeZone = useQuery(orgTimeZoneQuery(orgSlug));
+  const orphanHandling = useQuery(orphanHandlingQuery(orgSlug));
   // For checking the Lifetimes as people type. If they don't load, the API
   // still checks them on save.
   const tenants = useQuery(entraTenantsQuery(orgSlug));
@@ -65,6 +70,7 @@ export function DefaultsPage() {
           orgSlug={orgSlug}
           saved={defaults.data}
           timeZone={timeZone}
+          orphanHandling={orphanHandling}
           policies={policiesOf(tenants.data ?? [])}
         />
       )}
@@ -179,20 +185,24 @@ function DefaultsForm({
   orgSlug,
   saved,
   timeZone,
+  orphanHandling,
   policies,
 }: {
   orgSlug: string;
   saved: OrganizationDefaults;
   /** The Organization's time zone, saved with the defaults. */
   timeZone: UseQueryResult<string>;
+  /** The Organization's Orphan handling, saved with the defaults too. */
+  orphanHandling: UseQueryResult<OrphanHandling>;
   policies: TenantPolicy[];
 }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(() => draftOf(saved));
   // Unset until the person chooses one; until then it's the saved one.
   const [timeZoneDraft, setTimeZoneDraft] = useState<string>();
-  // What the last save did, half by half, until the next change.
-  const [outcome, setOutcome] = useState<SaveHalf[] | null>(null);
+  const [orphanDraft, setOrphanDraft] = useState<OrphanHandling>();
+  // What the last save did, part by part, until the next change.
+  const [outcome, setOutcome] = useState<SavePart[] | null>(null);
   const saveDefaults = useMutation({
     mutationFn: (d: OrganizationDefaults) => setOrgDefaults(orgSlug, d),
     onSuccess: async (d) => {
@@ -218,7 +228,14 @@ function DefaultsForm({
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
     },
   });
-  const saving = saveDefaults.isPending || saveTimeZone.isPending;
+  const saveOrphanHandling = useMutation({
+    mutationFn: (h: OrphanHandling) => setOrphanHandling(orgSlug, h),
+    onSuccess: (h) => {
+      setOrphanDraft(undefined);
+      queryClient.setQueryData(orphanHandlingQuery(orgSlug).queryKey, h);
+    },
+  });
+  const saving = saveDefaults.isPending || saveTimeZone.isPending || saveOrphanHandling.isPending;
 
   const update = (change: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...change }));
@@ -264,18 +281,21 @@ function DefaultsForm({
   const clearing = (overrides.data ?? []).filter((o) => locking.has(o.field));
   const defaultsChanged = JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
   const timeZoneChanged = timeZoneDraft !== undefined && timeZoneDraft !== timeZone.data;
-  const changed = defaultsChanged || timeZoneChanged;
+  const orphanChanged = orphanDraft !== undefined && orphanDraft !== orphanHandling.data;
+  const changed = defaultsChanged || timeZoneChanged || orphanChanged;
 
-  // The defaults and the time zone save separately, so either can fail
-  // alone. The half that saved resets its draft; the other stays unsaved.
+  // The defaults, the time zone and the Orphan handling save separately, so
+  // any can fail alone. A part that saved resets its draft; the others stay
+  // unsaved.
   const submit = async () => {
     if (invalid || !changed) return;
-    const halves: [SaveHalf["name"], Promise<unknown>][] = [];
-    if (defaultsChanged && defaults) halves.push(["defaults", saveDefaults.mutateAsync(defaults)]);
-    if (timeZoneChanged) halves.push(["time zone", saveTimeZone.mutateAsync(timeZoneDraft)]);
-    const results = await Promise.allSettled(halves.map(([, saving]) => saving));
+    const parts: [SavePart["name"], Promise<unknown>][] = [];
+    if (defaultsChanged && defaults) parts.push(["defaults", saveDefaults.mutateAsync(defaults)]);
+    if (timeZoneChanged) parts.push(["time zone", saveTimeZone.mutateAsync(timeZoneDraft)]);
+    if (orphanChanged) parts.push(["Orphan handling", saveOrphanHandling.mutateAsync(orphanDraft)]);
+    const results = await Promise.allSettled(parts.map(([, saving]) => saving));
     setOutcome(
-      halves.map(([name], i) => {
+      parts.map(([name], i) => {
         const r = results[i];
         return {
           name,
@@ -458,6 +478,23 @@ function DefaultsForm({
             }}
           />
         </Card>
+
+        <Card
+          title="Orphaned client secrets"
+          description="Client secrets Lookout created but never received the value of, such as when Microsoft Graph’s answer was lost, so no Key Vault secret or Lookout connection holds them."
+        >
+          <OrphanHandlingSetting
+            query={orphanHandling}
+            value={orphanDraft ?? orphanHandling.data}
+            disabled={saving}
+            error={saveOrphanHandling.error}
+            onChange={(h) => {
+              setOrphanDraft(h);
+              setOutcome(null);
+              saveOrphanHandling.reset();
+            }}
+          />
+        </Card>
       </div>
 
       {clearing.length > 0 && (
@@ -482,31 +519,33 @@ function DefaultsForm({
   );
 }
 
-/** One of the two things the save bar saves, and why it failed, if it did. */
-interface SaveHalf {
-  name: "defaults" | "time zone";
+/** One of the things the save bar saves, and why it failed, if it did. */
+interface SavePart {
+  name: "defaults" | "time zone" | "Orphan handling";
   error: Error | null;
 }
 
 /**
- * What a save that failed, in whole or in part, did: which half saved and
- * why the other didn't. Nothing when all of it saved, or when only the
+ * What a save that failed, in whole or in part, did: which parts saved and
+ * why the others didn't. Nothing when all of it saved, or when only the
  * defaults were saved and the API refused them, as its reasons are shown
  * against their settings.
  */
-function describeFailure(outcome: SaveHalf[]): string | null {
+function describeFailure(outcome: SavePart[]): string | null {
   const failed = outcome.filter((h) => h.error);
   const [only] = outcome;
   if (failed.length === 0) return null;
   if (outcome.length === 1 && only?.error instanceof ValidationFailedError) return null;
-  const why = (h: SaveHalf) =>
+  const why = (h: SavePart) =>
     `the ${h.name} didn’t save: ${
       h.error instanceof ValidationFailedError
         ? "fix the settings marked above."
         : (h.error?.message ?? "")
     }`;
-  const saved = outcome.find((h) => !h.error);
-  if (saved && failed[0]) return `${capitalize(saved.name)} saved; ${why(failed[0])}`;
+  const saved = outcome.filter((h) => !h.error).map((h) => h.name);
+  if (saved.length > 0) {
+    return `${capitalize(saved.join(" and "))} saved; ${failed.map(why).join("; ")}`;
+  }
   return failed.map((h) => capitalize(why(h))).join(" ");
 }
 
@@ -528,7 +567,7 @@ function SaveBar({
   changed: boolean;
   invalid: boolean;
   saving: boolean;
-  outcome: SaveHalf[] | null;
+  outcome: SavePart[] | null;
 }) {
   const saved = outcome !== null && outcome.every((h) => !h.error);
   const failure = outcome && describeFailure(outcome);
@@ -728,6 +767,63 @@ function TimeZoneSetting({
             {timeZoneOptions(value).map((tz) => (
               <option key={tz} value={tz}>
                 {tz}
+              </option>
+            ))}
+          </Select>
+        )
+      }
+    />
+  );
+}
+
+const orphanHandlingLabels: Record<OrphanHandling, string> = {
+  delete: "Delete",
+  report_only: "Report only",
+};
+
+/**
+ * The Organization's Orphan handling: what Lookout does with an orphaned
+ * client secret it finds, in a rotation, a self-rotation or a cleanup run.
+ * It saves with the defaults.
+ */
+function OrphanHandlingSetting({
+  query,
+  value,
+  disabled,
+  error,
+  onChange,
+}: {
+  query: UseQueryResult<OrphanHandling>;
+  value: OrphanHandling | undefined;
+  disabled: boolean;
+  error: Error | null;
+  onChange: (h: OrphanHandling) => void;
+}) {
+  return (
+    <Setting
+      label="Orphan handling"
+      help={
+        value === "report_only"
+          ? "Report only leaves each orphaned client secret in Entra, marks it Orphaned, and emails its app registration’s Recipients about it once (Organization admins, for a connection’s). Digests list it. It applies to the whole Organization, so Teams can’t override it."
+          : "Delete removes each orphaned client secret from Entra, by the next cleanup run, records it in the audit log and lists it in the next digests, emailing no one at the time. It applies to the whole Organization, so Teams can’t override it."
+      }
+      errors={error ? [error.message] : query.error ? [query.error.message] : []}
+      input={(props) =>
+        value === undefined ? (
+          query.isPending && <Skeleton className="h-[34px] w-40 max-w-full" />
+        ) : (
+          <Select
+            {...props}
+            className="max-w-40"
+            value={value}
+            disabled={disabled}
+            onChange={(e) => {
+              onChange(e.target.value as OrphanHandling);
+            }}
+          >
+            {(Object.keys(orphanHandlingLabels) as OrphanHandling[]).map((h) => (
+              <option key={h} value={h}>
+                {orphanHandlingLabels[h]}
               </option>
             ))}
           </Select>

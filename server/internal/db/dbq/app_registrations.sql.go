@@ -337,7 +337,7 @@ func (q *Queries) ListCertificatesOf(ctx context.Context, appRegistrationIds []u
 }
 
 const listClientSecretsOf = `-- name: ListClientSecretsOf :many
-SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, managed, superseded FROM client_secret_view
+SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, managed, superseded, orphaned FROM client_secret_view
 WHERE app_registration_id = ANY ($1::uuid[])
 ORDER BY app_registration_id, end_at NULLS LAST, key_id
 `
@@ -363,6 +363,7 @@ func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []
 			&i.FirstSyncedAt,
 			&i.Managed,
 			&i.Superseded,
+			&i.Orphaned,
 		); err != nil {
 			return nil, err
 		}
@@ -374,19 +375,21 @@ func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []
 	return items, nil
 }
 
-const listEntraTenantsWithBindings = `-- name: ListEntraTenantsWithBindings :many
+const listEntraTenantsToReread = `-- name: ListEntraTenantsToReread :many
 SELECT DISTINCT a.entra_tenant_id
-FROM rotation_bindings b
-JOIN app_registrations a ON a.id = b.app_registration_id
+FROM app_registrations a
 WHERE a.deleted_in_entra_at IS NULL
+  AND (EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id)
+    OR EXISTS (SELECT 1 FROM client_secret_attempts x WHERE x.app_registration_id = a.id AND x.resolved_at IS NULL))
 ORDER BY a.entra_tenant_id
 `
 
-// The Entra tenants with at least one Rotation binding on an app
-// registration that isn't deleted in Entra: those a cleanup run re-reads
-// the client secrets of.
-func (q *Queries) ListEntraTenantsWithBindings(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listEntraTenantsWithBindings)
+// The Entra tenants with at least one app registration, not deleted in
+// Entra, that has a Rotation binding or an addPassword attempt that never
+// resolved: those a cleanup run re-reads the client secrets of, and sweeps
+// for orphaned client secrets.
+func (q *Queries) ListEntraTenantsToReread(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listEntraTenantsToReread)
 	if err != nil {
 		return nil, err
 	}
