@@ -293,7 +293,7 @@ func sampleDigest() DigestData {
 			digestItem("Rotated", at(-6, 0), "Payroll API", "",
 				"Rotated into the Key Vault secret payroll-client-secret in "+sampleVaultURI+". The new client secret has key ID "+sampleKeyID+"."),
 		},
-		ListURL: sampleTeamListURL + "&managed=true&sort=nextExpiry",
+		ListURL: sampleTeamListURL + "&managed=true&sort=nextExpiry", ListLabel: "Open the master list",
 	}
 	d.Upcoming = DigestSection{
 		Total:  2,
@@ -305,7 +305,7 @@ func sampleDigest() DigestData {
 			digestItem("Expiry", at(4, 0), "Fabrikam Connector", "",
 				"The unmanaged client secret fabrikam-sync (key ID "+sampleOldKeyID+") expires. No Rotation binding manages it."),
 		},
-		ListURL: sampleTeamListURL + "&expiringWithinDays=5&sort=nextExpiry",
+		ListURL: sampleTeamListURL + "&expiringWithinDays=5&sort=nextExpiry", ListLabel: "Open the master list",
 	}
 	return d
 }
@@ -355,7 +355,7 @@ func organizationDigest() DigestData {
 			digestItem("Deleted in Entra", at(0, -20), "Fabrikam Connector", "Payments",
 				"Deleted in Entra, so its Rotation bindings are paused: fabrikam-sync in "+sampleVaultURI+". Unless it's restored, Lookout drops it on 16 Dec 2026."),
 		},
-		ListURL:    sampleBaseURL + "/o/contoso/audit",
+		ListURL: sampleBaseURL + "/o/contoso/audit", ListLabel: "Open the audit log",
 		Skipped:    1,
 		SkippedURL: sampleBaseURL + "/o/contoso/audit",
 	}
@@ -366,7 +366,7 @@ func organizationDigest() DigestData {
 			digestItem("Cleanup", at(0, 6), "Payroll API", "Payments",
 				"Cleanup deletes the superseded client secret payroll-prod (key ID "+sampleOldKeyID+") of the Key Vault secret payroll-client-secret from Entra when it expires."),
 		},
-		ListURL: sampleBaseURL + "/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry",
+		ListURL: sampleBaseURL + "/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry", ListLabel: "Open the master list",
 	}
 	return d
 }

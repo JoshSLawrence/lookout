@@ -55,9 +55,13 @@ type DigestSection struct {
 	// Organization digest. It's empty for anyone who can't open either, and
 	// then the digest doesn't point anywhere.
 	SkippedURL string `json:"skippedUrl,omitempty"`
-	// ListURL is the master list, filtered to what the section covers, for
-	// the rest.
+	// ListURL is where in Lookout to look further: the master list,
+	// filtered as closely as it fits what the section covers, or a page
+	// ListLabel names.
 	ListURL string `json:"listUrl,omitempty"`
+	// ListLabel is the link to ListURL, naming where it goes, such as
+	// "Open the master list". Empty means "Open Lookout".
+	ListLabel string `json:"listLabel,omitempty"`
 }
 
 // MaxDigestItems is how many items each section of a digest lists.
@@ -138,10 +142,12 @@ type digestSectionView struct {
 	// Pills are its counts, and Counts the same as text.
 	Pills  []pillView
 	Counts string
-	// Table lists its items, if it has any.
-	Table *itemTableView
-	// SeeAll links to the rest in Lookout, and SeeAllText says the same,
-	// with the URL, in the text part.
+	// Table lists its items, if it has any, cut to fit; TextRows are the
+	// same items for the text part, cut only if they run away.
+	Table    *itemTableView
+	TextRows []itemRow
+	// SeeAll says how many more there are and links to ListURL;
+	// SeeAllText says the same, with the URL, in the text part.
 	SeeAll     richText
 	SeeAllText string
 	// Skipped says how many events Lookout couldn't read, if any, and
@@ -149,6 +155,23 @@ type digestSectionView struct {
 	// same, with the URL, in the text part.
 	Skipped     richText
 	SkippedText string
+}
+
+// listed implements itemLimiter: the most items a section lists.
+func (d DigestData) listed() int {
+	return max(len(d.Since.Items), len(d.Upcoming.Items))
+}
+
+// withItems implements itemLimiter: a copy whose sections list at most n
+// items each, counting the rest in More.
+func (d DigestData) withItems(n int) any {
+	for _, s := range []*DigestSection{&d.Since, &d.Upcoming} {
+		if len(s.Items) > n {
+			s.More += len(s.Items) - n
+			s.Items = s.Items[:n]
+		}
+	}
+	return &d
 }
 
 // footerLink is a Team digest's settings, which the footer links to. An
@@ -198,12 +221,12 @@ func newDigestView(d DigestData) (digestView, error) {
 		look = "Check the " + d.TeamName + " Team’s Activity"
 	}
 	since, err := newDigestSection(d.Since, clock, "Since the last digest", clock.period(d.PeriodStart, d.PeriodEnd),
-		"Events since the last digest", "See all %d in Lookout", look)
+		"Events since the last digest", look)
 	if err != nil {
 		return digestView{}, err
 	}
 	upcoming, err := newDigestSection(d.Upcoming, clock, "Coming up before the next digest", "Until "+clock.at(d.NextDigestAt, true),
-		"Due before the next digest", "See all %d upcoming in Lookout", look)
+		"Due before the next digest", look)
 	if err != nil {
 		return digestView{}, err
 	}
@@ -212,11 +235,32 @@ func newDigestView(d DigestData) (digestView, error) {
 	return v, nil
 }
 
+// The lengths, in characters, at which a digest item's values are cut
+// with an ellipsis: in the HTML, so that a digest of long names stays
+// within Gmail's limit, and in the text part, which only a runaway value
+// reaches.
+const (
+	maxItemName        = 120
+	maxItemContext     = 80
+	maxItemDetail      = 400
+	maxItemTextName    = 500
+	maxItemTextContext = 300
+	maxItemTextDetail  = 2000
+)
+
+// truncate cuts s to at most n characters, ending in an ellipsis if it
+// cut anything.
+func truncate(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n-1]) + "…"
+}
+
 // newDigestSection lays out the section s under heading, with aside on its
-// right. Its table has caption, and seeAll, a format taking the section's
-// total, is the link to the rest; to one thing, it's "See it in Lookout".
-// look is the text of the link to s.SkippedURL.
-func newDigestSection(s DigestSection, clock digestClock, heading, aside, caption, seeAll, look string) (digestSectionView, error) {
+// right. Its table has caption. look is the text of the link to
+// s.SkippedURL.
+func newDigestSection(s DigestSection, clock digestClock, heading, aside, caption, look string) (digestSectionView, error) {
 	v := digestSectionView{
 		Heading: heading, Rule: strings.Repeat("-", utf8.RuneCountInString(heading)), Aside: aside,
 		Any: s.Total > 0 || len(s.Items) > 0,
@@ -235,14 +279,18 @@ func newDigestSection(s DigestSection, clock digestClock, heading, aside, captio
 	v.Counts = strings.Join(counts, " · ")
 	if len(s.Items) > 0 {
 		rows := make([]itemRow, len(s.Items))
+		v.TextRows = make([]itemRow, len(s.Items))
 		for i, it := range s.Items {
-			rows[i] = itemRow{
-				When: clock.at(it.At, false), What: it.What, Name: it.AppRegistrationName, URL: it.URL,
-				Detail: it.Detail, Danger: digestDangerWhats[it.What],
-			}
+			row := itemRow{When: clock.at(it.At, false), What: it.What, URL: it.URL, Danger: digestDangerWhats[it.What]}
+			context := ""
 			if it.TeamName != "" {
-				rows[i].Context = it.TeamName + " Team"
+				context = it.TeamName + " Team"
 			}
+			rows[i], v.TextRows[i] = row, row
+			rows[i].Name, rows[i].Context, rows[i].Detail =
+				truncate(it.AppRegistrationName, maxItemName), truncate(context, maxItemContext), truncate(it.Detail, maxItemDetail)
+			v.TextRows[i].Name, v.TextRows[i].Context, v.TextRows[i].Detail =
+				truncate(it.AppRegistrationName, maxItemTextName), truncate(context, maxItemTextContext), truncate(it.Detail, maxItemTextDetail)
 		}
 		t, err := newItemTable(caption, rows)
 		if err != nil {
@@ -251,26 +299,29 @@ func newDigestSection(s DigestSection, clock digestClock, heading, aside, captio
 		v.Table = &t
 	}
 	if v.Any {
-		label := fmt.Sprintf(seeAll, s.Total)
-		if s.Total == 1 {
-			label = "See it in Lookout"
-		}
+		// The link names where it goes, rather than promising a page of
+		// the section's events: none lists exactly those.
+		more := ""
 		switch {
-		case s.ListURL != "" && s.More > 0:
-			rest := fmt.Sprintf(", including the %d not listed here", s.More)
-			v.SeeAll = richText{Parts: []textPart{{Text: label, URL: s.ListURL}, {Text: rest + "."}}}
-			v.SeeAllText = label + rest + ":\n" + s.ListURL
-		case s.ListURL != "":
-			v.SeeAll = richText{Parts: []textPart{{Text: label, URL: s.ListURL}}}
-			v.SeeAllText = label + ":\n" + s.ListURL
 		case s.More == 1:
-			v.SeeAllText = "1 more isn’t listed here."
+			more = "1 more isn’t listed here."
 		case s.More > 1:
-			v.SeeAllText = fmt.Sprintf("%d more aren’t listed here.", s.More)
+			more = fmt.Sprintf("%d more aren’t listed here.", s.More)
 		}
-		if len(v.SeeAll.Parts) == 0 && v.SeeAllText != "" {
-			v.SeeAll = richText{Parts: []textPart{{Text: v.SeeAllText}}}
+		var parts []textPart
+		var text []string
+		if more != "" {
+			parts, text = append(parts, textPart{Text: more}), append(text, more)
 		}
+		if s.ListURL != "" {
+			label := cmp.Or(s.ListLabel, "Open Lookout")
+			if more != "" {
+				parts = append(parts, textPart{Text: " "})
+			}
+			parts = append(parts, textPart{Text: label, URL: s.ListURL}, textPart{Text: "."})
+			text = append(text, label+":\n"+s.ListURL)
+		}
+		v.SeeAll, v.SeeAllText = richText{Parts: parts}, strings.Join(text, "\n")
 	}
 	if s.Skipped > 0 {
 		text := fmt.Sprintf("Lookout couldn’t read %d more events, so they’re left out.", s.Skipped)

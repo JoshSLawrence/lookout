@@ -20,7 +20,7 @@ Sun 15 Nov, 19:46 · Expired · Legacy Reporting
 Sun 15 Nov, 08:46 · Deleted in Entra · Fabrikam Connector (Payments Team)
   Deleted in Entra, so its Rotation bindings are paused: fabrikam-sync in https://contoso-payments.vault.azure.net/. Unless it's restored, Lookout drops it on 16 Dec 2026.
 
-See all 4 in Lookout:
+Open the audit log:
 https://lookout.contoso.example/o/contoso/audit
 
 Lookout couldn’t read 1 more event, so it’s left out. Check the audit log:
@@ -34,7 +34,7 @@ Cleanups 1
 Mon 16 Nov, 10:46 · Cleanup · Payroll API (Payments Team)
   Cleanup deletes the superseded client secret payroll-prod (key ID 9a8b0000-0000-4000-8000-000000000002) of the Key Vault secret payroll-client-secret from Entra when it expires.
 
-See it in Lookout:
+Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry
 
 Change this digest’s settings:

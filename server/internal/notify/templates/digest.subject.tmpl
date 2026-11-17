@@ -1,2 +1,4 @@
 {{if eq .Cadence "daily"}}Daily{{else}}Weekly{{end}} {{if .TeamName}}Team digest for {{.TeamName}}{{else}}Organization digest for {{.OrganizationName}}{{end}}:
-{{.Since.Total}} since the last digest, {{.Upcoming.Total}} coming up
+{{if or .Since.Total .Upcoming.Total (not .Since.Skipped)}}{{.Since.Total}} since the last digest, {{.Upcoming.Total}} coming up
+{{- else}}{{.Since.Skipped}} {{if eq .Since.Skipped 1}}event{{else}}events{{end}} Lookout couldn’t read
+{{- end}}
