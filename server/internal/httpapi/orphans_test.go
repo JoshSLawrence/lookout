@@ -816,3 +816,33 @@ func TestRotationYieldsToASweepsClaim(t *testing.T) {
 		t.Errorf("%d pending client secrets: a claimed one was tracked", n)
 	}
 }
+
+// TestSelfRotationYieldsToASweepsClaim covers a sweep claiming a
+// self-rotation's attempt between Graph creating the client secret and the
+// self-rotation storing it: the self-rotation stores nothing and never
+// switches to it.
+func TestSelfRotationYieldsToASweepsClaim(t *testing.T) {
+	o := newSelfRotationOrg(t)
+	h := o.h
+	id := h.entraSelfRotationID(o.contoso)
+	claimed := ""
+	h.hooks.afterAddPassword = func(name string) {
+		claimed = name
+		h.exec(`UPDATE client_secret_attempts SET resolved_at = now() WHERE display_name = $1`, name)
+	}
+	defer func() { h.hooks.afterAddPassword = nil }()
+	_, err := h.selfRotate(id, true)
+	if claimed == "" {
+		t.Fatal("the self-rotation never created a client secret")
+	}
+	var failure *selfrotation.RotationError
+	if !errors.As(err, &failure) || !strings.Contains(failure.Message, "orphan sweep took") {
+		t.Fatalf("self-rotation = %v, want a failure saying a sweep claimed its client secret", err)
+	}
+	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE pending_key_id IS NOT NULL`); n != 0 {
+		t.Errorf("%d pending client secrets stored after a sweep claimed it", n)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'connection.rotated'`); n != 0 {
+		t.Errorf("the self-rotation switched to a claimed client secret (%d rotations audited)", n)
+	}
+}

@@ -94,8 +94,8 @@ type harness struct {
 	// selfRotator looks after connection client secrets, as the worker
 	// does; checkSelfRotations runs it.
 	selfRotator *selfrotation.Rotator
-	// hooks run in the middle of the rotator's calls to Entra and Key
-	// Vault.
+	// hooks run in the middle of the rotator's and the self-rotator's
+	// calls to Entra and Key Vault.
 	hooks *hooks
 	// recorder records notification events, as the api and worker do, and
 	// lifecycle fires the scheduled ones, as the worker does.
@@ -228,7 +228,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.OnSynced = rotator.Reconcile
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
-		Keys: keys, Graph: reach, Recorder: recorder, PublicBaseURL: base, Log: log,
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, Recorder: recorder, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
