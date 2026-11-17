@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import type { SelfRotation } from "../api/client";
 import { describeExpiry, selfRotationStatusLabel } from "../labels";
-import { Badge, Button, ErrorAlert, Time } from "./ui";
+import { Badge, Button, ErrorAlert, Pill, Time, type PillTone } from "./ui";
 
 function Item({ term, children }: { term: string; children: ReactNode }) {
   return (
@@ -14,16 +14,30 @@ function Item({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
+/** How each self-rotation status's pill is toned. */
+const selfRotationTone: Record<SelfRotation["status"], PillTone> = {
+  scheduled: "success",
+  pending: "neutral",
+  disabled: "neutral",
+  blocked: "warning",
+  expiry_unknown: "warning",
+  rotation_failing: "danger",
+};
+
 /** A one-line summary of how Lookout rotates a connection's client secret. */
 export function SelfRotationBadge({ selfRotation }: { selfRotation: SelfRotation }) {
-  return <Badge>Self-rotation: {selfRotationStatusLabel[selfRotation.status]}</Badge>;
+  return (
+    <Pill tone={selfRotationTone[selfRotation.status]} dot>
+      Self-rotation: {selfRotationStatusLabel[selfRotation.status]}
+    </Pill>
+  );
 }
 
 /**
- * A connection's self-rotation in one line, for the master list, beside its
- * SelfRotationBadge, which says whether it's on: which connection it is, when
- * the stored client secret expires, when Lookout last rotated it, and whether
- * something needs fixing.
+ * A connection's self-rotation in one line, for the master list's expanded
+ * row; the row's SelfRotationBadge says whether it's on. It says which
+ * connection it is, when the stored client secret expires, when Lookout
+ * last rotated it, and whether something needs fixing.
  */
 export function SelfRotationSummary({
   selfRotation: sr,

@@ -17,6 +17,7 @@ import {
   Button,
   Cell,
   ConfirmDialog,
+  EmptyState,
   ErrorAlert,
   Loading,
   Section,
@@ -190,7 +191,16 @@ export function TeamPage() {
               Filter them in the master list
             </Link>
           </p>
-          <AppRegistrationList orgSlug={orgSlug} filters={{ teamId }} filtered={false} />
+          <AppRegistrationList
+            orgSlug={orgSlug}
+            filters={{ teamId }}
+            filtered={false}
+            empty={
+              <EmptyState title="No app registrations yet">
+                {team.data.name} hasn’t claimed any. Claim them from the master list.
+              </EmptyState>
+            }
+          />
         </div>
       )}
 

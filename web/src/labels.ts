@@ -399,6 +399,22 @@ export function expiresWithin(endAt: string | null | undefined, days: number, no
   return !!endAt && new Date(endAt).getTime() - now <= days * DAY_MS;
 }
 
+/**
+ * The tone of an expiry's pill: danger under 7 days, or once expired;
+ * warning under 30; neutral after that. No expiry isn't a status, so it's
+ * outline.
+ */
+export function expiryTone(
+  endAt: string | null | undefined,
+  now = Date.now(),
+): "danger" | "warning" | "neutral" | "outline" {
+  if (!endAt) return "outline";
+  const ms = new Date(endAt).getTime() - now;
+  if (ms < 7 * DAY_MS) return "danger";
+  if (ms < 30 * DAY_MS) return "warning";
+  return "neutral";
+}
+
 function plural(n: number, unit: string): string {
   return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
 }

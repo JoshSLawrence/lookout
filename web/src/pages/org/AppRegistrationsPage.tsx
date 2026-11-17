@@ -1,23 +1,36 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 
-import type { AppRegistration, AppRegistrationFilters, EntraTenant } from "../../api/client";
-import { appRegistrationsQuery, entraTenantsQuery, teamsQuery } from "../../api/queries";
-import { AppRegistrationBadges, Credentials } from "../../components/AppRegistrationParts";
-import { SelfRotationSummary } from "../../components/SelfRotation";
+import type { AppRegistration, AppRegistrationFilters, EntraTenant, Team } from "../../api/client";
+import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamsQuery } from "../../api/queries";
+import {
+  AppRegistrationBadges,
+  Credentials,
+  ExpiryPill,
+} from "../../components/AppRegistrationParts";
 import { ClaimActions } from "../../components/Claims";
 import {
   Button,
   Cell,
+  EmptyState,
   ErrorAlert,
-  Loading,
+  Expander,
+  Field,
+  Input,
+  Pill,
+  Select,
+  SkeletonRows,
   Table,
-  inputStyles,
+  buttonStyles,
+  cx,
   linkStyles,
   pageWidth,
+  type Column,
 } from "../../components/ui";
-import { connectionKind, describeExpiry, expiresWithin, writeAccessLabel } from "../../labels";
+import { controlFocus, controlMotion } from "../../components/ui/styles";
+import { writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { isFiltered, validateMasterListSearch, type MasterListSearch } from "./masterListSearch";
 import { useOrgSlug } from "./useOrgSlug";
@@ -42,29 +55,109 @@ export function AppRegistrationsPage() {
       replace: true,
     });
   };
+  const clearFilters = () => {
+    setSearch({ sort: search.sort, order: search.order });
+  };
 
   const tenants = useQuery(entraTenantsQuery(orgSlug));
+  const teams = useQuery(teamsQuery(orgSlug));
+  const active = activeFilters(search, tenants.data ?? [], teams.data ?? []);
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">App registrations</h2>
-      <p className="mt-1 text-sm text-stone-600">
-        Every app registration in this Organization’s Entra tenants, as Lookout last synced them.
-        Expand one to see its client secrets and certificates, or open it for its Entra owners and
-        Notes.
-      </p>
+      {/* The Organization's name is the page's h1 until the app shell's
+          header takes over. */}
+      <header className="mb-5 flex flex-wrap items-start gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-[1_1_320px]">
+          <h2 className="text-title">App registrations</h2>
+          <p className="mt-1.5 max-w-[70ch] text-fg-2">
+            Every app registration in this Organization’s Entra tenants, as Lookout last synced
+            them. Expand one to see its client secrets and certificates, or open it for its Entra
+            owners and Notes.
+          </p>
+        </div>
+        <Link
+          to="/o/$orgSlug/subscriptions"
+          params={{ orgSlug }}
+          search={draftFromMasterList(search)}
+          className={buttonStyles("secondary", "md")}
+        >
+          <Bell aria-hidden size={15} className="shrink-0" />
+          Subscribe to this filter
+        </Link>
+      </header>
 
       <Filters
-        orgSlug={orgSlug}
         search={search}
         tenants={tenants.data ?? []}
+        teams={teams.data ?? []}
         onChange={setSearch}
       />
 
-      <AppRegistrationList orgSlug={orgSlug} filters={search} filtered={isFiltered(search)} />
+      <AppRegistrationList
+        orgSlug={orgSlug}
+        filters={search}
+        filtered={isFiltered(search)}
+        onClearFilters={clearFilters}
+        filterChips={
+          active.length > 0 && (
+            <>
+              <ul aria-label="Active filters" className="flex flex-wrap gap-1.5">
+                {active.map((f) => (
+                  <li
+                    key={f.key}
+                    className="inline-flex h-6 items-center gap-1 rounded-pill bg-accent-soft pr-1 pl-2.5 text-xs font-medium text-accent-soft-fg"
+                  >
+                    {f.label}
+                    <button
+                      type="button"
+                      aria-label={`Remove filter: ${f.label}`}
+                      onClick={() => {
+                        setSearch({ ...search, ...f.clear });
+                      }}
+                      className={cx(
+                        "grid size-[18px] cursor-pointer place-items-center rounded-full hover:bg-current/15",
+                        controlMotion,
+                      )}
+                    >
+                      <X aria-hidden size={12} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className={cx("cursor-pointer text-[13px]", linkStyles)}
+              >
+                Clear filters
+              </button>
+            </>
+          )
+        }
+      />
     </main>
   );
 }
+
+const columns: Column[] = [
+  { label: "Expand", hidden: true, className: "w-9" },
+  { label: "Name", className: "w-full" },
+  "Entra tenant",
+  "Team",
+  { label: "Client secrets", kind: "num" },
+  "Next expiry",
+  "Write access",
+  { label: "Actions", hidden: true, kind: "actions", className: "right-0 z-[2]" },
+];
+
+/**
+ * The actions cell stays in view at the right when a wide table scrolls
+ * sideways. It's opaque, so the cells scrolling under it don't show
+ * through, and on hover takes the colour the row's other cells do.
+ */
+const stickyActions =
+  "sticky right-0 bg-surface [tr:hover>&]:bg-[color-mix(in_srgb,var(--surface-2)_60%,var(--surface))]!";
 
 /**
  * A page at a time of the master list, filtered: the master list itself,
@@ -74,11 +167,20 @@ export function AppRegistrationList({
   orgSlug,
   filters,
   filtered,
+  onClearFilters,
+  filterChips,
+  empty,
 }: {
   orgSlug: string;
   filters: AppRegistrationFilters;
   /** Whether to say the count is of those matching filters. */
   filtered: boolean;
+  /** Offered when nothing matches the filters. */
+  onClearFilters?: () => void;
+  /** The active filters, beside the count. */
+  filterChips?: ReactNode;
+  /** What to show when there are none at all, rather than "No app registrations yet". */
+  empty?: ReactNode;
 }) {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
   const list = useInfiniteQuery(appRegistrationsQuery(orgSlug, filters));
@@ -88,46 +190,175 @@ export function AppRegistrationList({
   return (
     <>
       <ErrorAlert error={list.error} />
-      {list.isPending && <Loading />}
-      {total !== undefined && (
-        <p role="status" className="mt-4 text-sm text-stone-600">
-          {total === 1 ? "1 app registration" : `${String(total)} app registrations`}
-          {filtered ? (total === 1 ? " matches" : " match") + " these filters." : "."}
-        </p>
-      )}
-      {list.data && apps.length > 0 && (
-        <div className="mt-2">
-          <Table
-            head={[
-              "",
-              "Name",
-              "Entra tenant",
-              "Team",
-              "Client secrets",
-              "Next expiry",
-              "Write access",
-              "",
-            ]}
-          >
-            {apps.map((a) => (
-              <Row key={a.id} orgSlug={orgSlug} app={a} tenant={tenantsById.get(a.entraTenantId)} />
-            ))}
+      <div className="mt-4 mb-2.5 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-2">
+        {total !== undefined && (
+          <p role="status">
+            <b className="font-semibold text-fg">{total}</b>
+            {total === 1 ? " app registration" : " app registrations"}
+            {filtered ? (total === 1 ? " matches" : " match") + " these filters." : "."}
+          </p>
+        )}
+        {filterChips}
+      </div>
+      {list.isPending && (
+        <>
+          <p className="sr-only">Loading app registrations…</p>
+          <Table head={columns}>
+            <SkeletonRows columns={columns.length} />
           </Table>
-        </div>
+        </>
+      )}
+      {list.data &&
+        apps.length === 0 &&
+        (filtered ? (
+          <EmptyState
+            icon={SearchX}
+            title="Nothing matches these filters"
+            action={
+              onClearFilters && (
+                <Button variant="primary" size="sm" onClick={onClearFilters}>
+                  Clear filters
+                </Button>
+              )
+            }
+          >
+            No app registration in this Organization’s Entra tenants matches them all.
+          </EmptyState>
+        ) : (
+          (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
+        ))}
+      {apps.length > 0 && (
+        <Table head={columns}>
+          {apps.map((a) => (
+            <Row key={a.id} orgSlug={orgSlug} app={a} tenant={tenantsById.get(a.entraTenantId)} />
+          ))}
+        </Table>
       )}
       {list.hasNextPage && (
-        <Button
-          className="mt-4"
-          disabled={list.isFetchingNextPage}
-          onClick={() => {
-            void list.fetchNextPage();
-          }}
-        >
-          {list.isFetchingNextPage ? "Loading…" : "Show more"}
-        </Button>
+        <div className="mt-3.5 flex justify-center">
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={list.isFetchingNextPage}
+            loadingLabel="Loading…"
+            onClick={() => {
+              void list.fetchNextPage();
+            }}
+          >
+            Show more
+          </Button>
+        </div>
       )}
     </>
   );
+}
+
+/** The master list before any Entra tenant has synced. */
+function NoAppRegistrationsYet({ orgSlug }: { orgSlug: string }) {
+  const org = useQuery(orgQuery(orgSlug));
+  const isAdmin = org.data?.role === "admin";
+  return (
+    <EmptyState
+      icon={Inbox}
+      title="No app registrations yet"
+      action={
+        isAdmin && (
+          <Link
+            to="/o/$orgSlug/entra-tenants"
+            params={{ orgSlug }}
+            className={buttonStyles("primary", "sm")}
+          >
+            Go to Entra tenants
+          </Link>
+        )
+      }
+    >
+      {isAdmin
+        ? "Register an Entra tenant, and Lookout lists its app registrations here once it syncs them."
+        : "Lookout lists app registrations here once an Organization admin registers an Entra tenant and it syncs."}
+    </EmptyState>
+  );
+}
+
+/** A filter that's set, as a chip: what it says, and what removing it sets. */
+interface ActiveFilter {
+  key: string;
+  label: string;
+  clear: Partial<MasterListSearch>;
+}
+
+/** The filters set in search, in the toolbar's order. */
+function activeFilters(search: MasterListSearch, tenants: EntraTenant[], teams: Team[]) {
+  const out: ActiveFilter[] = [];
+  const add = (key: string, label: string, clear: Partial<MasterListSearch>) => {
+    out.push({ key, label, clear });
+  };
+  const yesNo = (v: boolean | undefined, yes: string, no: string) => (v ? yes : no);
+  if (search.name !== undefined) {
+    add("name", `Name contains “${search.name}”`, { name: undefined });
+  }
+  if (search.entraTenantId !== undefined) {
+    const tenant = tenants.find((t) => t.tenantId === search.entraTenantId);
+    add("entraTenantId", tenant?.displayName ?? "An Entra tenant", { entraTenantId: undefined });
+  }
+  if (search.teamId !== undefined) {
+    const team = teams.find((t) => t.id === search.teamId);
+    add("teamId", team?.name ?? "A Team", { teamId: undefined });
+  } else if (search.claimed !== undefined) {
+    add("claimed", yesNo(search.claimed, "Claimed by any Team", "Unclaimed"), {
+      claimed: undefined,
+    });
+  }
+  if (search.managed !== undefined) {
+    add("managed", yesNo(search.managed, "Managed", "Unmanaged"), { managed: undefined });
+  }
+  if (search.expiringWithinDays !== undefined) {
+    add("expiringWithinDays", `Expiring within ${plural(search.expiringWithinDays, "day")}`, {
+      expiringWithinDays: undefined,
+    });
+  }
+  if (search.hasUnmanagedClientSecrets !== undefined) {
+    add(
+      "hasUnmanagedClientSecrets",
+      yesNo(
+        search.hasUnmanagedClientSecrets,
+        "Has unmanaged client secrets",
+        "No unmanaged client secrets",
+      ),
+      { hasUnmanagedClientSecrets: undefined },
+    );
+  }
+  if (search.minClientSecrets !== undefined) {
+    add("minClientSecrets", `At least ${plural(search.minClientSecrets, "client secret")}`, {
+      minClientSecrets: undefined,
+    });
+  }
+  if (search.maxClientSecrets !== undefined) {
+    add("maxClientSecrets", `At most ${plural(search.maxClientSecrets, "client secret")}`, {
+      maxClientSecrets: undefined,
+    });
+  }
+  if (search.hasExpiredClientSecrets !== undefined) {
+    add(
+      "hasExpiredClientSecrets",
+      yesNo(
+        search.hasExpiredClientSecrets,
+        "Has expired client secrets",
+        "No expired client secrets",
+      ),
+      { hasExpiredClientSecrets: undefined },
+    );
+  }
+  if (search.writeAccess !== undefined) {
+    add("writeAccess", yesNo(search.writeAccess, "Lookout can rotate", "Lookout can’t rotate"), {
+      writeAccess: undefined,
+    });
+  }
+  return out;
+}
+
+function plural(n: number, unit: string): string {
+  return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
 }
 
 type YesNo = "any" | "yes" | "no";
@@ -140,12 +371,52 @@ function fromYesNo(v: string): boolean | undefined {
   return v === "yes" ? true : v === "no" ? false : undefined;
 }
 
-function Filter({ label, children }: { label: string; children: ReactNode }) {
+/**
+ * A compact select in the toolbar, pill-shaped. It's accent-filled while
+ * it filters, so the set ones stand out.
+ */
+function ChipSelect({
+  label,
+  value,
+  active,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  active: boolean;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}) {
   return (
-    <label className="flex flex-col gap-1 text-xs font-medium text-stone-600">
-      {label}
-      {children}
-    </label>
+    <span className="relative inline-flex">
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+        className={cx(
+          // Only as wide as the chosen option, where the browser can.
+          "h-[30px] max-w-56 cursor-pointer appearance-none truncate rounded-pill border pr-7 pl-3 text-[13px] [field-sizing:content]",
+          controlMotion,
+          controlFocus,
+          active
+            ? "border-transparent bg-accent-soft font-medium text-accent-soft-fg"
+            : "border-border-strong bg-surface text-fg hover:bg-surface-2",
+        )}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        aria-hidden
+        size={14}
+        className={cx(
+          "pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2",
+          active ? "text-accent-soft-fg" : "text-fg-3",
+        )}
+      />
+    </span>
   );
 }
 
@@ -163,19 +434,18 @@ function YesNoFilter({
   onChange: (v: boolean | undefined) => void;
 }) {
   return (
-    <Filter label={label}>
-      <select
+    <Field label={label}>
+      <Select
         value={toYesNo(value)}
         onChange={(e) => {
           onChange(fromYesNo(e.target.value));
         }}
-        className={inputStyles}
       >
         <option value="any">Any</option>
         <option value="yes">{yes}</option>
         <option value="no">{no}</option>
-      </select>
-    </Filter>
+      </Select>
+    </Field>
   );
 }
 
@@ -196,8 +466,8 @@ function NumberFilter({
   onChange: (v: number | undefined) => void;
 }) {
   return (
-    <Filter label={label}>
-      <input
+    <Field label={label}>
+      <Input
         type="number"
         inputMode="numeric"
         min={min}
@@ -210,27 +480,46 @@ function NumberFilter({
           if (raw === "") onChange(undefined);
           else if (Number.isInteger(n) && n >= min && n <= max) onChange(n);
         }}
-        className={`${inputStyles} w-28`}
       />
-    </Filter>
+    </Field>
   );
 }
 
+/** The filters behind More filters. */
+const moreFilterKeys = [
+  "hasUnmanagedClientSecrets",
+  "minClientSecrets",
+  "maxClientSecrets",
+  "hasExpiredClientSecrets",
+  "writeAccess",
+] as const;
+
+/** The Expiring within choices; one from a link that isn't among them is added. */
+const expiryChoices = [7, 30, 90];
+
+/**
+ * The toolbar: the name search, the four filters people use most, More
+ * filters for the rest, and the sort on the right.
+ */
 function Filters({
-  orgSlug,
   search,
   tenants,
+  teams,
   onChange,
 }: {
-  orgSlug: string;
   search: MasterListSearch;
   tenants: EntraTenant[];
+  teams: Team[];
   onChange: (s: MasterListSearch) => void;
 }) {
-  const teams = useQuery(teamsQuery(orgSlug));
+  const moreId = useId();
   const set = (patch: Partial<MasterListSearch>) => {
     onChange({ ...search, ...patch });
   };
+  // Open from the start when one of its filters is set, such as from a link.
+  const [moreOpen, setMoreOpen] = useState(() =>
+    moreFilterKeys.some((k) => search[k] !== undefined),
+  );
 
   // The name filter waits for typing to pause before it changes the URL.
   const [name, setName] = useState(search.name ?? "");
@@ -253,170 +542,206 @@ function Filters({
   const team =
     search.teamId ??
     (search.claimed === false ? "unclaimed" : search.claimed === true ? "claimed" : "any");
+  const expiring = search.expiringWithinDays;
 
   return (
     <form
+      role="search"
       aria-label="Filter app registrations"
-      className="mt-6 flex flex-wrap items-end gap-3 rounded-md border border-stone-200 p-4"
       onSubmit={(e) => {
         e.preventDefault();
       }}
     >
-      <Filter label="Name contains">
-        <input
-          type="search"
-          value={name}
-          maxLength={200}
-          onChange={(e) => {
-            setName(e.target.value);
-          }}
-          className={`${inputStyles} w-48`}
-        />
-      </Filter>
-      <Filter label="Entra tenant">
-        <select
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-[1_1_200px] sm:max-w-[280px]">
+          <Search
+            aria-hidden
+            size={15}
+            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
+          />
+          <Input
+            type="search"
+            aria-label="Name contains"
+            placeholder="Name contains…"
+            value={name}
+            maxLength={200}
+            onChange={(e) => {
+              setName(e.target.value);
+            }}
+            className="pl-8"
+          />
+        </div>
+        <ChipSelect
+          label="Entra tenant"
           value={search.entraTenantId ?? ""}
-          onChange={(e) => {
-            set({ entraTenantId: e.target.value || undefined });
+          active={search.entraTenantId !== undefined}
+          onChange={(v) => {
+            set({ entraTenantId: v || undefined });
           }}
-          className={inputStyles}
         >
-          <option value="">Any</option>
+          <option value="">Any Entra tenant</option>
           {tenants.map((t) => (
             <option key={t.tenantId} value={t.tenantId}>
               {t.displayName}
             </option>
           ))}
-        </select>
-      </Filter>
-      <Filter label="Team">
-        <select
+        </ChipSelect>
+        <ChipSelect
+          label="Team"
           value={team}
-          onChange={(e) => {
-            const v = e.target.value;
+          active={team !== "any"}
+          onChange={(v) => {
             set({
               teamId: v !== "any" && v !== "unclaimed" && v !== "claimed" ? v : undefined,
               claimed: v === "unclaimed" ? false : v === "claimed" ? true : undefined,
             });
           }}
-          className={inputStyles}
         >
-          <option value="any">Any</option>
+          <option value="any">Any Team</option>
           <option value="unclaimed">Unclaimed</option>
           <option value="claimed">Claimed by any Team</option>
-          {teams.data?.map((t) => (
+          {teams.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
             </option>
           ))}
-        </select>
-      </Filter>
-      <YesNoFilter
-        label="App registration"
-        value={search.managed}
-        yes="Managed"
-        no="Unmanaged"
-        onChange={(managed) => {
-          set({ managed });
-        }}
-      />
-      <YesNoFilter
-        label="Unmanaged client secrets"
-        value={search.hasUnmanagedClientSecrets}
-        yes="Has some"
-        no="Has none"
-        onChange={(hasUnmanagedClientSecrets) => {
-          set({ hasUnmanagedClientSecrets });
-        }}
-      />
-      <NumberFilter
-        label="Client secrets, at least"
-        value={search.minClientSecrets}
-        min={0}
-        max={10000}
-        onChange={(minClientSecrets) => {
-          set({ minClientSecrets });
-        }}
-      />
-      <NumberFilter
-        label="Client secrets, at most"
-        value={search.maxClientSecrets}
-        min={0}
-        max={10000}
-        onChange={(maxClientSecrets) => {
-          set({ maxClientSecrets });
-        }}
-      />
-      <NumberFilter
-        label="Expiring within (days)"
-        value={search.expiringWithinDays}
-        min={1}
-        max={3650}
-        placeholder="Any"
-        onChange={(expiringWithinDays) => {
-          set({ expiringWithinDays });
-        }}
-      />
-      <YesNoFilter
-        label="Expired client secrets"
-        value={search.hasExpiredClientSecrets}
-        yes="Has some"
-        no="Has none"
-        onChange={(hasExpiredClientSecrets) => {
-          set({ hasExpiredClientSecrets });
-        }}
-      />
-      <YesNoFilter
-        label="Write access"
-        value={search.writeAccess}
-        yes="Lookout can rotate"
-        no="Lookout can’t rotate"
-        onChange={(writeAccess) => {
-          set({ writeAccess });
-        }}
-      />
-      <Filter label="Sort by">
-        <select
-          value={`${search.sort ?? "name"}:${search.order ?? "asc"}`}
-          onChange={(e) => {
-            const [sort, order] = e.target.value.split(":");
-            set({
-              sort: sort as MasterListSearch["sort"],
-              order: order as MasterListSearch["order"],
-            });
+        </ChipSelect>
+        <ChipSelect
+          label="App registration"
+          value={toYesNo(search.managed)}
+          active={search.managed !== undefined}
+          onChange={(v) => {
+            set({ managed: fromYesNo(v) });
           }}
-          className={inputStyles}
         >
-          <option value="name:asc">Name, A to Z</option>
-          <option value="name:desc">Name, Z to A</option>
-          <option value="nextExpiry:asc">Next expiry, soonest first</option>
-          <option value="nextExpiry:desc">Next expiry, latest first</option>
-          <option value="clientSecretCount:desc">Most client secrets first</option>
-          <option value="clientSecretCount:asc">Fewest client secrets first</option>
-        </select>
-      </Filter>
-      {isFiltered(search) && (
+          <option value="any">Managed or not</option>
+          <option value="yes">Managed</option>
+          <option value="no">Unmanaged</option>
+        </ChipSelect>
+        <ChipSelect
+          label="Expiring within"
+          value={expiring === undefined ? "" : String(expiring)}
+          active={expiring !== undefined}
+          onChange={(v) => {
+            set({ expiringWithinDays: v ? Number(v) : undefined });
+          }}
+        >
+          <option value="">Any expiry</option>
+          {(expiring === undefined || expiryChoices.includes(expiring)
+            ? expiryChoices
+            : [...expiryChoices, expiring].sort((a, b) => a - b)
+          ).map((days) => (
+            <option key={days} value={days}>
+              Expiring within {plural(days, "day")}
+            </option>
+          ))}
+        </ChipSelect>
         <Button
+          variant="ghost"
+          size="sm"
+          icon={SlidersHorizontal}
+          aria-expanded={moreOpen}
+          aria-controls={moreId}
           onClick={() => {
-            setName("");
-            onChange({ sort: search.sort, order: search.order });
+            setMoreOpen(!moreOpen);
           }}
         >
-          Clear filters
+          More filters
         </Button>
-      )}
-      <Link
-        to="/o/$orgSlug/subscriptions"
-        params={{ orgSlug }}
-        search={draftFromMasterList(search)}
-        className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-100"
+        <label className="ml-auto flex items-center gap-1.5 text-xs font-medium text-fg-3">
+          Sort
+          <Select
+            className="w-auto"
+            selectClassName="h-[30px] max-w-60 text-[13px] [field-sizing:content]"
+            value={`${search.sort ?? "name"}:${search.order ?? "asc"}`}
+            onChange={(e) => {
+              const [sort, order] = e.target.value.split(":");
+              set({
+                sort: sort as MasterListSearch["sort"],
+                order: order as MasterListSearch["order"],
+              });
+            }}
+          >
+            <option value="name:asc">Name, A to Z</option>
+            <option value="name:desc">Name, Z to A</option>
+            <option value="nextExpiry:asc">Next expiry, soonest first</option>
+            <option value="nextExpiry:desc">Next expiry, latest first</option>
+            <option value="clientSecretCount:desc">Most client secrets first</option>
+            <option value="clientSecretCount:asc">Fewest client secrets first</option>
+          </Select>
+        </label>
+      </div>
+      <div
+        id={moreId}
+        hidden={!moreOpen}
+        className="mt-3 grid animate-fade-down grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3.5 gap-y-2.5 rounded-md border border-dashed border-border-strong bg-surface px-3.5 py-3"
       >
-        Subscribe to this filter
-      </Link>
+        <YesNoFilter
+          label="Unmanaged client secrets"
+          value={search.hasUnmanagedClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasUnmanagedClientSecrets) => {
+            set({ hasUnmanagedClientSecrets });
+          }}
+        />
+        <NumberFilter
+          label="Client secrets, at least"
+          value={search.minClientSecrets}
+          min={0}
+          max={10000}
+          placeholder="0"
+          onChange={(minClientSecrets) => {
+            set({ minClientSecrets });
+          }}
+        />
+        <NumberFilter
+          label="Client secrets, at most"
+          value={search.maxClientSecrets}
+          min={0}
+          max={10000}
+          placeholder="Any"
+          onChange={(maxClientSecrets) => {
+            set({ maxClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Expired client secrets"
+          value={search.hasExpiredClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasExpiredClientSecrets) => {
+            set({ hasExpiredClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Write access"
+          value={search.writeAccess}
+          yes="Lookout can rotate"
+          no="Lookout can’t rotate"
+          onChange={(writeAccess) => {
+            set({ writeAccess });
+          }}
+        />
+      </div>
     </form>
   );
 }
 
+/**
+ * Whether Lookout can rotate its client secrets: plain when it can, and a
+ * warning pill saying why when it can't.
+ */
+function WriteAccess({ app, tenant }: { app: AppRegistration; tenant: EntraTenant | undefined }) {
+  const label = writeAccessLabel(app, tenant);
+  return app.writeAccess ? (
+    <span className="text-fg-2">{label}</span>
+  ) : (
+    <Pill tone="warning">{label}</Pill>
+  );
+}
+
+/** One app registration, on one line, and its credentials when expanded. */
 function Row({
   orgSlug,
   app,
@@ -427,64 +752,68 @@ function Row({
   tenant: EntraTenant | undefined;
 }) {
   const [open, setOpen] = useState(false);
-  const soon = expiresWithin(app.nextExpiryAt, 30);
+  const detailId = useId();
   return (
     <Fragment>
-      <tr>
-        <Cell>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-label={`${open ? "Hide" : "Show"} the client secrets of ${app.displayName}`}
-            onClick={() => {
+      <tr className="whitespace-nowrap">
+        <Cell className="w-9 pr-0">
+          <Expander
+            expanded={open}
+            onToggle={() => {
               setOpen(!open);
             }}
-            className="rounded px-1 text-stone-500 hover:bg-stone-100"
-          >
-            {open ? "▾" : "▸"}
-          </button>
+            label={`the client secrets of ${app.displayName}`}
+            controls={open ? detailId : undefined}
+          />
         </Cell>
-        <Cell>
-          <div className="flex flex-wrap items-center gap-2">
+        {/* The name column takes the room the others leave, and a long
+            name gives way first, so the row stays one line. */}
+        <Cell className="max-w-0 min-w-80">
+          <div className="flex items-center gap-2 overflow-hidden">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
               params={{ orgSlug, appRegistrationId: app.id }}
-              className="font-medium text-orange-700 hover:underline"
+              title={app.displayName}
+              className="min-w-0 truncate font-medium text-fg hover:text-link hover:underline"
             >
               {app.displayName}
             </Link>
             <AppRegistrationBadges app={app} />
           </div>
-          {app.selfRotation && (
-            <SelfRotationSummary selfRotation={app.selfRotation} connection={connectionKind(app)} />
-          )}
         </Cell>
-        <Cell>{tenant?.displayName ?? "—"}</Cell>
+        <Cell>
+          <span title={tenant?.displayName} className="block max-w-40 truncate">
+            {tenant?.displayName ?? "—"}
+          </span>
+        </Cell>
         <Cell>
           {app.teamId ? (
             <Link
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId: app.teamId }}
-              className={linkStyles}
+              title={app.teamName ?? undefined}
+              className={cx("block max-w-40 truncate", linkStyles)}
             >
               {app.teamName ?? "A Team"}
             </Link>
           ) : (
-            "Unclaimed"
+            <span className="text-fg-3">Unclaimed</span>
           )}
         </Cell>
-        <Cell>{String(app.clientSecretCount)}</Cell>
-        <Cell className={`whitespace-nowrap ${soon ? "text-red-700" : ""}`}>
-          {describeExpiry(app.nextExpiryAt)}
-        </Cell>
-        <Cell>{writeAccessLabel(app, tenant)}</Cell>
+        <Cell num>{app.clientSecretCount}</Cell>
         <Cell>
-          <ClaimActions orgSlug={orgSlug} app={app} />
+          <ExpiryPill endAt={app.nextExpiryAt} />
+        </Cell>
+        <Cell>
+          <WriteAccess app={app} tenant={tenant} />
+        </Cell>
+        <Cell actions className={stickyActions}>
+          <ClaimActions orgSlug={orgSlug} app={app} size="sm" />
         </Cell>
       </tr>
       {open && (
-        <tr>
-          <td colSpan={8} className="bg-stone-50 px-4 py-3">
+        <tr id={detailId}>
+          <td colSpan={columns.length} className="bg-surface-2 py-3 pr-4 pl-12">
             <Credentials app={app} />
           </td>
         </tr>

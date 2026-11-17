@@ -85,6 +85,15 @@ const request: ClaimRequest = {
   automatic: false,
 };
 
+/** The toasts, once one says something. */
+async function notifications() {
+  const region = await screen.findByRole("region", { name: "Notifications" });
+  await waitFor(() => {
+    expect(region).not.toBeEmptyDOMElement();
+  });
+  return region;
+}
+
 function useOrg(org = fabrikam) {
   server.use(
     handlers.getMe(testMeWithOrgs),
@@ -114,7 +123,7 @@ describe("claiming an app registration", () => {
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
-    const claim = screen.getByRole("form", { name: "Claim Data Export" });
+    const claim = screen.getByRole("dialog", { name: "Claim Data Export" });
     // Only the Teams the Account can manage are offered.
     expect(within(claim).getByRole("combobox", { name: "Team" })).toHaveTextContent("Payments");
     expect(within(claim).queryByRole("option", { name: "Billing" })).toBeNull();
@@ -122,15 +131,15 @@ describe("claiming an app registration", () => {
     expect(await within(claim).findByText(/aren't one of this app registration's Entra owners/));
 
     await userEvent.click(within(claim).getByRole("button", { name: "Request it instead" }));
-    const form = screen.getByRole("form", { name: "Request Data Export" });
+    const form = screen.getByRole("dialog", { name: "Request Data Export" });
+    expect(claim).not.toBeInTheDocument();
     await userEvent.type(
       within(form).getByRole("textbox", { name: "Justification" }),
       "Payments runs the nightly export.",
     );
     await userEvent.click(within(form).getByRole("button", { name: "Submit claim request" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Requested Data Export for Payments.",
-    );
+    expect(await notifications()).toHaveTextContent("Requested Data Export for Payments.");
+    expect(form).not.toBeInTheDocument();
     expect(sent).toEqual([
       { teamId: payments.id, justification: "Payments runs the nightly export." },
     ]);
@@ -153,10 +162,16 @@ describe("claiming an app registration", () => {
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
-    await userEvent.click(screen.getByRole("button", { name: "Claim for this Team" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Claimed Data Export for Payments directly, as one of its Entra owners. Lookout checked the Entra owners it last mirrored",
+    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
+    const toast = await notifications();
+    expect(toast).toHaveTextContent(
+      "Claimed Data Export for Payments directly, as one of its Entra owners.",
     );
+    expect(toast).toHaveTextContent(
+      "Lookout checked the Entra owners it last mirrored rather than asking Entra.",
+    );
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it("offers no claim on a connection app registration", async () => {
@@ -183,12 +198,12 @@ describe("claiming an app registration", () => {
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     expect(await screen.findByRole("link", { name: "Payments" })).toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", { name: "Release Data Export" }));
-    const form = screen.getByRole("form", { name: "Release Data Export" });
+    const form = screen.getByRole("dialog", { name: "Release Data Export" });
     expect(form).toHaveTextContent("It has no Rotation bindings, so releasing deletes none.");
     expect(form).toHaveTextContent("Nothing changes in Entra or Key Vault, and its Notes stay.");
     expect(released).toEqual([]);
     await userEvent.click(within(form).getByRole("button", { name: "Release" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Released Data Export.");
+    expect(await notifications()).toHaveTextContent("Released Data Export.");
     expect(released).toHaveLength(1);
   });
 

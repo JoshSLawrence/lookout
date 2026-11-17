@@ -181,6 +181,7 @@ describe("the master list", () => {
     renderApp("/o/contoso/app-registrations");
     expect(await screen.findByRole("status")).toHaveTextContent("1 app registration.");
 
+    await userEvent.click(screen.getByRole("button", { name: "More filters" }));
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Expired client secrets" }),
       "yes",
@@ -197,6 +198,146 @@ describe("the master list", () => {
       expect(asked.at(-1)?.get("name")).toBe("Payroll");
     });
     expect(new URLSearchParams(window.location.search).get("name")).toBe("Payroll");
+  });
+
+  it("tones each expiry pill by how soon it is", async () => {
+    useOrg();
+    const expiring = (n: number): AppRegistration => ({
+      ...payroll,
+      id: `c1c1c1c1-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`,
+      displayName: `Expires ${String(n)}`,
+      deletedInEntraAt: null,
+      nextExpiryAt: inDays(n),
+    });
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [expiring(6), expiring(29), expiring(31)],
+        nextCursor: null,
+        total: 3,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const pill = async (n: number) =>
+      within(
+        await screen.findByRole("row", { name: new RegExp(`Expires ${String(n)}`) }),
+      ).getByText(`Expires in ${String(n)} days`);
+    expect(await pill(6)).toHaveClass("bg-danger-soft");
+    expect(await pill(29)).toHaveClass("bg-warning-soft");
+    expect(await pill(31)).toHaveClass("bg-neutral-soft");
+  });
+
+  it("shows write access as a pill only when Lookout can't rotate", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [connection, payroll],
+        nextCursor: null,
+        total: 2,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const payrollRow = await screen.findByRole("row", { name: /Payroll API/ });
+    expect(within(payrollRow).getByText("No: deleted in Entra")).toHaveClass("bg-warning-soft");
+    const connRow = screen.getByRole("row", { name: /Lookout Entra connection/ });
+    expect(within(connRow).getByText("Yes, as an Entra owner")).not.toHaveClass("rounded-pill");
+  });
+
+  it("puts Claim and Request side by side in one action group", async () => {
+    useOrg();
+    server.use(
+      handlers.teams({
+        teams: [
+          {
+            id: "7e7e7e7e-0000-4000-8000-000000000001",
+            name: "Payments",
+            createdAt: "2026-11-01T00:00:00Z",
+            memberCount: 1,
+            owners: [{ id: testMeWithOrgs.account.id, displayName: "Avery Operator" }],
+            myRole: "owner",
+            canManage: true,
+          },
+        ],
+      }),
+      handlers.appRegistrations({
+        appRegistrations: [{ ...payroll, deletedInEntraAt: null }],
+        nextCursor: null,
+        total: 1,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const claim = await screen.findByRole("button", { name: "Claim Payroll API" });
+    const request = screen.getByRole("button", { name: "Request Payroll API" });
+    expect(claim.parentElement).toBe(request.parentElement);
+    expect(claim.parentElement).toHaveClass("whitespace-nowrap");
+
+    await userEvent.click(claim);
+    const dialog = screen.getByRole("dialog", { name: "Claim Payroll API" });
+    expect(within(dialog).getByRole("combobox", { name: "Team" })).toHaveValue(
+      "7e7e7e7e-0000-4000-8000-000000000001",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(claim).toHaveFocus();
+  });
+
+  it("shows the filters set as chips, each removable, and clears them all", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations?claimed=false&expiringWithinDays=30&sort=nextExpiry");
+    const chips = await screen.findByRole("list", { name: "Active filters" });
+    expect(
+      within(chips)
+        .getAllByRole("listitem")
+        .map((c) => c.textContent),
+    ).toEqual(["Unclaimed", "Expiring within 30 days"]);
+    expect(screen.getByRole("combobox", { name: "Expiring within" })).toHaveValue("30");
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove filter: Unclaimed" }));
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("claimed");
+    });
+    expect(window.location.search).toContain("expiringWithinDays=30");
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("?sort=nextExpiry");
+    });
+    expect(screen.queryByRole("list", { name: "Active filters" })).toBeNull();
+  });
+
+  it("opens More filters by itself when a link sets one of them", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations?hasExpiredClientSecrets=true");
+    expect(await screen.findByRole("button", { name: "More filters" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("combobox", { name: "Expired client secrets" })).toHaveValue("yes");
+  });
+
+  it("says when there are none yet, and when none match the filters", async () => {
+    useOrg();
+    server.use(handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }));
+    const { unmount } = renderApp("/o/contoso/app-registrations");
+    expect(await screen.findByText("No app registrations yet")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to Entra tenants" })).toHaveAttribute(
+      "href",
+      "/o/contoso/entra-tenants",
+    );
+    unmount();
+
+    renderApp("/o/contoso/app-registrations?managed=true");
+    expect(await screen.findByText("Nothing matches these filters")).toBeInTheDocument();
+    const clear = screen.getAllByRole("button", { name: "Clear filters" });
+    await userEvent.click(clear[clear.length - 1] as HTMLElement);
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
   });
 
   it("expands a row to show its client secrets and certificates", async () => {
@@ -237,10 +378,11 @@ describe("an app registration", () => {
     const list = secrets.parentElement;
     if (!list) throw new Error("no Client secrets section");
     const cleanup = within(list).getByText("Cleanup in 12 days");
-    expect(cleanup).not.toHaveClass("text-red-700");
+    expect(cleanup).not.toHaveClass("bg-danger-soft");
+    expect(cleanup).not.toHaveClass("bg-warning-soft");
     expect(within(list).getByText("Superseded")).toBeInTheDocument();
     // The current one, 20 days off, is still a warning.
-    expect(within(list).getByText("Expires in 20 days")).toHaveClass("text-red-700");
+    expect(within(list).getByText("Expires in 20 days")).toHaveClass("bg-warning-soft");
   });
 
   it("says whether Lookout is an Entra owner only when the Entra tenant is Owned-only", async () => {

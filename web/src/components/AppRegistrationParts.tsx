@@ -1,88 +1,120 @@
 import type { AppRegistration, ClientSecret } from "../api/client";
 import {
   clientSecretBadge,
+  connectionKind,
   describeCleanup,
   describeExpiry,
-  expiresWithin,
-  isConnection,
+  expiryTone,
 } from "../labels";
-import { SelfRotationBadge } from "./SelfRotation";
-import { Badge, Cell, Table } from "./ui";
+import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
+import { Cell, Pill, Table, type PillTone } from "./ui";
+
+/** When something expires, as a pill whose tone says how soon. */
+export function ExpiryPill({ endAt }: { endAt: string | null | undefined }) {
+  const tone = expiryTone(endAt);
+  return (
+    <Pill tone={tone} dot={tone !== "outline"}>
+      {describeExpiry(endAt)}
+    </Pill>
+  );
+}
 
 /**
- * Badges for what's notable about an app registration. No Team can claim a
- * connection's app registration, so it's a Lookout connection rather than
- * managed or unmanaged.
+ * Pills for what's notable about an app registration: one classification,
+ * then its statuses. No Team can claim a connection's app registration, so
+ * it's a Lookout connection rather than managed or unmanaged.
  */
 export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
   return (
     <>
-      <Badge>
-        {isConnection(app) ? "Lookout connection" : app.managed ? "Managed" : "Unmanaged"}
-      </Badge>
+      {app.isEntraConnection || app.isMailConnection ? (
+        <Pill tone="info">Lookout connection</Pill>
+      ) : app.managed ? (
+        <Pill tone="success">Managed</Pill>
+      ) : (
+        <Pill>Unmanaged</Pill>
+      )}
       {app.selfRotation && <SelfRotationBadge selfRotation={app.selfRotation} />}
       {app.deletedInEntraAt && (
-        <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
+        <Pill tone="danger" dot>
           Deleted in Entra
-        </span>
+        </Pill>
       )}
     </>
   );
 }
 
 /**
- * When a client secret expires, in red if it's soon. A superseded one is
+ * When a client secret expires, as an ExpiryPill. A superseded one is
  * expected to expire, and is cleaned up when it does, so it says when that
- * is instead.
+ * is instead, as a value rather than a warning.
  */
 export function ClientSecretExpiry({
   secret,
-  className = "",
+  className,
 }: {
   secret: ClientSecret;
   className?: string;
 }) {
-  if (secret.superseded) {
-    return <span className={`text-stone-600 ${className}`}>{describeCleanup(secret.endAt)}</span>;
-  }
-  const soon = expiresWithin(secret.endAt, 30);
   return (
-    <span className={`${soon ? "text-red-700" : "text-stone-600"} ${className}`}>
-      {describeExpiry(secret.endAt)}
+    <span className={className}>
+      {secret.superseded ? (
+        <Pill tone="outline">{describeCleanup(secret.endAt)}</Pill>
+      ) : (
+        <ExpiryPill endAt={secret.endAt} />
+      )}
     </span>
   );
 }
 
-/** An app registration's client secrets, and its certificates, which Lookout never changes. */
+const clientSecretBadgeTone: Record<string, PillTone> = {
+  Managed: "success",
+  "Self-rotated": "success",
+  "Lookout connection": "info",
+  Superseded: "warning",
+};
+
+/**
+ * An app registration's client secrets, and its certificates, which Lookout
+ * never changes. A connection's says first how Lookout rotates it.
+ */
 export function Credentials({ app }: { app: AppRegistration }) {
   return (
-    <div className="space-y-3 text-sm">
+    <div className="space-y-3 text-[13px]">
+      {app.selfRotation && (
+        <SelfRotationSummary selfRotation={app.selfRotation} connection={connectionKind(app)} />
+      )}
       {app.clientSecrets.length === 0 ? (
-        <p className="text-stone-500">No client secrets.</p>
+        <p className="text-fg-3">No client secrets.</p>
       ) : (
         <Table head={["Client secret", "Hint", "Expires", "Managed"]}>
-          {app.clientSecrets.map((s) => (
-            <tr key={s.id}>
-              <Cell>{s.displayName ?? <span className="text-stone-500">Unnamed</span>}</Cell>
-              <Cell>
-                <code>{s.hint ? `${s.hint}…` : "—"}</code>
-              </Cell>
-              <Cell>
-                <ClientSecretExpiry secret={s} />
-              </Cell>
-              <Cell>
-                <Badge>{clientSecretBadge(s, app)}</Badge>
-              </Cell>
-            </tr>
-          ))}
+          {app.clientSecrets.map((s) => {
+            const badge = clientSecretBadge(s, app);
+            return (
+              <tr key={s.id}>
+                <Cell>{s.displayName ?? <span className="text-fg-3">Unnamed</span>}</Cell>
+                <Cell>
+                  <code>{s.hint ? `${s.hint}…` : "—"}</code>
+                </Cell>
+                <Cell>
+                  <ClientSecretExpiry secret={s} />
+                </Cell>
+                <Cell>
+                  <Pill tone={clientSecretBadgeTone[badge] ?? "neutral"}>{badge}</Pill>
+                </Cell>
+              </tr>
+            );
+          })}
         </Table>
       )}
       {app.certificates.length > 0 && (
         <Table head={["Certificate (read-only)", "Expires"]}>
           {app.certificates.map((c) => (
             <tr key={c.id}>
-              <Cell>{c.displayName ?? <span className="text-stone-500">Unnamed</span>}</Cell>
-              <Cell>{describeExpiry(c.endAt)}</Cell>
+              <Cell>{c.displayName ?? <span className="text-fg-3">Unnamed</span>}</Cell>
+              <Cell>
+                <ExpiryPill endAt={c.endAt} />
+              </Cell>
             </tr>
           ))}
         </Table>

@@ -188,12 +188,21 @@ describe("self-rotation", () => {
     );
     if (!row) throw new Error("the connection app registration has no row");
     expect(within(row).getByText("Self-rotation: Can’t rotate")).toBeInTheDocument();
-    expect(within(row).getByText(/needs attention/)).toBeInTheDocument();
-    // It's a Lookout connection, not managed or unmanaged, and the line
-    // beneath doesn't repeat the self-rotation status.
+    // It's a Lookout connection, not managed or unmanaged.
     expect(within(row).getByText("Lookout connection")).toBeInTheDocument();
     expect(within(row).queryByText(/^(Managed|Unmanaged)$/)).toBeNull();
-    expect(within(row).getByText(/^Entra connection/)).not.toHaveTextContent(/self-rotation/i);
+    // The row stays one line: the summary is in its expanded details, and
+    // doesn't repeat the self-rotation status.
+    expect(within(row).queryByText(/needs attention/)).toBeNull();
+    await userEvent.click(
+      within(row).getByRole("button", {
+        name: "Show the client secrets of Lookout Entra connection",
+      }),
+    );
+    const details = row.nextElementSibling;
+    if (!(details instanceof HTMLElement)) throw new Error("the row didn't expand");
+    expect(within(details).getByText(/needs attention/)).toBeInTheDocument();
+    expect(within(details).getByText(/^Entra connection/)).not.toHaveTextContent(/self-rotation/i);
   });
 
   it("badges the connection's own client secret as self-rotated, not unmanaged", async () => {
