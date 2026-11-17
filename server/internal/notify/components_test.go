@@ -38,6 +38,10 @@ type galleryData struct {
 	// Absent is an optional value that isn't there, so its definition
 	// table row is left out.
 	Absent string
+
+	// Bindings are Rotation bindings as DeletedInEntraData has them, for
+	// bindingRows: one to split, one that doesn't, and a hostile one.
+	Bindings []string
 }
 
 // hostileText has what HTML must escape.
@@ -55,6 +59,11 @@ func newGalleryData() galleryData {
 		In36Hours:        at(1, 12),
 		In20Minutes:      sampleNow.Add(20 * time.Minute),
 		Ago:              at(0, -3),
+		Bindings: []string{
+			sampleSecretName + " in " + sampleVaultURI,
+			"not-a-binding",
+			"<b>x</b> in " + hostileText,
+		},
 	}
 }
 

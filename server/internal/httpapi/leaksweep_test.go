@@ -122,7 +122,7 @@ func (s *leakSweep) places() map[string]string {
 	var emails strings.Builder
 	// Every email the Mailer was given, including those that failed.
 	for _, sent := range s.h.mail.Attempted() {
-		raw, err := mail.Compose(sent.Connection.Sender, sent.Message, time.Now())
+		raw, err := mail.Compose(sent.Connection, sent.Message, time.Now())
 		if err != nil {
 			s.h.t.Fatalf("compose a sent email to sweep it: %v", err)
 		}
