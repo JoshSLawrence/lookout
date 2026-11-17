@@ -99,6 +99,15 @@ test("a keyboard reaches a row's Claim button, opens its dialog and returns to t
   await expect(dialog).toBeVisible();
   expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
 
+  // The Team search lists the Teams before anything is typed (#108). A
+  // combobox with its list open takes the first Escape, to close the list;
+  // the next closes the dialog.
+  const teams = dialog.getByRole("combobox", { name: "Team" });
+  await expect(teams).toBeFocused();
+  await expect(teams).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(teams).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(claim).toBeFocused();

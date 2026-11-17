@@ -31,6 +31,8 @@ const themes = ["light", "dark"] as const;
 const tenantId = "7d0c5a1e-3b9f-4c2d-8e6a-1f4b2c3d4e5f";
 // What every date shows as.
 const fixedDate = "Nov 17, 2026, 9:41 AM";
+// What the stack's public base URL shows as: the default one.
+const fixedOrigin = "http://localhost:8080";
 // Organizations created for these tests have slugs starting with this.
 const slugPrefix = "visual-";
 
@@ -57,17 +59,40 @@ async function freeTenant(page: Page) {
 
 interface SelfRotationState {
   status: string;
+  expiryStatus: string;
+  clientSecretKeyId: string | null;
   expiresAt: string | null;
+  problem: string | null;
 }
 
-/** Whether the worker has checked a connection's self-rotation: scheduled, with its expiry. */
-function settled(sr: SelfRotationState | null | undefined) {
-  return sr?.status === "scheduled" && sr.expiresAt !== null;
+/** A connection's client secret, as the worker finds it when it checks. */
+interface ConnectionSecret {
+  keyId: string;
+  endAt: string;
+}
+
+/**
+ * Shows a connection's self-rotation as the worker leaves it once it has
+ * checked it after the first sync: scheduled, with its client secret's key
+ * ID and expiry. What the screenshots catch varies from run to run: the
+ * scheduler looks only once a minute, so it may not have checked yet
+ * (pending), and a check before the first sync finds the connection's app
+ * registration not mirrored yet (blocked) until the next one.
+ */
+function settle(sr: SelfRotationState | null | undefined, secret: ConnectionSecret) {
+  if (!sr) return;
+  sr.status = "scheduled";
+  sr.problem = null;
+  sr.expiryStatus = "known";
+  sr.clientSecretKeyId = secret.keyId;
+  sr.expiresAt = secret.endAt;
 }
 
 let sample: {
   /** Midnight UTC on the day the fake Graph dated the tenant's credentials from. */
   seededOn: number;
+  /** The connection's own client secret. */
+  connectionSecret: ConnectionSecret;
   masterList: string;
   appRegistration: string;
   team: string;
@@ -120,28 +145,24 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     if (!prod?.endAt) throw new Error("Contoso Payroll API has no payroll-prod client secret");
     const seededOn = new Date(prod.endAt).getTime() - 20 * 24 * 60 * 60 * 1000;
 
-    // The worker checks the connection's self-rotation soon after the first
-    // sync. Until then the Entra tenant and the connection's row show it as
-    // not checked, so wait until both show it scheduled, with its expiry.
-    await expect
-      .poll(
-        async () => {
-          const tenant = (await (
-            await page.request.get(`/api/v1/orgs/${slug}/entra-tenants/${tenantId}`)
-          ).json()) as { selfRotation: SelfRotationState };
-          const list = (await (
-            await page.request.get(`/api/v1/orgs/${slug}/app-registrations`)
-          ).json()) as { appRegistrations: { selfRotation: SelfRotationState | null }[] };
-          const connection = list.appRegistrations.find((a) => a.selfRotation !== null);
-          return [settled(tenant.selfRotation), settled(connection?.selfRotation)];
-        },
-        { timeout: 90_000, intervals: [1_000] },
-      )
-      .toEqual([true, true]);
+    // The connection's own client secret, which the worker records when it
+    // checks the connection's self-rotation (settle).
+    const list = (await (
+      await page.request.get(`/api/v1/orgs/${slug}/app-registrations`)
+    ).json()) as {
+      appRegistrations: {
+        selfRotation: SelfRotationState | null;
+        clientSecrets: ConnectionSecret[];
+      }[];
+    };
+    const connectionSecret = list.appRegistrations.find((a) => a.selfRotation !== null)
+      ?.clientSecrets[0];
+    if (!connectionSecret) throw new Error("Contoso's connection has no client secret");
 
     const base = `/o/${slug}`;
     sample = {
       seededOn,
+      connectionSecret,
       masterList: `${base}/app-registrations`,
       appRegistration,
       team,
@@ -157,17 +178,38 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     await page.clock.setFixedTime(sample.seededOn + 6 * 60 * 60 * 1000);
     // How long ago the worker last synced, which the API works out, is the
     // same on every run too, and no sync is in progress.
+    // And the connection's self-rotation shows as checked, which the
+    // worker gets to within a minute or so of the first sync.
     await page.route("**/api/v1/orgs/*/entra-tenants", async (route) => {
       const response = await route.fetch();
       const body = (await response.json()) as {
-        entraTenants: { sync: { lagSeconds: number | null; inProgress: boolean } }[];
+        entraTenants: {
+          sync: { lagSeconds: number | null; inProgress: boolean };
+          selfRotation: SelfRotationState | null;
+        }[];
       };
-      for (const { sync } of body.entraTenants) {
-        sync.lagSeconds = 12;
-        sync.inProgress = false;
+      for (const tenant of body.entraTenants) {
+        tenant.sync.lagSeconds = 12;
+        tenant.sync.inProgress = false;
+        settle(tenant.selfRotation, sample.connectionSecret);
       }
       await route.fulfill({ response, json: body });
     });
+    await page.route(
+      // The API's list, not the page of the same path.
+      (url) =>
+        url.pathname.startsWith("/api/v1/orgs/") && url.pathname.endsWith("/app-registrations"),
+      async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as {
+          appRegistrations: { selfRotation: SelfRotationState | null }[];
+        };
+        for (const app of body.appRegistrations) {
+          settle(app.selfRotation, sample.connectionSecret);
+        }
+        await route.fulfill({ response, json: body });
+      },
+    );
   });
 
   /**
@@ -186,6 +228,21 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         await page.evaluate((date) => {
           for (const time of document.querySelectorAll("time")) time.textContent = date;
         }, fixedDate);
+        // The stack's public base URL, which links such as an Entra
+        // tenant's admin-consent link name, differs with each checkout's
+        // port, so it shows as the default one.
+        await page.evaluate((origin) => {
+          const swaps = [
+            [location.origin, origin],
+            [encodeURIComponent(location.origin), encodeURIComponent(origin)],
+          ];
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            for (const [from, to] of swaps) {
+              if (from && to) node.textContent = (node.textContent ?? "").replaceAll(from, to);
+            }
+          }
+        }, fixedOrigin);
         await expect
           .soft(page)
           .toHaveScreenshot(`${name}-${String(viewport.width)}-${colorScheme}.png`, {
@@ -215,8 +272,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     test("the master list", async ({ page }) => {
       await compare(page, "master-list", sample.masterList, async () => {
         await expect(page.getByRole("status")).toHaveText("6 app registrations.");
-        // The Entra tenant and Team filters size to their options, which
-        // load on their own.
+        // The Entra tenant filter sizes to its options, which load on
+        // their own. The Team filter lists no Teams: one is found by
+        // searching under More filters (#108).
         await expect(
           page.getByRole("combobox", { name: "Entra tenant" }).getByRole("option"),
         ).toHaveText(["Any Entra tenant", "Contoso"]);
@@ -224,7 +282,6 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           "Any Team",
           "Unclaimed",
           "Claimed by any Team",
-          "Payments",
         ]);
       });
     });
