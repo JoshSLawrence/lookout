@@ -130,6 +130,18 @@ function Buttons() {
           {loading ? "Stop loading" : "Start loading"}
         </Button>
       </Demo>
+      <Demo label="icon only">
+        {sizes.map((s) => (
+          <Button
+            key={s}
+            variant="secondary"
+            size={s}
+            icon={RefreshCw}
+            aria-label={`Refresh (${s})`}
+            data-testid="icon-button"
+          />
+        ))}
+      </Demo>
       <Demo label="action group">
         <ActionGroup>
           <Button variant="primary" size="sm">
