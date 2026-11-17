@@ -81,6 +81,28 @@ export function selfRotation(overrides: Partial<SelfRotation> = {}): SelfRotatio
   };
 }
 
+type Team = ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}", "get", 200>;
+
+/**
+ * count Teams, "Team 0001" onward, that the signed-in Account isn't on:
+ * more than the API lists at once when count is over 500.
+ */
+export function manyTeams(count: number): Team[] {
+  return Array.from({ length: count }, (_, i) => {
+    const n = String(i + 1).padStart(4, "0");
+    return {
+      id: `7e7e7e7e-0000-4000-9000-00000000${n}`,
+      name: `Team ${n}`,
+      createdAt: "2026-11-01T00:00:00Z",
+      memberCount: 1,
+      owners: [{ id: "99999999-0000-4000-8000-000000000009", displayName: "Blake Member" }],
+      myRole: null,
+      canManage: false,
+      myMembershipRequest: null,
+    };
+  });
+}
+
 export const contoso: MyOrganization = {
   id: "c0c0c0c0-0000-4000-8000-000000000001",
   slug: "contoso",
@@ -245,10 +267,36 @@ export const handlers = {
       const q = (search.get("q") ?? "").trim().toLowerCase();
       const mine = search.get("mine") === "true";
       const limit = Number(search.get("limit") ?? 200);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+        return HttpResponse.json(
+          { code: "bad_request", message: "invalid Team filter: limit must be between 1 and 500." },
+          { status: 400 },
+        );
+      }
       const matches = teams.filter(
         (t) => t.name.toLowerCase().includes(q) && (!mine || t.myRole !== null),
       );
       return HttpResponse.json({ teams: matches.slice(0, limit), total: matches.length });
+    }),
+
+  /** Looks up each of these Teams by ID, as GET .../teams/{teamId} does; any other is not found. */
+  teamsById: (
+    teams: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}", "get", 200>[],
+    onRequest: (teamId: string) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}"), ({ params }) => {
+      const teamId = String(params.teamId);
+      onRequest(teamId);
+      const team = teams.find((t) => t.id === teamId);
+      return team
+        ? HttpResponse.json(team)
+        : HttpResponse.json(
+            {
+              code: "not_found",
+              message: "This Organization has no Team with this ID. Reload the list of Teams.",
+            },
+            { status: 404 },
+          );
     }),
 
   createTeam: (

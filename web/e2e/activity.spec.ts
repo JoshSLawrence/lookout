@@ -117,7 +117,13 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await expect(show).toHaveAttribute("aria-expanded", "false");
   await show.click();
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
-  await appActivity.getByRole("combobox", { name: "Team" }).selectOption({ label: team });
+  // The Team is found by name, under More filters.
+  await appActivity.getByRole("button", { name: "More filters" }).click();
+  await appActivity.getByRole("combobox", { name: "Team" }).fill(team);
+  await appActivity.getByRole("option", { name: team }).click();
+  await expect(
+    appActivity.getByRole("listitem").filter({ hasText: `Team: ${team}` }),
+  ).toBeVisible();
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
   // Marked, so axe checks only the Activity Section.
   await appActivity.evaluate((el) => {

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, ClaimRequest, Team } from "../../api/client";
-import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, fabrikam, handlers, manyTeams, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -128,8 +128,12 @@ describe("claiming an app registration", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
     const claim = screen.getByRole("dialog", { name: "Claim Data Export" });
-    // Only the Teams the Account can manage are offered.
-    expect(within(claim).getByRole("combobox", { name: "Team" })).toHaveTextContent("Payments");
+    // Only the Teams the Account can manage are offered, the first chosen.
+    expect(within(claim).getByRole("combobox", { name: "Team" })).toBeInTheDocument();
+    expect(await within(claim).findByRole("option", { name: "Payments" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(within(claim).queryByRole("option", { name: "Billing" })).toBeNull();
     await userEvent.click(within(claim).getByRole("button", { name: "Claim for this Team" }));
     expect(await within(claim).findByText(/aren't one of this app registration's Entra owners/));
@@ -220,6 +224,105 @@ describe("claiming an app registration", () => {
     expect(
       within(section).getByRole("button", { name: "Cancel the claim request of Payments" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("claiming in an Organization with more Teams than the API lists at once", () => {
+  /** What the claim sent, once it's sent. */
+  function useClaim(team: Team, asAdmin = false) {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.claimAppRegistration(
+        {
+          appRegistration: detail({
+            appRegistration: { ...app, teamId: team.id, teamName: team.name },
+          }),
+          method: asAdmin ? "organizationAdmin" : "entraOwner",
+          ownerCheck: { source: asAdmin ? "notNeeded" : "live", message: null },
+        },
+        (r) => {
+          void r
+            .clone()
+            .json()
+            .then((b: unknown) => sent.push(b));
+        },
+      ),
+    );
+    return sent;
+  }
+
+  it("lets a Team owner claim for a Team that sorts after the first 500", async () => {
+    // The Account owns only the last Team by name, after 600 others.
+    const last: Team = { ...payments, id: "7e7e7e7e-0000-4000-8000-0000000000ff", name: "Zeta" };
+    useOrg();
+    server.use(
+      handlers.teams({ teams: [...manyTeams(600), last] }),
+      handlers.appRegistration(detail()),
+    );
+    const sent = useClaim(last);
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
+    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    expect(await within(dialog).findByRole("option", { name: "Zeta" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
+    expect(await notifications()).toHaveTextContent("Claimed Data Export for Zeta directly");
+    expect(sent).toEqual([{ teamId: last.id }]);
+  });
+
+  it("lets a Team owner release from a Team that sorts after the first 500", async () => {
+    const last: Team = { ...payments, id: "7e7e7e7e-0000-4000-8000-0000000000ff", name: "Zeta" };
+    useOrg();
+    server.use(
+      handlers.teams({ teams: [...manyTeams(600), last] }),
+      handlers.appRegistration(
+        detail({ appRegistration: { ...app, teamId: last.id, teamName: last.name } }),
+      ),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Release Data Export" }));
+    expect(screen.getByRole("dialog", { name: "Release Data Export" })).toHaveTextContent(
+      "Release Data Export from Zeta?",
+    );
+  });
+
+  it("lets an Organization admin find any Team by name and claim for it", async () => {
+    const asked: URLSearchParams[] = [];
+    // An Organization admin can manage every Team.
+    const teams = manyTeams(600).map((t) => ({ ...t, canManage: true }));
+    const target = teams[598] as Team;
+    useOrg(contoso);
+    server.use(
+      handlers.teams({ teams }, (r) => asked.push(new URL(r.url).searchParams)),
+      handlers.appRegistration(detail()),
+    );
+    const sent = useClaim(target, true);
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
+    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    // The first Team is chosen, and the first page of them listed.
+    expect(await within(dialog).findByRole("option", { name: "Team 0001" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(dialog).getByText(/Type more of a name to find the others/)).toBeInTheDocument();
+
+    await userEvent.type(within(dialog).getByRole("combobox", { name: "Team" }), "0599");
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Team 0599" }));
+    expect(within(dialog).getByRole("option", { name: "Team 0599" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
+    expect(await notifications()).toHaveTextContent("Claimed Data Export for Team 0599 directly");
+    expect(sent).toEqual([{ teamId: target.id }]);
+    // An admin's Teams aren't only their own, and no list asks past the API's limit.
+    expect(asked.some((q) => q.get("q") === "0599" && q.get("mine") === "false")).toBe(true);
+    expect(asked.every((q) => Number(q.get("limit")) <= 500)).toBe(true);
   });
 });
 

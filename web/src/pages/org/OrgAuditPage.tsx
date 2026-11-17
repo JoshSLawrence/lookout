@@ -6,7 +6,6 @@ import {
   entraTenantsQuery,
   membersQuery,
   orgAuditQuery,
-  teamsQuery,
 } from "../../api/queries";
 import {
   auditRangeError,
@@ -41,7 +40,6 @@ export function OrgAuditPage() {
   // The filter's options. Each one that doesn't load just isn't offered.
   const actions = useQuery(auditActionsQuery(orgSlug));
   const members = useQuery(membersQuery(orgSlug));
-  const teams = useQuery(teamsQuery(orgSlug));
   const tenants = useQuery(entraTenantsQuery(orgSlug));
   const actors: FilterOption[] | undefined = members.data && [
     ...members.data.map((m) => ({ value: m.account.id, label: m.account.displayName })),
@@ -66,7 +64,7 @@ export function OrgAuditPage() {
         onChange={setFilters}
         actionGroups={actions.data ?? []}
         actors={actors}
-        teams={teams.data?.map((t) => ({ value: t.id, label: t.name }))}
+        teams
         entraTenants={tenants.data?.map((t) => ({ value: t.tenantId, label: t.displayName }))}
         appRegistrations
       />

@@ -3,8 +3,8 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import type { AppRegistration, AppRegistrationFilters, EntraTenant, Team } from "../../api/client";
-import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamsQuery } from "../../api/queries";
+import type { AppRegistration, AppRegistrationFilters, EntraTenant } from "../../api/client";
+import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamQuery } from "../../api/queries";
 import {
   Credentials,
   ExpiryPill,
@@ -12,6 +12,7 @@ import {
   RowPills,
 } from "../../components/AppRegistrationParts";
 import { ClaimActions } from "../../components/Claims";
+import { TeamSearch } from "../../components/TeamSearch";
 import {
   Button,
   Cell,
@@ -67,8 +68,13 @@ export function AppRegistrationsPage() {
   };
 
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const teams = useQuery(teamsQuery(orgSlug));
-  const active = activeFilters(search, tenants.data ?? [], teams.data ?? []);
+  // The name of the Team filtered by, which may have been deleted since.
+  const team = useQuery({
+    ...teamQuery(orgSlug, search.teamId ?? ""),
+    enabled: search.teamId !== undefined,
+    retry: false,
+  });
+  const active = activeFilters(search, tenants.data ?? [], team.data?.name);
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -89,9 +95,10 @@ export function AppRegistrationsPage() {
       />
 
       <Filters
+        orgSlug={orgSlug}
         search={search}
         tenants={tenants.data ?? []}
-        teams={teams.data ?? []}
+        teamName={team.data?.name}
         onChange={setSearch}
       />
 
@@ -321,7 +328,11 @@ interface ActiveFilter {
 }
 
 /** The filters set in search, in the toolbar's order. */
-function activeFilters(search: MasterListSearch, tenants: EntraTenant[], teams: Team[]) {
+function activeFilters(
+  search: MasterListSearch,
+  tenants: EntraTenant[],
+  teamName: string | undefined,
+) {
   const out: ActiveFilter[] = [];
   const add = (key: string, label: string, clear: Partial<MasterListSearch>) => {
     out.push({ key, label, clear });
@@ -335,8 +346,7 @@ function activeFilters(search: MasterListSearch, tenants: EntraTenant[], teams: 
     add("entraTenantId", tenant?.displayName ?? "An Entra tenant", { entraTenantId: undefined });
   }
   if (search.teamId !== undefined) {
-    const team = teams.find((t) => t.id === search.teamId);
-    add("teamId", team?.name ?? "A Team", { teamId: undefined });
+    add("teamId", teamName ?? "A Team", { teamId: undefined });
   } else if (search.claimed !== undefined) {
     add("claimed", yesNo(search.claimed, "Claimed by any Team", "Unclaimed"), {
       claimed: undefined,
@@ -532,17 +542,22 @@ const expiryChoices = [7, 30, 90];
 
 /**
  * The toolbar: the name search, the four filters people use most, More
- * filters for the rest, and the sort on the right.
+ * filters for the rest, and the sort on the right. The Team filter offers
+ * claimed or not; a search under More filters finds one Team, since an
+ * Organization can have more Teams than a list can hold.
  */
 function Filters({
+  orgSlug,
   search,
   tenants,
-  teams,
+  teamName,
   onChange,
 }: {
+  orgSlug: string;
   search: MasterListSearch;
   tenants: EntraTenant[];
-  teams: Team[];
+  /** The name of the Team filtered by, once it's loaded. */
+  teamName: string | undefined;
   onChange: (s: MasterListSearch) => void;
 }) {
   const moreId = useId();
@@ -633,11 +648,9 @@ function Filters({
           <option value="any">Any Team</option>
           <option value="unclaimed">Unclaimed</option>
           <option value="claimed">Claimed by any Team</option>
-          {teams.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
+          {search.teamId !== undefined && (
+            <option value={search.teamId}>{teamName ?? "A Team"}</option>
+          )}
         </ChipSelect>
         <ChipSelect
           label="App registration"
@@ -709,6 +722,15 @@ function Filters({
         hidden={!moreOpen}
         className="mt-3 grid animate-fade-down grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3.5 gap-y-2.5 rounded-md border border-dashed border-border-strong bg-surface px-3.5 py-3"
       >
+        <TeamSearch
+          orgSlug={orgSlug}
+          label="Claimed by"
+          className="self-start"
+          clearOnPick
+          onChange={(t) => {
+            set({ teamId: t.id, claimed: undefined });
+          }}
+        />
         <YesNoFilter
           label="Unmanaged client secrets"
           value={search.hasUnmanagedClientSecrets}

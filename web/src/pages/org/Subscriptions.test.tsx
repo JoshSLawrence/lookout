@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { EntraTenant, Subscription, Team } from "../../api/client";
 import { draftFromMasterList, validateSubscriptionDraft } from "../../subscriptions";
-import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, manyTeams, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -180,6 +180,52 @@ describe("turning the master list's filters into a Subscription", () => {
     await waitFor(() => {
       expect(window.location.search).toBe("");
     });
+  });
+});
+
+describe("choosing Teams for a Subscription", () => {
+  it("names and finds Teams past the first 500, by name", async () => {
+    const sent: unknown[] = [];
+    const teams = manyTeams(600).map((t) => ({ ...t, canManage: true }));
+    const linked = teams[549];
+    const found = teams[576];
+    if (!linked || !found) throw new Error("too few Teams");
+    useOrg();
+    server.use(
+      handlers.teams({ teams }),
+      handlers.teamsById(teams),
+      handlers.claimRequests([]),
+      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+      handlers.mySubscriptions({ subscriptions: [] }),
+      handlers.createMySubscription(subscription(), (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/app-registrations?teamId=${linked.id}`);
+    await userEvent.click(await screen.findByRole("link", { name: "Subscribe to this filter" }));
+
+    // The draft's Team is named, though no list of Teams has it.
+    const form = await screen.findByRole("form", { name: "New Subscription" });
+    expect(within(form).getByRole("radio", { name: "These Teams" })).toBeChecked();
+    const chosen = within(form).getByRole("list", { name: "Chosen Teams" });
+    expect(await within(chosen).findByText("Team 0550")).toBeInTheDocument();
+
+    // Another is found by name and added.
+    const search = within(form).getByRole("combobox", { name: "Find a Team" });
+    await userEvent.type(search, "05");
+    // Those chosen aren't offered again.
+    expect(await within(form).findByRole("option", { name: "Team 0500" })).toBeInTheDocument();
+    expect(within(form).queryByRole("option", { name: "Team 0550" })).toBeNull();
+    await userEvent.type(search, "77");
+    await userEvent.click(await within(form).findByRole("option", { name: "Team 0577" }));
+    expect(within(chosen).getByText("Team 0577")).toBeInTheDocument();
+    expect(search).toHaveValue("");
+
+    await userEvent.click(within(form).getByRole("button", { name: "Subscribe" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect((sent[0] as { rule: unknown }).rule).toEqual({ teamIds: [linked.id, found.id] });
   });
 });
 

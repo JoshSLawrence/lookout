@@ -122,6 +122,8 @@ Container with border, lg radius, `--surface`; header row on `--surface-2`, stic
 
 `Field` = label (12px/500) + control + optional help (12px `--fg-3`) + error (12px danger). Controls are 34px, `--surface`, `--border-strong`, focus = `--ring` border + 3px 25% ring. Selects are styled (custom chevron, `appearance: none`), with `color-scheme` set so native popups match the theme. Settings forms group into cards with a single sticky-bottom save bar when the form is long (Defaults); short forms save inline. `Locked` checkboxes align in a fixed column beside the control.
 
+**Team search** (`TeamSearch`) is how every form and filter picks a Team, never a select of every Team, since an Organization can have more Teams than one list holds: a combobox `Input` with its results in a listbox under it (`--accent-soft` with a check for the one picked, a `--ring` inset for the one the arrow keys highlight). It searches 250ms after typing stops and shows at most 20 Teams, saying when more match. Claim and Request list the Teams you can manage before you type, with the first picked; filters and Subscriptions search once you type, and show the Team picked as a chip or a list item by name.
+
 ### Dialogs
 
 Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete. Text-match confirmation ("type the Team name") stays for Delete Team, inside the dialog.

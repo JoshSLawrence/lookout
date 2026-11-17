@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import type { AuditEntry, Team } from "../../api/client";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, manyTeams, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -65,6 +65,7 @@ function useAudit(pages: Parameters<typeof handlers.orgAudit>[0], onRequest?: (u
       ],
     }),
     handlers.teams({ teams: [payments] }),
+    handlers.teamsById([payments]),
     handlers.entraTenants({ entraTenants: [] }),
     handlers.auditActions({
       groups: [
@@ -133,7 +134,7 @@ describe("the Organization audit log", () => {
     expect(within(filters).getByRole("combobox", { name: "Actor" })).toHaveValue(blake.id);
     const chips = within(filters).getByRole("list", { name: "Filters" });
     expect(within(chips).getByText("By Blake Member")).toBeInTheDocument();
-    expect(within(chips).getByText("Team: Payments")).toBeInTheDocument();
+    expect(await within(chips).findByText("Team: Payments")).toBeInTheDocument();
     // Its date range is set, so More filters starts open.
     expect(within(filters).getByLabelText("From")).toHaveValue("2026-11-01");
 
@@ -171,6 +172,39 @@ describe("the Organization audit log", () => {
       expect(new URLSearchParams(window.location.search).has("action")).toBe(false);
     });
     expect(new URLSearchParams(window.location.search).get("actor")).toBe("system");
+  });
+
+  it("filters by any of more Teams than the API lists at once, found by name", async () => {
+    const asked: URLSearchParams[] = [];
+    const teams = manyTeams(600).map((t) => ({ ...t, canManage: true }));
+    const linked = teams[549];
+    const found = teams[576];
+    if (!linked || !found) throw new Error("too few Teams");
+    useAudit([{ entries: [claimed], nextCursor: null }], (url) => asked.push(url.searchParams));
+    server.use(handlers.teams({ teams }), handlers.teamsById(teams));
+    // From a link, a Team past the first 500 shows by name.
+    renderApp(`/o/contoso/audit?teamId=${linked.id}`);
+    const filters = await screen.findByRole("search", { name: "Filter the audit log" });
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("Team: Team 0550")).toBeInTheDocument();
+
+    // Its Team is set, so More filters starts open, to find another.
+    const search = within(filters).getByRole("combobox", { name: "Team" });
+    await userEvent.type(search, "0577");
+    await userEvent.click(await within(filters).findByRole("option", { name: "Team 0577" }));
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("teamId")).toBe(found.id);
+    });
+    expect(new URLSearchParams(window.location.search).get("teamId")).toBe(found.id);
+    expect(await within(chips).findByText("Team: Team 0577")).toBeInTheDocument();
+    expect(search).toHaveValue("");
+  });
+
+  it("says when the Team filtered by has been deleted", async () => {
+    useAudit([{ entries: [], nextCursor: null }]);
+    renderApp("/o/contoso/audit?teamId=7e7e7e7e-0000-4000-8000-0000000000dd");
+    const chips = await screen.findByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("Team: a deleted Team")).toBeInTheDocument();
   });
 
   it("says when nothing matches, and clears the filters", async () => {

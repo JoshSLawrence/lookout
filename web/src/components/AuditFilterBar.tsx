@@ -3,9 +3,10 @@ import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { AuditActionGroup } from "../api/client";
-import { appRegistrationQuery, appRegistrationSearchQuery } from "../api/queries";
+import { appRegistrationQuery, appRegistrationSearchQuery, teamQuery } from "../api/queries";
 import { auditRangeError, type AuditFilters } from "../auditFilters";
 import { auditActionLabel, auditGroupLabel } from "../labels";
+import { TeamSearch } from "./TeamSearch";
 import { Button, Field, Input, cx, linkStyles } from "./ui";
 import { controlFocus, controlMotion } from "./ui/styles";
 
@@ -19,8 +20,8 @@ export interface FilterOption {
 const SEARCH_DEBOUNCE_MS = 300;
 
 /**
- * The audit log's filter bar: action, actor, Team and Entra tenant in a
- * row, the date range and app registration under More filters, and the
+ * The audit log's filter bar: action, actor and Entra tenant in a row, the
+ * date range, Team and app registration under More filters, and the
  * filters that are set as chips, each removable. It shows only the filters
  * it's given options for, so a Team's Activity can leave out the Team. The
  * page keeps the filters in the URL.
@@ -45,8 +46,8 @@ export function AuditFilterBar({
   actionGroups: AuditActionGroup[];
   /** Who may have acted. Without them, there's no actor filter. */
   actors?: FilterOption[];
-  /** Without them, there's no Team filter. */
-  teams?: FilterOption[];
+  /** Whether to offer a search of the Organization's Teams. */
+  teams?: boolean;
   /** Without them, there's no Entra tenant filter. */
   entraTenants?: FilterOption[];
   /** Whether to offer a search of the Organization's app registrations. */
@@ -63,6 +64,7 @@ export function AuditFilterBar({
     () =>
       filters.from !== undefined ||
       filters.to !== undefined ||
+      (teams && filters.teamId !== undefined) ||
       filters.appRegistrationId !== undefined,
   );
   const rangeError = auditRangeError(filters);
@@ -71,7 +73,7 @@ export function AuditFilterBar({
     : filters.group
       ? `group:${filters.group}`
       : "";
-  const chips = useChips({ orgSlug, filters, actors, teams, entraTenants });
+  const chips = useChips({ orgSlug, filters, actors, entraTenants });
 
   return (
     <form
@@ -125,17 +127,6 @@ export function AuditFilterBar({
             }}
           />
         )}
-        {teams && (
-          <OptionSelect
-            label="Team"
-            any="Any Team"
-            options={teams}
-            value={filters.teamId}
-            onChange={(teamId) => {
-              set({ teamId });
-            }}
-          />
-        )}
         {entraTenants && (
           <OptionSelect
             label="Entra tenant"
@@ -186,6 +177,17 @@ export function AuditFilterBar({
             }}
           />
         </Field>
+        {teams && (
+          <TeamSearch
+            orgSlug={orgSlug}
+            label="Team"
+            className="self-start"
+            clearOnPick
+            onChange={(team) => {
+              set({ teamId: team.id });
+            }}
+          />
+        )}
         {appRegistrations && (
           <AppRegistrationPicker
             orgSlug={orgSlug}
@@ -267,16 +269,20 @@ function useChips({
   orgSlug,
   filters: f,
   actors,
-  teams,
   entraTenants,
 }: {
   orgSlug: string;
   filters: AuditFilters;
   actors?: FilterOption[];
-  teams?: FilterOption[];
   entraTenants?: FilterOption[];
 }): Chip[] {
-  // The app registration may have been dropped since, so it may not load.
+  // The Team may have been deleted since, so it may not load.
+  const team = useQuery({
+    ...teamQuery(orgSlug, f.teamId ?? ""),
+    enabled: f.teamId !== undefined,
+    retry: false,
+  });
+  // Nor may the app registration, if it's been dropped.
   const app = useQuery({
     ...appRegistrationQuery(orgSlug, f.appRegistrationId ?? ""),
     enabled: f.appRegistrationId !== undefined,
@@ -302,7 +308,7 @@ function useChips({
   if (f.teamId) {
     chips.push({
       key: "team",
-      label: `Team: ${nameOf(teams, f.teamId, "a deleted Team")}`,
+      label: `Team: ${team.data?.name ?? (team.isError ? "a deleted Team" : "…")}`,
       clear: { teamId: undefined },
     });
   }

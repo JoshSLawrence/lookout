@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
-import { contoso, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
+import { contoso, handlers, manyTeams, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -204,6 +204,39 @@ describe("the master list", () => {
       expect(asked.at(-1)?.get("name")).toBe("Payroll");
     });
     expect(new URLSearchParams(window.location.search).get("name")).toBe("Payroll");
+  });
+
+  it("filters by any of more Teams than the API lists at once, by name", async () => {
+    const asked: URLSearchParams[] = [];
+    const teams = manyTeams(600).map((t) => ({ ...t, canManage: true }));
+    const linked = teams[549];
+    const found = teams[576];
+    if (!linked || !found) throw new Error("too few Teams");
+    useOrg();
+    server.use(
+      handlers.teams({ teams }),
+      handlers.teamsById(teams),
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    // From a link, a Team past the first 500 shows by name.
+    renderApp(`/o/contoso/app-registrations?teamId=${linked.id}`);
+    const chips = await screen.findByRole("list", { name: "Active filters" });
+    expect(await within(chips).findByText("Team 0550")).toBeInTheDocument();
+    const team = screen.getByRole("combobox", { name: "Team" });
+    expect(team).toHaveValue(linked.id);
+    expect(within(team).getByRole("option", { selected: true })).toHaveTextContent("Team 0550");
+
+    // Another is found by name, under More filters.
+    await userEvent.click(screen.getByRole("button", { name: "More filters" }));
+    await userEvent.type(screen.getByRole("combobox", { name: "Claimed by" }), "0577");
+    await userEvent.click(await screen.findByRole("option", { name: "Team 0577" }));
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("teamId")).toBe(found.id);
+    });
+    expect(await within(chips).findByText("Team 0577")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Claimed by" })).toHaveValue("");
   });
 
   it("tones each expiry pill by how soon it is", async () => {
@@ -426,8 +459,9 @@ describe("the master list", () => {
 
     await userEvent.click(claim);
     const dialog = screen.getByRole("dialog", { name: "Claim Payroll API" });
-    expect(within(dialog).getByRole("combobox", { name: "Team" })).toHaveValue(
-      "7e7e7e7e-0000-4000-8000-000000000001",
+    expect(await within(dialog).findByRole("option", { name: "Payments" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(dialog).not.toBeInTheDocument();
