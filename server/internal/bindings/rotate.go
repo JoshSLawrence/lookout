@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -182,28 +183,33 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 //
 //  1. Under the binding's row lock, it checks a rotation is due and takes
 //     the binding's rotation lease.
-//  2. It creates a client secret through Graph's addPassword, named
+//  2. It reads the tags of the Key Vault secret's latest version, and
+//     refuses to rotate if they name another app registration, as creating
+//     or moving the binding checks, or, once the binding has written to
+//     it, if they have no lookout-app-id tag (checkVaultSecret).
+//  3. It creates a client secret through Graph's addPassword, named
 //     "Lookout: <Key Vault secret name> <date> · <attempt>", recording
 //     the attempt first (orphans.DisplayName), and expiring after the
 //     Lifetime. The value stays in memory.
-//  3. It writes the value to the Key Vault secret, expiring with the
-//     client secret, as text/plain, tagged with the app ID, tenant ID and
-//     key ID.
-//  4. It records the new client secret as current, and the old one as
+//  4. It checks the tags again, then writes the value to the Key Vault
+//     secret, expiring with the client secret, as text/plain, tagged with
+//     the app ID, tenant ID and key ID.
+//  5. It records the new client secret as current, and the old one as
 //     superseded, and emits Rotated.
 //
-// If the Key Vault write fails, it removes the new client secret from
-// Entra again (ADR-0002) and returns a *RotationError, so the job retries
-// the whole rotation with backoff. If Graph's answer to addPassword is
-// lost, so Graph may have created a client secret Lookout never heard of,
-// it finds it by the name and expiry it recorded with its lease: that's an
-// orphaned client secret, which it removes, or under the Organization's
-// Orphan handling Report only leaves and reports (package orphans). If a
-// rotation is interrupted, the next one finds what it
-// created the same way, and tracks it as superseded. After MaxFailures
-// failures in a row, or at the first once the current client secret
-// expires within FailingWithin, the binding becomes failing and Rotation
-// failed goes to its recipients and every Organization admin.
+// If the Key Vault write fails, or the second tag check stops it, it
+// removes the new client secret from Entra again (ADR-0002) and returns a
+// *RotationError, so the job retries the whole rotation with backoff. If
+// Graph's answer to addPassword is lost, so Graph may have created a client
+// secret Lookout never heard of, it finds it by the name and expiry it
+// recorded with its lease: that's an orphaned client secret, which it
+// removes, or under the Organization's Orphan handling Report only leaves
+// and reports (package orphans). If a rotation is interrupted, the next one
+// finds what it created the same way, and tracks it as superseded. After
+// MaxFailures failures in a row, at the first once the current client
+// secret expires within FailingWithin, or at once when the tag check
+// refuses it, the binding becomes failing and Rotation failed goes to its
+// recipients and every Organization admin.
 func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, error) {
 	lease := uuid.New()
 	var row dbq.LockBindingForRotationRow
@@ -298,10 +304,16 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	ctx, cancel := context.WithTimeout(ctx, RotateTimeout)
 	defer cancel()
 	tg := r.graph.Tenant(creds)
+	kv := r.keyVault.Tenant(creds)
 	if interrupted != nil {
 		// Its value may be in the vault already, so it stays valid: it's
 		// tracked as superseded once this rotation succeeds.
 		r.findOrphans(ctx, log, tg, row, *interrupted, 1, false)
+	}
+	// The overwrite-tag check, before anything is recorded or created, so a
+	// refusal leaves nothing to remove.
+	if err := checkVaultSecret(ctx, kv, vault, row); err != nil {
+		return r.failCheck(ctx, log, row, lease, err, "")
 	}
 	// Recorded just before Graph is asked, so whatever it creates is known
 	// to be this deployment's, even if its answer is lost, and no rotation
@@ -360,7 +372,23 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	if newSecret.End != nil {
 		end = *newSecret.End
 	}
-	err = r.keyVault.Tenant(creds).SetSecret(ctx, vault, row.KeyVaultSecretName, created.Value, end, tags)
+	// And again just before the write, in case the Key Vault secret changed
+	// while Graph created the client secret. A refusal now removes that
+	// client secret, whose value goes nowhere.
+	//
+	// Known risk: this narrows the race but can't close it. Key Vault has no
+	// conditional write (no If-Match on a secret), and a version's created
+	// time is only to the second, so a version written between this check
+	// and SetSecret, one Key Vault call later, is still overwritten.
+	if err := checkVaultSecret(ctx, kv, vault, row); err != nil {
+		created.Value = ""
+		removed := " Lookout removed the client secret it had just created."
+		if !r.remove(ctx, log, tg, row, newSecret.KeyID) {
+			removed = fmt.Sprintf(" Lookout couldn't remove the client secret it had just created (key ID %s): it stays valid until it expires, and the next successful rotation tracks it as superseded.", newSecret.KeyID)
+		}
+		return r.failCheck(ctx, log, row, lease, err, removed)
+	}
+	err = kv.SetSecret(ctx, vault, row.KeyVaultSecretName, created.Value, end, tags)
 	// The value is in the vault, or the write failed: either way Lookout is
 	// done with it.
 	created.Value = ""
@@ -374,6 +402,108 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, message, err)
 	}
 	return r.succeed(ctx, log, row, lease, newSecret)
+}
+
+// ErrVaultSecretUntagged means the latest version of a binding's Key Vault
+// secret has no lookout-app-id tag, though the binding has written to it
+// before: every version Lookout writes has one, so something else wrote
+// it.
+var ErrVaultSecretUntagged = errors.New("the Key Vault secret's latest version has no lookout-app-id tag, so something other than Lookout wrote it")
+
+// checkVaultSecret is the overwrite-tag check before a rotation writes to
+// the binding's Key Vault secret. It reads the tags of the Key Vault
+// secret's latest version, and returns:
+//
+//   - a *SecretInUseError if they name another app registration, as
+//     creating or moving the binding checks (checkOwner);
+//   - ErrVaultSecretUntagged if they have no lookout-app-id tag and the
+//     binding has written to this Key Vault secret before
+//     (vault_verified_at). Until that first write, a version without one is
+//     what the person confirmed overwriting when they created or moved the
+//     binding;
+//   - the error, if Lookout couldn't read them.
+func checkVaultSecret(ctx context.Context, kv azure.TenantKeyVault, vault azure.VaultURI, row dbq.LockBindingForRotationRow) error {
+	state, err := kv.Check(ctx, vault, row.KeyVaultSecretName)
+	if err != nil {
+		return err
+	}
+	if inUse := checkOwner(state, row.AppID); inUse != nil {
+		return inUse
+	}
+	if state.Exists && row.VaultVerifiedAt != nil && strings.TrimSpace(state.Tags[azure.TagAppID]) == "" {
+		return ErrVaultSecretUntagged
+	}
+	return nil
+}
+
+// refusal is why the overwrite-tag check refused a rotation's write.
+type refusal struct {
+	// appID is the application ID the latest version's lookout-app-id tag
+	// names, or "" if it has none or it isn't one. Anyone who may write to
+	// the vault sets its tags, so only an ID goes into the binding's last
+	// error, its emails and the audit log, never the tag's text.
+	appID string
+	// untagged means it has no lookout-app-id tag.
+	untagged bool
+}
+
+// refusalOf is the refusal err is, or nil if it's another failure.
+func refusalOf(err error) *refusal {
+	if errors.Is(err, ErrVaultSecretUntagged) {
+		return &refusal{untagged: true}
+	}
+	var inUse *SecretInUseError
+	if !errors.As(err, &inUse) {
+		return nil
+	}
+	out := &refusal{}
+	if id, err := uuid.Parse(inUse.AppID); err == nil {
+		out.appID = id.String()
+	}
+	return out
+}
+
+// errVaultSecretInUse is the cause a refusal for another app
+// registration's tag records, in place of the *SecretInUseError, whose
+// AppID is the tag's raw text.
+var errVaultSecretInUse = errors.New("the Key Vault secret's latest version is tagged as another app registration's client secret")
+
+// cause is the error a refusal records as its cause. It names only a valid
+// application ID, never the tag's text: RotationError.Error includes it,
+// and that reaches the worker's log and River's job errors in Postgres.
+func (ref *refusal) cause() error {
+	switch {
+	case ref.untagged:
+		return ErrVaultSecretUntagged
+	case ref.appID != "":
+		return fmt.Errorf("%w: app %s", errVaultSecretInUse, ref.appID)
+	}
+	return errVaultSecretInUse
+}
+
+// failCheck records a rotation that checkVaultSecret stopped. removed says
+// what became of the client secret the rotation had already created, or is
+// "" if it hadn't created one. A refusal makes the binding failing at once.
+func (r *Rotator) failCheck(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, err error, removed string) (Outcome, error) {
+	ref := refusalOf(err)
+	if ref == nil {
+		return r.fail(ctx, log, row, lease, "Lookout couldn't read the Key Vault secret's tags before writing to it."+removed+" "+describeKeyVault(err), err)
+	}
+	var message string
+	if ref.untagged {
+		message = fmt.Sprintf("The latest version of the Key Vault secret has no %s tag, though every version this Rotation binding writes has one: "+
+			"something other than Lookout wrote it since, so Lookout refused to write over it.%s ", azure.TagAppID, removed)
+	} else {
+		whose := "another app registration,"
+		if ref.appID != "" {
+			whose = "another app registration, app " + ref.appID + ","
+		}
+		message = fmt.Sprintf("The latest version of the Key Vault secret is tagged (%s) as the client secret of %s "+
+			"so Lookout refused to write over it: something other than this Rotation binding wrote it.%s ", azure.TagAppID, whose, removed)
+	}
+	message += fmt.Sprintf("Point this binding at another Key Vault secret, or, once nothing else uses this one, "+
+		"add a version tagged %s = %s; then force a rotation.", azure.TagAppID, row.AppID)
+	return r.record(ctx, log, row, lease, message, ref.cause(), ref)
 }
 
 // orphanReads is how often a rotation whose addPassword answer was lost
@@ -696,6 +826,15 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 // fail records a failed rotation, ending its lease, and returns the
 // *RotationError the job retries on. message must never hold a value.
 func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, message string, cause error) (Outcome, error) {
+	return r.record(ctx, log, row, lease, message, cause, nil)
+}
+
+// record records a failed rotation, as fail does. With ref, the
+// overwrite-tag check refused it: the binding is failing at once, and the
+// audit entry is RotationRefused, saying why.
+func (r *Rotator) record(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, message string, cause error,
+	ref *refusal,
+) (Outcome, error) {
 	if utf8.RuneCountInString(message) > maxErrorLength {
 		message = string([]rune(message)[:maxErrorLength])
 	}
@@ -708,7 +847,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 			return err
 		}
 		failures := cur.ConsecutiveFailures + 1
-		failing := failures >= MaxFailures || (cur.CurrentEndAt != nil && cur.CurrentEndAt.Before(r.Now().Add(FailingWithin)))
+		failing := ref != nil || failures >= MaxFailures || (cur.CurrentEndAt != nil && cur.CurrentEndAt.Before(r.Now().Add(FailingWithin)))
 		failure.Failing = failing || cur.FailingSince != nil
 		updated, err := q.RecordRotationFailed(ctx, dbq.RecordRotationFailedParams{ID: cur.ID, LastError: &message, Failing: failing})
 		if err != nil {
@@ -719,8 +858,16 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 			"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
 			"error": message, "failures": updated.ConsecutiveFailures, "failing": failing,
 		}
+		action := audit.RotationFailed
+		if ref != nil {
+			action = audit.RotationRefused
+			d["untagged"] = ref.untagged
+			if ref.appID != "" {
+				d["keyVaultSecretAppId"] = ref.appID
+			}
+		}
 		if err := audit.Record(ctx, q, audit.Entry{
-			Organization: &cur.OrganizationID, Actor: audit.System(), Action: audit.RotationFailed,
+			Organization: &cur.OrganizationID, Actor: audit.System(), Action: action,
 			TargetType: audit.TargetRotationBinding, TargetID: cur.ID.String(), Details: d,
 			Related: rowRelated(cur),
 		}); err != nil {
@@ -746,7 +893,12 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		return OutcomeFailed, errors.Join(failure, err)
 	}
 	r.count(OutcomeFailed)
-	log.WarnContext(ctx, "a rotation failed", "error", failure)
+	if ref != nil {
+		log.WarnContext(ctx, "refused a rotation: something other than this binding wrote the Key Vault secret's latest version",
+			"vault", row.VaultUri, "secret_app_id", ref.appID, "untagged", ref.untagged, "error", failure)
+	} else {
+		log.WarnContext(ctx, "a rotation failed", "error", failure)
+	}
 	return OutcomeFailed, failure
 }
 

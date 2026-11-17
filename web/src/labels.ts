@@ -231,6 +231,7 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.rotation_forced": "Rotation forced",
   "rotation_binding.rotated": "Rotated",
   "rotation_binding.rotation_failed": "Rotation failed",
+  "rotation_binding.rotation_refused": "Rotation refused",
   "rotation_binding.broken": "Rotation binding broken",
   "rotation_binding.recovered": "Rotation binding recovered",
   "rotation_binding.repaired": "Rotation binding repaired",
@@ -261,6 +262,8 @@ export function auditOutcome(action: string): { label: string; tone: "danger" | 
   switch (action) {
     case "rotation_binding.broken":
       return { label: "Broken", tone: "danger" };
+    case "rotation_binding.rotation_refused":
+      return { label: "Refused", tone: "danger" };
     case "rotation_binding.paused":
       return { label: "Paused", tone: "warning" };
     default:
@@ -419,6 +422,15 @@ export function describeAuditEntry(e: AuditEntry): string {
       return d.failing === true
         ? `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed; the binding is failing`
         : `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed`;
+    case "rotation_binding.rotation_refused":
+      if (d.untagged === true) {
+        return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: something other than Lookout wrote its latest version; the binding is failing`;
+      }
+      return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: its latest version is ${
+        text(d, "keyVaultSecretAppId")
+          ? `app ${text(d, "keyVaultSecretAppId")}’s`
+          : "another app registration’s"
+      } client secret; the binding is failing`;
     case "connection.self_rotation_changed":
       return `Turned self-rotation ${d.enabled === true ? "on" : "off"} for ${connectionName(d)}`;
     case "connection.rotated":
