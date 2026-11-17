@@ -239,6 +239,16 @@ const clientSecretBadgeTone: Record<string, PillTone> = {
   Superseded: "warning",
 };
 
+/** Whether Lookout manages a client secret, and how, as a pill. */
+export function ClientSecretBadge({ secret, app }: { secret: ClientSecret; app: AppRegistration }) {
+  const badge = clientSecretBadge(secret, app);
+  return (
+    <Pill tone={clientSecretBadgeTone[badge] ?? "neutral"} className="shrink-0">
+      {badge}
+    </Pill>
+  );
+}
+
 /**
  * An app registration's client secrets, and its certificates, which Lookout
  * never changes. A connection's says first how Lookout rotates it.
@@ -253,23 +263,20 @@ export function Credentials({ app }: { app: AppRegistration }) {
         <p className="text-fg-3">No client secrets.</p>
       ) : (
         <Table head={["Client secret", "Hint", "Expires", "Managed"]}>
-          {app.clientSecrets.map((s) => {
-            const badge = clientSecretBadge(s, app);
-            return (
-              <tr key={s.id}>
-                <Cell>{s.displayName ?? <span className="text-fg-3">Unnamed</span>}</Cell>
-                <Cell>
-                  <code>{s.hint ? `${s.hint}…` : "—"}</code>
-                </Cell>
-                <Cell>
-                  <ClientSecretExpiry secret={s} />
-                </Cell>
-                <Cell>
-                  <Pill tone={clientSecretBadgeTone[badge] ?? "neutral"}>{badge}</Pill>
-                </Cell>
-              </tr>
-            );
-          })}
+          {app.clientSecrets.map((s) => (
+            <tr key={s.id}>
+              <Cell>{s.displayName ?? <span className="text-fg-3">Unnamed</span>}</Cell>
+              <Cell>
+                <code>{s.hint ? `${s.hint}…` : "—"}</code>
+              </Cell>
+              <Cell>
+                <ClientSecretExpiry secret={s} />
+              </Cell>
+              <Cell>
+                <ClientSecretBadge secret={s} app={app} />
+              </Cell>
+            </tr>
+          ))}
         </Table>
       )}
       {app.certificates.length > 0 && (

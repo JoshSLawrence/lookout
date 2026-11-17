@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { KeyRound, Pencil, Plus, Wrench } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -32,8 +33,29 @@ import {
 } from "../bindings";
 import { bindingStateLabel, describeCleanup, describeExpiry } from "../labels";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
+import { ExpiryPill } from "./AppRegistrationParts";
 import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
-import { Badge, Button, ErrorAlert, Loading, Notice, Time, inputStyles } from "./ui";
+import {
+  Button,
+  Callout,
+  Card,
+  Checkbox,
+  DefinitionList,
+  Dialog,
+  DialogClose,
+  DialogFooter,
+  EmptyState,
+  ErrorAlert,
+  Field,
+  Input,
+  Loading,
+  Pill,
+  Section,
+  Select,
+  Textarea,
+  Time,
+  type PillTone,
+} from "./ui";
 
 /** The Entra tenant's passwordLifetime policy, as resolve takes it. */
 function policyOf(tenant?: EntraTenant): TenantPolicy {
@@ -49,10 +71,73 @@ function useReload(orgSlug: string) {
   return () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
 }
 
+/** How each state's pill is toned. */
+const stateTone: Record<RotationBinding["state"], PillTone> = {
+  active: "success",
+  failing: "danger",
+  broken: "danger",
+  paused: "warning",
+};
+
+/** A success, said where it happened, after a dialog closes. */
+function Done({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <p role="status" className="text-[13px] text-success-soft-fg">
+      {message}
+    </p>
+  );
+}
+
 /**
- * An app registration's Rotation bindings, its app registration default,
- * and, for its Team owners and Organization admins, creating, editing,
- * forcing rotations and cleanups, and repairing Broken bindings.
+ * A dialog's form whose fields keep their own state, so it starts afresh
+ * each time the dialog opens. Its buttons sit at its foot, as a Dialog's
+ * footer does.
+ */
+function DialogForm({
+  label,
+  onSubmit,
+  footer,
+  children,
+}: {
+  label: string;
+  onSubmit: () => void;
+  footer: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <form
+      noValidate
+      aria-label={label}
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+    >
+      {children}
+      {/* The Dialog pads its body; its footer has padding of its own. */}
+      <div className="-mx-[18px] -mb-3">
+        <DialogFooter>{footer}</DialogFooter>
+      </div>
+    </form>
+  );
+}
+
+/** A dialog's Cancel. */
+function Cancel() {
+  return (
+    <DialogClose>
+      <Button>Cancel</Button>
+    </DialogClose>
+  );
+}
+
+/**
+ * An app registration's Rotation bindings, a card each, and its app
+ * registration default. Its Team owners and Organization admins create and
+ * edit them, force rotations and cleanups, and repair Broken bindings, each
+ * in a dialog.
  */
 export function RotationBindings({
   orgSlug,
@@ -65,84 +150,137 @@ export function RotationBindings({
 }) {
   const { appRegistration: app, bindings, canManageBindings: canManage } = detail;
   const defaults = useQuery(orgDefaultsQuery(orgSlug));
-  const [creating, setCreating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const blocked = whyNotRotatable(app, tenant);
   const policy = policyOf(tenant);
 
   return (
-    <section aria-labelledby="bindings-heading" className="mt-8">
-      <h3 id="bindings-heading" className="text-base font-semibold text-stone-900">
-        Rotation bindings
-      </h3>
-      <p className="mt-1 text-sm text-stone-600">
-        Each rotates one of this app registration’s client secrets into a Key Vault secret before it
-        expires. Lookout writes the new value to the vault and never keeps it.
-      </p>
-      {blocked && <p className="mt-2 text-sm text-stone-600">{blocked}</p>}
+    <Section
+      title="Rotation bindings"
+      description="Each rotates one of this app registration’s client secrets into a Key Vault secret before it expires. Lookout writes the new value to the vault and never keeps it."
+      actions={
+        canManage && !blocked ? (
+          <CreateBindingDialog
+            orgSlug={orgSlug}
+            detail={detail}
+            defaults={defaults}
+            policy={policy}
+            onOpen={() => {
+              setMessage(null);
+            }}
+            onDone={setMessage}
+          />
+        ) : undefined
+      }
+    >
       {message && (
-        <p role="status" className="mt-2 text-sm text-green-800">
-          {message}
-        </p>
-      )}
-      {canManage && !blocked && !creating && (
-        <Button
-          variant="primary"
-          className="mt-3"
-          onClick={() => {
-            setMessage(null);
-            setCreating(true);
-          }}
-        >
-          Create a Rotation binding
-        </Button>
-      )}
-      {creating && defaults.isPending && <Loading />}
-      <ErrorAlert error={defaults.error} />
-      {creating && defaults.data && (
-        <BindingForm
-          orgSlug={orgSlug}
-          app={app}
-          defaults={defaults.data}
-          appDefault={detail.appRegistrationDefault}
-          policy={policy}
-          onDone={(text) => {
-            setCreating(false);
-            setMessage(text);
-          }}
-          onCancel={() => {
-            setCreating(false);
-          }}
-        />
+        <Callout tone="success" role="status" className="mb-3">
+          <p>{message}</p>
+        </Callout>
       )}
       {bindings.length === 0 ? (
-        <p className="mt-3 text-sm text-stone-500">No Rotation bindings.</p>
+        <EmptyState icon={KeyRound} title="No Rotation bindings yet">
+          {blocked ??
+            (canManage
+              ? "Bind a client secret to a Key Vault secret, and Lookout rotates it before it expires."
+              : "Its Team owners and Organization admins create them.")}
+        </EmptyState>
       ) : (
-        <ul className="mt-3 space-y-3">
-          {bindings.map((b) => (
-            <BindingCard
-              key={b.id}
-              orgSlug={orgSlug}
-              app={app}
-              binding={b}
-              canManage={canManage && !blocked}
-              canEditNotes={detail.canEditNotes}
-              defaults={defaults.data}
-              policy={policy}
-            />
-          ))}
-        </ul>
+        <>
+          {blocked && (
+            <Callout className="mb-3">
+              <p>{blocked}</p>
+            </Callout>
+          )}
+          <ul className="flex flex-col gap-3">
+            {bindings.map((b) => (
+              <BindingCard
+                key={b.id}
+                orgSlug={orgSlug}
+                app={app}
+                binding={b}
+                canManage={canManage && !blocked}
+                canEditNotes={detail.canEditNotes}
+                defaults={defaults}
+                policy={policy}
+              />
+            ))}
+          </ul>
+        </>
       )}
       {canManage && (
-        <AppDefaultEditor
+        <AppDefaultRow
           orgSlug={orgSlug}
           app={app}
           saved={detail.appRegistrationDefault}
-          defaults={defaults.data}
+          defaults={defaults}
           policy={policy}
         />
       )}
-    </section>
+    </Section>
+  );
+}
+
+/** What a dialog that needs the Organization defaults shows until they load. */
+function WithDefaults({
+  defaults,
+  children,
+}: {
+  defaults: UseQueryResult<OrganizationDefaults>;
+  children: (d: OrganizationDefaults) => ReactNode;
+}) {
+  if (defaults.data) return children(defaults.data);
+  if (defaults.isError) return <ErrorAlert error={defaults.error} />;
+  return <Loading label="Loading the Organization defaults…" />;
+}
+
+function CreateBindingDialog({
+  orgSlug,
+  detail,
+  defaults,
+  policy,
+  onOpen,
+  onDone,
+}: {
+  orgSlug: string;
+  detail: AppRegistrationDetail;
+  defaults: UseQueryResult<OrganizationDefaults>;
+  policy: TenantPolicy;
+  onOpen: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) onOpen();
+        setOpen(o);
+      }}
+      trigger={
+        <Button variant="primary" size="sm" icon={Plus}>
+          Create a Rotation binding
+        </Button>
+      }
+      title="Create a Rotation binding"
+      description="It binds one of this app registration’s unmanaged client secrets to a Key Vault secret, which Lookout writes each new client secret’s value to."
+    >
+      <WithDefaults defaults={defaults}>
+        {(d) => (
+          <BindingForm
+            orgSlug={orgSlug}
+            app={detail.appRegistration}
+            defaults={d}
+            appDefault={detail.appRegistrationDefault}
+            policy={policy}
+            onDone={(text) => {
+              setOpen(false);
+              onDone(text);
+            }}
+          />
+        )}
+      </WithDefaults>
+    </Dialog>
   );
 }
 
@@ -160,38 +298,183 @@ function BindingCard({
   binding: RotationBinding;
   canManage: boolean;
   canEditNotes: boolean;
-  defaults?: OrganizationDefaults;
+  defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
 }) {
-  const reload = useReload(orgSlug);
-  const [editing, setEditing] = useState(false);
-  const [repairing, setRepairing] = useState(false);
-  // The superseded client secret whose forced cleanup is being confirmed.
-  const [cleaning, setCleaning] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const force = useMutation({
-    mutationFn: () => forceRotation(orgSlug, app.id, b.id),
-    onSuccess: async () => {
-      setMessage("Rotation queued. Lookout rotates it within a minute; reload to see it.");
-      await reload();
-    },
-  });
   const name = `${b.keyVaultSecretName} in ${b.vaultUri}`;
   const e = b.effective;
+  const clear = () => {
+    setMessage(null);
+  };
 
   return (
-    <li
-      aria-label={`Rotation binding ${b.keyVaultSecretName}`}
-      className="rounded-md border border-stone-200 p-4 text-sm"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium text-stone-900">{b.keyVaultSecretName}</span>
-        <code className="text-stone-600">{b.vaultUri}</code>
-        <Badge>{bindingStateLabel[b.state]}</Badge>
-        {b.rotationQueued && <Badge>Rotation queued</Badge>}
-      </div>
-      {b.state === "failing" && b.lastError && (
-        <Notice>
+    <li aria-label={`Rotation binding ${b.keyVaultSecretName}`} className="@container">
+      <Card
+        title={<code className="text-[13px]">{b.keyVaultSecretName}</code>}
+        pills={
+          <>
+            <Pill tone={stateTone[b.state]} dot className="shrink-0">
+              {bindingStateLabel[b.state]}
+            </Pill>
+            {b.rotationQueued && (
+              <Pill tone="info" dot className="shrink-0">
+                Rotation queued
+              </Pill>
+            )}
+          </>
+        }
+        description={
+          <span className="font-mono text-xs [overflow-wrap:anywhere]">{b.vaultUri}</span>
+        }
+        footer={
+          canManage ? (
+            <>
+              <ForceRotationDialog
+                orgSlug={orgSlug}
+                app={app}
+                binding={b}
+                onOpen={clear}
+                onDone={setMessage}
+              />
+              <EditBindingDialog
+                orgSlug={orgSlug}
+                app={app}
+                binding={b}
+                defaults={defaults}
+                policy={policy}
+                onOpen={clear}
+                onDone={setMessage}
+              />
+              {b.state === "broken" && (
+                <RepairDialog
+                  orgSlug={orgSlug}
+                  app={app}
+                  binding={b}
+                  onOpen={clear}
+                  onDone={setMessage}
+                />
+              )}
+              <Done message={message} />
+            </>
+          ) : undefined
+        }
+      >
+        <BindingProblems binding={b} />
+        <DefinitionList
+          className="@max-[520px]:grid-cols-1 @max-[520px]:gap-y-0.5 @max-[520px]:[&>dd]:mb-2"
+          items={[
+            {
+              term: "Current client secret",
+              detail: b.currentClientSecret ? (
+                <ClientSecretLine secret={b.currentClientSecret} />
+              ) : (
+                "None"
+              ),
+            },
+            {
+              term: "Superseded",
+              detail:
+                b.supersededClientSecrets.length === 0 ? (
+                  "None"
+                ) : (
+                  <ul
+                    aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}
+                    className="flex flex-col gap-2"
+                  >
+                    {b.supersededClientSecrets.map((s) => (
+                      <li key={s.keyId}>
+                        <ClientSecretLine
+                          secret={s}
+                          superseded
+                          actions={
+                            <>
+                              {s.cleanupQueued && (
+                                <Pill tone="info" dot>
+                                  Cleanup queued
+                                </Pill>
+                              )}
+                              {canManage && (
+                                <CleanupDialog
+                                  orgSlug={orgSlug}
+                                  app={app}
+                                  binding={b}
+                                  secret={s}
+                                  onOpen={clear}
+                                  onDone={setMessage}
+                                />
+                              )}
+                            </>
+                          }
+                        />
+                        {s.cleanupError && (
+                          <p className="mt-0.5 text-xs text-danger">
+                            Last cleanup failed: {s.cleanupError}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ),
+            },
+            ...(e
+              ? [
+                  {
+                    term: "Rotation",
+                    detail: (
+                      <>
+                        {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
+                        {e.lifetimeDays} days. Heads-up {e.headsUpOffsetDays} days, Deletion warning{" "}
+                        {e.deletionWarningOffsetDays} days before expiry.
+                      </>
+                    ),
+                  },
+                ]
+              : []),
+            {
+              term: "Extra recipients",
+              detail:
+                b.extraRecipients.length === 0 ? (
+                  <span className="text-fg-3">None</span>
+                ) : (
+                  b.extraRecipients.join(", ")
+                ),
+            },
+            {
+              term: "Last rotated",
+              detail: b.lastRotatedAt ? (
+                <Time at={b.lastRotatedAt} />
+              ) : (
+                <span className="text-fg-3">Not yet</span>
+              ),
+            },
+            {
+              term: "Note",
+              detail: (
+                <NoteEditor
+                  orgSlug={orgSlug}
+                  appRegistrationId={app.id}
+                  bindingId={b.id}
+                  note={b.note}
+                  canEdit={canEditNotes}
+                  label={`Note on the Rotation binding ${name}`}
+                />
+              ),
+            },
+          ]}
+        />
+      </Card>
+    </li>
+  );
+}
+
+/** Why a binding isn't rotating as it should, if it isn't. */
+function BindingProblems({ binding: b }: { binding: RotationBinding }) {
+  const problems: ReactNode[] = [];
+  if (b.state === "failing" && b.lastError) {
+    problems.push(
+      <Callout key="failing" tone="danger" role="none">
+        <p>
           Rotation is failing ({b.consecutiveFailures} in a row
           {b.failingSince && (
             <>
@@ -199,10 +482,14 @@ function BindingCard({
             </>
           )}
           ): {b.lastError}
-        </Notice>
-      )}
-      {b.state === "broken" && (
-        <Notice>
+        </p>
+      </Callout>,
+    );
+  }
+  if (b.state === "broken") {
+    problems.push(
+      <Callout key="broken" tone="danger" role="none">
+        <p>
           Broken
           {b.brokenAt && (
             <>
@@ -214,10 +501,14 @@ function BindingCard({
           it, so the value in {b.keyVaultSecretName} no longer works. Lookout doesn’t rotate it or
           clean up its superseded client secrets on schedule until a Team owner repairs it: rotate
           now, or adopt another client secret whose value the vault already holds.
-        </Notice>
-      )}
-      {b.state === "paused" && (
-        <Notice>
+        </p>
+      </Callout>,
+    );
+  }
+  if (b.state === "paused") {
+    problems.push(
+      <Callout key="paused" tone="warning">
+        <p>
           Paused
           {b.pausedAt && (
             <>
@@ -228,178 +519,31 @@ function BindingCard({
           : the app registration was deleted in Entra, so nothing rotates or is cleaned up. Restore
           it in Entra within 30 days of its deletion and the binding resumes; after that, Lookout
           drops it.
-        </Notice>
-      )}
-      {b.state !== "failing" && b.lastError && (
-        <p className="mt-2 text-amber-900">Last rotation failed: {b.lastError}</p>
-      )}
-      {b.invalidReason && <Notice>{b.invalidReason}</Notice>}
-      {b.warning && <p className="mt-2 text-amber-900">{b.warning}</p>}
-
-      <dl className="mt-3 grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
-        <dt className="text-stone-500">Current client secret</dt>
-        <dd className="text-stone-900">
-          {b.currentClientSecret ? <ClientSecretLine secret={b.currentClientSecret} /> : "None"}
-        </dd>
-        <dt className="text-stone-500">Superseded client secrets</dt>
-        <dd className="text-stone-900">
-          {b.supersededClientSecrets.length === 0 ? (
-            "None"
-          ) : (
-            <ul
-              aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}
-              className="space-y-1"
-            >
-              {b.supersededClientSecrets.map((s) => (
-                <li key={s.keyId}>
-                  <ClientSecretLine secret={s} superseded />
-                  {s.cleanupQueued && (
-                    <>
-                      {" "}
-                      <Badge>Cleanup queued</Badge>
-                    </>
-                  )}
-                  {s.cleanupError && (
-                    <span className="block text-amber-900">
-                      Last cleanup failed: {s.cleanupError}
-                    </span>
-                  )}
-                  {canManage && cleaning !== s.keyId && (
-                    <Button
-                      variant="danger"
-                      className="ml-2"
-                      aria-label={`Clean up ${secretName(s)}`}
-                      onClick={() => {
-                        setMessage(null);
-                        setCleaning(s.keyId);
-                      }}
-                    >
-                      Clean up
-                    </Button>
-                  )}
-                  {cleaning === s.keyId && (
-                    <ForcedCleanupForm
-                      orgSlug={orgSlug}
-                      app={app}
-                      binding={b}
-                      secret={s}
-                      onDone={(text) => {
-                        setCleaning(null);
-                        setMessage(text);
-                      }}
-                      onCancel={() => {
-                        setCleaning(null);
-                      }}
-                    />
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </dd>
-        {e && (
-          <>
-            <dt className="text-stone-500">Rotation</dt>
-            <dd className="text-stone-900">
-              {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
-              {e.lifetimeDays} days. Heads-up {e.headsUpOffsetDays} days, Deletion warning{" "}
-              {e.deletionWarningOffsetDays} days before expiry.
-            </dd>
-          </>
-        )}
-        <dt className="text-stone-500">Extra recipients</dt>
-        <dd className="text-stone-900">
-          {b.extraRecipients.length === 0 ? "None" : b.extraRecipients.join(", ")}
-        </dd>
-        <dt className="text-stone-500">Last rotated</dt>
-        <dd className="text-stone-900">
-          {b.lastRotatedAt ? <Time at={b.lastRotatedAt} /> : "Not yet"}
-        </dd>
-      </dl>
-
-      {canManage && !editing && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button
-            aria-label={`Force rotation of ${b.keyVaultSecretName}`}
-            disabled={force.isPending}
-            onClick={() => {
-              setMessage(null);
-              force.mutate();
-            }}
-          >
-            {force.isPending ? "Queuing…" : "Force rotation"}
-          </Button>
-          <Button
-            aria-label={`Edit ${b.keyVaultSecretName}`}
-            onClick={() => {
-              setMessage(null);
-              setEditing(true);
-            }}
-          >
-            Edit
-          </Button>
-          {b.state === "broken" && !repairing && (
-            <Button
-              variant="primary"
-              aria-label={`Repair ${b.keyVaultSecretName}`}
-              onClick={() => {
-                setMessage(null);
-                setRepairing(true);
-              }}
-            >
-              Repair
-            </Button>
-          )}
-        </div>
-      )}
-      {repairing && b.state === "broken" && (
-        <RepairForm
-          orgSlug={orgSlug}
-          app={app}
-          binding={b}
-          onDone={(text) => {
-            setRepairing(false);
-            setMessage(text);
-          }}
-          onCancel={() => {
-            setRepairing(false);
-          }}
-        />
-      )}
-      {message && (
-        <p role="status" className="mt-2 text-green-800">
-          {message}
         </p>
-      )}
-      <ErrorAlert error={force.error} />
-      {editing && defaults && (
-        <BindingForm
-          orgSlug={orgSlug}
-          app={app}
-          binding={b}
-          defaults={defaults}
-          policy={policy}
-          onDone={(text) => {
-            setEditing(false);
-            setMessage(text);
-          }}
-          onCancel={() => {
-            setEditing(false);
-          }}
-        />
-      )}
-      <div className="mt-3 border-t border-stone-100 pt-3">
-        <NoteEditor
-          orgSlug={orgSlug}
-          appRegistrationId={app.id}
-          bindingId={b.id}
-          note={b.note}
-          canEdit={canEditNotes}
-          label={`Note on the Rotation binding ${name}`}
-        />
-      </div>
-    </li>
-  );
+      </Callout>,
+    );
+  }
+  if (b.state !== "failing" && b.lastError) {
+    problems.push(
+      <Callout key="last-error" tone="warning">
+        <p>Last rotation failed: {b.lastError}</p>
+      </Callout>,
+    );
+  }
+  for (const [key, text] of [
+    ["invalid", b.invalidReason],
+    ["warning", b.warning],
+  ] as const) {
+    if (text) {
+      problems.push(
+        <Callout key={key} tone="warning">
+          <p>{text}</p>
+        </Callout>,
+      );
+    }
+  }
+  if (problems.length === 0) return null;
+  return <div className="mb-3 flex flex-col gap-2">{problems}</div>;
 }
 
 /** How a managed client secret is named: its display name, or its key ID. */
@@ -408,94 +552,196 @@ function secretName(s: ManagedClientSecret): string {
 }
 
 /**
+ * A binding's client secret: its name, hint and expiry, with its key ID
+ * beneath. A superseded one says when it's cleaned up, which is when it
+ * expires, rather than warning that it expires.
+ */
+function ClientSecretLine({
+  secret: s,
+  superseded = false,
+  actions,
+}: {
+  secret: ManagedClientSecret;
+  superseded?: boolean;
+  /** Beside its expiry, such as Clean up. */
+  actions?: ReactNode;
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="min-w-0">
+        {s.displayName ?? "A client secret Lookout hasn’t synced yet"}
+      </span>
+      {s.hint && <code className="text-fg-2">{s.hint}…</code>}
+      {superseded ? (
+        <Pill tone="outline" className="shrink-0">
+          {describeCleanup(s.endAt)}
+        </Pill>
+      ) : (
+        <span className="inline-flex shrink-0">
+          <ExpiryPill endAt={s.endAt} />
+        </span>
+      )}
+      {actions}
+      <span className="basis-full text-xs text-fg-3">
+        Key ID <code>{s.keyId}</code>
+      </span>
+    </span>
+  );
+}
+
+/** What each binding action's dialog takes. */
+interface ActionProps {
+  orgSlug: string;
+  app: AppRegistration;
+  binding: RotationBinding;
+  onOpen: () => void;
+  onDone: (message: string) => void;
+}
+
+/** Queues a rotation of a binding now, once confirmed. */
+function ForceRotationDialog({ orgSlug, app, binding: b, onOpen, onDone }: ActionProps) {
+  const reload = useReload(orgSlug);
+  const [open, setOpen] = useState(false);
+  const force = useMutation({
+    mutationFn: () => forceRotation(orgSlug, app.id, b.id),
+    onSuccess: async () => {
+      setOpen(false);
+      onDone("Rotation queued. Lookout rotates it within a minute; reload to see it.");
+      await reload();
+    },
+  });
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) {
+          force.reset();
+          onOpen();
+        }
+        setOpen(o);
+      }}
+      trigger={
+        <Button size="sm" aria-label={`Force rotation of ${b.keyVaultSecretName}`}>
+          Force rotation
+        </Button>
+      }
+      title={`Force a rotation of ${b.keyVaultSecretName}?`}
+      description={`Lookout creates a new client secret on ${app.displayName} now, writes its value to ${b.keyVaultSecretName}, and supersedes the current one, which stays valid until it expires.`}
+      footer={
+        <>
+          <Cancel />
+          <Button
+            variant="primary"
+            loading={force.isPending}
+            loadingLabel="Queuing…"
+            onClick={() => {
+              force.mutate();
+            }}
+          >
+            Force rotation
+          </Button>
+        </>
+      }
+    >
+      {force.error ? <ErrorAlert error={force.error} /> : undefined}
+    </Dialog>
+  );
+}
+
+/**
  * Confirms the forced cleanup of a superseded client secret: it shows what
  * will be deleted from Entra, and the person types the app registration's
  * name before Lookout queues it.
  */
-function ForcedCleanupForm({
+function CleanupDialog({
   orgSlug,
   app,
   binding: b,
   secret: s,
+  onOpen,
   onDone,
-  onCancel,
-}: {
-  orgSlug: string;
-  app: AppRegistration;
-  binding: RotationBinding;
-  secret: ManagedClientSecret;
-  onDone: (message: string) => void;
-  onCancel: () => void;
-}) {
+}: ActionProps & { secret: ManagedClientSecret }) {
   const reload = useReload(orgSlug);
+  const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
-  const id = useId();
   const clean = useMutation({
     mutationFn: () => forceCleanup(orgSlug, app.id, b.id, s.keyId, typed),
     onSuccess: async () => {
       await reload();
+      setOpen(false);
       onDone(
         `Cleanup queued. Lookout deletes ${secretName(s)} from Entra within a minute; reload to see it.`,
       );
     },
   });
+  const label = `Delete the superseded client secret ${secretName(s)}`;
   return (
-    <form
-      aria-label={`Delete the superseded client secret ${secretName(s)}`}
-      className="mt-2 space-y-3 rounded-md border border-red-200 bg-red-50 p-4"
-      onSubmit={(ev) => {
-        ev.preventDefault();
-        if (typed === app.displayName) clean.mutate();
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) {
+          setTyped("");
+          clean.reset();
+          onOpen();
+        }
+        setOpen(o);
       }}
-    >
-      <p className="text-stone-800">
-        Delete this superseded client secret from {app.displayName} in Entra now, before it expires?
-        Anything still signing in with it stops working at once. This can’t be undone.
-      </p>
-      <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
-        <dt className="text-stone-500">Display name</dt>
-        <dd className="text-stone-900">{s.displayName ?? "None"}</dd>
-        <dt className="text-stone-500">Key ID</dt>
-        <dd className="text-stone-900">
-          <code>{s.keyId}</code>
-        </dd>
-        <dt className="text-stone-500">Hint</dt>
-        <dd className="text-stone-900">{s.hint ? <code>{s.hint}…</code> : "None"}</dd>
-        <dt className="text-stone-500">Expiry</dt>
-        <dd className="text-stone-900">
-          {s.endAt ? <Time at={s.endAt} /> : "No expiry"} ({describeExpiry(s.endAt)})
-        </dd>
-      </dl>
-      <div>
-        <label htmlFor={id} className="block font-medium text-stone-800">
-          App registration name
-        </label>
-        <p id={`${id}-help`} className="text-stone-600">
-          Type {app.displayName} to confirm.
-        </p>
-        <input
-          id={id}
-          aria-describedby={`${id}-help`}
-          value={typed}
-          autoComplete="off"
-          className={`${inputStyles} mt-1 w-full`}
-          onChange={(ev) => {
-            setTyped(ev.target.value);
-          }}
-        />
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="submit"
-          variant="danger"
-          disabled={typed !== app.displayName || clean.isPending}
-        >
-          {clean.isPending ? "Queuing…" : "Delete from Entra"}
+      trigger={
+        <Button variant="danger" size="xs" aria-label={`Clean up ${secretName(s)}`}>
+          Clean up
         </Button>
-        <Button onClick={onCancel}>Cancel</Button>
+      }
+      title={`${label}?`}
+      description={`It’s deleted from ${app.displayName} in Entra now, before it expires. Anything still signing in with it stops working at once. This can’t be undone.`}
+      form={{
+        label,
+        onSubmit: () => {
+          if (typed === app.displayName) clean.mutate();
+        },
+      }}
+      footer={
+        <>
+          <Cancel />
+          <Button
+            type="submit"
+            variant="danger-solid"
+            disabled={typed !== app.displayName}
+            loading={clean.isPending}
+            loadingLabel="Queuing…"
+          >
+            Delete from Entra
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <DefinitionList
+          items={[
+            { term: "Display name", detail: s.displayName ?? "None" },
+            { term: "Key ID", detail: <code>{s.keyId}</code> },
+            { term: "Hint", detail: s.hint ? <code>{s.hint}…</code> : "None" },
+            {
+              term: "Expiry",
+              detail: (
+                <>
+                  {s.endAt ? <Time at={s.endAt} /> : "No expiry"} ({describeExpiry(s.endAt)})
+                </>
+              ),
+            },
+          ]}
+        />
+        <Field label="App registration name" help={`Type ${app.displayName} to confirm.`}>
+          <Input
+            value={typed}
+            autoComplete="off"
+            onChange={(ev) => {
+              setTyped(ev.target.value);
+            }}
+          />
+        </Field>
+        <ErrorAlert error={clean.error} />
       </div>
-      <ErrorAlert error={clean.error} />
-    </form>
+    </Dialog>
   );
 }
 
@@ -504,25 +750,47 @@ function ForcedCleanupForm({
  * vault, or adopt another client secret whose value the vault already
  * holds.
  */
-function RepairForm({
-  orgSlug,
-  app,
-  binding: b,
-  onDone,
-  onCancel,
-}: {
-  orgSlug: string;
-  app: AppRegistration;
-  binding: RotationBinding;
-  onDone: (message: string) => void;
-  onCancel: () => void;
-}) {
+function RepairDialog({ orgSlug, app, binding: b, onOpen, onDone }: ActionProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) onOpen();
+        setOpen(o);
+      }}
+      trigger={
+        <Button
+          variant="primary"
+          size="sm"
+          icon={Wrench}
+          aria-label={`Repair ${b.keyVaultSecretName}`}
+        >
+          Repair
+        </Button>
+      }
+      title={`Repair ${b.keyVaultSecretName}`}
+      description="Its current client secret no longer exists in Entra. Rotate now, or adopt another client secret whose value the vault already holds."
+    >
+      <RepairForm
+        orgSlug={orgSlug}
+        app={app}
+        binding={b}
+        onDone={(text) => {
+          setOpen(false);
+          onDone(text);
+        }}
+      />
+    </Dialog>
+  );
+}
+
+function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onOpen">) {
   const reload = useReload(orgSlug);
   // Only unmanaged client secrets: never one a binding tracks, or one a
   // rotation has created and may yet remove.
   const candidates = app.clientSecrets.filter((s) => !s.managed);
   const [clientSecretId, setClientSecretId] = useState(candidates.at(0)?.id ?? "");
-  const id = useId();
   const rotate = useMutation({
     mutationFn: () => forceRotation(orgSlug, app.id, b.id),
     onSuccess: async () => {
@@ -540,92 +808,111 @@ function RepairForm({
     },
   });
   return (
-    <form
-      aria-label={`Repair ${b.keyVaultSecretName}`}
-      className="mt-3 space-y-4 rounded-md border border-stone-200 bg-stone-50 p-4"
-      onSubmit={(ev) => {
-        ev.preventDefault();
+    <DialogForm
+      label={`Repair ${b.keyVaultSecretName}`}
+      onSubmit={() => {
         if (clientSecretId) adopt.mutate();
       }}
+      footer={
+        <>
+          <Cancel />
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={!clientSecretId}
+            loading={adopt.isPending}
+            loadingLabel="Adopting…"
+          >
+            Adopt as current
+          </Button>
+        </>
+      }
     >
-      <div>
-        <p className="font-medium text-stone-800">Rotate now</p>
-        <p className="text-stone-600">
+      <div className="rounded-md border border-border bg-surface-2 px-3 py-2.5">
+        <p className="font-medium">Rotate now</p>
+        <p className="text-sm text-fg-2">
           Lookout creates a new client secret and writes it to {b.keyVaultSecretName}.
         </p>
         <Button
-          className="mt-1"
-          disabled={rotate.isPending}
+          size="sm"
+          className="mt-2"
+          loading={rotate.isPending}
+          loadingLabel="Queuing…"
           onClick={() => {
             rotate.mutate();
           }}
         >
-          {rotate.isPending ? "Queuing…" : "Rotate now"}
+          Rotate now
         </Button>
         <ErrorAlert error={rotate.error} />
       </div>
-      <div>
-        <label htmlFor={id} className="block font-medium text-stone-800">
-          Or adopt an existing client secret
-        </label>
-        <p id={`${id}-help`} className="text-stone-600">
-          Only if {b.keyVaultSecretName} already holds its value: Lookout can’t check.
-        </p>
-        {candidates.length === 0 ? (
-          <p className="text-stone-600">No unmanaged client secret to adopt.</p>
-        ) : (
-          <div className="mt-1 flex flex-wrap gap-2">
-            <select
-              id={id}
-              aria-describedby={`${id}-help`}
-              value={clientSecretId}
-              className={`${inputStyles} min-w-0 flex-1`}
-              onChange={(ev) => {
-                setClientSecretId(ev.target.value);
-              }}
-            >
-              {candidates.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
-                </option>
-              ))}
-            </select>
-            <Button type="submit" variant="primary" disabled={!clientSecretId || adopt.isPending}>
-              {adopt.isPending ? "Adopting…" : "Adopt as current"}
-            </Button>
-          </div>
-        )}
-        <ErrorAlert error={adopt.error} />
-      </div>
-      <Button onClick={onCancel}>Cancel</Button>
-    </form>
+      {candidates.length === 0 ? (
+        <p className="text-sm text-fg-2">There’s no unmanaged client secret to adopt instead.</p>
+      ) : (
+        <Field
+          label="Or adopt an existing client secret"
+          help={`Only if ${b.keyVaultSecretName} already holds its value: Lookout can’t check.`}
+        >
+          <Select
+            value={clientSecretId}
+            onChange={(ev) => {
+              setClientSecretId(ev.target.value);
+            }}
+          >
+            {candidates.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      <ErrorAlert error={adopt.error} />
+    </DialogForm>
   );
 }
 
-/**
- * A binding's client secret in one line. A superseded one says when it's
- * cleaned up, which is when it expires, rather than warning that it expires.
- */
-function ClientSecretLine({
-  secret: s,
-  superseded = false,
-}: {
-  secret: ManagedClientSecret;
-  superseded?: boolean;
-}) {
+function EditBindingDialog({
+  orgSlug,
+  app,
+  binding: b,
+  defaults,
+  policy,
+  onOpen,
+  onDone,
+}: ActionProps & { defaults: UseQueryResult<OrganizationDefaults>; policy: TenantPolicy }) {
+  const [open, setOpen] = useState(false);
   return (
-    <span>
-      {s.displayName ?? "A client secret Lookout hasn’t synced yet"}{" "}
-      <span className="text-stone-500">
-        (key ID <code>{s.keyId}</code>
-        {s.hint && (
-          <>
-            , <code>{s.hint}…</code>
-          </>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) onOpen();
+        setOpen(o);
+      }}
+      trigger={
+        <Button size="sm" variant="ghost" icon={Pencil} aria-label={`Edit ${b.keyVaultSecretName}`}>
+          Edit
+        </Button>
+      }
+      title={`Edit ${b.keyVaultSecretName}`}
+      description="Changes apply from its next rotation. Moving it to another vault or Key Vault secret writes there from then on, and leaves the old one as it is."
+    >
+      <WithDefaults defaults={defaults}>
+        {(d) => (
+          <BindingForm
+            orgSlug={orgSlug}
+            app={app}
+            binding={b}
+            defaults={d}
+            policy={policy}
+            onDone={(text) => {
+              setOpen(false);
+              onDone(text);
+            }}
+          />
         )}
-        ) · {superseded ? describeCleanup(s.endAt) : describeExpiry(s.endAt)}
-      </span>
-    </span>
+      </WithDefaults>
+    </Dialog>
   );
 }
 
@@ -687,6 +974,18 @@ function addViolations(
   }
 }
 
+/** A field's errors, one to a line, as a Field shows them. */
+function errorOf(list: string[] | undefined): ReactNode {
+  if (!list || list.length === 0) return undefined;
+  return list.map((m) => (
+    <span key={m} className="block">
+      {m}
+    </span>
+  ));
+}
+
+const lockedHelp = "Locked by the Organization defaults.";
+
 function BindingForm({
   orgSlug,
   app,
@@ -695,7 +994,6 @@ function BindingForm({
   appDefault,
   policy,
   onDone,
-  onCancel,
 }: {
   orgSlug: string;
   app: AppRegistration;
@@ -705,7 +1003,6 @@ function BindingForm({
   appDefault?: AppRegistrationDefault;
   policy: TenantPolicy;
   onDone: (message: string) => void;
-  onCancel: () => void;
 }) {
   const reload = useReload(orgSlug);
   const org = orgValues(defaults);
@@ -789,97 +1086,90 @@ function BindingForm({
     save.error instanceof ApiError && save.error.code === "key_vault_secret_exists";
   const label = binding ? `Edit ${binding.keyVaultSecretName}` : "Create a Rotation binding";
 
-  const lockNote = (key: keyof Days) =>
-    org[key].locked ? "Locked by the Organization defaults." : undefined;
-
   return (
-    <form
-      noValidate
-      aria-label={label}
-      className="mt-3 space-y-4 rounded-md border border-stone-200 bg-stone-50 p-4 text-sm"
-      onSubmit={(ev) => {
-        ev.preventDefault();
+    <DialogForm
+      label={label}
+      onSubmit={() => {
         if (!invalid) save.mutate();
       }}
+      footer={
+        <>
+          <Cancel />
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={invalid || (secretExists && !overwrite)}
+            loading={save.isPending}
+            loadingLabel="Saving…"
+          >
+            {binding ? "Save" : adopt ? "Create" : "Create and rotate"}
+          </Button>
+        </>
+      }
     >
-      {!binding && (
-        <Field
-          label="Client secret"
-          errors={errors.clientSecretId}
-          help="The client secret it starts from. Only unmanaged ones can be bound."
-        >
-          {(props) =>
-            unmanaged.length === 0 ? (
-              <p className="text-stone-600">
-                Every client secret already belongs to a Rotation binding.
-              </p>
-            ) : (
-              <select
-                {...props}
-                value={clientSecretId}
-                onChange={(ev) => {
-                  setClientSecretId(ev.target.value);
-                }}
-                className={`${inputStyles} w-full`}
-              >
-                {unmanaged.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
-                  </option>
-                ))}
-              </select>
-            )
-          }
-        </Field>
-      )}
+      {!binding &&
+        (unmanaged.length === 0 ? (
+          <Callout tone="warning">
+            <p>Every client secret already belongs to a Rotation binding.</p>
+          </Callout>
+        ) : (
+          <Field
+            label="Client secret"
+            error={errorOf(errors.clientSecretId)}
+            help="The client secret it starts from. Only unmanaged ones can be bound."
+          >
+            <Select
+              value={clientSecretId}
+              onChange={(ev) => {
+                setClientSecretId(ev.target.value);
+              }}
+            >
+              {unmanaged.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ))}
       <Field
         label="Vault URI"
-        errors={errors.vaultUri}
+        error={errorOf(errors.vaultUri)}
         help="The Key Vault, such as https://contoso-prod.vault.azure.net/. Lookout checks it can reach the vault and write to it before saving."
       >
-        {(props) => (
-          <input
-            {...props}
-            value={vaultUri}
-            className={`${inputStyles} w-full`}
-            onChange={(ev) => {
-              setVaultUri(ev.target.value);
-              // A confirmation was for the Key Vault secret as it was.
-              setOverwrite(false);
-              save.reset();
-            }}
-          />
-        )}
+        <Input
+          value={vaultUri}
+          onChange={(ev) => {
+            setVaultUri(ev.target.value);
+            // A confirmation was for the Key Vault secret as it was.
+            setOverwrite(false);
+            save.reset();
+          }}
+        />
       </Field>
       <Field
         label="Key Vault secret name"
-        errors={errors.keyVaultSecretName}
+        error={errorOf(errors.keyVaultSecretName)}
         help="The Key Vault secret Lookout writes each new client secret's value to."
       >
-        {(props) => (
-          <input
-            {...props}
-            value={name}
-            className={`${inputStyles} w-full`}
-            onChange={(ev) => {
-              setName(ev.target.value);
-              setOverwrite(false);
-              save.reset();
-            }}
-          />
-        )}
+        <Input
+          value={name}
+          onChange={(ev) => {
+            setName(ev.target.value);
+            setOverwrite(false);
+            save.reset();
+          }}
+        />
       </Field>
-      <Field
-        label="Lifetime"
-        errors={errors.lifetimeDays}
-        help={lockNote("lifetime") ?? "How long each new client secret stays valid."}
-      >
-        {(props) => (
-          <select
-            {...props}
+      <div className="grid gap-3 min-[480px]:grid-cols-2">
+        <Field
+          label="Lifetime"
+          error={errorOf(errors.lifetimeDays)}
+          help={org.lifetime.locked ? lockedHelp : "How long each new client secret stays valid."}
+        >
+          <Select
             value={days.lifetime}
             disabled={org.lifetime.locked}
-            className={`${inputStyles} w-40`}
             onChange={(ev) => {
               setDays({ ...days, lifetime: ev.target.value });
             }}
@@ -891,176 +1181,106 @@ function BindingForm({
                 </option>
               ),
             )}
-          </select>
-        )}
-      </Field>
-      <DaysField
-        label="Rotation threshold (days)"
-        value={days.threshold}
-        errors={errors.rotationThresholdDays}
-        locked={org.threshold.locked}
-        help="How many days before the current client secret expires Lookout rotates it."
-        onChange={(threshold) => {
-          setDays({ ...days, threshold });
-        }}
-      />
-      <DaysField
-        label="Heads-up offset (days)"
-        value={days.headsUp}
-        errors={errors.headsUpOffsetDays}
-        locked={org.headsUp.locked}
-        help="How many days before expiry the Heads-up goes out."
-        onChange={(headsUp) => {
-          setDays({ ...days, headsUp });
-        }}
-      />
-      <DaysField
-        label="Deletion-warning offset (days)"
-        value={days.deletionWarning}
-        errors={errors.deletionWarningOffsetDays}
-        locked={org.deletionWarning.locked}
-        help="How many days before a superseded client secret expires the Deletion warning goes out."
-        onChange={(deletionWarning) => {
-          setDays({ ...days, deletionWarning });
-        }}
-      />
+          </Select>
+        </Field>
+        <DaysField
+          label="Rotation threshold (days)"
+          value={days.threshold}
+          errors={errors.rotationThresholdDays}
+          locked={org.threshold.locked}
+          help="How many days before the current client secret expires Lookout rotates it."
+          onChange={(threshold) => {
+            setDays({ ...days, threshold });
+          }}
+        />
+        <DaysField
+          label="Heads-up offset (days)"
+          value={days.headsUp}
+          errors={errors.headsUpOffsetDays}
+          locked={org.headsUp.locked}
+          help="How many days before expiry the Heads-up goes out."
+          onChange={(headsUp) => {
+            setDays({ ...days, headsUp });
+          }}
+        />
+        <DaysField
+          label="Deletion-warning offset (days)"
+          value={days.deletionWarning}
+          errors={errors.deletionWarningOffsetDays}
+          locked={org.deletionWarning.locked}
+          help="How many days before a superseded client secret expires the Deletion warning goes out."
+          onChange={(deletionWarning) => {
+            setDays({ ...days, deletionWarning });
+          }}
+        />
+      </div>
       <Field
         label="Extra recipients"
-        errors={errors.extraRecipients}
+        error={errorOf(errors.extraRecipients)}
         help="Addresses, besides the Team’s members, that hear when it rotates or fails. Separate them with commas."
       >
-        {(props) => (
-          <textarea
-            {...props}
-            rows={2}
-            value={recipients}
-            className={`${inputStyles} w-full`}
-            onChange={(ev) => {
-              setRecipients(ev.target.value);
-            }}
-          />
-        )}
+        <Textarea
+          rows={2}
+          value={recipients}
+          onChange={(ev) => {
+            setRecipients(ev.target.value);
+          }}
+        />
       </Field>
       {!binding && (
         <>
-          <Field label="Note" errors={errors.note} help="Markdown, for whoever looks after it.">
-            {(props) => (
-              <textarea
-                {...props}
-                rows={2}
-                value={note}
-                className={`${inputStyles} w-full`}
-                onChange={(ev) => {
-                  setNote(ev.target.value);
-                }}
-              />
-            )}
-          </Field>
-          <label className="flex items-start gap-2 text-stone-700">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={adopt}
+          <Field
+            label="Note"
+            error={errorOf(errors.note)}
+            help="Markdown, for whoever looks after it."
+          >
+            <Textarea
+              rows={2}
+              value={note}
               onChange={(ev) => {
-                setAdopt(ev.target.checked);
+                setNote(ev.target.value);
               }}
             />
-            <span>
-              This vault already holds the current value
-              <span className="block text-stone-500">
-                Adopt the selected client secret as current, and write nothing. Otherwise Lookout
-                rotates at once: it creates a new client secret, writes it to the vault, and the
-                selected one is superseded, valid until it expires.
-              </span>
-              {adopt && (
-                <span className="block text-amber-900">
-                  Lookout checks it can reach and read the vault before saving, but write permission
-                  is verified only at the first rotation.
-                </span>
-              )}
-            </span>
-          </label>
+          </Field>
+          <Checkbox
+            label="This vault already holds the current value"
+            help="Adopt the selected client secret as current, and write nothing. Otherwise Lookout rotates at once: it creates a new client secret, writes it to the vault, and the selected one is superseded, valid until it expires."
+            checked={adopt}
+            onChange={(ev) => {
+              setAdopt(ev.target.checked);
+            }}
+          />
+          {adopt && (
+            <Callout tone="warning">
+              <p>
+                Lookout checks it can reach and read the vault before saving, but write permission
+                is verified only at the first rotation.
+              </p>
+            </Callout>
+          )}
         </>
       )}
       {(secretExists || overwrite) && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+        <Callout tone="warning">
           <p>
             The Key Vault secret {name.trim()} already exists in this vault, and Lookout didn’t
             write it. Every rotation will overwrite it with this app registration’s new client
             secret, so whatever reads it now will get that instead.
           </p>
-          <label className="mt-2 flex items-start gap-2">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={overwrite}
-              onChange={(ev) => {
-                setOverwrite(ev.target.checked);
-              }}
-            />
-            <span>Overwrite the existing Key Vault secret</span>
-          </label>
-        </div>
+          <Checkbox
+            className="mt-2"
+            label="Overwrite the existing Key Vault secret"
+            checked={overwrite}
+            onChange={(ev) => {
+              setOverwrite(ev.target.checked);
+            }}
+          />
+        </Callout>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={invalid || save.isPending || (secretExists && !overwrite)}
-        >
-          {save.isPending ? "Saving…" : binding ? "Save" : adopt ? "Create" : "Create and rotate"}
-        </Button>
-        <Button onClick={onCancel}>Cancel</Button>
-      </div>
       {!(save.error instanceof ValidationFailedError) && !secretExists && (
         <ErrorAlert error={save.error} />
       )}
-    </form>
-  );
-}
-
-/** A labelled form field, with its help and errors described. */
-function Field({
-  label,
-  help,
-  errors = [],
-  children,
-}: {
-  label: string;
-  help?: string;
-  errors?: string[];
-  children: (props: {
-    id: string;
-    "aria-describedby": string;
-    "aria-invalid": boolean;
-  }) => ReactNode;
-}) {
-  const id = useId();
-  return (
-    <div>
-      <label htmlFor={id} className="block font-medium text-stone-800">
-        {label}
-      </label>
-      <div className="mt-1">
-        {children({
-          id,
-          "aria-describedby": `${id}-help ${id}-errors`,
-          "aria-invalid": errors.length > 0,
-        })}
-      </div>
-      {help && (
-        <p id={`${id}-help`} className="mt-1 text-stone-500">
-          {help}
-        </p>
-      )}
-      <div id={`${id}-errors`}>
-        {errors.map((m) => (
-          <p key={m} className="mt-1 text-red-700">
-            {m}
-          </p>
-        ))}
-      </div>
-    </div>
+    </DialogForm>
   );
 }
 
@@ -1082,34 +1302,27 @@ function DaysField({
   onChange: (value: string) => void;
 }) {
   return (
-    <Field
-      label={label}
-      errors={errors}
-      help={locked ? "Locked by the Organization defaults." : help}
-    >
-      {(props) => (
-        <input
-          {...props}
-          inputMode="numeric"
-          value={value}
-          disabled={locked}
-          placeholder={placeholder}
-          className={`${inputStyles} w-28`}
-          onChange={(ev) => {
-            onChange(ev.target.value);
-          }}
-        />
-      )}
+    <Field label={label} error={errorOf(errors)} help={locked ? lockedHelp : help}>
+      <Input
+        inputMode="numeric"
+        value={value}
+        disabled={locked}
+        placeholder={placeholder}
+        className="tabular-nums"
+        onChange={(ev) => {
+          onChange(ev.target.value);
+        }}
+      />
     </Field>
   );
 }
 
 /**
  * The app registration default, which pre-fills new Rotation bindings on
- * this app registration. Every value is optional; a blank one takes the
- * Organization default.
+ * this app registration, as one row. Editing it opens a dialog, where every
+ * value is optional; a blank one takes the Organization default.
  */
-function AppDefaultEditor({
+function AppDefaultRow({
   orgSlug,
   app,
   saved,
@@ -1119,7 +1332,7 @@ function AppDefaultEditor({
   orgSlug: string;
   app: AppRegistration;
   saved: AppRegistrationDefault;
-  defaults?: OrganizationDefaults;
+  defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
 }) {
   const [open, setOpen] = useState(false);
@@ -1135,35 +1348,44 @@ function AppDefaultEditor({
     saved.extraRecipients.length > 0 && `extra recipients ${saved.extraRecipients.join(", ")}`,
   ].filter(Boolean);
   return (
-    <div className="mt-6 rounded-md border border-stone-200 p-4 text-sm">
-      <h4 className="font-medium text-stone-900">App registration default</h4>
-      <p className="mt-1 text-stone-600">
+    <div className="mt-3 flex items-start gap-3 rounded-md border border-border bg-surface px-3.5 py-2.5 text-[13px] shadow-sm">
+      <p className="min-w-0 flex-1 text-fg-2 [overflow-wrap:anywhere]">
+        <span className="font-medium text-fg">App registration default:</span>{" "}
         {summary.length === 0
-          ? "None: new Rotation bindings start from the Organization defaults."
-          : `New Rotation bindings start with ${summary.join("; ")}.`}
+          ? "none. New Rotation bindings start from the Organization defaults."
+          : `new Rotation bindings start with ${summary.join("; ")}.`}
       </p>
-      {!open && (
-        <Button
-          className="mt-2"
-          onClick={() => {
-            setOpen(true);
-          }}
-        >
-          Edit the app registration default
-        </Button>
-      )}
-      {open && defaults && (
-        <AppDefaultForm
-          orgSlug={orgSlug}
-          app={app}
-          saved={saved}
-          defaults={defaults}
-          policy={policy}
-          onClose={() => {
-            setOpen(false);
-          }}
-        />
-      )}
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        trigger={
+          <Button
+            size="xs"
+            variant="ghost"
+            icon={Pencil}
+            aria-label="Edit the app registration default"
+          >
+            Edit
+          </Button>
+        }
+        title="App registration default"
+        description="It pre-fills new Rotation bindings on this app registration. Every value is optional: a blank one takes the Organization default."
+      >
+        <WithDefaults defaults={defaults}>
+          {(d) => (
+            <AppDefaultForm
+              orgSlug={orgSlug}
+              app={app}
+              saved={saved}
+              defaults={d}
+              policy={policy}
+              onClose={() => {
+                setOpen(false);
+              }}
+            />
+          )}
+        </WithDefaults>
+      </Dialog>
     </div>
   );
 }
@@ -1222,38 +1444,43 @@ function AppDefaultForm({
   const blank = (key: keyof Days) => `Organization default: ${String(org[key].days)}`;
 
   return (
-    <form
-      noValidate
-      aria-label="App registration default"
-      className="mt-3 space-y-4"
-      onSubmit={(ev) => {
-        ev.preventDefault();
+    <DialogForm
+      label="App registration default"
+      onSubmit={() => {
         if (!invalid) save.mutate();
       }}
+      footer={
+        <>
+          <Cancel />
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={invalid}
+            loading={save.isPending}
+            loadingLabel="Saving…"
+          >
+            Save the app registration default
+          </Button>
+        </>
+      }
     >
-      <Field label="Default vault URI" errors={errors.vaultUri} help="Optional.">
-        {(props) => (
-          <input
-            {...props}
-            value={vaultUri}
-            className={`${inputStyles} w-full`}
-            onChange={(ev) => {
-              setVaultUri(ev.target.value);
-            }}
-          />
-        )}
+      <Field label="Default vault URI" error={errorOf(errors.vaultUri)} help="Optional.">
+        <Input
+          value={vaultUri}
+          onChange={(ev) => {
+            setVaultUri(ev.target.value);
+          }}
+        />
       </Field>
-      <Field
-        label="Default Lifetime"
-        errors={errors.lifetimeDays}
-        help={org.lifetime.locked ? "Locked by the Organization defaults." : "Optional."}
-      >
-        {(props) => (
-          <select
-            {...props}
+      <div className="grid gap-3 min-[480px]:grid-cols-2">
+        <Field
+          label="Default Lifetime"
+          error={errorOf(errors.lifetimeDays)}
+          help={org.lifetime.locked ? lockedHelp : "Optional."}
+        >
+          <Select
             value={days.lifetime}
             disabled={org.lifetime.locked}
-            className={`${inputStyles} w-60`}
             onChange={(ev) => {
               setDays({ ...days, lifetime: ev.target.value });
             }}
@@ -1264,68 +1491,58 @@ function AppDefaultForm({
                 {d} days
               </option>
             ))}
-          </select>
-        )}
-      </Field>
-      <DaysField
-        label="Default rotation threshold (days)"
-        value={days.threshold}
-        errors={errors.rotationThresholdDays}
-        locked={org.threshold.locked}
-        help="Optional."
-        placeholder={blank("threshold")}
-        onChange={(threshold) => {
-          setDays({ ...days, threshold });
-        }}
-      />
-      <DaysField
-        label="Default heads-up offset (days)"
-        value={days.headsUp}
-        errors={errors.headsUpOffsetDays}
-        locked={org.headsUp.locked}
-        help="Optional."
-        placeholder={blank("headsUp")}
-        onChange={(headsUp) => {
-          setDays({ ...days, headsUp });
-        }}
-      />
-      <DaysField
-        label="Default deletion-warning offset (days)"
-        value={days.deletionWarning}
-        errors={errors.deletionWarningOffsetDays}
-        locked={org.deletionWarning.locked}
-        help="Optional."
-        placeholder={blank("deletionWarning")}
-        onChange={(deletionWarning) => {
-          setDays({ ...days, deletionWarning });
-        }}
-      />
+          </Select>
+        </Field>
+        <DaysField
+          label="Default rotation threshold (days)"
+          value={days.threshold}
+          errors={errors.rotationThresholdDays}
+          locked={org.threshold.locked}
+          help="Optional."
+          placeholder={blank("threshold")}
+          onChange={(threshold) => {
+            setDays({ ...days, threshold });
+          }}
+        />
+        <DaysField
+          label="Default heads-up offset (days)"
+          value={days.headsUp}
+          errors={errors.headsUpOffsetDays}
+          locked={org.headsUp.locked}
+          help="Optional."
+          placeholder={blank("headsUp")}
+          onChange={(headsUp) => {
+            setDays({ ...days, headsUp });
+          }}
+        />
+        <DaysField
+          label="Default deletion-warning offset (days)"
+          value={days.deletionWarning}
+          errors={errors.deletionWarningOffsetDays}
+          locked={org.deletionWarning.locked}
+          help="Optional."
+          placeholder={blank("deletionWarning")}
+          onChange={(deletionWarning) => {
+            setDays({ ...days, deletionWarning });
+          }}
+        />
+      </div>
       <Field
         label="Default extra recipients"
-        errors={errors.extraRecipients}
+        error={errorOf(errors.extraRecipients)}
         help="Optional. Separate them with commas."
       >
-        {(props) => (
-          <textarea
-            {...props}
-            rows={2}
-            value={recipients}
-            className={`${inputStyles} w-full`}
-            onChange={(ev) => {
-              setRecipients(ev.target.value);
-            }}
-          />
-        )}
+        <Textarea
+          rows={2}
+          value={recipients}
+          onChange={(ev) => {
+            setRecipients(ev.target.value);
+          }}
+        />
       </Field>
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="primary" disabled={invalid || save.isPending}>
-          {save.isPending ? "Saving…" : "Save the app registration default"}
-        </Button>
-        <Button onClick={onClose}>Cancel</Button>
-      </div>
       {!(save.error instanceof ValidationFailedError) && save.error instanceof ApiError && (
         <ErrorAlert error={save.error} />
       )}
-    </form>
+    </DialogForm>
   );
 }

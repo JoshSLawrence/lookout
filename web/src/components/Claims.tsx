@@ -14,10 +14,12 @@ import {
   ActionGroup,
   Button,
   Callout,
+  Card,
   Dialog,
   DialogClose,
   ErrorAlert,
   Field,
+  Pill,
   Select,
   Textarea,
   Time,
@@ -554,38 +556,48 @@ export function PendingClaimRequests({
   });
   if (requests.length === 0) return null;
   return (
-    <section aria-labelledby="claim-requests-heading" className="mt-6">
-      <h3 id="claim-requests-heading" className="text-heading">
-        Pending claim requests
-      </h3>
-      <ul className="mt-2 space-y-2 text-[13.5px]">
+    <Card
+      region
+      title="Pending claim requests"
+      pills={<Pill tone="warning">{requests.length}</Pill>}
+      bodyClassName="p-0!"
+    >
+      <ul className="text-[13.5px] [&>li+li]:border-t [&>li+li]:border-border">
         {requests.map((r) => (
-          <li key={r.id} className="rounded-md border border-border bg-surface p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-fg">{r.team.name}</span>
+          <li key={r.id} className="px-[18px] py-3.5">
+            <p>
+              <span className="font-medium text-fg">{r.team.name}</span>{" "}
               <span className="text-fg-2">
                 requested by {r.requestedBy?.displayName ?? "a former member"} on{" "}
                 <Time at={r.createdAt} />
               </span>
-              {r.requestedBy?.id === me.data?.account.id && (
-                <Button
-                  size="sm"
-                  className="ml-auto"
-                  disabled={cancel.isPending}
-                  aria-label={`Cancel the claim request of ${r.team.name}`}
-                  onClick={() => {
-                    cancel.mutate(r.id);
-                  }}
-                >
-                  Cancel request
-                </Button>
-              )}
-            </div>
-            <p className="mt-1 whitespace-pre-wrap text-fg">{r.justification}</p>
+            </p>
+            <p className="mt-1 whitespace-pre-wrap text-fg-2 [overflow-wrap:anywhere]">
+              {r.justification}
+            </p>
+            {r.requestedBy?.id === me.data?.account.id && (
+              <Button
+                size="sm"
+                className="mt-2.5"
+                loading={cancel.isPending && cancel.variables === r.id}
+                loadingLabel="Cancelling…"
+                disabled={cancel.isPending}
+                aria-label={`Cancel the claim request of ${r.team.name}`}
+                onClick={() => {
+                  cancel.mutate(r.id);
+                }}
+              >
+                Cancel request
+              </Button>
+            )}
           </li>
         ))}
       </ul>
-      <ErrorAlert error={cancel.error} />
-    </section>
+      {cancel.error && (
+        <div className="px-[18px] pb-3.5">
+          <ErrorAlert error={cancel.error} />
+        </div>
+      )}
+    </Card>
   );
 }
