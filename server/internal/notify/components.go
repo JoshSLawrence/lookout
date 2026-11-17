@@ -103,16 +103,19 @@ type defTable struct {
 	Rows    []defRow
 }
 
-// newDefTable makes a definition table of rows. An argument that isn't a
-// row is left out if it's empty, so that a template can pass an optional
-// row as (and .Hint (row "Hint" "mono" .Hint)): and returns the empty
-// .Hint, without making the row, when there's no hint.
+// newDefTable makes a definition table of rows. An argument may also be a
+// list of rows, such as bindingRows makes. An argument that isn't a row is
+// left out if it's empty, so that a template can pass an optional row as
+// (and .Hint (row "Hint" "mono" .Hint)): and returns the empty .Hint,
+// without making the row, when there's no hint.
 func newDefTable(caption string, args ...any) (defTable, error) {
 	var rows []defRow
 	for i, a := range args {
 		switch v := a.(type) {
 		case defRow:
 			rows = append(rows, v)
+		case []defRow:
+			rows = append(rows, v...)
 		default:
 			if a != nil && !reflect.ValueOf(a).IsZero() {
 				return defTable{}, fmt.Errorf("argument %d of the definition table %q is %T %v, not a row: make it with row", i+1, caption, a, a)
@@ -126,7 +129,24 @@ func newDefTable(caption string, args ...any) (defTable, error) {
 	return defTable{Caption: caption, Rows: rows}, nil
 }
 
-// calloutView is a callout: (callout "danger" "What went wrong" .Error).
+// bindingRows makes a definition table row, labelled label, for each
+// Rotation binding in bindings, written "<Key Vault secret name> in <vault
+// URI>" as DeletedInEntraData has them: the Key Vault secret's name in
+// bold over its vault URI. A Key Vault secret's name can't hold a space,
+// so a binding splits at its first " in "; one without is shown as it is.
+func bindingRows(label string, bindings []string) []defRow {
+	rows := make([]defRow, 0, len(bindings))
+	for _, b := range bindings {
+		if name, vault, ok := strings.Cut(b, " in "); ok {
+			rows = append(rows, defRow{Label: label, Kind: rowStrongWithSub, Value: name, Sub: vault})
+		} else {
+			rows = append(rows, defRow{Label: label, Kind: rowText, Value: b})
+		}
+	}
+	return rows
+}
+
+// calloutView is a callout:(callout "danger" "What went wrong" .Error).
 // Title may be empty. Body keeps its line breaks.
 type calloutView struct {
 	toneView
@@ -214,6 +234,15 @@ func componentFuncs() map[string]any {
 		"rich":     newRich,
 		"strong":   func(s string) strongText { return strongText(s) },
 		"parts":    textParts,
+		// bindingRows is a definition table row per Rotation binding:
+		// (deftable "c" (bindingRows "Rotation binding" .Bindings)).
+		"bindingRows": bindingRows,
+		// plural counts: (plural .Failures "attempt") is "1 attempt", or
+		// "3 attempts".
+		"plural": plural,
+		// withoutArticle drops a connection name's leading "the ", for an
+		// eyebrow or a table: "the Mail connection" is "Mail connection".
+		"withoutArticle": func(s string) string { return strings.TrimPrefix(s, "the ") },
 	}
 }
 

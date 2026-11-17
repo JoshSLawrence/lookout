@@ -103,3 +103,112 @@ func TestLifecycleTemplates(t *testing.T) {
 		})
 	}
 }
+
+// TestHealthTemplates renders the emails about a Rotation binding or a
+// connection that needs someone: each says its status in a pill of its
+// tone, puts the error or the reason in a callout that keeps its line
+// breaks, labels its link in the text part, and escapes what Entra or
+// people chose in HTML.
+func TestHealthTemplates(t *testing.T) {
+	const appURL = "https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e"
+	const settingsURL = "https://lookout.contoso.example/o/contoso/mail"
+	const vaultURI = "https://contoso-payments.vault.azure.net/"
+	soon := sampleNow.Add(2 * 24 * time.Hour)
+	const multiline = "First <line>\n\nThird line & more"
+	failed := RotationFailedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll <API>",
+		VaultURI: vaultURI, KeyVaultSecretName: "payroll-client-secret",
+		Failures: 3, Error: multiline, CurrentExpiresAt: &soon, AppRegistrationURL: appURL,
+	}
+	once := failed
+	once.Failures, once.CurrentExpiresAt = 1, nil
+	conn := ConnectionData{
+		OrganizationName: "Contoso", Connection: "the Mail connection", AppRegistrationName: "Payroll <API>", SettingsURL: settingsURL,
+	}
+	expired := ConnectionExpiryWarningData{ConnectionData: conn, ExpiresAt: sampleNow.Add(-time.Hour), Expired: true, Reason: multiline}
+	appLink := "Open the app registration:\n\n" + appURL
+	settingsLink := "Open the connection's settings:\n\n" + settingsURL
+
+	for _, c := range []struct {
+		name string
+		kind Kind
+		data any
+		// says are what both parts say.
+		says []string
+		// pill is the eyebrow pill's tone and text.
+		pill [2]string
+		// callout is the callout's tone, or "" for none.
+		callout string
+		// link is the text part's labelled link.
+		link string
+	}{
+		{"rotation failed", KindRotationFailed, failed, []string{"3 times in a row", "payroll-client-secret", "18 Nov 2026, 09:46 UTC"},
+			[2]string{"danger", "Failing · 3 attempts"}, "danger", appLink},
+		{"rotation failed once", KindRotationFailed, once, []string{"failed once"},
+			[2]string{"danger", "Failing · 1 attempt"}, "danger", appLink},
+		{"broken binding", KindBrokenBinding, BrokenBindingData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll <API>",
+			VaultURI: vaultURI, KeyVaultSecretName: "payroll-client-secret", MissingKeyID: sampleKeyID, AppRegistrationURL: appURL,
+		}, []string{sampleKeyID, "repairs it"}, [2]string{"danger", "Broken"}, "", appLink},
+		{"deleted in Entra", KindDeletedInEntra, DeletedInEntraData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll <API>",
+			Bindings:  []string{"payroll-client-secret in " + vaultURI},
+			RestoreBy: sampleNow.Add(30 * 24 * time.Hour), AppRegistrationURL: appURL,
+		}, []string{"payroll-client-secret", vaultURI, "16 Dec 2026, 09:46 UTC"},
+			[2]string{"warning", "Deleted in Entra · bindings paused"}, "", appLink},
+		{"connection rotated", KindConnectionRotated, ConnectionRotatedData{
+			ConnectionData: conn, NewKeyID: sampleKeyID, ExpiresAt: sampleNow.Add(180 * 24 * time.Hour),
+		}, []string{sampleKeyID, "the Mail connection"}, [2]string{"success", "Rotated"}, "", settingsLink},
+		{"connection rotation failed", KindConnectionRotationFailed, ConnectionRotationFailedData{
+			ConnectionData: conn, Failures: 2, Error: multiline, CurrentExpiresAt: &soon,
+		}, []string{"2 times in a row", "18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Failing · 2 attempts"}, "danger", settingsLink},
+		{"connection expiry warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
+			ConnectionData: conn, ExpiresAt: soon, Reason: multiline,
+		}, []string{"18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Expires in 2 days"}, "warning", settingsLink},
+		{"connection expired", KindConnectionExpiryWarning, expired, []string{"expired"},
+			[2]string{"danger", "Expired"}, "warning", settingsLink},
+		{"connection expiry unknown", KindConnectionExpiryUnknown, ConnectionExpiryUnknownData{ConnectionData: conn, Reason: multiline},
+			[]string{"the Mail connection"}, [2]string{"warning", "Expiry unknown"}, "warning", settingsLink},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			raw, err := json.Marshal(c.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(c.kind, raw, "blake@contoso.example", "", sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range c.says {
+				if !strings.Contains(msg.Text, want) {
+					t.Errorf("text doesn't say %q:\n%s", want, msg.Text)
+				}
+				if !strings.Contains(msg.HTML, want) {
+					t.Errorf("HTML doesn't say %q:\n%s", want, msg.HTML)
+				}
+			}
+			tone, text := c.pill[0], c.pill[1]
+			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {
+				t.Errorf("HTML has no %s pill %q:\n%s", tone, text, msg.HTML)
+			}
+			if c.callout != "" {
+				if !strings.Contains(msg.HTML, `<td class="lo-callout-`+c.callout+`"`) ||
+					!strings.Contains(msg.HTML, "First &lt;line&gt;<br><br>Third line &amp; more") {
+					t.Errorf("HTML has no %s callout that keeps the line breaks:\n%s", c.callout, msg.HTML)
+				}
+				if !strings.Contains(msg.Text, multiline) {
+					t.Errorf("text doesn't keep the line breaks:\n%s", msg.Text)
+				}
+			}
+			if !strings.Contains(msg.Text, c.link) {
+				t.Errorf("text doesn't label its link %q:\n%s", c.link, msg.Text)
+			}
+			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "<strong>Payroll &lt;API&gt;</strong>") {
+				t.Errorf("the app registration's name isn't escaped, and bold, in HTML only:\n%s", msg.HTML)
+			}
+			if strings.Contains(msg.HTML, "<code") || strings.Contains(msg.HTML, `class="lo-rule"`) {
+				t.Errorf("HTML has a <code> element or a quote bar: use the definition table and callouts:\n%s", msg.HTML)
+			}
+		})
+	}
+}

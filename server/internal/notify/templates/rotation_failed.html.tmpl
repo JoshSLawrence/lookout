@@ -1,13 +1,15 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">Rotation failed: {{.AppRegistrationName}}</h1>
-<p>Lookout couldn’t rotate the client secret of the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}} into the Key Vault secret <strong>{{.KeyVaultSecretName}}</strong> in <code>{{.VaultURI}}</code>, for the <strong>{{.TeamName}}</strong> Team. It has failed {{.Failures}} time{{if ne .Failures 1}}s{{end}} in a row, so the Rotation binding is now failing.</p>
-{{if .CurrentExpiresAt -}}
-<p>The current client secret expires <strong>{{date .CurrentExpiresAt}}</strong>. Nothing using it breaks before then, but fix this before it does.</p>
-{{- end}}
-<p style="margin:16px 0 4px;font-weight:600;">What went wrong, and what to do</p>
-<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">{{.Error}}</p>
-<p>Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.</p>
-{{if .AppRegistrationURL -}}
+{{define "preheader"}}Lookout couldn’t rotate the client secret of {{.AppRegistrationName}} into the Key Vault secret {{.KeyVaultSecretName}}, so the Rotation binding is failing. Lookout keeps trying.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "danger" (printf "Failing · %s" (plural .Failures "attempt"))) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{template "title" (printf "A Rotation binding of %s is failing" .AppRegistrationName)}}
+{{template "lede" (rich "Lookout couldn’t rotate the client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, into the Key Vault secret " .TeamName) (strong .KeyVaultSecretName) (printf ". It has failed %s, so the Rotation binding is now failing." (or (and (eq .Failures 1) "once") (printf "%d times in a row" .Failures))))}}
+{{template "deftable" (deftable "Failing Rotation binding"
+  (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
+  (and .CurrentExpiresAt (row "Current client secret expires" "text" (date .CurrentExpiresAt))))}}
+{{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
+{{template "lede" (rich (or (and .CurrentExpiresAt "Nothing using the current client secret breaks before it expires, but fix this before then. ") "") "Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.")}}
+{{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}
 {{- end}}

@@ -1,8 +1,11 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">Expiry unknown: {{.Connection}}</h1>
-<p>Lookout can’t tell when the client secret of {{.Connection}} in {{.OrganizationName}} expires, so it doesn’t rotate it.</p>
-<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">{{.Reason}}</p>
-{{if .SettingsURL -}}
+{{define "preheader"}}Lookout can’t tell when the client secret of {{.Connection}} expires, so it doesn’t rotate it.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "warning" "Expiry unknown") (withoutArticle .Connection))}}
+{{template "title" (printf "Lookout can’t tell when the client secret of %s expires" .Connection)}}
+{{template "lede" (rich (printf "Lookout doesn’t know when the client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName) ",")) "") " expires, so it doesn’t rotate it.")}}
+{{template "callout" (callout "warning" "Why" .Reason)}}
+{{- if .SettingsURL}}
 {{template "button" (button "Open the connection’s settings" .SettingsURL)}}
 {{- end}}
 {{- end}}

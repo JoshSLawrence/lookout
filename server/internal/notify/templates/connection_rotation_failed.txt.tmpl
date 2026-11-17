@@ -2,7 +2,7 @@ Rotation failed: {{.Connection}}
 
 Lookout couldn't rotate the client secret of {{.Connection}} in
 {{.OrganizationName}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}}{{end}}. It has
-failed {{.Failures}} time{{if ne .Failures 1}}s{{end}} in a row.
+failed {{if eq .Failures 1}}once{{else}}{{.Failures}} times in a row{{end}}.
 
 Lookout still uses the client secret it has, which keeps working until it
 expires.{{if .CurrentExpiresAt}} It expires {{date .CurrentExpiresAt}}: fix this before then.{{end}}
@@ -10,6 +10,9 @@ expires.{{if .CurrentExpiresAt}} It expires {{date .CurrentExpiresAt}}: fix this
 What went wrong, and what to do:
 {{.Error}}
 
-Lookout keeps trying.{{if .SettingsURL}}
+Lookout keeps trying.
+{{if .SettingsURL}}
+Open the connection's settings:
 
-{{.SettingsURL}}{{end}}
+{{.SettingsURL}}
+{{end}}

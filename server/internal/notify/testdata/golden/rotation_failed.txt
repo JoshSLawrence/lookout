@@ -5,7 +5,7 @@ Payroll API in Contoso into the Key Vault secret
 payroll-client-secret in https://contoso-payments.vault.azure.net/, for the Payments Team. It has
 failed 3 times in a row, so the Rotation binding is now failing.
 
-The current client secret expires 2 Dec 2026, 09:30 UTC. Nothing using it
+The current client secret expires 18 Nov 2026, 09:46 UTC. Nothing using it
 breaks before then, but fix this before it does.
 
 What went wrong, and what to do:
@@ -14,5 +14,7 @@ Grant it the Key Vault Secrets Officer role on the vault, or add it to an access
 
 Lookout keeps trying. Once it's fixed, you can force a rotation from the
 app registration's page.
+
+Open the app registration:
 
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
