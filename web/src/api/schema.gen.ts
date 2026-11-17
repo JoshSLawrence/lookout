@@ -313,7 +313,7 @@ export interface paths {
         /**
          * List Organization members
          * @description Organization admins only (ADR-0012). Other members find people with
-         *     GET /api/v1/orgs/{orgSlug}/members/search instead.
+         *     GET /api/v1/orgs/{orgSlug}/member-search instead.
          */
         get: operations["listMembers"];
         put?: never;
@@ -324,7 +324,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{orgSlug}/members/search": {
+    "/api/v1/orgs/{orgSlug}/member-search": {
         parameters: {
             query?: never;
             header?: never;
@@ -556,8 +556,8 @@ export interface paths {
         /**
          * List a Team's members
          * @description The Team's own Team members and Team owners, and Organization
-         *     admins. Every Team member and Team owner, with their last sign-in.
-         *     Anyone else in the Organization gets 403 `team_member_required`:
+         *     admins. Every Team member and Team owner, with their last sign-in
+         *     for Organization admins only. Anyone else in the Organization gets 403 `team_member_required`:
          *     they see only the Team's owners, in the Team's `owners` (ADR-0012).
          */
         get: operations["listTeamMembers"];
@@ -2127,8 +2127,12 @@ export interface components {
             role: components["schemas"]["TeamRole"];
             /** Format: date-time */
             addedAt: string;
-            /** Format: date-time */
-            lastSignInAt: string;
+            /**
+             * Format: date-time
+             * @description When they last signed in. Only Organization admins see it
+             *     (ADR-0012); for anyone else it's left out.
+             */
+            lastSignInAt?: string;
         };
         TeamMemberList: {
             members: components["schemas"]["TeamMember"][];

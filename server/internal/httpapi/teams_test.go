@@ -229,15 +229,20 @@ func TestTeamOwnersManageMembership(t *testing.T) {
 	wantError(t, h.setTeamRole(o.dana, "contoso", team, o.dana.accountID, api.TeamRoleOwner, nil), http.StatusForbidden, "forbidden")
 	wantError(t, h.removeTeamMember(o.dana, "contoso", team, o.blake.accountID, nil), http.StatusForbidden, "forbidden")
 
-	// Member lists show last sign-in.
-	members := decode[api.TeamMemberList](t, h.get(o.dana.Client, teamPath("contoso", team)+"/members")).Members
+	// Member lists show last sign-in to Organization admins only (ADR-0012).
+	members := decode[api.TeamMemberList](t, h.get(o.avery.Client, teamPath("contoso", team)+"/members")).Members
 	if len(members) != 2 {
 		t.Fatalf("members = %+v", members)
 	}
 	for _, m := range members {
-		if time.Since(m.LastSignInAt) > time.Minute {
+		if m.LastSignInAt == nil || time.Since(*m.LastSignInAt) > time.Minute {
 			t.Errorf("%s last signed in %v, want about now", m.Account.DisplayName, m.LastSignInAt)
 		}
+	}
+	res = h.get(o.dana.Client, teamPath("contoso", team)+"/members")
+	wantStatus(t, res, http.StatusOK)
+	if strings.Contains(string(res.Body), "lastSignInAt") {
+		t.Errorf("a Team member sees last sign-ins:\n%s", res.Body)
 	}
 
 	// The Organization admin acts as a Team owner of any Team.

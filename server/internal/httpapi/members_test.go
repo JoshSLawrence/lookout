@@ -56,7 +56,7 @@ func (h *harness) seedAccount(slug, name, email, username string) uuid.UUID {
 
 func (h *harness) searchMembers(b *browser, slug, query string) []api.AccountSummary {
 	h.t.Helper()
-	res := h.get(b.Client, "/api/v1/orgs/"+slug+"/members/search?"+query)
+	res := h.get(b.Client, "/api/v1/orgs/"+slug+"/member-search?"+query)
 	wantStatus(h.t, res, http.StatusOK)
 	return decode[api.MemberSearchResults](h.t, res).Accounts
 }
@@ -124,7 +124,7 @@ func TestMemberDirectoryIsForOrganizationAdmins(t *testing.T) {
 	}{
 		{"/api/v1/orgs/contoso/members", ok, adminOnly, adminOnly, adminOnly, notFound},
 		{"/api/v1/orgs/contoso/members/" + o.blake.accountID.String(), ok, adminOnly, adminOnly, adminOnly, notFound},
-		{"/api/v1/orgs/contoso/members/search?q=blake", ok, ok, ok, ok, notFound},
+		{"/api/v1/orgs/contoso/member-search?q=blake", ok, ok, ok, ok, notFound},
 		{team + "/members", ok, ok, ok, teamOnly, notFound},
 		{team, ok, ok, ok, ok, notFound},
 		{"/api/v1/orgs/contoso/teams", ok, ok, ok, ok, notFound},
@@ -213,6 +213,59 @@ func TestTeamOwnerAddsAMemberFoundBySearch(t *testing.T) {
 	wantStatus(t, h.get(o.erin.Client, teamPath("contoso", o.payments.Id)+"/members"), http.StatusOK)
 }
 
+// TestLastSignInsAreForOrganizationAdmins is the probe for reading anyone's
+// last sign-in without being an Organization admin: any member can create a
+// Team and add someone to it, so no response with Team members may show it
+// to them (ADR-0012).
+func TestLastSignInsAreForOrganizationAdmins(t *testing.T) {
+	o := newMemberDirectoryOrg(t)
+	h := o.h
+	// Erin, a plain member, creates a Team and adds Dana.
+	probe := h.createTeam(o.erin, "contoso", "Probe")
+	path := teamPath("contoso", probe.Id)
+	responses := map[string]*response{
+		"add":  h.addTeamMember(o.erin, "contoso", probe.Id, o.dana.accountID, api.TeamRoleMember),
+		"role": h.setTeamRole(o.erin, "contoso", probe.Id, o.dana.accountID, api.TeamRoleOwner, nil),
+		"list": h.get(o.erin.Client, path+"/members"),
+		"team": h.get(o.erin.Client, path),
+	}
+	for what, res := range responses {
+		if res.StatusCode >= 300 {
+			t.Fatalf("%s: status %d\n%s", what, res.StatusCode, res.Body)
+		}
+		if strings.Contains(string(res.Body), "lastSignInAt") {
+			t.Errorf("%s shows a plain member a last sign-in:\n%s", what, res.Body)
+		}
+	}
+
+	// The Organization admin sees them on every one.
+	for what, res := range map[string]*response{
+		"add":  h.addTeamMember(o.avery, "contoso", probe.Id, o.blake.accountID, api.TeamRoleMember),
+		"role": h.setTeamRole(o.avery, "contoso", probe.Id, o.blake.accountID, api.TeamRoleOwner, nil),
+		"list": h.get(o.avery.Client, path+"/members"),
+	} {
+		if !strings.Contains(string(res.Body), `"lastSignInAt"`) {
+			t.Errorf("%s doesn't show the Organization admin last sign-ins:\n%s", what, res.Body)
+		}
+	}
+}
+
+// TestMemberEndpointsNeedASession checks the changed endpoints answer 401 to
+// a browser that isn't signed in.
+func TestMemberEndpointsNeedASession(t *testing.T) {
+	o := newMemberDirectoryOrg(t)
+	h := o.h
+	anonymous := newBrowser(t, h.srv)
+	for _, path := range []string{
+		"/api/v1/orgs/contoso/members",
+		"/api/v1/orgs/contoso/members/" + o.blake.accountID.String(),
+		"/api/v1/orgs/contoso/member-search?q=blake",
+		teamPath("contoso", o.payments.Id) + "/members",
+	} {
+		wantStatus(t, h.get(anonymous, path), http.StatusUnauthorized)
+	}
+}
+
 func TestMemberSearch(t *testing.T) {
 	o := newMemberDirectoryOrg(t)
 	h := o.h
@@ -252,7 +305,7 @@ func TestMemberSearch(t *testing.T) {
 	}
 
 	// Only who they are: no role, sign-ins or Teams.
-	res := h.get(o.erin.Client, "/api/v1/orgs/contoso/members/search?q=blake")
+	res := h.get(o.erin.Client, "/api/v1/orgs/contoso/member-search?q=blake")
 	for _, field := range []string{"role", "lastSignInAt", "joinedAt", "teams"} {
 		if strings.Contains(string(res.Body), `"`+field+`"`) {
 			t.Errorf("search results include %s:\n%s", field, res.Body)
@@ -271,13 +324,13 @@ func TestMemberSearch(t *testing.T) {
 	}
 
 	// A query of one character, not counting spaces, is refused.
-	wantError(t, h.get(o.erin.Client, "/api/v1/orgs/contoso/members/search?q="+url.QueryEscape(" b ")), http.StatusBadRequest, "invalid_member_search")
+	wantError(t, h.get(o.erin.Client, "/api/v1/orgs/contoso/member-search?q="+url.QueryEscape(" b ")), http.StatusBadRequest, "invalid_member_search")
 	// So are ones the spec forbids, which a client that ignores it might
 	// still send.
 	raw := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
 	erin := raw.browserFor(o.erin.accountID)
 	for _, query := range []string{"q=b", "q=", "", "q=" + strings.Repeat("x", 101), "q=bulk&limit=21", "q=bulk&limit=0"} {
-		wantStatus(t, raw.get(erin.Client, "/api/v1/orgs/contoso/members/search?"+query), http.StatusBadRequest)
+		wantStatus(t, raw.get(erin.Client, "/api/v1/orgs/contoso/member-search?"+query), http.StatusBadRequest)
 	}
 }
 
@@ -289,8 +342,9 @@ func TestMemberSearchIsRateLimited(t *testing.T) {
 	clock := signInClock()
 	o := newMemberDirectoryOrgWith(t, harnessOptions{memberSearches: httpapi.NewMemberSearchLimiter(clock.Now)})
 	h := o.h
+	wantStatus(t, h.accept(o.blake, h.invite(o.avery, "fabrikam", fakeIdentity("member").UPN).Id), http.StatusOK)
 	search := func(b *browser) *response {
-		return h.get(b.Client, "/api/v1/orgs/contoso/members/search?q=blake")
+		return h.get(b.Client, "/api/v1/orgs/contoso/member-search?q=blake")
 	}
 
 	for range 10 {
@@ -305,12 +359,16 @@ func TestMemberSearchIsRateLimited(t *testing.T) {
 		t.Errorf("the message doesn't say how long to wait: %q", msg)
 	}
 
+	// The budget is the Account's, shared across its Organizations: Blake
+	// is a plain member of Fabrikam too, and has none left there either.
+	wantError(t, h.get(o.blake.Client, "/api/v1/orgs/fabrikam/member-search?q=frank"), http.StatusTooManyRequests, "member_search_rate_limited")
+
 	// Each Account has its own budget, and Organization admins have none.
 	wantStatus(t, search(o.dana), http.StatusOK)
 	for range 20 {
 		wantStatus(t, search(o.avery), http.StatusOK)
 	}
-	wantStatus(t, h.get(o.frank.Client, "/api/v1/orgs/fabrikam/members/search?q=frank"), http.StatusOK)
+	wantStatus(t, h.get(o.frank.Client, "/api/v1/orgs/fabrikam/member-search?q=frank"), http.StatusOK)
 
 	// One more every 2 seconds, and a whole burst after a quiet spell.
 	clock.advance(time.Second)

@@ -89,7 +89,7 @@ func (s *Server) ListTeamMembers(ctx context.Context, req api.ListTeamMembersReq
 	}
 	out := api.TeamMemberList{Members: make([]api.TeamMember, len(rows))}
 	for i, r := range rows {
-		out.Members[i] = teamMemberJSON(r)
+		out.Members[i] = teamMemberJSON(r, m)
 	}
 	return api.ListTeamMembers200JSONResponse(out), nil
 }
@@ -108,7 +108,7 @@ func (s *Server) AddTeamMember(ctx context.Context, req api.AddTeamMemberRequest
 	if err != nil {
 		return failure(err, memberNotFound)
 	}
-	return api.AddTeamMember201JSONResponse(teamMemberJSON(member)), nil
+	return api.AddTeamMember201JSONResponse(teamMemberJSON(member, m)), nil
 }
 
 // SetTeamMemberRole implements PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role.
@@ -125,7 +125,7 @@ func (s *Server) SetTeamMemberRole(ctx context.Context, req api.SetTeamMemberRol
 	if err != nil {
 		return failure(err, teamMemberNotFound)
 	}
-	return api.SetTeamMemberRole200JSONResponse(teamMemberJSON(member)), nil
+	return api.SetTeamMemberRole200JSONResponse(teamMemberJSON(member, m)), nil
 }
 
 // RemoveTeamMember implements DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}.
@@ -229,13 +229,20 @@ func teamJSON(t tenancy.Team) api.Team {
 	return out
 }
 
-func teamMemberJSON(r dbq.GetTeamMemberRow) api.TeamMember {
-	return api.TeamMember{
-		Account:      api.AccountSummary{Id: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username},
-		Role:         api.TeamRole(r.Role),
-		AddedAt:      r.AddedAt,
-		LastSignInAt: r.LastSignInAt,
+// teamMemberJSON is a Team member as viewer may see them: their last sign-in
+// only if viewer is an Organization admin (ADR-0012). Any member can create
+// a Team and add anyone to it, so every response with Team members leaves
+// it out for everyone else.
+func teamMemberJSON(r dbq.GetTeamMemberRow, viewer tenancy.Membership) api.TeamMember {
+	out := api.TeamMember{
+		Account: api.AccountSummary{Id: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username},
+		Role:    api.TeamRole(r.Role),
+		AddedAt: r.AddedAt,
 	}
+	if viewer.IsAdmin() {
+		out.LastSignInAt = &r.LastSignInAt
+	}
+	return out
 }
 
 func transferJSON(t tenancy.Transfer) api.OwnershipTransfer {

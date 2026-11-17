@@ -53,7 +53,7 @@ func (s *Server) ListMembers(ctx context.Context, _ api.ListMembersRequestObject
 	return api.ListMembers200JSONResponse(out), nil
 }
 
-// SearchMembers implements GET /api/v1/orgs/{orgSlug}/members/search.
+// SearchMembers implements GET /api/v1/orgs/{orgSlug}/member-search.
 func (s *Server) SearchMembers(ctx context.Context, req api.SearchMembersRequestObject) (api.SearchMembersResponseObject, error) {
 	m, err := membershipFrom(ctx)
 	if err != nil {

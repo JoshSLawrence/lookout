@@ -53,9 +53,16 @@ function unwrap<T>(
       response.status,
       error?.code ?? "unknown",
       error?.message ?? `${what} failed with HTTP ${String(response.status)}. Try again.`,
+      response.status === 429 ? retryAfterSeconds(response) : undefined,
     );
   }
   return data;
+}
+
+/** A response's Retry-After, in whole seconds, if it has one. */
+function retryAfterSeconds(response: Response): number | undefined {
+  const seconds = Number(response.headers.get("Retry-After") ?? "");
+  return Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
 
 /** Like unwrap, for responses with no body. */
@@ -193,7 +200,7 @@ export const memberSearchQuery = (orgSlug: string, q: string) =>
     queryFn: async () =>
       unwrap(
         "Searching members",
-        await api.GET("/api/v1/orgs/{orgSlug}/members/search", {
+        await api.GET("/api/v1/orgs/{orgSlug}/member-search", {
           params: { path: { orgSlug }, query: { q: q.trim() } },
         }),
       ).accounts,

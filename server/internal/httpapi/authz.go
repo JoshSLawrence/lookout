@@ -52,7 +52,7 @@ var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}": true,
 	// Members find people by name, such as to add them to a Team, without
 	// browsing the member directory: at most 20, and only who they are.
-	"GET " + OrgPrefix + "{orgSlug}/members/search": true,
+	"GET " + OrgPrefix + "{orgSlug}/member-search": true,
 	// Every member sees every Team, with its Team owners.
 	"GET " + OrgPrefix + "{orgSlug}/teams":          true,
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}": true,

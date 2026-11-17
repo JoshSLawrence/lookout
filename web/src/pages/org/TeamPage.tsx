@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
-import { useDeferredValue, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -61,19 +61,29 @@ import {
 } from "../../components/ui";
 import { teamRoleLabel } from "../../labels";
 import { AppRegistrationList } from "./AppRegistrationsPage";
+import { useDebounced } from "../../useDebounced";
 import { useOrgSlug } from "./useOrgSlug";
+
+/**
+ * How long member search waits for typing to stop before searching. Each
+ * Account may search only about 30 times a minute (ADR-0012).
+ */
+const MEMBER_SEARCH_DEBOUNCE_MS = 300;
 
 type TabValue = "members" | "app-registrations" | "digest" | "subscriptions" | "activity";
 
 /** A change to a Team member that may need a replacement Team owner. */
 type MemberChange = "demote" | "remove";
 
-const memberColumns: Column[] = [
-  "Name",
-  "Team role",
-  "Last sign-in",
-  { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
-];
+/** The Team members table's columns. Only Organization admins see last sign-ins (ADR-0012). */
+function memberColumns(showSignIns: boolean): Column[] {
+  return [
+    "Name",
+    "Team role",
+    ...(showSignIns ? ["Last sign-in"] : []),
+    { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
+  ];
+}
 
 /**
  * A Team: its members, and the app registrations it claims (the master list
@@ -153,6 +163,8 @@ export function TeamPage() {
   };
   const ownerCount = t.owners.length;
   const onTeam = new Set((members.data ?? []).map((m) => m.account.id));
+  const showSignIns = org.data?.role === "admin";
+  const columns = memberColumns(showSignIns);
 
   const panel = (value: TabValue, content: ReactNode) => (opened.has(value) ? content : null);
 
@@ -211,15 +223,16 @@ export function TeamPage() {
                 <>
                   <ErrorAlert error={members.error} />
                   {!members.isError && (
-                    <Table head={memberColumns} label={`Members of ${t.name}`}>
+                    <Table head={columns} label={`Members of ${t.name}`}>
                       {members.data === undefined ? (
-                        <SkeletonRows columns={memberColumns.length} />
+                        <SkeletonRows columns={columns.length} />
                       ) : (
                         members.data.map((m) => (
                           <MemberRow
                             key={m.account.id}
                             member={m}
                             team={t}
+                            showSignIn={showSignIns}
                             self={m.account.id === me.data?.account.id}
                             lastOwner={m.role === "owner" && ownerCount === 1}
                             orgSlug={orgSlug}
@@ -385,12 +398,17 @@ function MemberPicker({
   onChange: (account: AccountSummary | undefined) => void;
 }) {
   const [query, setQuery] = useState("");
-  const deferred = useDeferredValue(query);
-  const ready = deferred.trim().length >= memberSearchMinLength;
+  // One search once typing stops, not one per keystroke: each Account may
+  // search only about 30 times a minute. memberSearchQuery sends nothing
+  // until there are enough characters.
+  const settled = useDebounced(query.trim(), MEMBER_SEARCH_DEBOUNCE_MS);
+  const ready = settled.length >= memberSearchMinLength;
   const search = useQuery({
-    ...memberSearchQuery(orgSlug, deferred),
+    ...memberSearchQuery(orgSlug, settled),
     placeholderData: keepPreviousData,
   });
+  const limited =
+    search.error instanceof ApiError && search.error.status === 429 ? search.error : undefined;
   const found = ready ? (search.data ?? []).filter((a) => !exclude.has(a.id)) : [];
   // The member already chosen stays listed while the search changes.
   const options = value && !found.some((a) => a.id === value.id) ? [value, ...found] : found;
@@ -435,9 +453,24 @@ function MemberPicker({
           ))}
         </Select>
       </Field>
-      <ErrorAlert error={search.error} />
+      {limited ? (
+        <Callout tone="warning">
+          <p>{rateLimitedMessage(limited.retryAfter)}</p>
+        </Callout>
+      ) : (
+        <ErrorAlert error={search.error} />
+      )}
     </>
   );
+}
+
+/** What member search says once it's searched too often, given Retry-After. */
+function rateLimitedMessage(retryAfter: number | undefined): string {
+  const wait =
+    retryAfter === undefined
+      ? "Wait a moment"
+      : `Wait ${String(retryAfter)} ${retryAfter === 1 ? "second" : "seconds"}`;
+  return `You’ve searched a lot in a short time. ${wait}, then change the search to try again. Typing more of a name finds people in fewer searches.`;
 }
 
 /** A count for At a glance, with a placeholder while it loads. */
@@ -514,6 +547,7 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
 function MemberRow({
   member,
   team,
+  showSignIn,
   self,
   lastOwner,
   orgSlug,
@@ -524,6 +558,8 @@ function MemberRow({
 }: {
   member: TeamMember;
   team: Team;
+  /** Whether to show their last sign-in, which only Organization admins see. */
+  showSignIn: boolean;
   self: boolean;
   /** Whether they're its only Team owner, so a change needs a replacement. */
   lastOwner: boolean;
@@ -589,9 +625,11 @@ function MemberRow({
       <Cell>
         <Pill tone={role === "owner" ? "accent" : "neutral"}>{teamRoleLabel[role]}</Pill>
       </Cell>
-      <Cell className="whitespace-nowrap text-fg-2">
-        <Time at={member.lastSignInAt} />
-      </Cell>
+      {showSignIn && (
+        <Cell className="whitespace-nowrap text-fg-2">
+          {member.lastSignInAt && <Time at={member.lastSignInAt} />}
+        </Cell>
+      )}
       <Cell actions className={stickyActions}>
         <div className="inline-flex items-center gap-1">
           {roleAction}

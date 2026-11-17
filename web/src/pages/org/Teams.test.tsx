@@ -396,6 +396,9 @@ describe("Teams", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
       handlers.members(orgMembers),
+      // What removing refreshes before it goes back to the members.
+      handlers.claimRequests([]),
+      handlers.entraTenants({ entraTenants: [] }),
       handlers.member({
         member: orgMember(blake, "member"),
         teams: [
@@ -420,6 +423,10 @@ describe("Teams", () => {
         `?replacementOwner=${encodeURIComponent(`${payments.id}:${avery.id}`)}`,
       ]);
     });
+    // It then goes back to the members, before the next test starts.
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/o/contoso/members");
+    });
   });
 });
 
@@ -441,6 +448,13 @@ describe("Teams for members who aren't Organization admins", () => {
       ...teamPageExtras(),
     );
     renderApp(`/o/fabrikam/teams/${payments.id}`);
+    // Last sign-ins are for Organization admins.
+    const members = await screen.findByRole("table", { name: "Members of Payments" });
+    expect(
+      within(members)
+        .getAllByRole("columnheader")
+        .map((c) => c.textContent),
+    ).toEqual(["Name", "Team role", "Actions"]);
     await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
     await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search members" }), "da");
@@ -475,5 +489,56 @@ describe("Teams for members who aren't Organization admins", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /^Members, ?2$/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add a member" })).not.toBeInTheDocument();
+  });
+
+  // Each Account may search members only about 30 times a minute.
+  it("searches once typing stops, and only with 2 characters or more", async () => {
+    const searches: (string | null)[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({ accounts: [account(dana)] }, (r) => {
+        searches.push(new URL(r.url).searchParams.get("q"));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    const box = within(dialog).getByRole("searchbox", { name: "Search members" });
+    const member = within(dialog).getByRole("combobox", { name: "Organization member" });
+
+    // One character isn't enough to search.
+    await userEvent.type(box, "d");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(searches).toEqual([]);
+
+    // Typing the rest sends one search, once typing stops.
+    await userEvent.type(box, "ana invitee");
+    await within(member).findByRole("option", { name: "Dana Invitee" });
+    expect(searches).toEqual(["dana invitee"]);
+  });
+
+  it("says how long to wait once member search is rate-limited", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembersRateLimited(7),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search members" }), "da");
+    expect(
+      await within(dialog).findByText(
+        "You’ve searched a lot in a short time. Wait 7 seconds, then change the search to try again. Typing more of a name finds people in fewer searches.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("combobox", { name: "Organization member" })).toBeDisabled();
   });
 });

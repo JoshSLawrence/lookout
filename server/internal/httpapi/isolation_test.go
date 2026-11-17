@@ -30,9 +30,9 @@ var isolationEndpoints = []isolationEndpoint{
 	{
 		// Searching your own Organization for another's member, by name,
 		// finds nothing of them.
-		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/members/search",
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/member-search",
 		attacks: func(from, to *orgFixture) []attack {
-			q := "/members/search?q=" + url.QueryEscape(to.memberName)
+			q := "/member-search?q=" + url.QueryEscape(to.memberName)
 			return []attack{
 				{path: "/api/v1/orgs/" + to.slug + q, want: []int{http.StatusNotFound}},
 				{path: "/api/v1/orgs/" + from.slug + q, want: []int{http.StatusOK}},
@@ -843,6 +843,41 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 			method, path, _ := strings.Cut(pattern, " ")
 			if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {
 				t.Errorf("%s lists %q, which isn't in openapi.yaml", name, pattern)
+			}
+		}
+	}
+}
+
+// TestNoPathParameterCapturesAnotherPath fails when one path in openapi.yaml
+// has a literal segment where another, otherwise the same, has a parameter,
+// such as /members/search beside /members/{accountId}. ServeMux would route
+// the literal one's other methods to the parameter's operations, so it
+// would answer them with the wrong Allow header, or worse.
+func TestNoPathParameterCapturesAnotherPath(t *testing.T) {
+	spec, err := apitest.Spec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	param := func(s string) bool { return strings.HasPrefix(s, "{") }
+	paths := spec.Paths.InMatchingOrder()
+	for _, a := range paths {
+		for _, b := range paths {
+			as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+			if a == b || len(as) != len(bs) {
+				continue
+			}
+			captured, same := false, true
+			for i := range as {
+				switch {
+				case as[i] == bs[i] || (param(as[i]) && param(bs[i])):
+				case param(bs[i]):
+					captured = true
+				default:
+					same = false
+				}
+			}
+			if same && captured {
+				t.Errorf("%s captures %s: give the literal segment a path no parameter can match, such as /orgs/{orgSlug}/member-search", b, a)
 			}
 		}
 	}
