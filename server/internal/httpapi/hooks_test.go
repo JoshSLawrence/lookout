@@ -11,12 +11,15 @@ import (
 )
 
 // hooks let a test act in the middle of a rotation or cleanup, as another
-// request or job might: each runs, if set, just before the call it names.
-// Tests set them from the goroutine that then runs the rotation or
+// request or job might: each runs, if set, just before or after the call it
+// names. Tests set them from the goroutine that then runs the rotation or
 // cleanup.
 type hooks struct {
 	// beforeSetSecret runs before each Key Vault write.
 	beforeSetSecret func()
+	// afterAddPassword runs after each addPassword returns, before the
+	// rotation goes on.
+	afterAddPassword func()
 	// beforeRemovePassword runs before each removePassword, with the key
 	// ID.
 	beforeRemovePassword func(keyID uuid.UUID)
@@ -34,6 +37,14 @@ func (g hookGraph) Tenant(c azure.Credentials) azure.TenantGraph {
 type hookTenantGraph struct {
 	azure.TenantGraph
 	h *hooks
+}
+
+func (t hookTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (azure.NewClientSecret, error) {
+	created, err := t.TenantGraph.AddPassword(ctx, objectID, displayName, end)
+	if f := t.h.afterAddPassword; f != nil {
+		f()
+	}
+	return created, err
 }
 
 func (t hookTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uuid.UUID) error {

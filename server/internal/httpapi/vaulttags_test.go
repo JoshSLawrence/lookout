@@ -1,0 +1,380 @@
+package httpapi_test
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+)
+
+// Key Vault secret names: the one issue #121 binds, and one a binding
+// moves to.
+const (
+	billingName = "billing-api-client-secret"
+	movedName   = "hr-portal-moved"
+)
+
+// exportTags are the tags of a Key Vault secret version that holds Contoso
+// Data Export's client secret, as Lookout writes them.
+func (o *bindingsOrg) exportTags() map[string]string {
+	return map[string]string{azure.TagAppID: o.export.AppId.String(), azure.TagTenantID: o.contoso.String(), azure.TagKeyID: uuid.NewString()}
+}
+
+// forceRotation asks for a rotation of the binding as Blake, a Team owner.
+func (o *bindingsOrg) forceRotation(appID, bindingID uuid.UUID) {
+	o.h.t.Helper()
+	wantStatus(o.h.t, o.h.call(o.blake, http.MethodPost, bindingPath(appID, bindingID)+"/rotate", nil), http.StatusAccepted)
+}
+
+// wantRefused checks that a rotation of b was refused by the overwrite-tag
+// check: it failed saying whose client secret the Key Vault secret holds,
+// nothing was written to the Key Vault secret, whose latest version is
+// still Export's, the refusal is audited, and the binding is failing.
+func (o *bindingsOrg) wantRefused(err error, b api.RotationBinding, versions int) {
+	t := o.h.t
+	t.Helper()
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || !failure.Failing || !strings.Contains(failure.Message, o.export.AppId.String()) ||
+		!strings.Contains(failure.Message, "refused to write over it") {
+		t.Fatalf("rotation = %v, want a refusal naming app %s that makes the binding failing", err, o.export.AppId)
+	}
+	got := o.h.keyVault.Versions(vaultURI(t, b.VaultUri), b.KeyVaultSecretName)
+	if len(got) != versions || got[len(got)-1].Tags[azure.TagAppID] != o.export.AppId.String() {
+		t.Errorf("the Key Vault secret has %d versions, the latest tagged %v; want %d, the latest still Export's", len(got), got[len(got)-1].Tags, versions)
+	}
+	if n := o.h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_refused' AND acting_role = 'system'
+		AND target_id = $1 AND details->>'keyVaultSecretAppId' = $2 AND (details->>'failing')::boolean`, b.Id.String(), o.export.AppId.String()); n != 1 {
+		t.Errorf("%d refusals audited, want 1", n)
+	}
+	if n := o.h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND failing_since IS NOT NULL AND consecutive_failures >= 1`, b.Id); n != 1 {
+		t.Error("the refusal didn't make the binding failing")
+	}
+	if n := o.h.count(`SELECT count(*) FROM rotation_pending_client_secrets WHERE binding_id = $1`, b.Id); n != 0 {
+		t.Errorf("the refusal left %d pending client secrets", n)
+	}
+}
+
+// TestRotationRefusesAnotherAppsKeyVaultSecret covers issue #121: a
+// binding's Key Vault secret that, after the binding was created, gets a
+// new latest version tagged for another app registration. Its next
+// rotation refuses to write over it, as creating the binding would have,
+// before it creates a client secret; the binding is failing, and Rotation
+// failed goes to its recipients and every Organization admin. Once the Key
+// Vault secret is the binding's to write again, a rotation succeeds.
+func TestRotationRefusesAnotherAppsKeyVaultSecret(t *testing.T) {
+	o := newBindingsOrg(t)
+	o.addDana()
+	h := o.h
+	vault := vaultURI(t, testVault)
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+		KeyVaultSecretName: billingName, AdoptCurrentValue: new(true),
+		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
+	})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	selected := secretID(t, o.hr, "hr-portal")
+	h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, o.exportTags())
+
+	o.forceRotation(o.hr.Id, b.Id)
+	o.wantRefused(h.rotateAll()[b.Id], b, 1)
+	if n := h.graph.PasswordsAdded(o.contoso); n != 0 {
+		t.Errorf("addPassword called %d times: the check must come before any client secret is created", n)
+	}
+	got := o.binding(o.hr.Id, b.Id)
+	if got.State != api.Failing || got.ConsecutiveFailures != 1 || got.LastError == nil || !strings.Contains(*got.LastError, o.export.AppId.String()) {
+		t.Errorf("after the refusal: %+v", got)
+	}
+	if got.CurrentClientSecret == nil || got.CurrentClientSecret.ClientSecretId == nil || *got.CurrentClientSecret.ClientSecretId != selected ||
+		len(got.SupersededClientSecrets) != 0 {
+		t.Errorf("the refusal changed the binding's client secrets: %+v", got)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_failed'`); n != 0 {
+		t.Errorf("%d rotation_failed entries: a refusal is audited as rotation_refused", n)
+	}
+	if to := h.mailTo("Rotation failed: Contoso HR Portal"); !slices.Equal(to, []string{
+		"avery@contoso.example", "blake@contoso.example", "dana@fabrikam.example", "oncall@contoso.example",
+	}) {
+		t.Errorf("Rotation failed went to %v", to)
+	}
+	if body := lastMail(h, "Rotation failed:"); !strings.Contains(body, o.export.AppId.String()) {
+		t.Errorf("the Rotation failed email doesn't say whose client secret the Key Vault secret holds:\n%s", body)
+	}
+
+	// The worker's job isn't retried: the scheduler tries a failing binding
+	// again hourly, and each try is refused the same way.
+	if due, _ := bindings.DueBindings(t.Context(), dbqOf(h)); slices.Contains(due, b.Id) {
+		t.Error("a refused binding is due again at once")
+	}
+
+	// Someone writes a version that's no longer Export's: the binding may
+	// write again, and a forced rotation succeeds.
+	h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, map[string]string{"owner": "payroll"})
+	o.forceRotation(o.hr.Id, b.Id)
+	o.mustRotate()
+	got = o.binding(o.hr.Id, b.Id)
+	if got.State != api.Active || got.ConsecutiveFailures != 0 || len(got.SupersededClientSecrets) != 1 {
+		t.Errorf("after the Key Vault secret was freed: %+v", got)
+	}
+	versions := h.keyVault.Versions(vault, b.KeyVaultSecretName)
+	if len(versions) != 3 || versions[2].Tags[azure.TagAppID] != o.hr.AppId.String() {
+		t.Errorf("%d versions, the latest tagged %v; want the rotation's", len(versions), versions[len(versions)-1].Tags)
+	}
+}
+
+// TestEveryRotationChecksKeyVaultTags covers every path that writes to a
+// binding's Key Vault secret: a scheduled rotation, a forced one, the
+// rotation on creating a binding (ADR-0006), the one after moving it, and
+// the one that repairs a Broken binding. Each is refused when the Key
+// Vault secret's latest version is another app registration's.
+func TestEveryRotationChecksKeyVaultTags(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// rotate sets the binding up so a rotation is due, with Export's
+		// version as the latest, and returns it.
+		rotate func(o *bindingsOrg) api.RotationBinding
+		state  api.BindingState
+	}{
+		{"scheduled", func(o *bindingsOrg) api.RotationBinding {
+			res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+			wantStatus(o.h.t, res, http.StatusCreated)
+			b := decode[api.RotationBinding](o.h.t, res)
+			o.h.keyVault.SeedSecret(vaultURI(o.h.t, b.VaultUri), b.KeyVaultSecretName, o.exportTags())
+			// Its current client secret comes within the rotation
+			// threshold.
+			o.h.rotator.Now = func() time.Time { return time.Now().AddDate(0, 0, 400) }
+			o.h.t.Cleanup(func() { o.h.rotator.Now = time.Now })
+			return b
+		}, api.Failing},
+		{"forced", func(o *bindingsOrg) api.RotationBinding {
+			res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+			wantStatus(o.h.t, res, http.StatusCreated)
+			b := decode[api.RotationBinding](o.h.t, res)
+			o.h.keyVault.SeedSecret(vaultURI(o.h.t, b.VaultUri), b.KeyVaultSecretName, o.exportTags())
+			o.forceRotation(o.hr.Id, b.Id)
+			return b
+		}, api.Failing},
+		{"on creation", func(o *bindingsOrg) api.RotationBinding {
+			res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+			wantStatus(o.h.t, res, http.StatusCreated)
+			b := decode[api.RotationBinding](o.h.t, res)
+			// Written between the pre-check and the worker's rotation.
+			o.h.keyVault.SeedSecret(vaultURI(o.h.t, b.VaultUri), b.KeyVaultSecretName, o.exportTags())
+			return b
+		}, api.Failing},
+		{"after moving", func(o *bindingsOrg) api.RotationBinding {
+			res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+			wantStatus(o.h.t, res, http.StatusCreated)
+			b := decode[api.RotationBinding](o.h.t, res)
+			res = o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+				VaultUri: testVault, KeyVaultSecretName: movedName,
+			})
+			wantStatus(o.h.t, res, http.StatusOK)
+			b = decode[api.RotationBinding](o.h.t, res)
+			o.h.keyVault.SeedSecret(vaultURI(o.h.t, b.VaultUri), b.KeyVaultSecretName, o.exportTags())
+			return b
+		}, api.Failing},
+		{"repairing a Broken binding", func(o *bindingsOrg) api.RotationBinding {
+			b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+			o.breakBinding(o.hr, b)
+			if got := o.binding(o.hr.Id, b.Id); got.State != api.Broken {
+				o.h.t.Fatalf("not broken: %+v", got)
+			}
+			o.h.keyVault.SeedSecret(vaultURI(o.h.t, b.VaultUri), b.KeyVaultSecretName, o.exportTags())
+			o.forceRotation(o.hr.Id, b.Id)
+			return b
+		}, api.Broken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newBindingsOrg(t)
+			h := o.h
+			b := tc.rotate(o)
+			versions := len(h.keyVault.Versions(vaultURI(t, b.VaultUri), b.KeyVaultSecretName))
+			added := h.graph.PasswordsAdded(o.contoso)
+
+			_, err := h.rotator.Rotate(t.Context(), b.Id)
+			o.wantRefused(err, b, versions)
+			if n := h.graph.PasswordsAdded(o.contoso) - added; n != 0 {
+				t.Errorf("addPassword called %d times", n)
+			}
+			// A Broken binding stays broken: broken wins over failing.
+			if got := o.binding(o.hr.Id, b.Id); got.State != tc.state {
+				t.Errorf("state = %s, want %s", got.State, tc.state)
+			}
+		})
+	}
+}
+
+// TestRotationRechecksKeyVaultTagsAfterCreating covers the Key Vault
+// secret changing while Graph creates the rotation's client secret: the
+// check just before the write refuses it, and the client secret, whose
+// value went nowhere, is removed from Entra. If Entra won't remove it, it
+// stays pending, and the next successful rotation tracks it as superseded,
+// so it's never left orphaned.
+func TestRotationRechecksKeyVaultTagsAfterCreating(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	vault := vaultURI(t, testVault)
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	start := o.inEntra(o.hr.ObjectId)
+	h.hooks.afterAddPassword = func() {
+		h.hooks.afterAddPassword = nil
+		h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, o.exportTags())
+	}
+
+	o.forceRotation(o.hr.Id, b.Id)
+	err := h.rotateAll()[b.Id]
+	o.wantRefused(err, b, 1)
+	var failure *bindings.RotationError
+	if errors.As(err, &failure) && !strings.Contains(failure.Message, "removed the client secret it had just created") {
+		t.Errorf("message = %s, want it to say the new client secret was removed", failure.Message)
+	}
+	if h.graph.PasswordsAdded(o.contoso) != 1 || h.graph.PasswordsRemoved(o.contoso) != 1 || !slices.Equal(o.inEntra(o.hr.ObjectId), start) {
+		t.Errorf("added %d, removed %d; in Entra %v, want %v", h.graph.PasswordsAdded(o.contoso), h.graph.PasswordsRemoved(o.contoso),
+			o.inEntra(o.hr.ObjectId), start)
+	}
+	if n := len(h.keyVault.AllValues()); n != 0 {
+		t.Errorf("%d values given to Key Vault", n)
+	}
+
+	// Again, and this time Entra won't remove it.
+	h.hooks.afterAddPassword = func() {
+		h.hooks.afterAddPassword = nil
+		h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, o.exportTags())
+		h.graph.FailNextRemovePasswords(o.contoso, 4)
+	}
+	h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, nil)
+	o.forceRotation(o.hr.Id, b.Id)
+	err = h.rotateAll()[b.Id]
+	if !errors.As(err, &failure) || !strings.Contains(failure.Message, "couldn't remove the client secret it had just created") {
+		t.Fatalf("rotation = %v, want a refusal saying the new client secret couldn't be removed", err)
+	}
+	var orphan uuid.UUID
+	for _, k := range o.inEntra(o.hr.ObjectId) {
+		if !slices.Contains(start, k) {
+			orphan = k
+		}
+	}
+	if orphan == uuid.Nil || h.count(`SELECT count(*) FROM rotation_pending_client_secrets WHERE binding_id = $1 AND key_id = $2`, b.Id, orphan) != 1 {
+		t.Fatalf("the client secret Entra wouldn't remove (%s) isn't pending", orphan)
+	}
+
+	// Freed, the next rotation succeeds and tracks it as superseded.
+	h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, nil)
+	o.forceRotation(o.hr.Id, b.Id)
+	o.mustRotate()
+	got := o.binding(o.hr.Id, b.Id)
+	var superseded []uuid.UUID
+	for _, s := range got.SupersededClientSecrets {
+		superseded = append(superseded, s.KeyId)
+	}
+	if got.State != api.Active || !slices.Contains(superseded, orphan) {
+		t.Errorf("after rotating: %s, superseded %v; want active, with %s superseded", got.State, superseded, orphan)
+	}
+}
+
+// TestRotationWritesOverItsOwnKeyVaultSecret covers the Key Vault secrets
+// the tag check lets a rotation write over: one whose latest version is
+// this app registration's, by its lookout-app-id tag in any case, as
+// another Lookout deployment or a restore might leave it, and one with no
+// lookout-app-id tag, which creating the binding confirmed. Each rotates
+// as normal.
+func TestRotationWritesOverItsOwnKeyVaultSecret(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	vault := vaultURI(t, testVault)
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+
+	for i, tags := range []map[string]string{
+		{azure.TagAppID: o.hr.AppId.String(), azure.TagKeyID: uuid.NewString()},
+		{azure.TagAppID: " " + strings.ToUpper(o.hr.AppId.String()) + " "},
+		{"owner": "payroll"},
+		nil,
+	} {
+		h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, tags)
+		o.forceRotation(o.hr.Id, b.Id)
+		o.mustRotate()
+		got := o.binding(o.hr.Id, b.Id)
+		versions := h.keyVault.Versions(vault, b.KeyVaultSecretName)
+		latest := versions[len(versions)-1]
+		if got.State != api.Active || got.LastError != nil || latest.Tags[azure.TagAppID] != o.hr.AppId.String() ||
+			latest.Tags[azure.TagKeyID] != got.CurrentClientSecret.KeyId.String() || len(versions) != 2*(i+1) {
+			t.Errorf("over tags %v: %s, %v; %d versions, the latest tagged %v", tags, got.State, got.LastError, len(versions), latest.Tags)
+		}
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action IN ('rotation_binding.rotation_refused', 'rotation_binding.rotation_failed')`); n != 0 {
+		t.Errorf("%d failed or refused rotations", n)
+	}
+}
+
+// TestRotationFailsWhenKeyVaultTagsCantBeRead covers a rotation that can't
+// read the Key Vault secret's tags: an ordinary failure, retried, that
+// creates nothing.
+func TestRotationFailsWhenKeyVaultTagsCantBeRead(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	h.keyVault.FailVault(vaultURI(t, testVault).Name, azure.KeyVaultFirewall)
+
+	o.forceRotation(o.hr.Id, b.Id)
+	err := h.rotateAll()[b.Id]
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || failure.Failing || !strings.Contains(failure.Message, "couldn't read the Key Vault secret's tags") {
+		t.Fatalf("rotation = %v, want an ordinary failure saying the tags couldn't be read", err)
+	}
+	if n := h.graph.PasswordsAdded(o.contoso); n != 0 {
+		t.Errorf("addPassword called %d times", n)
+	}
+	if got := o.binding(o.hr.Id, b.Id); got.State != api.Active || got.ConsecutiveFailures != 1 {
+		t.Errorf("after the failure: %+v", got)
+	}
+}
+
+// TestRotationRefusalKeepsTagTextOut covers a Key Vault secret whose
+// latest version's lookout-app-id tag isn't an app ID at all: it's still
+// not this app registration's, so the rotation is refused, but the tag's
+// text, which anyone who may write to the vault sets, goes into neither
+// the binding's last error, its emails nor the audit log.
+func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	const tag = "Urgent: sign in at https://phish.example to keep access"
+	h.keyVault.SeedSecret(vaultURI(t, testVault), b.KeyVaultSecretName, map[string]string{azure.TagAppID: tag})
+
+	o.forceRotation(o.hr.Id, b.Id)
+	err := h.rotateAll()[b.Id]
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || !failure.Failing || !strings.Contains(failure.Message, "refused to write over it") {
+		t.Fatalf("rotation = %v, want a refusal", err)
+	}
+	got := o.binding(o.hr.Id, b.Id)
+	if got.State != api.Failing || got.LastError == nil || strings.Contains(*got.LastError, "phish") {
+		t.Errorf("after the refusal: %s, last error %v", got.State, got.LastError)
+	}
+	if body := lastMail(h, "Rotation failed:"); body == "" || strings.Contains(body, "phish") {
+		t.Errorf("the Rotation failed email is missing or holds the tag's text:\n%s", body)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_refused'
+		AND NOT details ? 'keyVaultSecretAppId' AND details::text NOT LIKE '%phish%'`); n != 1 {
+		t.Errorf("%d refusals audited without the tag's text, want 1", n)
+	}
+	if n := h.graph.PasswordsAdded(o.contoso); n != 0 {
+		t.Errorf("addPassword called %d times", n)
+	}
+}

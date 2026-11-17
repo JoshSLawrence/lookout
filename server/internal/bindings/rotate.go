@@ -177,25 +177,29 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 //
 //  1. Under the binding's row lock, it checks a rotation is due and takes
 //     the binding's rotation lease.
-//  2. It creates a client secret through Graph's addPassword, named
+//  2. It reads the tags of the Key Vault secret's latest version, and
+//     refuses to rotate if they name another app registration: the same
+//     overwrite-tag check as creating or moving the binding (checkOwner).
+//  3. It creates a client secret through Graph's addPassword, named
 //     "Lookout: <Key Vault secret name> <date>" and expiring after the
 //     Lifetime. The value stays in memory.
-//  3. It writes the value to the Key Vault secret, expiring with the
-//     client secret, as text/plain, tagged with the app ID, tenant ID and
-//     key ID.
-//  4. It records the new client secret as current, and the old one as
+//  4. It checks the tags again, then writes the value to the Key Vault
+//     secret, expiring with the client secret, as text/plain, tagged with
+//     the app ID, tenant ID and key ID.
+//  5. It records the new client secret as current, and the old one as
 //     superseded, and emits Rotated.
 //
-// If the Key Vault write fails, it removes the new client secret from
-// Entra again (ADR-0002) and returns a *RotationError, so the job retries
-// the whole rotation with backoff. If Graph's answer to addPassword is
-// lost, so Graph may have created a client secret Lookout never heard of,
-// it finds it by the name and expiry it recorded with its lease, and
-// removes it. If a rotation is interrupted, the next one finds what it
-// created the same way, and tracks it as superseded. After MaxFailures
-// failures in a row, or at the first once the current client secret
-// expires within FailingWithin, the binding becomes failing and Rotation
-// failed goes to its recipients and every Organization admin.
+// If the Key Vault write fails, or the second tag check stops it, it
+// removes the new client secret from Entra again (ADR-0002) and returns a
+// *RotationError, so the job retries the whole rotation with backoff. If
+// Graph's answer to addPassword is lost, so Graph may have created a client
+// secret Lookout never heard of, it finds it by the name and expiry it
+// recorded with its lease, and removes it. If a rotation is interrupted,
+// the next one finds what it created the same way, and tracks it as
+// superseded. After MaxFailures failures in a row, at the first once the
+// current client secret expires within FailingWithin, or at once when the
+// tag check refuses it, the binding becomes failing and Rotation failed
+// goes to its recipients and every Organization admin.
 func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, error) {
 	lease := uuid.New()
 	var row dbq.LockBindingForRotationRow
@@ -277,10 +281,16 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	ctx, cancel := context.WithTimeout(ctx, RotateTimeout)
 	defer cancel()
 	tg := r.graph.Tenant(creds)
+	kv := r.keyVault.Tenant(creds)
 	if interrupted != nil {
 		// Its value may be in the vault already, so it stays valid: it's
 		// tracked as superseded once this rotation succeeds.
 		r.findOrphans(ctx, log, tg, row, *interrupted, 1, false)
+	}
+	// The overwrite-tag check, before anything is created, so a refusal
+	// leaves nothing to remove.
+	if err := checkVaultSecret(ctx, kv, vault, row); err != nil {
+		return r.failCheck(ctx, log, row, lease, err, "")
 	}
 	created, err := tg.AddPassword(ctx, row.ObjectID, attempt.name, attempt.end)
 	if err != nil {
@@ -319,7 +329,18 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	if newSecret.End != nil {
 		end = *newSecret.End
 	}
-	err = r.keyVault.Tenant(creds).SetSecret(ctx, vault, row.KeyVaultSecretName, created.Value, end, tags)
+	// And again just before the write, in case the Key Vault secret changed
+	// while Graph created the client secret. A refusal now removes that
+	// client secret, whose value goes nowhere.
+	if err := checkVaultSecret(ctx, kv, vault, row); err != nil {
+		created.Value = ""
+		removed := " Lookout removed the client secret it had just created."
+		if !r.remove(ctx, log, tg, row, newSecret.KeyID) {
+			removed = fmt.Sprintf(" Lookout couldn't remove the client secret it had just created (key ID %s): it stays valid until it expires, and the next successful rotation tracks it as superseded.", newSecret.KeyID)
+		}
+		return r.failCheck(ctx, log, row, lease, err, removed)
+	}
+	err = kv.SetSecret(ctx, vault, row.KeyVaultSecretName, created.Value, end, tags)
 	// The value is in the vault, or the write failed: either way Lookout is
 	// done with it.
 	created.Value = ""
@@ -333,6 +354,54 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, message, err)
 	}
 	return r.succeed(ctx, log, row, lease, newSecret)
+}
+
+// checkVaultSecret is the overwrite-tag check before a rotation writes to
+// the binding's Key Vault secret, the same as creating or moving the
+// binding makes (checkOwner): it reads the tags of the Key Vault secret's
+// latest version, and returns a *SecretInUseError if they name another app
+// registration, or the error if Lookout couldn't read them.
+func checkVaultSecret(ctx context.Context, kv azure.TenantKeyVault, vault azure.VaultURI, row dbq.LockBindingForRotationRow) error {
+	state, err := kv.Check(ctx, vault, row.KeyVaultSecretName)
+	if err != nil {
+		return err
+	}
+	if inUse := checkOwner(state, row.AppID); inUse != nil {
+		return inUse
+	}
+	return nil
+}
+
+// failCheck records a rotation that checkVaultSecret stopped. removed says
+// what became of the client secret the rotation had already created, or is
+// "" if it hadn't created one. A *SecretInUseError refuses the rotation:
+// the binding is failing at once.
+func (r *Rotator) failCheck(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, err error, removed string) (Outcome, error) {
+	var inUse *SecretInUseError
+	if errors.As(err, &inUse) {
+		whose := "another app registration,"
+		if id := tagAppID(inUse); id != "" {
+			whose = "another app registration, app " + id + ","
+		}
+		message := fmt.Sprintf("The latest version of the Key Vault secret is tagged (%s) as the client secret of %s "+
+			"so Lookout refused to write over it: something other than this Rotation binding wrote it.%s "+
+			"Point this binding at another Key Vault secret, or, if that app registration no longer uses this one, "+
+			"add a version without that tag; then force a rotation.", azure.TagAppID, whose, removed)
+		return r.record(ctx, log, row, lease, message, err, inUse)
+	}
+	return r.fail(ctx, log, row, lease, "Lookout couldn't read the Key Vault secret's tags before writing to it."+removed+" "+describeKeyVault(err), err)
+}
+
+// tagAppID is the application ID a refused Key Vault secret's
+// lookout-app-id tag names, or "" if the tag isn't one. Anyone who may
+// write to the vault sets its tags, so only an ID goes into the binding's
+// last error, its emails and the audit log, never the tag's text.
+func tagAppID(inUse *SecretInUseError) string {
+	id, err := uuid.Parse(inUse.AppID)
+	if err != nil {
+		return ""
+	}
+	return id.String()
 }
 
 // attemptKey is how a rotation's client secret is found again in Entra
@@ -575,6 +644,15 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 // fail records a failed rotation, ending its lease, and returns the
 // *RotationError the job retries on. message must never hold a value.
 func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, message string, cause error) (Outcome, error) {
+	return r.record(ctx, log, row, lease, message, cause, nil)
+}
+
+// record records a failed rotation, as fail does. With inUse, the
+// overwrite-tag check refused it: the binding is failing at once, and the
+// audit entry is RotationRefused, naming the other app registration.
+func (r *Rotator) record(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, message string, cause error,
+	inUse *SecretInUseError,
+) (Outcome, error) {
 	if utf8.RuneCountInString(message) > maxErrorLength {
 		message = string([]rune(message)[:maxErrorLength])
 	}
@@ -587,7 +665,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 			return err
 		}
 		failures := cur.ConsecutiveFailures + 1
-		failing := failures >= MaxFailures || (cur.CurrentEndAt != nil && cur.CurrentEndAt.Before(r.Now().Add(FailingWithin)))
+		failing := inUse != nil || failures >= MaxFailures || (cur.CurrentEndAt != nil && cur.CurrentEndAt.Before(r.Now().Add(FailingWithin)))
 		failure.Failing = failing || cur.FailingSince != nil
 		updated, err := q.RecordRotationFailed(ctx, dbq.RecordRotationFailedParams{ID: cur.ID, LastError: &message, Failing: failing})
 		if err != nil {
@@ -598,8 +676,15 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 			"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
 			"error": message, "failures": updated.ConsecutiveFailures, "failing": failing,
 		}
+		action := audit.RotationFailed
+		if inUse != nil {
+			action = audit.RotationRefused
+			if id := tagAppID(inUse); id != "" {
+				d["keyVaultSecretAppId"] = id
+			}
+		}
 		if err := audit.Record(ctx, q, audit.Entry{
-			Organization: &cur.OrganizationID, Actor: audit.System(), Action: audit.RotationFailed,
+			Organization: &cur.OrganizationID, Actor: audit.System(), Action: action,
 			TargetType: audit.TargetRotationBinding, TargetID: cur.ID.String(), Details: d,
 			Related: rowRelated(cur),
 		}); err != nil {
@@ -625,7 +710,12 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 		return OutcomeFailed, errors.Join(failure, err)
 	}
 	r.count(OutcomeFailed)
-	log.WarnContext(ctx, "a rotation failed", "error", failure)
+	if inUse != nil {
+		log.WarnContext(ctx, "refused a rotation: the Key Vault secret's latest version is another app registration's",
+			"vault", row.VaultUri, "secret_app_id", tagAppID(inUse), "error", failure)
+	} else {
+		log.WarnContext(ctx, "a rotation failed", "error", failure)
+	}
 	return OutcomeFailed, failure
 }
 
