@@ -1,0 +1,34 @@
+{{- if .Values.ingress.enabled -}}
+{{- $host := include "lookout.ingressHost" . -}}
+# Everything goes to web, which proxies /api/ to api.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "lookout.fullname" . }}
+  labels:
+    {{- include "lookout.componentLabels" (dict "ctx" $ "component" "web") | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecretName }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "lookout.fullname" . }}-web
+                port:
+                  name: http
+{{- end }}

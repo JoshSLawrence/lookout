@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+#MISE description="Lint the Helm chart, and validate what it renders against the Kubernetes schemas (helm lint, helm template, kubeconform)"
+#MISE sources=["charts/**/*", "mise-tasks/lint/chart"]
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd helm "Add it under [tools] in mise.toml and run 'mise install'."
+require_cmd kubeconform "Add it under [tools] in mise.toml and run 'mise install'."
+require_cmd yq "Add it under [tools] in mise.toml and run 'mise install'."
+
+chart=charts/lookout
+# The oldest and newest Kubernetes minor versions the chart is checked
+# against. The oldest matches kubeVersion in Chart.yaml.
+kube_versions=(1.29.0 1.34.12)
+# The Kubernetes JSON schemas, pinned to a commit of
+# yannh/kubernetes-json-schema rather than its moving master branch. To
+# update, take the repository's newest commit.
+schema_commit=6ea44f54bb5cdedb2f61fba42c9b342e97959262
+schema_location="https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${schema_commit}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json"
+
+work="" # pre-declare: shellcheck can't see assignments made by name
+make_tmpdir work
+mkdir "$work/schemas"
+
+# count_secrets FILE -> prints how many Secrets FILE's YAML documents hold,
+# at the top level or nested, as in a List, however they're quoted or styled.
+count_secrets() {
+  yq eval-all '[.. | select(tag == "!!map" and has("apiVersion") and .kind == "Secret")] | length' "$1"
+}
+
+# The check must see Secrets written in any YAML style, or it proves nothing.
+cat >"$work/secret-styles.yaml" <<'YAML'
+apiVersion: v1
+kind: "Secret"
+---
+{ apiVersion: v1, kind: List, items: [{ apiVersion: v1, kind: 'Secret' }] }
+---
+apiVersion: v1
+kind: ConfigMap
+YAML
+[[ "$(count_secrets "$work/secret-styles.yaml")" == 2 ]] ||
+  die "count_secrets missed a Secret written in another YAML style: fix its yq expression in mise-tasks/lint/chart."
+
+# Each values file under ci/ is one deployment to check: real mode with
+# every optional part on, and fake mode with none.
+values_files=("$chart"/ci/*-values.yaml)
+[[ -e "${values_files[0]}" ]] || die "No values files in $chart/ci/. Add at least one *-values.yaml there."
+
+for values in "${values_files[@]}"; do
+  name="$(basename "$values" -values.yaml)"
+  log_step "helm lint ($name)"
+  helm lint --strict --quiet "$chart" --values "$values"
+
+  for kube in "${kube_versions[@]}"; do
+    log_step "helm template | kubeconform ($name, Kubernetes $kube)"
+    rendered="$work/$name-$kube.yaml"
+    helm template lookout "$chart" --namespace lookout --kube-version "$kube" \
+      --values "$values" >"$rendered"
+    kubeconform -strict -summary -kubernetes-version "$kube" \
+      -schema-location "$schema_location" -cache "$work/schemas" "$rendered"
+
+    # The chart takes every secret from Secrets the user creates, so it must
+    # never render one.
+    secrets="$(count_secrets "$rendered")"
+    [[ "$secrets" == 0 ]] ||
+      die "$name renders $secrets Secret(s) for Kubernetes $kube: the chart must only reference existing Secrets, never hold a secret value."
+  done
+  log_ok "$name renders no Secret"
+done
+
+# Without the required values the chart refuses to render, saying what to set.
+log_step "helm template with the default values fails"
+rc=0
+try rc helm template lookout "$chart" >"$work/defaults.out" 2>&1
+if [[ "$rc" -eq 0 ]] || ! grep -q 'secrets.databaseUrl.name is empty' "$work/defaults.out"; then
+  cat "$work/defaults.out" >&2
+  die "The chart rendered without secrets.databaseUrl.name, or failed for another reason: its validation in templates/_helpers.tpl should name the missing value."
+fi
+log_ok "the default values fail, naming secrets.databaseUrl.name"

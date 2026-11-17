@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli zizmor jq go:golang.org/x/vuln/cmd/govulncheck
+          tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli zizmor jq go:golang.org/x/vuln/cmd/govulncheck helm kubeconform yq
           go: "true"
           web: "true"
       - run: mise run lint
