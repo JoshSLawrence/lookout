@@ -277,7 +277,7 @@ func TestLongDefinitionValueStaysBesideItsLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(KindHeadsUp, raw, sampleTo, sampleBaseURL, sampleNow)
+	msg, err := render(KindHeadsUp, raw, sampleTo, Reason{}, sampleBaseURL, sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}
