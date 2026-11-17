@@ -4,6 +4,20 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How many days the master list says Contoso Build Pipeline's client
+ * secret expires in. The fake Graph seeds it 6 days after the start of the
+ * day, UTC, it registers the tenant (fakegraph.go), and the list rounds to
+ * whole days (labels.ts), so from noon UTC it reads 5.
+ */
+function buildPipelineDays() {
+  const startOfDay = new Date();
+  startOfDay.setUTCHours(0, 0, 0, 0);
+  return Math.round((startOfDay.getTime() + 6 * DAY_MS - Date.now()) / DAY_MS);
+}
+
 // The fake Graph's connections. In fake mode any tenant ID works with one,
 // as a copy of that fake tenant, so each run registers Entra tenants of its
 // own. Contoso is Tenant-wide, with six app registrations; Fabrikam is
@@ -210,7 +224,11 @@ test.describe("at 1280px", () => {
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
         .toBe(width);
       const soonest = page.getByRole("row", { name: /Contoso Build Pipeline/ });
-      await expect(soonest.getByText("Expires in 6 days")).toBeInViewport({ ratio: 1 });
+      await expect(
+        soonest.getByText(`Expires in ${String(buildPipelineDays())} days`),
+      ).toBeInViewport({
+        ratio: 1,
+      });
       await expect(
         soonest.getByRole("button", { name: "Claim Contoso Build Pipeline" }),
       ).toBeInViewport({ ratio: 1 });
