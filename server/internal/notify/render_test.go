@@ -104,6 +104,51 @@ func TestLifecycleTemplates(t *testing.T) {
 	}
 }
 
+// TestRotationFailedSaysWhy: Rotation failed says which rule made the
+// binding failing: FailingAfter failures in a row, or a failure once its
+// current client secret expires within three days.
+func TestRotationFailedSaysWhy(t *testing.T) {
+	soon, later := sampleNow.Add(2*24*time.Hour), sampleNow.Add(20*24*time.Hour)
+	const byExpiry = "and its current client secret expires within"
+	for _, c := range []struct {
+		name     string
+		failures int
+		expires  *time.Time
+		says     string
+		byExpiry bool
+	}{
+		{"once, near expiry", 1, &soon, "It has failed once, " + byExpiry, true},
+		{"three times, near expiry", 3, &soon, "It has failed 3 times in a row, " + byExpiry, true},
+		{"five times", FailingAfter, &later, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
+		{"five times, near expiry", FailingAfter, &soon, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
+		{"five times, expiry unknown", FailingAfter, nil, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			raw, err := json.Marshal(RotationFailedData{
+				OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+				VaultURI: "https://contoso-payments.vault.azure.net/", KeyVaultSecretName: "payroll-client-secret",
+				Failures: c.failures, Error: "x", CurrentExpiresAt: c.expires,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(KindRotationFailed, raw, "blake@contoso.example", "", sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Join(strings.Fields(msg.Text), " ")
+			for part, s := range map[string]string{"text": text, "HTML": msg.HTML} {
+				if !strings.Contains(s, c.says) {
+					t.Errorf("%s doesn't say %q:\n%s", part, c.says, s)
+				}
+				if strings.Contains(s, byExpiry) != c.byExpiry {
+					t.Errorf("%s says %q: %v, want %v", part, byExpiry, !c.byExpiry, c.byExpiry)
+				}
+			}
+		})
+	}
+}
+
 // TestHealthTemplates renders the emails about a Rotation binding or a
 // connection that needs someone: each says its status in a pill of its
 // tone, puts the error or the reason in a callout that keeps its line
@@ -120,8 +165,10 @@ func TestHealthTemplates(t *testing.T) {
 		VaultURI: vaultURI, KeyVaultSecretName: "payroll-client-secret",
 		Failures: 3, Error: multiline, CurrentExpiresAt: &soon, AppRegistrationURL: appURL,
 	}
+	// Failing at its first failure, as a binding is once its current
+	// client secret expires within three days.
 	once := failed
-	once.Failures, once.CurrentExpiresAt = 1, nil
+	once.Failures, once.CurrentExpiresAt = 1, &soon
 	conn := ConnectionData{
 		OrganizationName: "Contoso", Connection: "the Mail connection", AppRegistrationName: "Payroll <API>", SettingsURL: settingsURL,
 	}
@@ -264,9 +311,9 @@ func TestRequestTemplates(t *testing.T) {
 			[2]string{"neutral", "Denied"}, "Reason"},
 		{"claim request denied automatically", KindClaimRequestDecided, auto, "Claim request denied: Fabrikam <Connector>",
 			[2]string{"neutral", "Denied"}, "Reason"},
-		{"membership request submitted", KindMembershipRequestSubmitted, membership, "Sam Rivera asks to join Payments",
+		{"membership request submitted", KindMembershipRequestSubmitted, membership, "Sam Rivera asks to join the Payments Team",
 			[2]string{"accent", "Request pending"}, "Message"},
-		{"membership request denied", KindMembershipRequestDecided, membershipDenied, "Your request to join Payments was denied",
+		{"membership request denied", KindMembershipRequestDecided, membershipDenied, "Your request to join the Payments Team was denied",
 			[2]string{"neutral", "Denied"}, "Reason"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
