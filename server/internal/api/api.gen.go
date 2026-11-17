@@ -141,19 +141,22 @@ func (e ClaimRequestStatus) Valid() bool {
 
 // Defines values for ConnectionProblem.
 const (
-	ConnectionProblemAppNotFound    ConnectionProblem = "app_not_found"
-	ConnectionProblemConsentMissing ConnectionProblem = "consent_missing"
-	ConnectionProblemFailed         ConnectionProblem = "failed"
-	ConnectionProblemInvalidSecret  ConnectionProblem = "invalid_secret"
-	ConnectionProblemSecretExpired  ConnectionProblem = "secret_expired"
-	ConnectionProblemTenantNotFound ConnectionProblem = "tenant_not_found"
-	ConnectionProblemUnreachable    ConnectionProblem = "unreachable"
+	ConnectionProblemAppNotFound            ConnectionProblem = "app_not_found"
+	ConnectionProblemClientSecretUnreadable ConnectionProblem = "client_secret_unreadable"
+	ConnectionProblemConsentMissing         ConnectionProblem = "consent_missing"
+	ConnectionProblemFailed                 ConnectionProblem = "failed"
+	ConnectionProblemInvalidSecret          ConnectionProblem = "invalid_secret"
+	ConnectionProblemSecretExpired          ConnectionProblem = "secret_expired"
+	ConnectionProblemTenantNotFound         ConnectionProblem = "tenant_not_found"
+	ConnectionProblemUnreachable            ConnectionProblem = "unreachable"
 )
 
 // Valid indicates whether the value is a known member of the ConnectionProblem enum.
 func (e ConnectionProblem) Valid() bool {
 	switch e {
 	case ConnectionProblemAppNotFound:
+		return true
+	case ConnectionProblemClientSecretUnreadable:
 		return true
 	case ConnectionProblemConsentMissing:
 		return true
@@ -1363,6 +1366,9 @@ type ClientSecretUnreadable struct {
 type ClientSecretValue = string
 
 // ConnectionProblem Why an Entra connection doesn't work, or null if it does.
+// `client_secret_unreadable` means Lookout can't decrypt the stored
+// client secret, so it didn't reach Entra at all; the message says
+// what to do, as the connection's `clientSecretUnreadable` does.
 type ConnectionProblem string
 
 // ConnectionTest defines model for ConnectionTest.
@@ -1376,6 +1382,9 @@ type ConnectionTest struct {
 	Ok bool `json:"ok"`
 
 	// Problem Why an Entra connection doesn't work, or null if it does.
+	// `client_secret_unreadable` means Lookout can't decrypt the stored
+	// client secret, so it didn't reach Entra at all; the message says
+	// what to do, as the connection's `clientSecretUnreadable` does.
 	Problem *ConnectionProblem `json:"problem"`
 
 	// WriteMode What the Entra connection may change, detected from the Microsoft
