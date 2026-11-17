@@ -26,9 +26,13 @@ const selfRotationTone: Record<SelfRotation["status"], PillTone> = {
 
 /** A one-line summary of how Lookout rotates a connection's client secret. */
 export function SelfRotationBadge({ selfRotation }: { selfRotation: SelfRotation }) {
+  const label = `Self-rotation: ${selfRotationStatusLabel[selfRotation.status]}`;
+  // It shortens, rather than push the name out, short of room.
   return (
-    <Pill tone={selfRotationTone[selfRotation.status]} dot>
-      Self-rotation: {selfRotationStatusLabel[selfRotation.status]}
+    <Pill tone={selfRotationTone[selfRotation.status]} dot className="min-w-0">
+      <span title={label} className="truncate">
+        {label}
+      </span>
     </Pill>
   );
 }

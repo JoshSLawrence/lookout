@@ -151,6 +151,7 @@ describe("the master list", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "2 app registrations match these filters.",
     );
+    expect(screen.getByRole("heading", { level: 1, name: "App registrations" })).toBeVisible();
     expect(Object.fromEntries(asked[0] ?? [])).toEqual({
       expiringWithinDays: "30",
       claimed: "false",
@@ -237,7 +238,9 @@ describe("the master list", () => {
     );
     renderApp("/o/contoso/app-registrations");
     const payrollRow = await screen.findByRole("row", { name: /Payroll API/ });
-    expect(within(payrollRow).getByText("No: deleted in Entra")).toHaveClass("bg-warning-soft");
+    expect(within(payrollRow).getByText("No: deleted in Entra").parentElement).toHaveClass(
+      "bg-warning-soft",
+    );
     const connRow = screen.getByRole("row", { name: /Lookout Entra connection/ });
     expect(within(connRow).getByText("Yes, as an Entra owner")).not.toHaveClass("rounded-pill");
   });

@@ -133,5 +133,21 @@ test.describe("at 1280px", () => {
       8,
     );
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(8);
+
+    // Beside the sidebar, every column fits: nothing scrolls sideways, and
+    // every name shows in full.
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    const table = page.getByRole("table");
+    const fit = await table.evaluate((t) => {
+      const wrap = t.parentElement as HTMLElement;
+      return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
+    });
+    expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
+    const names = table.locator("tbody > tr > td:nth-child(2) a");
+    await expect(names).toHaveCount(6);
+    const clipped = await names.evaluateAll((links) =>
+      links.filter((a) => a.scrollWidth > a.clientWidth).map((a) => a.textContent),
+    );
+    expect(clipped).toEqual([]);
   });
 });

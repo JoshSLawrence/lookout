@@ -19,6 +19,7 @@ import {
   Expander,
   Field,
   Input,
+  PageHeader,
   Pill,
   Select,
   SkeletonRows,
@@ -65,27 +66,21 @@ export function AppRegistrationsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      {/* The Organization's name is the page's h1 until the app shell's
-          header takes over. */}
-      <header className="mb-5 flex flex-wrap items-start gap-x-6 gap-y-3">
-        <div className="min-w-0 flex-[1_1_320px]">
-          <h2 className="text-title">App registrations</h2>
-          <p className="mt-1.5 max-w-[70ch] text-fg-2">
-            Every app registration in this Organization’s Entra tenants, as Lookout last synced
-            them. Expand one to see its client secrets and certificates, or open it for its Entra
-            owners and Notes.
-          </p>
-        </div>
-        <Link
-          to="/o/$orgSlug/subscriptions"
-          params={{ orgSlug }}
-          search={draftFromMasterList(search)}
-          className={buttonStyles("secondary", "md")}
-        >
-          <Bell aria-hidden size={15} className="shrink-0" />
-          Subscribe to this filter
-        </Link>
-      </header>
+      <PageHeader
+        title="App registrations"
+        description="Every app registration in this Organization’s Entra tenants, as Lookout last synced them. Expand one to see its client secrets and certificates, or open it for its Entra owners and Notes."
+        actions={
+          <Link
+            to="/o/$orgSlug/subscriptions"
+            params={{ orgSlug }}
+            search={draftFromMasterList(search)}
+            className={buttonStyles("secondary", "md")}
+          >
+            <Bell aria-hidden size={15} className="shrink-0" />
+            Subscribe to this filter
+          </Link>
+        }
+      />
 
       <Filters
         search={search}
@@ -735,9 +730,15 @@ function Filters({
 function WriteAccess({ app, tenant }: { app: AppRegistration; tenant: EntraTenant | undefined }) {
   const label = writeAccessLabel(app, tenant);
   return app.writeAccess ? (
-    <span className="text-fg-2">{label}</span>
+    <span title={label} className="block max-w-28 truncate text-fg-2">
+      {label}
+    </span>
   ) : (
-    <Pill tone="warning">{label}</Pill>
+    <Pill tone="warning" className="max-w-28">
+      <span title={label} className="truncate">
+        {label}
+      </span>
+    </Pill>
   );
 }
 
@@ -766,23 +767,26 @@ function Row({
             controls={open ? detailId : undefined}
           />
         </Cell>
-        {/* The name column takes the room the others leave, and a long
-            name gives way first, so the row stays one line. */}
-        <Cell className="max-w-0 min-w-80">
-          <div className="flex items-center gap-2 overflow-hidden">
+        {/* The name column takes the room the others leave. Short of room,
+            the pills shorten first, then the name, down to its minimum, so
+            the row stays one line and the name stays readable. */}
+        <Cell className="max-w-0 min-w-52">
+          <div className="flex items-center gap-2">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
               params={{ orgSlug, appRegistrationId: app.id }}
               title={app.displayName}
-              className="min-w-0 truncate font-medium text-fg hover:text-link hover:underline"
+              className="min-w-28 truncate font-medium text-fg hover:text-link hover:underline"
             >
               {app.displayName}
             </Link>
-            <AppRegistrationBadges app={app} />
+            <span className="flex min-w-0 shrink-[100] items-center gap-1.5 overflow-hidden">
+              <AppRegistrationBadges app={app} />
+            </span>
           </div>
         </Cell>
         <Cell>
-          <span title={tenant?.displayName} className="block max-w-40 truncate">
+          <span title={tenant?.displayName} className="block max-w-28 truncate">
             {tenant?.displayName ?? "—"}
           </span>
         </Cell>
@@ -792,7 +796,7 @@ function Row({
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId: app.teamId }}
               title={app.teamName ?? undefined}
-              className={cx("block max-w-40 truncate", linkStyles)}
+              className={cx("block max-w-28 truncate", linkStyles)}
             >
               {app.teamName ?? "A Team"}
             </Link>
