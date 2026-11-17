@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,18 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 )
+
+// Every claim request action is in ClaimRequestActions, so the claim
+// requests a member may not see stay out of their Activity, and nothing
+// else is.
+func TestClaimRequestActions(t *testing.T) {
+	for _, a := range actionConstants(t) {
+		listed := slices.Contains(audit.ClaimRequestActions, a)
+		if strings.HasPrefix(string(a), audit.TargetClaimRequest+".") != listed {
+			t.Errorf("%s: in ClaimRequestActions is %v", a, listed)
+		}
+	}
+}
 
 // actionConstants returns every constant of type Action that this
 // package's source declares, by value.

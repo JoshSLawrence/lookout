@@ -157,7 +157,9 @@ func (s *Server) ListOrganizationAudit(ctx context.Context, req api.ListOrganiza
 	if bad != nil {
 		return *bad, nil
 	}
-	f, bad := auditFilter(req.Params)
+	p := req.Params
+	f, bad := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action,
+		Team: p.TeamId, AppRegistration: p.AppRegistrationId, EntraTenant: p.EntraTenantId})
 	if bad != nil {
 		return *bad, nil
 	}
@@ -175,9 +177,18 @@ func (s *Server) ListOrganizationAudit(ctx context.Context, req api.ListOrganiza
 	return api.ListOrganizationAudit200JSONResponse(out), nil
 }
 
+// auditParams are the audit log filters a request gives, as the
+// Organization audit log and each Activity take them. An Activity leaves
+// out the ones it fixes.
+type auditParams struct {
+	From, To                           *time.Time
+	Actor, Group, Action               *string
+	Team, AppRegistration, EntraTenant *uuid.UUID
+}
+
 // auditFilter is the audit log filter that p asks for.
-func auditFilter(p api.ListOrganizationAuditParams) (audit.Filter, *apiError) {
-	f := audit.Filter{From: p.From, To: p.To, Team: p.TeamId, AppRegistration: p.AppRegistrationId, EntraTenant: p.EntraTenantId}
+func auditFilter(p auditParams) (audit.Filter, *apiError) {
+	f := audit.Filter{From: p.From, To: p.To, Team: p.Team, AppRegistration: p.AppRegistration, EntraTenant: p.EntraTenant}
 	if p.Actor != nil {
 		if *p.Actor == string(audit.RoleSystem) {
 			f.System = true

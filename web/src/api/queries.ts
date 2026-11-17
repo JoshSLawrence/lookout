@@ -284,15 +284,21 @@ export const teamSubscriptionsQuery = (orgSlug: string, teamId: string) =>
     retry: retryTransient,
   });
 
-/** Up to 10 app registrations whose names contain name, to choose from. */
-export const appRegistrationSearchQuery = (orgSlug: string, name: string) =>
+/**
+ * Up to 10 app registrations whose names contain name, to choose from: with
+ * teamId, only those that Team claims.
+ */
+export const appRegistrationSearchQuery = (orgSlug: string, name: string, teamId?: string) =>
   queryOptions({
-    queryKey: ["orgs", orgSlug, "app-registrations", "search", name],
+    queryKey: ["orgs", orgSlug, "app-registrations", "search", name, teamId ?? null],
     queryFn: async () =>
       unwrap(
         "Searching app registrations",
         await api.GET("/api/v1/orgs/{orgSlug}/app-registrations", {
-          params: { path: { orgSlug }, query: { name, limit: 10 } },
+          params: {
+            path: { orgSlug },
+            query: { name, limit: 10, ...(teamId !== undefined ? { teamId } : {}) },
+          },
         }),
       ).appRegistrations,
     enabled: name.trim() !== "",
@@ -542,6 +548,53 @@ export const orgAuditQuery = (orgSlug: string, filters: AuditQuery = {}) =>
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     retry: retryTransient,
   });
+
+/** Whose Activity: a Team's, or an app registration's. */
+export type ActivityOf = { teamId: string } | { appRegistrationId: string };
+
+/**
+ * An Activity, newest first, a page at a time, filtered. A Team's holds its
+ * audit entries, for its Team members and Organization admins. An app
+ * registration's holds every audit entry related to it, for Team members of
+ * the Team that claims it now and Organization admins. Each fixes the
+ * filters for what it's of: the Team, or the app registration and so its
+ * Entra tenant.
+ */
+export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQuery = {}) => {
+  const query = { ...filters };
+  if ("teamId" in of) {
+    delete query.teamId;
+  } else {
+    delete query.appRegistrationId;
+    delete query.entraTenantId;
+  }
+  return infiniteQueryOptions({
+    queryKey:
+      "teamId" in of
+        ? ["orgs", orgSlug, "teams", of.teamId, "activity", query]
+        : ["orgs", orgSlug, "app-registrations", of.appRegistrationId, "activity", query],
+    queryFn: async ({ pageParam }): Promise<AuditPage> => {
+      const page = { ...query, ...(pageParam ? { cursor: pageParam } : {}) };
+      if ("teamId" in of) {
+        return unwrap(
+          "Loading the Team’s Activity",
+          await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/activity", {
+            params: { path: { orgSlug, teamId: of.teamId }, query: page },
+          }),
+        );
+      }
+      return unwrap(
+        "Loading the app registration’s Activity",
+        await api.GET("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity", {
+          params: { path: { orgSlug, appRegistrationId: of.appRegistrationId }, query: page },
+        }),
+      );
+    },
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    retry: retryTransient,
+  });
+};
 
 /** The audit log's action groups and their actions, for its filter. */
 export const auditActionsQuery = (orgSlug: string) =>
