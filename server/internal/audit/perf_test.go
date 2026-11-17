@@ -94,7 +94,9 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 // TestAuditLogPerformance seeds a year of audit log for an Organization of
 // ADR-0001's size, and twice as much for another beside it, and checks
 // that every filter, alone and combined, answers a page, and the next
-// page, within perfBudget, without scanning the table.
+// page, within perfBudget, without scanning the table: in the
+// Organization's audit log, and in a Team's and an app registration's
+// Activity.
 func TestAuditLogPerformance(t *testing.T) {
 	d := dbtest.Migrated(t)
 	pool := d.App
@@ -140,37 +142,64 @@ func TestAuditLogPerformance(t *testing.T) {
 			AppRegistration: app, EntraTenant: &o.tenants[0],
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var page audit.Page
-			elapsed := bestOf(3, func() {
-				var err error
-				if page, err = audit.ListOrganization(ctx, pool, org, tc.f, 0, audit.DefaultPageSize); err != nil {
-					t.Fatal(err)
-				}
+		// The Organization's audit log, and each filter within a Team's and
+		// an app registration's Activity, which fix one filter each.
+		for _, scope := range []struct {
+			name string
+			f    audit.Filter
+		}{
+			{"audit log", tc.f},
+			{"Team's Activity", tc.f.ForTeamActivity(o.teams[7])},
+			{"app registration's Activity", tc.f.ForAppRegistrationActivity(o.apps[1234])},
+			{"app registration's Activity for a member", memberView(tc.f.ForAppRegistrationActivity(o.apps[1234]), o)},
+		} {
+			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
+				checkPagePerformance(t, pool, org, scope.f)
 			})
-			t.Logf("%d entries in %s", len(page.Entries), elapsed)
-			if elapsed > perfBudget {
-				t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
+		}
+	}
+}
+
+// memberView is f as a member on two of the Teams sees it, who isn't an
+// Organization admin.
+func memberView(f audit.Filter, o perfObjects) audit.Filter {
+	f.ClaimRequestsSeenBy = &audit.Viewer{Account: o.accounts[1], Teams: o.teams[:2]}
+	return f
+}
+
+// checkPagePerformance checks that a page of org's audit log that f keeps,
+// and the next page, each take no longer than perfBudget, and that neither
+// reads other Organizations' entries to find them.
+func checkPagePerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, f audit.Filter) {
+	ctx := t.Context()
+	var page audit.Page
+	elapsed := bestOf(3, func() {
+		var err error
+		if page, err = audit.ListOrganization(ctx, pool, org, f, 0, audit.DefaultPageSize); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("%d entries in %s", len(page.Entries), elapsed)
+	if elapsed > perfBudget {
+		t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
+	}
+	if page.Next != 0 {
+		if elapsed := bestOf(3, func() {
+			if _, err := audit.ListOrganization(ctx, pool, org, f, page.Next, audit.DefaultPageSize); err != nil {
+				t.Fatal(err)
 			}
-			if page.Next != 0 {
-				if elapsed := bestOf(3, func() {
-					if _, err := audit.ListOrganization(ctx, pool, org, tc.f, page.Next, audit.DefaultPageSize); err != nil {
-						t.Fatal(err)
-					}
-				}); elapsed > perfBudget {
-					t.Errorf("the second page took %s, over the %s budget", elapsed, perfBudget)
-				}
-			}
-			// The page's IDs come from an index that leads with the
-			// Organization, never from the whole table or the primary key,
-			// which hold every Organization's entries. (The primary key then
-			// reads the page's rows, as audit_entries a.)
-			query, args := audit.ListSQL(org, tc.f, 0, audit.DefaultPageSize+1)
-			plan := explain(t, pool, query, args)
-			if strings.Contains(plan, "Seq Scan on audit_entries") || strings.Contains(plan, "using audit_entries_pkey on audit_entries e") {
-				t.Errorf("the page query reads other Organizations' entries to find this one's:\n%s", plan)
-			}
-		})
+		}); elapsed > perfBudget {
+			t.Errorf("the second page took %s, over the %s budget", elapsed, perfBudget)
+		}
+	}
+	// The page's IDs come from an index that leads with the Organization,
+	// never from the whole table or the primary key, which hold every
+	// Organization's entries. (The primary key then reads the page's rows,
+	// as audit_entries a.)
+	query, args := audit.ListSQL(org, f, 0, audit.DefaultPageSize+1)
+	plan := explain(t, pool, query, args)
+	if strings.Contains(plan, "Seq Scan on audit_entries") || strings.Contains(plan, "using audit_entries_pkey on audit_entries e") {
+		t.Errorf("the page query reads other Organizations' entries to find this one's:\n%s", plan)
 	}
 }
 
