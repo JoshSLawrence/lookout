@@ -1,0 +1,531 @@
+import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+
+import type { AuditActionGroup } from "../api/client";
+import { appRegistrationQuery, appRegistrationSearchQuery } from "../api/queries";
+import { auditRangeError, type AuditFilters } from "../auditFilters";
+import { auditActionLabel, auditGroupLabel } from "../labels";
+import { Button, Field, Input, cx, linkStyles } from "./ui";
+import { controlFocus, controlMotion } from "./ui/styles";
+
+/** A choice in one of the filter's lists: an ID and its name. */
+export interface FilterOption {
+  value: string;
+  label: string;
+}
+
+/** How long the app registration search waits for typing to pause. */
+const SEARCH_DEBOUNCE_MS = 300;
+
+/**
+ * The audit log's filter bar: action, actor, Team and Entra tenant in a
+ * row, the date range and app registration under More filters, and the
+ * filters that are set as chips, each removable. It shows only the filters
+ * it's given options for, so a Team's Activity can leave out the Team. The
+ * page keeps the filters in the URL.
+ */
+export function AuditFilterBar({
+  label = "Filter the audit log",
+  orgSlug,
+  filters,
+  onChange,
+  actionGroups,
+  actors,
+  teams,
+  entraTenants,
+  appRegistrations = false,
+}: {
+  label?: string;
+  orgSlug: string;
+  filters: AuditFilters;
+  onChange: (filters: AuditFilters) => void;
+  /** The action groups and actions to filter by, as the API lists them. */
+  actionGroups: AuditActionGroup[];
+  /** Who may have acted. Without them, there's no actor filter. */
+  actors?: FilterOption[];
+  /** Without them, there's no Team filter. */
+  teams?: FilterOption[];
+  /** Without them, there's no Entra tenant filter. */
+  entraTenants?: FilterOption[];
+  /** Whether to offer a search of the Organization's app registrations. */
+  appRegistrations?: boolean;
+}) {
+  const moreId = useId();
+  const set = (patch: Partial<AuditFilters>) => {
+    onChange({ ...filters, ...patch });
+  };
+  // Open from the start when one of its filters is set, such as from a link.
+  const [moreOpen, setMoreOpen] = useState(
+    () =>
+      filters.from !== undefined ||
+      filters.to !== undefined ||
+      filters.appRegistrationId !== undefined,
+  );
+  const rangeError = auditRangeError(filters);
+  const action = filters.action
+    ? `action:${filters.action}`
+    : filters.group
+      ? `group:${filters.group}`
+      : "";
+  const chips = useChips({ orgSlug, filters, actors, teams, entraTenants });
+
+  return (
+    <form
+      role="search"
+      aria-label={label}
+      className="mb-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <ChipSelect
+          label="Action"
+          value={action}
+          onChange={(v) => {
+            const [kind, name] = v.split(":", 2) as [string, string | undefined];
+            set({
+              action: kind === "action" ? name : undefined,
+              group: kind === "group" ? name : undefined,
+            });
+          }}
+        >
+          <option value="">Any action</option>
+          {actionGroups.map((g) => (
+            <optgroup key={g.group} label={auditGroupLabel(g.group)}>
+              <option value={`group:${g.group}`}>Any {auditGroupLabel(g.group)} action</option>
+              {g.actions.map((a) => (
+                <option key={a} value={`action:${a}`}>
+                  {auditActionLabel(a)}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+          {/* From a link, an action or group the API no longer lists. */}
+          {action !== "" && !actionGroups.some((g) => isIn(g, filters)) && (
+            <option value={action}>
+              {filters.action
+                ? auditActionLabel(filters.action)
+                : auditGroupLabel(filters.group ?? "")}
+            </option>
+          )}
+        </ChipSelect>
+        {actors && (
+          <OptionSelect
+            label="Actor"
+            any="Anyone"
+            options={actors}
+            value={filters.actor}
+            onChange={(actor) => {
+              set({ actor });
+            }}
+          />
+        )}
+        {teams && (
+          <OptionSelect
+            label="Team"
+            any="Any Team"
+            options={teams}
+            value={filters.teamId}
+            onChange={(teamId) => {
+              set({ teamId });
+            }}
+          />
+        )}
+        {entraTenants && (
+          <OptionSelect
+            label="Entra tenant"
+            any="Any Entra tenant"
+            options={entraTenants}
+            value={filters.entraTenantId}
+            onChange={(entraTenantId) => {
+              set({ entraTenantId });
+            }}
+          />
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={SlidersHorizontal}
+          aria-expanded={moreOpen}
+          aria-controls={moreId}
+          onClick={() => {
+            setMoreOpen(!moreOpen);
+          }}
+        >
+          More filters
+        </Button>
+      </div>
+
+      <div
+        id={moreId}
+        hidden={!moreOpen}
+        className="mt-3 grid animate-fade-down grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3.5 gap-y-2.5 rounded-md border border-dashed border-border-strong bg-surface px-3.5 py-3"
+      >
+        <Field label="From">
+          <Input
+            type="date"
+            value={filters.from ?? ""}
+            max={filters.to}
+            onChange={(e) => {
+              set({ from: e.target.value || undefined });
+            }}
+          />
+        </Field>
+        <Field label="To" error={rangeError}>
+          <Input
+            type="date"
+            value={filters.to ?? ""}
+            min={filters.from}
+            onChange={(e) => {
+              set({ to: e.target.value || undefined });
+            }}
+          />
+        </Field>
+        {appRegistrations && (
+          <AppRegistrationPicker
+            orgSlug={orgSlug}
+            onChoose={(appRegistrationId) => {
+              set({ appRegistrationId });
+            }}
+          />
+        )}
+      </div>
+
+      {chips.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <ul aria-label="Filters" className="flex flex-wrap gap-1.5">
+            {chips.map((chip) => (
+              <li
+                key={chip.key}
+                className="inline-flex h-6 items-center gap-1 rounded-pill bg-accent-soft pr-1 pl-2.5 text-xs font-medium text-accent-soft-fg"
+              >
+                {chip.label}
+                <button
+                  type="button"
+                  aria-label={`Remove filter: ${chip.label}`}
+                  onClick={() => {
+                    set(chip.clear);
+                  }}
+                  className={cx(
+                    "grid size-[18px] cursor-pointer place-items-center rounded-full hover:bg-[color-mix(in_srgb,currentColor_15%,transparent)]",
+                    controlMotion,
+                    controlFocus,
+                  )}
+                >
+                  <X aria-hidden size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => {
+              onChange({});
+            }}
+            className={cx("cursor-pointer text-xs font-medium", linkStyles)}
+          >
+            Clear filters
+          </button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** Whether the filter's action or group is one of g's. */
+function isIn(g: AuditActionGroup, f: AuditFilters): boolean {
+  return f.action ? g.actions.includes(f.action) : g.group === f.group;
+}
+
+interface Chip {
+  key: string;
+  label: string;
+  clear: Partial<AuditFilters>;
+}
+
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+/** A YYYY-MM-DD day, in the browser's words, such as 16 Nov 2026. */
+function formatDay(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return dayFormat.format(new Date(y ?? 0, (m ?? 1) - 1, d ?? 1));
+}
+
+/** The name of an option, or of what it is when it's no longer listed. */
+function nameOf(options: FilterOption[] | undefined, value: string, otherwise: string): string {
+  return options?.find((o) => o.value === value)?.label ?? otherwise;
+}
+
+/** Each filter that's set, as a chip that says what it is. */
+function useChips({
+  orgSlug,
+  filters: f,
+  actors,
+  teams,
+  entraTenants,
+}: {
+  orgSlug: string;
+  filters: AuditFilters;
+  actors?: FilterOption[];
+  teams?: FilterOption[];
+  entraTenants?: FilterOption[];
+}): Chip[] {
+  // The app registration may have been dropped since, so it may not load.
+  const app = useQuery({
+    ...appRegistrationQuery(orgSlug, f.appRegistrationId ?? ""),
+    enabled: f.appRegistrationId !== undefined,
+    retry: false,
+  });
+  const chips: Chip[] = [];
+  if (f.action) {
+    chips.push({ key: "action", label: auditActionLabel(f.action), clear: { action: undefined } });
+  } else if (f.group) {
+    chips.push({
+      key: "group",
+      label: `Any ${auditGroupLabel(f.group)} action`,
+      clear: { group: undefined },
+    });
+  }
+  if (f.actor) {
+    chips.push({
+      key: "actor",
+      label: `By ${nameOf(actors, f.actor, "an Account no longer here")}`,
+      clear: { actor: undefined },
+    });
+  }
+  if (f.teamId) {
+    chips.push({
+      key: "team",
+      label: `Team: ${nameOf(teams, f.teamId, "a deleted Team")}`,
+      clear: { teamId: undefined },
+    });
+  }
+  if (f.entraTenantId) {
+    chips.push({
+      key: "tenant",
+      label: `Entra tenant: ${nameOf(entraTenants, f.entraTenantId, "a removed Entra tenant")}`,
+      clear: { entraTenantId: undefined },
+    });
+  }
+  if (f.appRegistrationId) {
+    const name = app.data?.appRegistration.displayName;
+    chips.push({
+      key: "app",
+      label: `App registration: ${name ?? (app.isError ? "a dropped app registration" : "…")}`,
+      clear: { appRegistrationId: undefined },
+    });
+  }
+  if (f.from)
+    chips.push({ key: "from", label: `From ${formatDay(f.from)}`, clear: { from: undefined } });
+  if (f.to) chips.push({ key: "to", label: `To ${formatDay(f.to)}`, clear: { to: undefined } });
+  return chips;
+}
+
+/**
+ * A select shaped as a chip, as wide as its choice, filled with the accent
+ * once it filters something.
+ */
+function ChipSelect({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <span className="relative inline-flex min-w-0">
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+        className={cx(
+          // Only as wide as the chosen option, where the browser can.
+          "h-[30px] max-w-56 min-w-0 cursor-pointer appearance-none truncate rounded-pill border pr-7 pl-3 text-[13px] [field-sizing:content]",
+          controlMotion,
+          controlFocus,
+          value !== ""
+            ? "border-transparent bg-accent-soft font-medium text-accent-soft-fg"
+            : "border-border-strong bg-surface text-fg hover:bg-surface-2",
+        )}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        aria-hidden
+        size={14}
+        className={cx(
+          "pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2",
+          value !== "" ? "text-accent-soft-fg" : "text-fg-3",
+        )}
+      />
+    </span>
+  );
+}
+
+/** A ChipSelect of options, with "any" first. */
+function OptionSelect({
+  label,
+  any,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  any: string;
+  options: FilterOption[];
+  value: string | undefined;
+  onChange: (value: string | undefined) => void;
+}) {
+  return (
+    <ChipSelect
+      label={label}
+      value={value ?? ""}
+      onChange={(v) => {
+        onChange(v || undefined);
+      }}
+    >
+      <option value="">{any}</option>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+      {/* From a link, one that's no longer listed, such as a deleted Team. */}
+      {value !== undefined && !options.some((o) => o.value === value) && (
+        <option value={value}>{label}: not listed</option>
+      )}
+    </ChipSelect>
+  );
+}
+
+/** Waits for value to stop changing for ms before returning it. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSettled(value);
+    }, ms);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [value, ms]);
+  return settled;
+}
+
+/**
+ * A search box for an app registration by name: a combobox whose listbox
+ * offers the first ten that match. Choosing one filters by it.
+ */
+function AppRegistrationPicker({
+  orgSlug,
+  onChoose,
+}: {
+  orgSlug: string;
+  onChoose: (appRegistrationId: string) => void;
+}) {
+  const listId = useId();
+  const [text, setText] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const name = useDebounced(text.trim(), SEARCH_DEBOUNCE_MS);
+  const found = useQuery(appRegistrationSearchQuery(orgSlug, name));
+  const options = name === text.trim() ? (found.data ?? []) : [];
+  const showList = open && text.trim() !== "";
+  const choose = (id: string) => {
+    onChoose(id);
+    setText("");
+    setOpen(false);
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setOpen(true);
+      if (options.length > 0) {
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        setActive((i) => (i + step + options.length) % options.length);
+      }
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const option = options[active];
+      if (showList && option) choose(option.id);
+    } else if (e.key === "Escape" && showList) {
+      e.preventDefault();
+      setOpen(false);
+    }
+  };
+
+  return (
+    <Field label="App registration" className="relative">
+      <span className="relative block">
+        <Search
+          aria-hidden
+          size={15}
+          className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
+        />
+        <Input
+          type="text"
+          role="combobox"
+          autoComplete="off"
+          placeholder="Name contains…"
+          aria-autocomplete="list"
+          aria-expanded={showList}
+          aria-controls={listId}
+          aria-activedescendant={
+            showList && options[active] ? `${listId}-${String(active)}` : undefined
+          }
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setActive(0);
+            setOpen(true);
+          }}
+          onKeyDown={onKeyDown}
+          onBlur={() => {
+            setOpen(false);
+          }}
+          className="pl-8"
+        />
+      </span>
+      <div
+        hidden={!showList}
+        className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-md border border-border bg-surface py-1 shadow-md"
+      >
+        <ul id={listId} role="listbox" aria-label="App registrations">
+          {options.map((a, i) => (
+            <li
+              key={a.id}
+              id={`${listId}-${String(i)}`}
+              role="option"
+              aria-selected={i === active}
+              // Keeps focus in the box, so blur doesn't close the list first.
+              onMouseDown={(e) => {
+                e.preventDefault();
+              }}
+              onClick={() => {
+                choose(a.id);
+              }}
+              className="cursor-pointer px-2.5 py-1.5 text-[13.5px] text-fg aria-selected:bg-surface-2"
+            >
+              {a.displayName}
+            </li>
+          ))}
+        </ul>
+        {options.length === 0 && (
+          <p className="px-2.5 py-1.5 text-[13px] text-fg-3">
+            {found.isFetching || name !== text.trim()
+              ? "Searching…"
+              : "No app registration matches."}
+          </p>
+        )}
+      </div>
+    </Field>
+  );
+}
