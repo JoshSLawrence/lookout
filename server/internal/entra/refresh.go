@@ -13,6 +13,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -29,6 +30,15 @@ const (
 	RefreshesPerAccount = 10
 )
 
+// refreshBudgets are the token buckets an Entra tenant's and an Account's
+// refreshes take from: a minute's budget at once at most, then one more
+// every minute / budget. Unlike a fixed one-minute window, the limit holds
+// at every moment: no burst is ever bigger than the budget.
+var refreshBudgets = map[RefreshLimit]ratelimit.Limit{
+	LimitEntraTenant: ratelimit.PerMinute(RefreshesPerTenant, RefreshesPerTenant),
+	LimitAccount:     ratelimit.PerMinute(RefreshesPerAccount, RefreshesPerAccount),
+}
+
 // refreshTimeout bounds a refresh, which a person waits on.
 const refreshTimeout = 30 * time.Second
 
@@ -44,7 +54,8 @@ const (
 
 // RefreshLimitedError means a refresh budget is spent: the app
 // registration was refreshed less than RefreshInterval ago, or its Entra
-// tenant or the Account has had its refreshes for this minute.
+// tenant or the Account has used its refreshes and none has come back yet.
+// RetryAfter is how long until one will have.
 type RefreshLimitedError struct {
 	Limit      RefreshLimit
 	RetryAfter time.Duration
@@ -52,6 +63,12 @@ type RefreshLimitedError struct {
 
 func (e *RefreshLimitedError) Error() string {
 	return fmt.Sprintf("the %s refresh budget is spent", e.Limit)
+}
+
+// RetryAfterSeconds is RetryAfter in whole seconds, rounded up so a retry
+// that waits it isn't refused again, and at least 1, for Retry-After.
+func (e *RefreshLimitedError) RetryAfterSeconds() int {
+	return max(int((e.RetryAfter+time.Second-1)/time.Second), 1)
 }
 
 // RefreshFailedError means Microsoft Graph wouldn't answer a refresh.
@@ -74,10 +91,11 @@ func (e *RefreshFailedError) Unwrap() error { return e.Err }
 //
 // Any Organization member may refresh, at most once every RefreshInterval
 // per app registration, RefreshesPerTenant times a minute per Entra tenant
-// and RefreshesPerAccount times a minute per Account; past any of them it
-// fails with *RefreshLimitedError, taking nothing from the others. Postgres
-// enforces the budgets, so they hold across API replicas. A refresh that
-// Graph then fails still counts, so retrying can't hammer Graph.
+// and RefreshesPerAccount times a minute per Account, as token buckets
+// (refreshBudgets); past any of them it fails with *RefreshLimitedError,
+// taking nothing from the others. Postgres enforces the budgets, so they
+// hold across API replicas. A refresh that Graph then fails still counts,
+// so retrying can't hammer Graph.
 //
 // It's one of the few times an API request reaches Entra (ADR-0001): a
 // bounded few requests, for one app registration, that a person asked for.
@@ -163,31 +181,61 @@ func (s *Service) claimRefresh(ctx context.Context, m tenancy.Membership, row db
 			}
 			return &RefreshLimitedError{Limit: LimitAppRegistration, RetryAfter: time.Duration(wait) * time.Second}
 		}
-		for _, b := range []struct {
-			limit   RefreshLimit
-			subject uuid.UUID
-			max     int32
-		}{
-			{LimitEntraTenant, row.EntraTenantID, RefreshesPerTenant},
-			{LimitAccount, m.AccountID, RefreshesPerAccount},
-		} {
-			n, err := q.TakeRefreshBudget(ctx, dbq.TakeRefreshBudgetParams{Scope: string(b.limit), SubjectID: b.subject, MaxUsed: b.max})
-			if err != nil {
-				return fmt.Errorf("take from the %s refresh budget: %w", b.limit, err)
-			}
-			if n == 1 {
-				continue
-			}
-			wait, err := q.GetRefreshBudgetWait(ctx, dbq.GetRefreshBudgetWaitParams{Scope: string(b.limit), SubjectID: b.subject})
-			if err != nil {
-				return fmt.Errorf("read the %s refresh budget: %w", b.limit, err)
-			}
-			s.log.WarnContext(ctx, "refused a refresh over budget", "limit", b.limit, "organization_id", m.OrgID,
+		err = takeRefreshBudgets(ctx, q, row.EntraTenantID, m.AccountID)
+		if limited, ok := errors.AsType[*RefreshLimitedError](err); ok {
+			s.log.WarnContext(ctx, "refused a refresh over budget", "limit", limited.Limit, "organization_id", m.OrgID,
 				"account_id", m.AccountID, "tenant_id", row.EntraTenantID)
-			return &RefreshLimitedError{Limit: b.limit, RetryAfter: time.Duration(wait) * time.Second}
 		}
-		return nil
+		return err
 	})
+}
+
+// takeRefreshBudgets takes one refresh from an Entra tenant's and then an
+// Account's refresh budget, in q's transaction, or fails with
+// *RefreshLimitedError for the first that's spent. The caller rolls the
+// transaction back then, so it takes from neither.
+func takeRefreshBudgets(ctx context.Context, q *dbq.Queries, tenantID, accountID uuid.UUID) error {
+	// Always the Entra tenant's, then the Account's, so concurrent
+	// refreshes lock them in the same order.
+	for _, b := range []struct {
+		limit   RefreshLimit
+		subject uuid.UUID
+	}{
+		{LimitEntraTenant, tenantID},
+		{LimitAccount, accountID},
+	} {
+		wait, err := takeRefreshBudget(ctx, q, b.limit, b.subject)
+		if err != nil {
+			return err
+		}
+		if wait != 0 {
+			return &RefreshLimitedError{Limit: b.limit, RetryAfter: wait}
+		}
+	}
+	return nil
+}
+
+// takeRefreshBudget takes one refresh from an Entra tenant's or an
+// Account's refresh budget, in q's transaction, which holds the budget's
+// row locked until it ends. If the budget is spent, it takes nothing and
+// returns how long until a refresh comes back, which is never 0.
+func takeRefreshBudget(ctx context.Context, q *dbq.Queries, limit RefreshLimit, subject uuid.UUID) (wait time.Duration, err error) {
+	l, ok := refreshBudgets[limit]
+	if !ok {
+		return 0, fmt.Errorf("no refresh budget %q", limit)
+	}
+	cur, err := q.LockRefreshBudget(ctx, dbq.LockRefreshBudgetParams{Scope: string(limit), SubjectID: subject})
+	if err != nil {
+		return 0, fmt.Errorf("read the %s refresh budget: %w", limit, err)
+	}
+	next, ok, wait := ratelimit.Bucket{FullAt: cur.FullAt}.Take(l, cur.Now)
+	if !ok {
+		return wait, nil
+	}
+	if err := q.SetRefreshBudget(ctx, dbq.SetRefreshBudgetParams{Scope: string(limit), SubjectID: subject, FullAt: next.FullAt}); err != nil {
+		return 0, fmt.Errorf("take from the %s refresh budget: %w", limit, err)
+	}
+	return 0, nil
 }
 
 func (s *Service) markDeleted(ctx context.Context, row dbq.AppRegistrationView) error {

@@ -193,6 +193,8 @@ type ConnectionSelfRotation struct {
 	LastRotatedAt           *time.Time
 	LastCheckedAt           *time.Time
 	UpdatedAt               time.Time
+	ExpiryUnsureSince       *time.Time
+	ExpiryUnseenByOutage    bool
 }
 
 type ConnectionSupersededClientSecret struct {
@@ -388,10 +390,9 @@ type PlatformOperatorGrant struct {
 }
 
 type RefreshBudget struct {
-	Scope           string
-	SubjectID       uuid.UUID
-	WindowStartedAt time.Time
-	Used            int32
+	Scope     string
+	SubjectID uuid.UUID
+	FullAt    time.Time
 }
 
 type RotationBinding struct {
