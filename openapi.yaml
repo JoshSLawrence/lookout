@@ -697,14 +697,38 @@ paths:
     get:
       operationId: listTeams
       summary: List the Organization's Teams
-      description: Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+      description: |
+        Any member. Each Team with its Team owners, its member count and the
+        signed-in Account's role in it, by name. `q` and `mine` filter the
+        list, and `limit` bounds it; `total` counts every Team that matches
+        the filters, so a page can say when the list was cut short.
       tags:
         - teams
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
+        - name: q
+          in: query
+          description: Only Teams whose name contains this, ignoring case.
+          schema:
+            type: string
+            maxLength: 100
+        - name: mine
+          in: query
+          description: Only Teams the signed-in Account is on.
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          description: How many Teams to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
       responses:
         "200":
-          description: The Teams, by name.
+          description: The Teams that match the filters, by name.
           content:
             application/json:
               schema:
@@ -3869,11 +3893,16 @@ components:
       additionalProperties: false
       required:
         - teams
+        - total
       properties:
         teams:
           type: array
           items:
             $ref: "#/components/schemas/Team"
+        total:
+          type: integer
+          minimum: 0
+          description: How many Teams match the filters. It's more than the number listed when `limit` cut the list short.
     CreateTeamRequest:
       type: object
       additionalProperties: false

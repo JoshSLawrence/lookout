@@ -2416,6 +2416,9 @@ type TeamDigest struct {
 // TeamList defines model for TeamList.
 type TeamList struct {
 	Teams []Team `json:"teams"`
+
+	// Total How many Teams match the filters. It's more than the number listed when `limit` cut the list short.
+	Total int `json:"total"`
 }
 
 // TeamMember defines model for TeamMember.
@@ -2834,6 +2837,18 @@ type PreviewOwnershipTransferParams struct {
 	RemoveSource *bool `form:"removeSource,omitempty" json:"removeSource,omitempty"`
 }
 
+// ListTeamsParams defines parameters for ListTeams.
+type ListTeamsParams struct {
+	// Q Only Teams whose name contains this, ignoring case.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Mine Only Teams the signed-in Account is on.
+	Mine *bool `form:"mine,omitempty" json:"mine,omitempty"`
+
+	// Limit How many Teams to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // RemoveTeamMemberParams defines parameters for RemoveTeamMember.
 type RemoveTeamMemberParams struct {
 	// ReplacementOwnerId Who becomes a Team owner in this same action, when you demote or
@@ -3159,7 +3174,7 @@ type ServerInterface interface {
 	UpdateMySubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, subscriptionId SubscriptionId)
 	// ListTeams List the Organization's Teams
 	// (GET /api/v1/orgs/{orgSlug}/teams)
-	ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListTeamsParams)
 	// CreateTeam Create a Team
 	// (POST /api/v1/orgs/{orgSlug}/teams)
 	CreateTeam(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -5731,8 +5746,50 @@ func (siw *ServerInterfaceWrapper) ListTeams(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTeamsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mine" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mine", r.URL.Query(), &params.Mine, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mine"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mine", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListTeams(w, r, orgSlug)
+		siw.Handler.ListTeams(w, r, orgSlug, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11776,6 +11833,7 @@ func (response UpdateMySubscription404JSONResponse) VisitUpdateMySubscriptionRes
 
 type ListTeamsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListTeamsParams
 }
 
 type ListTeamsResponseObject interface {
@@ -15648,10 +15706,11 @@ func (sh *strictHandler) UpdateMySubscription(w http.ResponseWriter, r *http.Req
 }
 
 // ListTeams operation middleware
-func (sh *strictHandler) ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+func (sh *strictHandler) ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListTeamsParams) {
 	var request ListTeamsRequestObject
 
 	request.OrgSlug = orgSlug
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ListTeams(ctx, request.(ListTeamsRequestObject))

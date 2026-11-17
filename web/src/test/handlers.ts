@@ -213,8 +213,25 @@ export const handlers = {
       onRequest,
     ),
 
-  teams: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/teams", 200, body),
+  /**
+   * The Organization's Teams, filtered and bounded by the request's q, mine
+   * and limit as the API does, with total counting every match.
+   */
+  teams: (
+    { teams }: { teams: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>["teams"] },
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/teams"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const q = (search.get("q") ?? "").trim().toLowerCase();
+      const mine = search.get("mine") === "true";
+      const limit = Number(search.get("limit") ?? 200);
+      const matches = teams.filter(
+        (t) => t.name.toLowerCase().includes(q) && (!mine || t.myRole !== null),
+      );
+      return HttpResponse.json({ teams: matches.slice(0, limit), total: matches.length });
+    }),
 
   createTeam: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "post", 201>,

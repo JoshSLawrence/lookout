@@ -422,7 +422,10 @@ export interface paths {
         };
         /**
          * List the Organization's Teams
-         * @description Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+         * @description Any member. Each Team with its Team owners, its member count and the
+         *     signed-in Account's role in it, by name. `q` and `mine` filter the
+         *     list, and `limit` bounds it; `total` counts every Team that matches
+         *     the filters, so a page can say when the list was cut short.
          */
         get: operations["listTeams"];
         put?: never;
@@ -2005,6 +2008,8 @@ export interface components {
         };
         TeamList: {
             teams: components["schemas"]["Team"][];
+            /** @description How many Teams match the filters. It's more than the number listed when `limit` cut the list short. */
+            total: number;
         };
         CreateTeamRequest: {
             /** @example Payments */
@@ -3933,7 +3938,14 @@ export interface operations {
     };
     listTeams: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only Teams whose name contains this, ignoring case. */
+                q?: string;
+                /** @description Only Teams the signed-in Account is on. */
+                mine?: boolean;
+                /** @description How many Teams to return. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -3943,7 +3955,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Teams, by name. */
+            /** @description The Teams that match the filters, by name. */
             200: {
                 headers: {
                     [name: string]: unknown;
