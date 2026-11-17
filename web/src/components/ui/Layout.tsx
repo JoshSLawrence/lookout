@@ -40,7 +40,11 @@ export function PageHeader({
   );
 }
 
-/** A titled part of a page, with an optional description and actions. */
+/**
+ * A titled part of a page, with an optional description and actions. When
+ * its content is hidden, such as a collapsed disclosure, the header leaves
+ * no gap under it.
+ */
 export function Section({
   title,
   description,
@@ -56,7 +60,7 @@ export function Section({
 }) {
   return (
     <section className={cx("mt-7", className)}>
-      <div className="mb-2.5">
+      <div className="mb-2.5 [&:has(+[hidden])]:mb-0">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <h2 className="text-heading">{title}</h2>
           {actions !== undefined && <div className="ml-auto flex gap-2">{actions}</div>}

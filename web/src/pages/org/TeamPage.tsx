@@ -18,12 +18,14 @@ import {
   meQuery,
   memberSearchMinLength,
   memberSearchQuery,
+  orgQuery,
   removeTeamMember,
   setTeamMemberRole,
   teamMembersQuery,
   teamQuery,
   teamSubscriptionsQuery,
 } from "../../api/queries";
+import { TeamActivity } from "../../components/Activity";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
 import { SubscriptionsPanel } from "../../components/Subscriptions";
 import {
@@ -61,7 +63,7 @@ import { teamRoleLabel } from "../../labels";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { useOrgSlug } from "./useOrgSlug";
 
-type TabValue = "members" | "app-registrations" | "digest" | "subscriptions";
+type TabValue = "members" | "app-registrations" | "digest" | "subscriptions" | "activity";
 
 /** A change to a Team member that may need a replacement Team owner. */
 type MemberChange = "demote" | "remove";
@@ -77,8 +79,8 @@ const memberColumns: Column[] = [
  * A Team: its members, and the app registrations it claims (the master list
  * scoped to the Team). Team owners and Organization admins add, promote,
  * demote and remove members, and delete the Team; any Team member can
- * leave it. Anyone else in the Organization sees only its Team owners
- * (ADR-0012).
+ * leave it. Its Team members and Organization admins see its Activity.
+ * Anyone else in the Organization sees only its Team owners (ADR-0012).
  */
 export function TeamPage() {
   const orgSlug = useOrgSlug();
@@ -87,6 +89,9 @@ export function TeamPage() {
   const me = useQuery(meQuery);
   const team = useQuery(teamQuery(orgSlug, teamId));
   const canManage = team.data?.canManage === true;
+  const org = useQuery(orgQuery(orgSlug));
+  const canSeeActivity =
+    (team.data !== undefined && team.data.myRole !== null) || org.data?.role === "admin";
   // A Team's member list is for its own members and Organization admins,
   // who can manage every Team.
   const canSeeMembers = team.data !== undefined && (team.data.myRole !== null || canManage);
@@ -290,6 +295,18 @@ export function TeamPage() {
                         </p>
                         <SubscriptionsPanel orgSlug={orgSlug} teamId={teamId} />
                       </>,
+                    ),
+                  },
+                ]
+              : []),
+            ...(canSeeActivity
+              ? [
+                  {
+                    value: "activity",
+                    label: "Activity",
+                    content: panel(
+                      "activity",
+                      <TeamActivity orgSlug={orgSlug} team={{ id: teamId, name: t.name }} />,
                     ),
                   },
                 ]

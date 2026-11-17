@@ -223,6 +223,17 @@ group, Team, app registration and Entra tenant, in any combination; the
 action groups are defined once, in `server/internal/audit/actions.go`, and
 listed at `GET /api/v1/orgs/{orgSlug}/audit/actions`.
 
+The whole audit log stays with Organization admins, but Team members read
+the parts that concern them, as **Activity**, with the same filters less the
+one each fixes. A Team's Activity, on its Team page, holds the entries
+related to the Team, and every Team member can read it. An app
+registration's Activity, on its page, holds every entry related to it over
+its whole history, including from before the current claim; Team members of
+the Team that claims it now can read it, so access follows the claim. Like
+the Requests page, it shows them only their own Teams' claim requests and
+their own, not another Team's request for the same app registration. To
+anyone else in the Organization both answer 404.
+
 ### Teams
 
 Any Organization member can create a Team and becomes its first Team owner.

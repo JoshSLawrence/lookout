@@ -32,7 +32,8 @@ import (
 //     Subscriptions, which package subscriptions scopes to the Account's
 //     own or authorizes for the Team (SubscriptionRoutes), and those of a
 //     member's own Organization digest, which package digest scopes to
-//     them (DigestRoutes).
+//     them (DigestRoutes), and those of a Team's or app registration's
+//     Activity, which package tenancy authorizes (ActivityRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -167,6 +168,18 @@ var SubscriptionRoutes = map[string]bool{
 	"DELETE " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": true,
 }
 
+// ActivityRoutes are the Organization-scoped routes, as ServeMux patterns,
+// of a Team's and an app registration's Activity: the part of the audit log
+// related to it. Any Organization member may reach them, because Team
+// members needn't be Organization admins: package tenancy lets through the
+// Team's members, or those of the Team that claims the app registration
+// now, and Organization admins, and answers everyone else 404. The
+// Organization's whole audit log stays with Organization admins.
+var ActivityRoutes = map[string]bool{
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/activity":                        true,
+	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/activity": true,
+}
+
 func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.Pattern
@@ -207,7 +220,8 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
-			!BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] && !DigestRoutes[r.Pattern] && !m.IsAdmin() {
+			!BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] && !DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] &&
+			!m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return
