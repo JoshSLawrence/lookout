@@ -91,6 +91,31 @@ use_worktree_image_tag() {
   log_info "Using images tagged ${LOOKOUT_IMAGE_TAG}"
 }
 
+# require_own_compose_project -> die if the Compose project this checkout
+# resolves to, from COMPOSE_PROJECT_NAME or the directory name, already has
+# containers that another checkout started. That happens when worktrees
+# share a COMPOSE_PROJECT_NAME. `docker compose up` would then recreate the
+# other checkout's containers from this one and reuse its volumes, so both
+# would run against one database.
+require_own_compose_project() {
+  local root project dir owner
+  root="$(cd "$(project_root)" && pwd -P)"
+  while IFS=$'\t' read -r project dir; do
+    [[ -n "$dir" ]] || continue
+    owner="$(cd "$dir" 2>/dev/null && pwd -P)" || owner="$dir"
+    [[ "$owner" == "$root" ]] && continue
+    die "The Compose project '$project' belongs to another checkout, $owner, not this one ($root). Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses."
+  done < <(docker compose ps --all --format '{{.Project}}{{"\t"}}{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u)
+}
+
+# compose_up ARGS... -> `docker compose up --detach --wait ARGS...`, after
+# checking that the Compose project belongs to this checkout.
+compose_up() {
+  require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
+  require_own_compose_project
+  run docker compose up --detach --wait "$@"
+}
+
 # wait_for_url URL [TIMEOUT_SECONDS] -> poll until URL answers 2xx.
 wait_for_url() {
   local url="$1" timeout="${2:-120}" waited=0
@@ -111,8 +136,7 @@ wait_for_url() {
 stack_up() {
   local build_flag="--build"
   [[ "${1:-}" == "--no-build" ]] && build_flag="--no-build"
-  require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
   log_step "Starting the Compose stack (LOOKOUT_AZURE=${LOOKOUT_AZURE})"
-  run docker compose up --detach --wait "$build_flag"
+  compose_up "$build_flag"
   wait_for_url "http://localhost:${LOOKOUT_WEB_PORT}/api/v1/meta"
 }
