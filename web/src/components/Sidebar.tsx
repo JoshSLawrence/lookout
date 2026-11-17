@@ -11,7 +11,6 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
-  Mail,
   MailCheck,
   Monitor,
   Moon,
@@ -139,12 +138,6 @@ export function Sidebar({ onSignOut, signingOut }: { onSignOut: () => void; sign
             <NavItem to="/o/$orgSlug/teams" params={{ orgSlug: org.slug }} icon={Users}>
               Teams
             </NavItem>
-            {/* The member directory is for Organization admins (ADR-0012). */}
-            {org.role === "admin" && (
-              <NavItem to="/o/$orgSlug/members" params={{ orgSlug: org.slug }} icon={User}>
-                Members
-              </NavItem>
-            )}
             <NavItem to="/o/$orgSlug/subscriptions" params={{ orgSlug: org.slug }} icon={Bell}>
               Subscriptions
             </NavItem>
@@ -180,8 +173,10 @@ function AdministrationGroup({ orgSlug }: { orgSlug: string }) {
   const count = pending.data?.length ?? 0;
   return (
     <NavGroup label="Administration">
-      <NavItem to="/o/$orgSlug/invitations" params={{ orgSlug }} icon={Mail}>
-        Invitations
+      {/* The member directory, with the Invitations, is for Organization
+          admins (ADR-0012). */}
+      <NavItem to="/o/$orgSlug/members" params={{ orgSlug }} icon={User}>
+        Members
       </NavItem>
       <NavItem to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} icon={Building2}>
         Entra tenants

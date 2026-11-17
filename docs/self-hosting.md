@@ -415,9 +415,9 @@ Entra tenants, settings, notifications and audit log.
 3. Optionally, adjust the **Organization defaults**, such as the rotation
    threshold, Lifetime and notification offsets.
 
-To let other people in, invite them by their UPN (user principal name) on
-the **Invitations** page; they accept on their Account page after signing
-in. Invitations match the UPN only, never the email claim
+To let other people in, invite them by their UPN (user principal name) with
+**Invite** on the **Members** page; they accept on their Account page after
+signing in. Invitations match the UPN only, never the email claim
 ([ADR-0010](adr/0010-invitations-match-upn-only.md)). Alternatively, step 6's
 **Users may sign in** lets anyone from a registered Entra tenant sign in,
 though joining an Organization still takes an Invitation.

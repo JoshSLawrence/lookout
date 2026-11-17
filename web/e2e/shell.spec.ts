@@ -67,7 +67,7 @@ test("every Organization page fits a phone without scrolling sideways, under one
     `${base}/members`,
     memberPath,
     `${base}/subscriptions`,
-    `${base}/invitations`,
+    `${base}/members?tab=invitations`,
     `${base}/entra-tenants`,
     `${base}/defaults`,
     `${base}/mail`,

@@ -297,6 +297,18 @@ export const handlers = {
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) => json("post", "/api/v1/orgs/{orgSlug}/invitations", 201, body, onRequest),
 
+  resendInvitation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", 200, body, onRequest),
+
+  revokeInvitation: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", 200, body, onRequest),
+
   entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
 
