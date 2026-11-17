@@ -357,6 +357,7 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-digest", func(*orgFixture) any {
 		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, TimeZone: "Asia/Tokyo"}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults/overrides", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/defaults", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/defaults", func(*orgFixture) any {
 		// Valid, within every fixture Entra tenant's passwordLifetime

@@ -1437,8 +1437,20 @@ paths:
         A sync interval outside 30 to 3600 seconds answers 400
         `invalid_sync_interval`.
 
-        Every change is audited, with the old and new defaults. Saving the
-        same defaults again records nothing.
+        Lookout keeps no override of a Locked default, so locking one
+        clears every Rotation binding's and app registration default's
+        override of it, and deletes any app registration default left
+        setting nothing. Their effective values don't change: a Locked
+        default is what they used already. `GET /defaults/overrides` lists
+        what a Lock would clear.
+
+        Every change is audited, with the old and new defaults. A Lock that
+        clears overrides lists each in the entry's
+        `details.clearedOverrides`, with its old value, so it can be set
+        again after unlocking; each app registration whose overrides it
+        cleared gets an `app_registration.overrides_cleared` entry too,
+        which its Activity and its Team's show. Saving the same defaults
+        again records nothing.
       tags:
         - defaults
       security:
@@ -1469,6 +1481,35 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+  /api/v1/orgs/{orgSlug}/defaults/overrides:
+    get:
+      operationId: listRotationOverrides
+      summary: List the overrides of the Organization defaults
+      description: |
+        Organization admins only. Every value the Organization's Rotation
+        bindings and app registration defaults set for themselves instead
+        of taking the Organization default, one item per value, ordered by
+        app registration. Locking a default clears the overrides of it, so
+        the Defaults page lists those before saving.
+      tags:
+        - defaults
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The overrides.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationOverrides"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/time-zone:
     get:
       operationId: getOrganizationTimeZone
@@ -6092,13 +6133,76 @@ components:
         type: string
         minLength: 1
         maxLength: 254
+    RotationOverrides:
+      type: object
+      additionalProperties: false
+      required:
+        - overrides
+      properties:
+        overrides:
+          type: array
+          maxItems: 100000
+          items:
+            $ref: "#/components/schemas/RotationOverride"
+    RotationOverride:
+      type: object
+      additionalProperties: false
+      description: One value a Rotation binding or an app registration default sets for itself.
+      required:
+        - kind
+        - id
+        - appRegistrationId
+        - appRegistration
+        - keyVaultSecretName
+        - field
+        - days
+      properties:
+        kind:
+          type: string
+          enum:
+            - rotation_binding
+            - app_registration_default
+          x-enum-varnames:
+            - OverrideOfRotationBinding
+            - OverrideOfAppRegistrationDefault
+        id:
+          type: string
+          format: uuid
+          description: The Rotation binding's ID, or for an app registration default, its app registration's.
+        appRegistrationId:
+          type: string
+          format: uuid
+        appRegistration:
+          type: string
+          description: The app registration's display name.
+        keyVaultSecretName:
+          type: string
+          nullable: true
+          description: A Rotation binding's Key Vault secret name. Null for an app registration default.
+        field:
+          type: string
+          enum:
+            - lifetimeDays
+            - rotationThresholdDays
+            - headsUpOffsetDays
+            - deletionWarningOffsetDays
+          x-enum-varnames:
+            - OverrideFieldLifetime
+            - OverrideFieldRotationThreshold
+            - OverrideFieldHeadsUpOffset
+            - OverrideFieldDeletionWarningOffset
+          description: The value's field in `BindingOverrides`.
+        days:
+          type: integer
     BindingOverrides:
       type: object
       additionalProperties: false
       description: |
         The values a Rotation binding, or an app registration default, sets
-        for itself, in days. Null or missing takes the Organization default;
-        a Locked default can't be overridden.
+        for itself, in days. Null or missing takes the Organization default.
+        A Locked default can't be overridden: a value that differs from it
+        answers 422 `locked`, and one equal to it is accepted but not kept,
+        so a Locked value never comes back here.
       properties:
         lifetimeDays:
           type: integer
