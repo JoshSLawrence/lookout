@@ -27,18 +27,18 @@ import (
 // requests come from the role matrix's builder (requestfor_test.go), sent
 // as every persona the matrix allows.
 
-// asAdminOnTeam is how the matrix's Organization admin acts on Team-scoped
-// objects: that admin created every Team in the scene, so is its Team
-// owner too. asAdminOnNoTeam is an Organization admin on no Team, so the
-// audit sweep also sees the Organization admin acting as Team owner.
+// The matrix's Team owner creates the scene's Teams, so the matrix's
+// Organization admin acts on them as an Organization admin, not their
+// Team owner. asAdminOnNoTeam is an Organization admin on no Team, whose
+// requests the sweep sends too wherever a rule gives it another role.
 const asAdminOnNoTeam persona = "Organization admin on no Team"
 
 // actingRule is the acting role an entry must record for a persona.
 type actingRule func(p persona) audit.Role
 
 // ownsTheTeam reports whether a persona is a Team owner of the scene's
-// Teams.
-func ownsTheTeam(p persona) bool { return p == asTeamOwner || p == asAdmin }
+// Teams: only the Team owner, who creates them (matrixOrg.freshTeam).
+func ownsTheTeam(p persona) bool { return p == asTeamOwner }
 
 func isAdmin(p persona) bool { return p == asAdmin || p == asAdminOnNoTeam }
 
@@ -105,7 +105,7 @@ func writes(role actingRule, actions ...audit.Action) auditRule {
 func writesNothing(why string) auditRule { return auditRule{none: why} }
 
 // auditRules maps every roleMatrix row of an unsafe method that some persona
-// is allowed to its audit entries. TestAuditRulesCoverEveryChange fails
+// is allowed to its audit entries, and the GETs that are audited. TestAuditRulesCoverEveryChange fails
 // when a row has no rule, or an action is written by no rule and isn't
 // listed in auditedElsewhere.
 var auditRules = map[string]auditRule{
@@ -121,11 +121,14 @@ var auditRules = map[string]auditRule{
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role":                     writes(actsAsTeamManager, audit.TeamMemberRoleChanged),
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest":                                       writes(actsAsTeamManager, audit.TeamDigestChanged),
 
-	"POST /api/v1/orgs/{orgSlug}/invitations":                           writes(actsAsAdmin, audit.InvitationSent),
-	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend":     writes(actsAsAdmin, audit.InvitationResent),
-	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke":     writes(actsAsAdmin, audit.InvitationRevoked),
-	"PUT /api/v1/orgs/{orgSlug}/defaults":                               writes(actsAsAdmin, audit.OrganizationDefaultsChanged),
-	"PUT /api/v1/orgs/{orgSlug}/time-zone":                              writes(actsAsAdmin, audit.OrganizationTimeZoneChanged),
+	"POST /api/v1/orgs/{orgSlug}/invitations":                       writes(actsAsAdmin, audit.InvitationSent),
+	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend": writes(actsAsAdmin, audit.InvitationResent),
+	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke": writes(actsAsAdmin, audit.InvitationRevoked),
+	"PUT /api/v1/orgs/{orgSlug}/defaults":                           writes(actsAsAdmin, audit.OrganizationDefaultsChanged),
+	"PUT /api/v1/orgs/{orgSlug}/time-zone":                          writes(actsAsAdmin, audit.OrganizationTimeZoneChanged),
+	"PUT /api/v1/orgs/{orgSlug}/orphan-handling":                    writes(actsAsAdmin, audit.OrphanHandlingChanged),
+	// The one read that's audited: a download of the audit log (#148).
+	"GET /api/v1/orgs/{orgSlug}/audit/export":                           writes(actsAsAdmin, audit.AuditLogExported),
 	"PUT /api/v1/orgs/{orgSlug}/organization-digest":                    writes(actsAsMember, audit.OrganizationDigestChanged),
 	"POST /api/v1/orgs/{orgSlug}/entra-tenants":                         writes(actsAsAdmin, audit.EntraTenantRegistered),
 	"PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":             writes(actsAsAdmin, audit.EntraTenantUpdated),
@@ -135,10 +138,23 @@ var auditRules = map[string]auditRule{
 
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh": writesNothing(
 		"re-reads one app registration from Entra into the mirror; the sync's own changes (drops, broken bindings) are audited as the system"),
-	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note":                                                 writes(actsAsNoteEditor, audit.NoteEdited),
-	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note":                 writes(actsAsNoteEditor, audit.NoteEdited),
-	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note":                            writes(actsAsNoteEditor, audit.NoteEdited),
-	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim":                                               writes(actsAsClaimer, audit.AppRegistrationClaimed),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note":                                     writes(actsAsNoteEditor, audit.NoteEdited),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note":     writes(actsAsNoteEditor, audit.NoteEdited),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note":                writes(actsAsNoteEditor, audit.NoteEdited),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim (Team owner is an Entra owner)":    writes(actsAsClaimer, audit.AppRegistrationClaimed),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim (Team owner isn't an Entra owner)": writes(actsAsClaimer, audit.AppRegistrationClaimed),
+
+	// Membership requests (#109): any member asks, as their Organization
+	// role; a Team owner, or an Organization admin as one, decides; the
+	// requester cancels. Approving adds the requester to the Team first.
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests": writes(actsAsMember, audit.MembershipRequestSubmitted),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve (a member's)": writes(actsAsTeamManager,
+		audit.TeamMemberAdded, audit.MembershipRequestApproved),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve (own, where the persona may ask)": writes(actsAsTeamManager,
+		audit.TeamMemberAdded, audit.MembershipRequestApproved),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (a member's)":                               writes(actsAsTeamManager, audit.MembershipRequestDenied),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (own, where the persona may ask)":           writes(actsAsTeamManager, audit.MembershipRequestDenied),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel (own, where the persona may ask)":         writes(actsAsMember, audit.MembershipRequestCancelled),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release":                                             writes(actsAsTeamManager, audit.AppRegistrationReleased),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":                                      writes(actsAsTeamManager, audit.ClaimRequestSubmitted),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings":                                            writes(actsAsTeamManager, audit.BindingCreated),
@@ -195,6 +211,16 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.BindingRecovered:              "TestFalseBrokenClearsItself",
 	audit.BindingPaused:                 "TestDeletedInEntraPausesBindings",
 	audit.BindingResumed:                "TestDeletedInEntraPausesBindings",
+	// Locking a default clears its overrides (#131), and migration 00029
+	// cleared those a Lock had already overridden.
+	audit.AppRegistrationOverridesCleared: "TestLockingClearsOverrides",
+	audit.OrganizationOverridesCleared:    "TestMigrationClearsLockedOverrides",
+	// The system's, when it finds an orphaned client secret (#95).
+	audit.OrphanDeleted:   "TestSweepDeletesOrphans",
+	audit.OrphanReported:  "TestSweepReportsOrphans",
+	audit.OrphanAmbiguous: "TestSweepActsOnNoAmbiguousMatch",
+	// The system's, when the overwrite-tag check refuses a rotation (#127).
+	audit.RotationRefused: "TestRotationRefusesAnotherAppsKeyVaultSecret",
 }
 
 // auditBuilders replace the matrix's request where it would change nothing
@@ -411,7 +437,8 @@ func TestEveryChangeIsAudited(t *testing.T) {
 					t.Fatalf("%s %s as %s: %d, want 2xx\n%s", req.method, req.path, p, res.StatusCode, res.Body)
 				}
 				entries := h.auditEntriesAfter(last)
-				if method == http.MethodGet || rule.none != "" {
+				// A GET writes nothing, unless its rule says what it audits.
+				if (method == http.MethodGet && !mapped) || rule.none != "" {
 					if len(entries) > 0 {
 						t.Errorf("%s %s as %s wrote %v, want nothing", req.method, req.path, p, entries)
 					}
