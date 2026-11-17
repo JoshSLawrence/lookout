@@ -193,6 +193,7 @@ const auditActionLabels: Record<string, string> = {
   "connection.cleaned_up": "Connection’s superseded client secret removed",
   "organization_defaults.changed": "Organization defaults changed",
   "organization.time_zone_changed": "Time zone changed",
+  "organization.orphan_handling_changed": "Orphan handling changed",
   "subscription.created": "Subscription created",
   "subscription.updated": "Subscription changed",
   "subscription.deleted": "Subscription deleted",
@@ -220,6 +221,9 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.cleanup_forced": "Cleanup forced",
   "rotation_binding.cleaned_up": "Cleaned up",
   "rotation_binding.cleanup_failed": "Cleanup failed",
+  "client_secret.orphan_deleted": "Orphaned client secret deleted",
+  "client_secret.orphan_reported": "Orphaned client secret reported",
+  "client_secret.orphan_ambiguous": "Orphaned client secret ambiguous",
 };
 
 export function auditActionLabel(action: string): string {
@@ -370,6 +374,14 @@ export function describeAuditEntry(e: AuditEntry): string {
         : `Deleted ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra${d.forced === true ? ", as forced" : ""}`;
     case "rotation_binding.cleanup_failed":
       return `Couldn’t delete ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra`;
+    case "client_secret.orphan_deleted":
+      return `Deleted the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} of ${text(d, "appRegistration")} from Entra`;
+    case "client_secret.orphan_reported":
+      return `Found the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} on ${text(d, "appRegistration")}, and left it in Entra`;
+    case "client_secret.orphan_ambiguous":
+      return `Found several client secrets named ${text(d, "clientSecret")} on ${text(d, "appRegistration")}, so couldn’t tell which Lookout created, and left them all`;
+    case "organization.orphan_handling_changed":
+      return `Changed the Orphan handling from ${orphanHandlingName(text(d, "from"))} to ${orphanHandlingName(text(d, "to"))}`;
     case "rotation_binding.recovered":
       return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is no longer broken: its current client secret is in Entra`;
     case "rotation_binding.broken":
@@ -412,6 +424,18 @@ export function describeAuditEntry(e: AuditEntry): string {
 /** Whose Subscription an audit entry is about: a Team's, or the actor's own. */
 function subscriber(d: Record<string, unknown>): string {
   return text(d, "subscriber") === "team" ? ` for the Team ${text(d, "team")}` : "";
+}
+
+/** How an Orphan handling reads in a sentence. */
+function orphanHandlingName(h: string): string {
+  switch (h) {
+    case "delete":
+      return "Delete";
+    case "report_only":
+      return "Report only";
+    default:
+      return h;
+  }
 }
 
 /** A client secret in an audit entry: its display name, or its key ID. */
