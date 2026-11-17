@@ -234,3 +234,59 @@ test("someone who starts signing in too often is told how long to wait", async (
   await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
 });
+
+test("sign-in starts are rate-limited through nginx without help from the client", async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  // Unlike every other test, this client sends no X-Forwarded-For of its
+  // own, as a browser doesn't: nginx's address for it, the Compose
+  // network's gateway, is all the API has. Its budget is that address's.
+  const publicURL = new URL(baseURL ?? "http://unset.invalid");
+  const client = await playwright.request.newContext({ baseURL: publicURL.origin });
+  const tooMany = /\/sign-in\?error=too_many_attempts&retryAfter=\d+$/;
+  const start = (url: string, accept: string) =>
+    client.get(url, { headers: { Accept: accept }, maxRedirects: 0 });
+  const html = "text/html,application/xhtml+xml,*/*;q=0.8";
+
+  // A browser that's refused is redirected, like any sign-in start, but to
+  // the sign-in page with an error rather than to the identity provider.
+  // The burst is 20, and a token comes back every 6 seconds, so the 22nd
+  // start at the latest is refused. A run less than 2 minutes after the
+  // last one finds part of the budget already spent.
+  let allowed = 0;
+  for (; allowed <= 22; allowed++) {
+    const res = await start("/api/v1/auth/login", html);
+    expect(res.status()).toBe(302);
+    if (tooMany.test(res.headers()["location"] ?? "")) break;
+  }
+  expect(allowed).toBeLessThanOrEqual(21);
+
+  // An API client that asks for JSON gets a 429 instead.
+  const refused = await start("/api/v1/auth/login", "application/json");
+  expect(refused.status()).toBe(429);
+  expect(Number(refused.headers()["retry-after"])).toBeGreaterThan(0);
+  expect(await refused.json()).toMatchObject({ code: "too_many_attempts" });
+
+  // The move to the public URL, and its moved=1 loop breaker, count
+  // against the same budget.
+  if (publicURL.hostname === "localhost") {
+    const other = new URL(publicURL.href);
+    other.hostname = "127.0.0.1";
+    for (const path of ["/api/v1/auth/login", "/api/v1/auth/login?moved=1"]) {
+      const res = await start(new URL(path, other).href, html);
+      expect(res.status()).toBe(302);
+      expect(res.headers()["location"]).toMatch(tooMany);
+    }
+  }
+
+  // A browser opening the app is told how long to wait.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page).toHaveURL(tooMany);
+  await expect(page.getByRole("alert")).toContainText("Too many sign-in attempts");
+  await context.close();
+  await client.dispose();
+});
