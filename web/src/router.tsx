@@ -45,6 +45,7 @@ import { PlatformLayout } from "./pages/platform/PlatformLayout";
 import { PlatformOperatorsPage } from "./pages/platform/PlatformOperatorsPage";
 import { PlatformOrganizationsPage } from "./pages/platform/PlatformOrganizationsPage";
 import { SignInPage } from "./pages/SignInPage";
+import { validateRequestsSearch, type RequestsSearch } from "./requests";
 import {
   browser,
   claimAutoSignIn,
@@ -266,11 +267,14 @@ const subscriptionsRoute = createRoute({
   component: SubscriptionsPage,
 });
 
-// The Requests view, for Organization admins.
+// The Requests view, for every member. Its tab and filters live in the
+// URL, so a link can open one Team's requests to join it.
 const requestsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/requests",
   staticData: { crumb: "Requests" },
+  validateSearch: (search: Record<string, unknown>): RequestsSearch =>
+    validateRequestsSearch(search),
   component: RequestsPage,
 });
 

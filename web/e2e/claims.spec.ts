@@ -137,17 +137,20 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
 
     // Avery sees it waiting, and approves it.
     await page.reload();
-    await expect(orgTab(page, "Requests, 1 pending")).toBeVisible();
+    await expect(orgTab(page, "Requests, 1 to decide")).toBeVisible();
     await orgTab(page, "Requests").click();
-    const pending = page.getByRole("listitem", {
-      name: `${team}’s request for Fabrikam Orders`,
-    });
-    await expect(pending).toContainText("Payments runs the order export.");
-    await pending.getByRole("textbox", { name: "Reason (optional)" }).fill("Payments owns it.");
-    await pending
+    await page
       .getByRole("button", { name: `Approve ${team}’s request for Fabrikam Orders` })
       .click();
-    await expect(page.getByText("No claim requests are waiting.")).toBeVisible();
+    const approve = page.getByRole("dialog", {
+      name: `Approve ${team}’s request for Fabrikam Orders?`,
+    });
+    await expect(approve).toContainText("Payments runs the order export.");
+    await approve.getByRole("textbox", { name: "Reason (optional)" }).fill("Payments owns it.");
+    await approve.getByRole("button", { name: "Approve" }).click();
+    await expect(notifications(page)).toContainText(`Approved: ${team} claims Fabrikam Orders.`);
+    await expect(page.getByText("Nothing to decide")).toBeVisible();
+    await page.getByRole("tab", { name: /^Decided/ }).click();
     await expect(page.getByRole("row", { name: /Fabrikam Orders/ })).toContainText("Approved");
 
     // Dana's Team now claims both.
