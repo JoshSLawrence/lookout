@@ -1,6 +1,7 @@
 // The UI components, on the design tokens of docs/design/direction.md.
 // /dev/components, in development, shows each of them in every variant.
 export { ActionGroup, Button, type ButtonProps } from "./Button";
+export { Card } from "./Card";
 export { Callout, ErrorAlert, Notice, type CalloutTone } from "./Callout";
 export { ConfirmDialog, Dialog, DialogClose, DialogFooter } from "./Dialog";
 export {

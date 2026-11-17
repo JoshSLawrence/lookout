@@ -76,6 +76,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     // She invites Dana, who joins and creates a Team, so she's its Team
     // owner.
     await orgTab(page, "Invitations").click();
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
     await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
     await page.getByRole("button", { name: "Send Invitation" }).click();
     await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText(

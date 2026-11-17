@@ -1,5 +1,12 @@
 import { ChevronRight } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { controlMotion, cx } from "./styles";
 
@@ -20,6 +27,26 @@ const kindStyles = {
   actions: "text-right whitespace-nowrap",
 } as const;
 
+/** Whether the element's content is larger than it, so that it scrolls. */
+function useScrolls(ref: RefObject<HTMLElement | null>): boolean {
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const check = () => {
+      setScrolls(el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight);
+    };
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    // The table grows as rows arrive, without the container resizing.
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => {
+      observer.disconnect();
+    };
+  }, [ref]);
+  return scrolls;
+}
+
 /**
  * A table in a bordered container. Wide tables scroll inside it, never the
  * page; with maxHeight, it scrolls down inside it too, under a sticky
@@ -39,8 +66,16 @@ export function Table({
   className?: string;
   children: ReactNode;
 }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const scrolls = useScrolls(scroller);
   return (
     <div
+      ref={scroller}
+      // A table wider than its container, such as on a phone, scrolls
+      // inside it, so the keyboard must be able to reach it to scroll it.
+      tabIndex={scrolls ? 0 : undefined}
+      role={scrolls && label !== undefined ? "region" : undefined}
+      aria-label={scrolls ? label : undefined}
       className={cx(
         "overflow-x-auto rounded-lg border border-border bg-surface shadow-sm",
         className,

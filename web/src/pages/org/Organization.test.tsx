@@ -185,6 +185,7 @@ describe("Organizations", () => {
       ),
     );
     renderApp("/o/contoso/invitations");
+    await userEvent.click(await screen.findByRole("button", { name: "Invite" }));
     await userEvent.type(
       await screen.findByRole("textbox", { name: "Email address" }),
       "dana@fabrikam.example",

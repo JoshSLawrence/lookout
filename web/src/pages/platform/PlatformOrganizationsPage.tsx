@@ -1,19 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { Building, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { allOrganizationsQuery, createOrganization, meQuery } from "../../api/queries";
 import {
   Button,
+  Card,
   Cell,
+  EmptyState,
   ErrorAlert,
-  Loading,
+  Field,
+  Input,
+  Pill,
   Section,
+  SkeletonRows,
   Table,
   Time,
-  inputStyles,
+  buttonStyles,
 } from "../../components/ui";
 import { slugify } from "../../labels";
+
+const head = [
+  "Name",
+  "Slug",
+  "Created",
+  { label: "Actions", kind: "actions" as const, hidden: true },
+];
 
 /** Every Organization, and a form to create one. */
 export function PlatformOrganizationsPage() {
@@ -40,81 +53,98 @@ export function PlatformOrganizationsPage() {
 
   return (
     <div>
-      <Section
-        title="Create an Organization"
-        description="You become its first Organization admin. The slug names it in URLs, such as /o/contoso."
+      <form
+        className="mt-7"
+        aria-label="Create an Organization"
+        onSubmit={(e) => {
+          e.preventDefault();
+          create.mutate();
+        }}
       >
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            create.mutate();
-          }}
+        <Card
+          title="Create an Organization"
+          description="You become its first Organization admin. The slug names it in URLs, such as /o/contoso."
+          footer={
+            <Button
+              type="submit"
+              variant="primary"
+              icon={Plus}
+              loading={create.isPending}
+              loadingLabel="Creating…"
+            >
+              Create Organization
+            </Button>
+          }
         >
-          <label className="flex flex-col gap-1 text-sm text-stone-700">
-            Name
-            <input
-              required
-              maxLength={100}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (!slugEdited) setSlug(slugify(e.target.value));
-              }}
-              placeholder="Contoso"
-              className={`${inputStyles} w-64`}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm text-stone-700">
-            Slug
-            <input
-              required
-              maxLength={40}
-              pattern="[a-z0-9]+(-[a-z0-9]+)*"
-              title="Lowercase letters and digits, in words joined by single hyphens"
-              value={slug}
-              onChange={(e) => {
-                setSlug(e.target.value);
-                setSlugEdited(true);
-              }}
-              placeholder="contoso"
-              className={`${inputStyles} w-48 font-mono`}
-            />
-          </label>
-          <Button type="submit" variant="primary" disabled={create.isPending}>
-            Create Organization
-          </Button>
-        </form>
-        <ErrorAlert error={create.error} />
-      </Section>
+          <div className="grid gap-4 min-[640px]:grid-cols-2">
+            <Field label="Name">
+              <Input
+                required
+                maxLength={100}
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (!slugEdited) setSlug(slugify(e.target.value));
+                }}
+                placeholder="Contoso"
+              />
+            </Field>
+            <Field
+              label="Slug"
+              help="Lowercase letters and digits, in words joined by single hyphens."
+            >
+              <Input
+                required
+                maxLength={40}
+                pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                title="Lowercase letters and digits, in words joined by single hyphens"
+                value={slug}
+                onChange={(e) => {
+                  setSlug(e.target.value);
+                  setSlugEdited(true);
+                }}
+                placeholder="contoso"
+                className="font-mono"
+              />
+            </Field>
+          </div>
+          <ErrorAlert error={create.error} />
+        </Card>
+      </form>
 
       <Section title="Organizations">
-        {orgs.isPending && <Loading />}
         <ErrorAlert error={orgs.error} />
+        {orgs.isPending && (
+          <Table head={head} label="Organizations">
+            <SkeletonRows columns={head.length} />
+          </Table>
+        )}
         {orgs.data?.length === 0 && (
-          <p className="text-sm text-stone-500">There are no Organizations yet.</p>
+          <EmptyState icon={Building} title="There are no Organizations yet.">
+            Create the first one above.
+          </EmptyState>
         )}
         {orgs.data && orgs.data.length > 0 && (
-          <Table head={["Name", "Slug", "Created", ""]}>
+          <Table head={head} label="Organizations">
             {orgs.data.map((o) => (
               <tr key={o.id}>
                 <Cell className="font-medium">{o.name}</Cell>
-                <Cell className="font-mono text-stone-600">{o.slug}</Cell>
-                <Cell className="whitespace-nowrap text-stone-600">
+                <Cell className="font-mono whitespace-nowrap text-fg-2">{o.slug}</Cell>
+                <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
                   <Time at={o.createdAt} />
                 </Cell>
-                <Cell className="text-right">
+                <Cell actions>
                   {mine.has(o.slug) ? (
                     <Link
                       to="/o/$orgSlug"
                       params={{ orgSlug: o.slug }}
-                      className="text-orange-700 hover:underline"
+                      className={buttonStyles("secondary", "sm")}
                       aria-label={`Open ${o.name}`}
                     >
                       Open
                     </Link>
                   ) : (
-                    <span className="text-xs text-stone-500">Not a member</span>
+                    <Pill tone="outline">Not a member</Pill>
                   )}
                 </Cell>
               </tr>

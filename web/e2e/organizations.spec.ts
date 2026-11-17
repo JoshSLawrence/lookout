@@ -27,6 +27,7 @@ test("an invitee signs in, accepts the Invitation and sees the Organization", as
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
   await orgTab(page, "Invitations").click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
   await page.getByRole("button", { name: "Send Invitation" }).click();
   await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText("Pending");

@@ -127,7 +127,22 @@ export function DefinitionList({
   );
 }
 
-/** A moment, in the browser's locale, with the ISO value for machines. */
+const shortDateTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const fullDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
+
+/**
+ * A moment, in the browser's locale, such as 16 Nov 2026, 09:46, with the
+ * ISO value for machines and the full timestamp, with seconds and time
+ * zone, on hover.
+ */
 export function Time({ at }: { at: string }) {
-  return <time dateTime={at}>{new Date(at).toLocaleString()}</time>;
+  const date = new Date(at);
+  return (
+    <time dateTime={at} title={fullDateTime.format(date)}>
+      {shortDateTime.format(date)}
+    </time>
+  );
 }
