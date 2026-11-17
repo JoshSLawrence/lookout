@@ -1134,11 +1134,64 @@ paths:
     get:
       operationId: listOrganizationAudit
       summary: Read the Organization's audit log
-      description: Organization admins only. Newest first, one page at a time.
+      description: |
+        Organization admins only. Newest first, one page at a time.
+
+        Filters combine: an entry is listed only if it matches every filter
+        given. Ask for the next page with the same filters and the previous
+        page's `nextCursor`. There's no search inside `details`.
       tags:
         - audit
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
+        - name: from
+          in: query
+          description: Only entries written at or after this time.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Only entries written before this time. It must be after `from`.
+          schema:
+            type: string
+            format: date-time
+        - name: actor
+          in: query
+          description: Only entries written by this Account, given by its ID, or by the system, given as `system`.
+          schema:
+            type: string
+            pattern: "^(system|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+        - name: group
+          in: query
+          description: Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
+          schema:
+            type: string
+            pattern: "^[a-z_]{1,64}$"
+        - name: action
+          in: query
+          description: Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
+          schema:
+            type: string
+            pattern: "^[a-z_.]{1,128}$"
+        - name: teamId
+          in: query
+          description: Only entries related to this Team.
+          schema:
+            type: string
+            format: uuid
+        - name: appRegistrationId
+          in: query
+          description: Only entries related to this app registration, by Lookout's ID for it.
+          schema:
+            type: string
+            format: uuid
+        - name: entraTenantId
+          in: query
+          description: Only entries related to this Entra tenant, by its tenant ID.
+          schema:
+            type: string
+            format: uuid
         - $ref: "#/components/parameters/AuditCursor"
         - $ref: "#/components/parameters/AuditLimit"
       responses:
@@ -1154,6 +1207,29 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/audit/actions:
+    get:
+      operationId: listOrganizationAuditActions
+      summary: List the audit log's action groups and actions
+      description: |
+        Every action an Organization's audit log records, in its action
+        group, for filtering the audit log by `group` or `action`. Any
+        Organization member can list them.
+      tags:
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The action groups, in order, each with its actions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditActions"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/defaults:
@@ -4187,6 +4263,9 @@ components:
         - action
         - target
         - organizationId
+        - appRegistrationId
+        - teamId
+        - entraTenantId
         - details
       properties:
         id:
@@ -4220,6 +4299,24 @@ components:
           format: uuid
           nullable: true
           description: Null for platform-level actions.
+        appRegistrationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            The app registration the entry relates to, by Lookout's ID for it,
+            if any: the one claimed, or the one a rotation's Rotation binding
+            is on, say. It may since have been dropped.
+        teamId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The Team the entry relates to, if any, such as the Team that claims a rotated app registration. It may since have been deleted.
+        entraTenantId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The tenant ID of the Entra tenant the entry relates to, if any. It may since have been removed.
         details:
           type: object
           additionalProperties: true
@@ -4239,6 +4336,35 @@ components:
           type: string
           nullable: true
           description: Pass it as `cursor` to get the next, older page. Null on the last page.
+    AuditActions:
+      type: object
+      additionalProperties: false
+      required:
+        - groups
+      properties:
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditActionGroup"
+    AuditActionGroup:
+      type: object
+      additionalProperties: false
+      required:
+        - group
+        - actions
+      properties:
+        group:
+          type: string
+          minLength: 1
+          description: The action group, to pass as `group`.
+          example: claims
+        actions:
+          type: array
+          description: Its actions, each to pass as `action`.
+          items:
+            type: string
+            minLength: 1
+            example: app_registration.claimed
     ValidationError:
       type: object
       additionalProperties: false

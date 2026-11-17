@@ -208,6 +208,7 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, in Settings) (d
 			Action:       action,
 			TargetType:   audit.TargetMailConnection,
 			TargetID:     m.OrgID.String(),
+			Related:      audit.ForEntraTenant(in.TenantID),
 			Details: map[string]any{
 				"tenantId":            in.TenantID,
 				"clientId":            in.ClientID,

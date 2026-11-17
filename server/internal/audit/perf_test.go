@@ -1,0 +1,201 @@
+package audit_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+)
+
+const (
+	// perfEntries is a year of audit log for an Organization of ADR-0001's
+	// size: thousands of app registrations, each rotated and cleaned up
+	// every few months, with Teams, claims and settings changing around
+	// them.
+	perfEntries = 100000
+	// perfAppRegistrations, perfTeams and perfAccounts are what its
+	// entries relate to.
+	perfAppRegistrations = 5000
+	perfTeams            = 40
+	perfAccounts         = 60
+	// perfBudget is how long one page of the audit log may take, whatever
+	// the filters, as for the master list.
+	perfBudget = 200 * time.Millisecond
+)
+
+// perfObjects are the IDs the seeded entries relate to.
+type perfObjects struct {
+	accounts, teams, apps []uuid.UUID
+	tenants               [2]uuid.UUID
+}
+
+// seedPerfAuditLog writes n entries to org's audit log, spread evenly over
+// the year before end. Rotation and cleanup, which the worker writes for
+// every Rotation binding, outnumber the rest, as they would. Half are the
+// system's, and the rest spread over perfAccounts Accounts; most relate to
+// one of perfAppRegistrations app registrations, in one of two Entra
+// tenants, and most of those to one of perfTeams Teams.
+func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.Time, n int) perfObjects {
+	t.Helper()
+	var o perfObjects
+	for range perfAccounts {
+		o.accounts = append(o.accounts, uuid.New())
+	}
+	for range perfTeams {
+		o.teams = append(o.teams, uuid.New())
+	}
+	for range perfAppRegistrations {
+		o.apps = append(o.apps, uuid.New())
+	}
+	o.tenants = [2]uuid.UUID{uuid.New(), uuid.New()}
+	// Every action at least once in every 1000 entries; rotation and
+	// cleanup most of the rest.
+	var actions []string
+	for _, g := range audit.Groups(false) {
+		for _, a := range g.Actions {
+			actions = append(actions, string(a))
+		}
+	}
+	for len(actions) < 1000 {
+		for _, a := range append(audit.ActionsIn(audit.GroupRotation), audit.ActionsIn(audit.GroupCleanup)...) {
+			actions = append(actions, string(a))
+		}
+	}
+	_, err := pool.Exec(t.Context(), `
+		INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id,
+			created_at, app_registration_id, entra_tenant_id, team_id)
+		SELECT @org, actor, CASE WHEN actor IS NULL THEN 'system' ELSE 'team_owner' END, action, 'perf', i::text,
+			@end::timestamptz - interval '1 year' + (i * interval '1 year' / @n::integer),
+			app, CASE WHEN app IS NOT NULL THEN (@tenants::uuid[])[1 + app_n % 2] END,
+			CASE WHEN app IS NOT NULL AND app_n % 3 <> 0 THEN (@teams::uuid[])[1 + app_n % @team_count::integer] END
+		FROM generate_series(1, @n::integer) AS i
+		CROSS JOIN LATERAL (SELECT
+			CASE WHEN i % 2 = 0 THEN NULL ELSE (@accounts::uuid[])[1 + (i / 2) % @account_count::integer] END AS actor,
+			(@actions::text[])[1 + i % @action_count::integer] AS action,
+			(i * 7919) % @app_count::integer AS app_n) AS x
+		CROSS JOIN LATERAL (SELECT CASE WHEN i % 10 <> 0 THEN (@apps::uuid[])[1 + x.app_n] END AS app) AS y`,
+		pgx.NamedArgs{
+			"org": org, "end": end, "n": n, "tenants": o.tenants[:], "teams": o.teams, "team_count": len(o.teams),
+			"accounts": o.accounts, "account_count": len(o.accounts), "actions": actions, "action_count": len(actions),
+			"apps": o.apps, "app_count": len(o.apps),
+		})
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	return o
+}
+
+// TestAuditLogPerformance seeds a year of audit log for an Organization of
+// ADR-0001's size, and twice as much for another beside it, and checks
+// that every filter, alone and combined, answers a page, and the next
+// page, within perfBudget, without scanning the table.
+func TestAuditLogPerformance(t *testing.T) {
+	d := dbtest.Migrated(t)
+	pool := d.App
+	ctx := t.Context()
+	org, neighbour := uuid.New(), uuid.New()
+	end := time.Now()
+	o := seedPerfAuditLog(t, pool, org, end, perfEntries)
+	seedPerfAuditLog(t, pool, neighbour, end, 2*perfEntries)
+	// Fresh statistics and a visibility map, as autovacuum keeps them. Only
+	// the owner role may vacuum the table.
+	if _, err := d.Owner.Exec(ctx, `VACUUM ANALYZE audit_entries`); err != nil {
+		t.Fatal(err)
+	}
+
+	lastWeek, lastMonth := end.AddDate(0, 0, -7), end.AddDate(0, -1, 0)
+	monthAgo, elevenMonthsAgo := end.AddDate(0, -1, 0), end.AddDate(0, -11, 0)
+	aMarch, aMarchEnd := end.AddDate(0, -6, 0), end.AddDate(0, -6, 1)
+	app, team, account := &o.apps[42], &o.teams[3], &o.accounts[5]
+	for _, tc := range []struct {
+		name string
+		f    audit.Filter
+	}{
+		{"none", audit.Filter{}},
+		{"the last week", audit.Filter{From: &lastWeek}},
+		{"before eleven months ago", audit.Filter{To: &elevenMonthsAgo}},
+		{"one day six months ago", audit.Filter{From: &aMarch, To: &aMarchEnd}},
+		{"the system", audit.Filter{System: true}},
+		{"an Account", audit.Filter{Actor: account}},
+		{"a common action", audit.Filter{Action: audit.BindingRotated}},
+		{"a rare action", audit.Filter{Action: audit.EntraTenantRegistered}},
+		{"a common group", audit.Filter{Group: audit.GroupRotation}},
+		{"a rare group", audit.Filter{Group: audit.GroupMembership}},
+		{"a Team", audit.Filter{Team: team}},
+		{"an app registration", audit.Filter{AppRegistration: app}},
+		{"an Entra tenant", audit.Filter{EntraTenant: &o.tenants[0]}},
+		{"a Team's rotations", audit.Filter{Team: team, Group: audit.GroupRotation}},
+		{"a Team's claims last month", audit.Filter{Team: team, Group: audit.GroupClaims, From: &lastMonth}},
+		{"an Account's rare actions", audit.Filter{Actor: account, Group: audit.GroupMembership}},
+		{"the system on an app registration", audit.Filter{System: true, AppRegistration: app}},
+		{"an Entra tenant until a month ago", audit.Filter{EntraTenant: &o.tenants[1], To: &monthAgo}},
+		{"everything", audit.Filter{
+			From: &elevenMonthsAgo, To: &monthAgo, Actor: account, Group: audit.GroupRotation, Team: team,
+			AppRegistration: app, EntraTenant: &o.tenants[0],
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var page audit.Page
+			elapsed := bestOf(3, func() {
+				var err error
+				if page, err = audit.ListOrganization(ctx, pool, org, tc.f, 0, audit.DefaultPageSize); err != nil {
+					t.Fatal(err)
+				}
+			})
+			t.Logf("%d entries in %s", len(page.Entries), elapsed)
+			if elapsed > perfBudget {
+				t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
+			}
+			if page.Next != 0 {
+				if elapsed := bestOf(3, func() {
+					if _, err := audit.ListOrganization(ctx, pool, org, tc.f, page.Next, audit.DefaultPageSize); err != nil {
+						t.Fatal(err)
+					}
+				}); elapsed > perfBudget {
+					t.Errorf("the second page took %s, over the %s budget", elapsed, perfBudget)
+				}
+			}
+			// The page's IDs come from an index that leads with the
+			// Organization, never from the whole table or the primary key,
+			// which hold every Organization's entries. (The primary key then
+			// reads the page's rows, as audit_entries a.)
+			query, args := audit.ListSQL(org, tc.f, 0, audit.DefaultPageSize+1)
+			plan := explain(t, pool, query, args)
+			if strings.Contains(plan, "Seq Scan on audit_entries") || strings.Contains(plan, "using audit_entries_pkey on audit_entries e") {
+				t.Errorf("the page query reads other Organizations' entries to find this one's:\n%s", plan)
+			}
+		})
+	}
+}
+
+// bestOf runs fn n times and returns its quickest run, so a busy machine
+// doesn't fail the budget.
+func bestOf(n int, fn func()) time.Duration {
+	best := time.Duration(1<<63 - 1)
+	for range n {
+		start := time.Now()
+		fn()
+		best = min(best, time.Since(start))
+	}
+	return best
+}
+
+// explain returns Postgres's plan for query, as text.
+func explain(t *testing.T, pool *pgxpool.Pool, query string, args pgx.NamedArgs) string {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), "EXPLAIN "+query, args)
+	if err != nil {
+		t.Fatalf("explain: %v\n%s", err, query)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	return strings.Join(lines, "\n")
+}

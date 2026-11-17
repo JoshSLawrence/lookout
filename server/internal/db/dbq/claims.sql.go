@@ -491,7 +491,7 @@ func (q *Queries) ListPendingClaimRequestsOfAppForUpdate(ctx context.Context, ar
 }
 
 const listPendingClaimRequestsOfTeamForUpdate = `-- name: ListPendingClaimRequestsOfTeamForUpdate :many
-SELECT claim_requests.id, claim_requests.organization_id, claim_requests.app_registration_id, claim_requests.team_id, claim_requests.team_name, claim_requests.requested_by, claim_requests.justification, claim_requests.status, claim_requests.created_at, claim_requests.decided_at, claim_requests.decided_by, claim_requests.reason, claim_requests.automatic, a.display_name AS app_registration_name
+SELECT claim_requests.id, claim_requests.organization_id, claim_requests.app_registration_id, claim_requests.team_id, claim_requests.team_name, claim_requests.requested_by, claim_requests.justification, claim_requests.status, claim_requests.created_at, claim_requests.decided_at, claim_requests.decided_by, claim_requests.reason, claim_requests.automatic, a.display_name AS app_registration_name, a.entra_tenant_id
 FROM claim_requests
 JOIN app_registrations a ON a.id = claim_requests.app_registration_id
 WHERE claim_requests.organization_id = $1 AND claim_requests.team_id = $2
@@ -520,6 +520,7 @@ type ListPendingClaimRequestsOfTeamForUpdateRow struct {
 	Reason              *string
 	Automatic           bool
 	AppRegistrationName string
+	EntraTenantID       uuid.UUID
 }
 
 // A Team's pending claim requests, locked, so deleting the Team can cancel
@@ -548,6 +549,7 @@ func (q *Queries) ListPendingClaimRequestsOfTeamForUpdate(ctx context.Context, a
 			&i.Reason,
 			&i.Automatic,
 			&i.AppRegistrationName,
+			&i.EntraTenantID,
 		); err != nil {
 			return nil, err
 		}
