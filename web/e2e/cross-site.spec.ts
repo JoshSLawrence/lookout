@@ -103,13 +103,17 @@ test("a page on another site can't act with the session or read the API", async 
       },
       { teams, logout, origin: lookout.origin },
     );
+    // The no-cors requests are sent, and refused for want of the CSRF
+    // token; their answers' Cross-Origin-Resource-Policy, same-origin on
+    // every API response, keeps even an opaque response from the page. The
+    // checks after this show they changed nothing.
     expect(outcomes).toEqual({
       "read /me and its CSRF token": "blocked",
       "POST as text/plain": "blocked",
       "POST as JSON": "blocked",
       "POST with a CSRF header": "blocked",
-      "POST in no-cors mode": "opaque",
-      "sign out in no-cors mode": "opaque",
+      "POST in no-cors mode": "blocked",
+      "sign out in no-cors mode": "blocked",
     });
     await attacker.close();
   } finally {
