@@ -7,4 +7,4 @@ The Entra connection of Contoso is Read-only, so Lookout can't list the Mail con
 
 Open the connection's settings:
 
-https://lookout.contoso.example/o/contoso/settings/mail
+https://lookout.contoso.example/o/contoso/mail

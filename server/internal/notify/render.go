@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	htmltemplate "html/template"
+	"maps"
+	"slices"
 	"strings"
 	texttemplate "text/template"
 	"time"
@@ -27,6 +29,9 @@ type InvitationData struct {
 type TestData struct {
 	OrganizationName string `json:"organizationName"`
 	SentBy           string `json:"sentBy"`
+	// SettingsURL is the Mail connection's page, if Lookout knows its
+	// LOOKOUT_PUBLIC_BASE_URL.
+	SettingsURL string `json:"settingsUrl,omitempty"`
 }
 
 // ClaimRequestSubmittedData is what the email to Organization admins about
@@ -305,13 +310,31 @@ var templateFS embed.FS
 // kind is how one Kind of event is rendered. Each has three templates in
 // templates/: <kind>.subject.tmpl and <kind>.txt.tmpl (text/template) and
 // <kind>.html.tmpl (html/template), which defines "content", and may define
-// "preheader", for layout.html.tmpl's frame.
+// "preheader", for layout.html.tmpl's frame, using the partials in
+// components.html.tmpl.
+//
+// The templates are never executed themselves: render executes a clone,
+// bound to its clock (clockFuncs), and html/template can't clone a
+// template once it has executed.
 type kind struct {
 	// data returns a pointer to a new value of the Kind's data type.
 	data    func() any
 	subject *texttemplate.Template
 	text    *texttemplate.Template
 	html    *htmltemplate.Template
+}
+
+// htmlFiles are the templates every kind's HTML is parsed with, before its
+// own: the layout and the components, so that a kind's "preheader"
+// replaces the components' empty one.
+var htmlFiles = []string{"templates/layout.html.tmpl", "templates/components.html.tmpl"}
+
+// textFuncs are the funcs of every template: funcs, and clockFuncs, which
+// render binds to its clock.
+func textFuncs() map[string]any {
+	m := clockFuncs(time.Time{})
+	maps.Copy(m, funcs)
+	return m
 }
 
 var funcs = map[string]any{
@@ -330,13 +353,43 @@ var funcs = map[string]any{
 func parse(name string, data func() any) kind {
 	return kind{
 		data:    data,
-		subject: texttemplate.Must(texttemplate.New(name+".subject.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/"+name+".subject.tmpl")),
-		text:    texttemplate.Must(texttemplate.New(name+".txt.tmpl").Funcs(funcs).ParseFS(templateFS, "templates/"+name+".txt.tmpl")),
-		// The layout first, so that a kind's "preheader" replaces the
-		// layout's empty one.
+		subject: texttemplate.Must(texttemplate.New(name+".subject.tmpl").Funcs(textFuncs()).ParseFS(templateFS, "templates/"+name+".subject.tmpl")),
+		text:    texttemplate.Must(texttemplate.New(name+".txt.tmpl").Funcs(textFuncs()).ParseFS(templateFS, "templates/"+name+".txt.tmpl")),
 		html: htmltemplate.Must(htmltemplate.New(name+".html.tmpl").Funcs(htmlFuncs()).
-			ParseFS(templateFS, "templates/layout.html.tmpl", "templates/"+name+".html.tmpl")),
+			ParseFS(templateFS, append(slices.Clone(htmlFiles), "templates/"+name+".html.tmpl")...)),
 	}
+}
+
+// executeText executes a clone of t, bound to now.
+func executeText(t *texttemplate.Template, now time.Time, data any) (string, error) {
+	c, err := t.Clone()
+	if err != nil {
+		return "", err
+	}
+	var b bytes.Buffer
+	if err := c.Funcs(clockFuncs(now)).Execute(&b, data); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// executeHTML executes the "layout" of a clone of t, bound to now: the
+// kind's "preheader", then the frame around its "content".
+func executeHTML(t *htmltemplate.Template, now time.Time, view emailView) (string, error) {
+	c, err := t.Clone()
+	if err != nil {
+		return "", err
+	}
+	c.Funcs(clockFuncs(now))
+	var pre, b bytes.Buffer
+	if err := c.ExecuteTemplate(&pre, "preheader", view.Data); err != nil {
+		return "", err
+	}
+	view.HasPreheader = strings.TrimSpace(pre.String()) != ""
+	if err := c.ExecuteTemplate(&b, "layout", view); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 var kinds = map[Kind]kind{
@@ -370,8 +423,9 @@ var kinds = map[Kind]kind{
 
 // render renders an event of kind k, whose data is raw, for one recipient.
 // baseURL is LOOKOUT_PUBLIC_BASE_URL, which the footer links to; without
-// it, the footer has no links.
-func render(k Kind, raw []byte, to, baseURL string) (mail.Message, error) {
+// it, the footer has no links. now is the clock the templates read, such
+// as an expiry pill's "Expires in 12 days".
+func render(k Kind, raw []byte, to, baseURL string, now time.Time) (mail.Message, error) {
 	spec, ok := kinds[k]
 	if !ok {
 		return mail.Message{}, fmt.Errorf("notification kind %q has no templates", k)
@@ -387,22 +441,24 @@ func render(k Kind, raw []byte, to, baseURL string) (mail.Message, error) {
 	if err := json.Unmarshal(raw, &org); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
 	}
-	var subject, text, html bytes.Buffer
-	if err := spec.subject.Execute(&subject, data); err != nil {
+	subject, err := executeText(spec.subject, now, data)
+	if err != nil {
 		return mail.Message{}, fmt.Errorf("render the %s subject: %w", k, err)
 	}
-	subj := strings.Join(strings.Fields(subject.String()), " ")
-	if err := spec.text.Execute(&text, data); err != nil {
+	subj := strings.Join(strings.Fields(subject), " ")
+	text, err := executeText(spec.text, now, data)
+	if err != nil {
 		return mail.Message{}, fmt.Errorf("render the %s text: %w", k, err)
 	}
 	view := emailView{Subject: subj, To: to, OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data}
-	if err := spec.html.ExecuteTemplate(&html, "layout", view); err != nil {
+	html, err := executeHTML(spec.html, now, view)
+	if err != nil {
 		return mail.Message{}, fmt.Errorf("render the %s HTML: %w", k, err)
 	}
 	return mail.Message{
 		To:      to,
 		Subject: subj,
-		Text:    text.String(),
-		HTML:    html.String(),
+		Text:    text,
+		HTML:    html,
 	}, nil
 }

@@ -391,10 +391,14 @@ func (s *Service) SendTestEmail(ctx context.Context, m tenancy.Membership, sentB
 		if n >= TestEmailLimit {
 			return ErrTestEmailRateLimited
 		}
+		data := TestData{OrganizationName: m.Name, SentBy: sentBy}
+		if base := s.deliverer.PublicBaseURL; base != "" {
+			data.SettingsURL = base + "/o/" + m.Slug + "/mail"
+		}
 		ev, err = insertEvent(ctx, q, m.OrgID, Event{
 			Kind:      KindMailConnectionTest,
 			Addresses: []string{addr},
-			Data:      TestData{OrganizationName: m.Name, SentBy: sentBy},
+			Data:      data,
 		})
 		return err
 	})

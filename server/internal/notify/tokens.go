@@ -69,10 +69,30 @@ type emailClass struct {
 	Decls []emailDecl
 }
 
+// emailTones are the tones of pills and callouts (docs/design/email.md
+// §3.6–3.7), as on the web. Each tone t draws its fill from the token
+// "t-soft" and its text from "t-soft-fg".
+var emailTones = []string{"info", "success", "warning", "danger", "neutral", "accent"}
+
+// toneClasses are the classes of pills and callouts, one of each per tone:
+// lo-pill-<tone> and lo-callout-<tone>, each setting the tone's fill and
+// text.
+func toneClasses() []emailClass {
+	var out []emailClass
+	for _, component := range []string{"pill", "callout"} {
+		for _, tone := range emailTones {
+			out = append(out, emailClass{"lo-" + component + "-" + tone, []emailDecl{
+				{propBackground, tone + "-soft"}, {propColor, tone + "-soft-fg"},
+			}})
+		}
+	}
+	return out
+}
+
 // emailClasses are the colour classes the layout and content templates
 // use. Add one here, with its inline light value in the template, to use a
 // token on a new kind of element.
-var emailClasses = []emailClass{
+var emailClasses = append([]emailClass{
 	{"lo-bg", []emailDecl{{propBackground, "bg"}}},
 	{"lo-card", []emailDecl{{propBackground, "surface"}, {propBorder, "border"}}},
 	{"lo-fg", []emailDecl{{propColor, "fg"}}},
@@ -86,7 +106,9 @@ var emailClasses = []emailClass{
 	{"lo-btn", []emailDecl{{propBackground, "accent"}, {propBorder, "accent"}}},
 	{"lo-btn-label", []emailDecl{{propColor, "accent-fg"}}},
 	{"lo-mark", []emailDecl{{propBackground, "mark-tile"}}},
-}
+	// A definition table.
+	{"lo-surface2", []emailDecl{{propBackground, "surface-2"}, {propBorder, "border"}}},
+}, toneClasses()...)
 
 // emailRule is a rule of the <style> block's dark mode: an email class and
 // its colours' dark values. The layout adds !important to each, so they

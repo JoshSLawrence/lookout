@@ -4,6 +4,5 @@
 <p>Lookout has stopped rotating this binding and cleaning up its superseded client secrets until a Team owner repairs it, from the app registration’s page: either rotate now, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds.</p>
 {{if .AppRegistrationURL -}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
-<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="{{.AppRegistrationURL}}" style="color:#b43b0a;">{{.AppRegistrationURL}}</a></p>
 {{- end}}
 {{- end}}

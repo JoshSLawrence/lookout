@@ -419,7 +419,9 @@ func TestInvitationEmail(t *testing.T) {
 
 func TestSendTestEmail(t *testing.T) {
 	e := newEnv(t)
-	svc := notify.NewService(e.pool, e.deliverer(), e.conns)
+	deliverer := e.deliverer()
+	deliverer.PublicBaseURL = "https://lookout.contoso.example"
+	svc := notify.NewService(e.pool, deliverer, e.conns)
 	ctx := t.Context()
 	if _, err := svc.SendTestEmail(ctx, e.admin, "Avery Operator", "avery@contoso.example"); !errors.Is(err, mailconn.ErrNotConfigured) {
 		t.Errorf("without a Mail connection: %v, want ErrNotConfigured", err)
@@ -440,6 +442,11 @@ func TestSendTestEmail(t *testing.T) {
 	}
 	if dl.Status != notify.StatusSent || dl.Recipient != "avery@contoso.example" || dl.EventKind != string(notify.KindMailConnectionTest) || dl.Subject != "Lookout test email for Contoso" {
 		t.Errorf("delivery = %+v", dl)
+	}
+	// Its button opens the Mail connection's page.
+	settings := `href="https://lookout.contoso.example/o/` + e.admin.Slug + `/mail"`
+	if sent := e.mailer.Sent(); len(sent) != 1 || !strings.Contains(sent[0].Message.HTML, settings) {
+		t.Errorf("the test email doesn't link to the Mail connection's page, %s: %+v", settings, sent)
 	}
 
 	// A failure comes back at once, recorded, and isn't retried.

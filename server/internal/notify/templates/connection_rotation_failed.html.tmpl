@@ -7,6 +7,5 @@
 <p>Lookout keeps trying.</p>
 {{if .SettingsURL -}}
 {{template "button" (button "Open the connection’s settings" .SettingsURL)}}
-<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="{{.SettingsURL}}" style="color:#b43b0a;">{{.SettingsURL}}</a></p>
 {{- end}}
 {{- end}}
