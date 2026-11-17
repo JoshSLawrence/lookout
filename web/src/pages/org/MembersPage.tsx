@@ -29,6 +29,7 @@ import {
   ErrorAlert,
   Field,
   Input,
+  Loading,
   PageHeader,
   Pill,
   SkeletonRows,
@@ -82,7 +83,17 @@ export function MembersPage() {
     });
   };
 
-  if (org.data && !isAdmin) return <AdminsOnly title="Members" />;
+  // Nothing for admins only until the role is known.
+  if (!org.data) {
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <PageHeader title="Members" />
+        <ErrorAlert error={org.error} />
+        {!org.isError && <Loading />}
+      </main>
+    );
+  }
+  if (!isAdmin) return <AdminsOnly title="Members" />;
 
   const pending = invitations.data?.filter((i) => i.status === "pending").length;
 

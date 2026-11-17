@@ -41,6 +41,7 @@ export function MemberSearch({
   const listId = useId();
   const [query, setQuery] = useState("");
   const [activeId, setActiveId] = useState<string>();
+  const [collapsed, setCollapsed] = useState(false);
   // One search once typing stops, not one per keystroke. memberSearchQuery
   // sends nothing until there are enough characters.
   const settled = useDebounced(query.trim(), MEMBER_SEARCH_DEBOUNCE_MS);
@@ -54,7 +55,10 @@ export function MemberSearch({
   const found = ready ? (search.data ?? []).filter((a) => !exclude?.has(a.id)) : [];
   // The member already picked stays listed while the search changes.
   const options = value && !found.some((a) => a.id === value.id) ? [value, ...found] : found;
-  const active = options.findIndex((a) => a.id === activeId);
+  // Whether the list shows: there's something in it, and Escape hasn't
+  // closed it since the last typing or arrow key.
+  const expanded = options.length > 0 && !collapsed;
+  const active = expanded ? options.findIndex((a) => a.id === activeId) : -1;
   const activeOption = options[active];
   const optionId = (a: AccountSummary) => `${listId}-${a.id}`;
 
@@ -72,14 +76,28 @@ export function MemberSearch({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      // Escape closes the list, then clears the text; focus stays here. The
+      // Dialog around it leaves Escape to it until both are done.
+      if (expanded) {
+        e.preventDefault();
+        setCollapsed(true);
+        setActiveId(undefined);
+      } else if (query !== "") {
+        e.preventDefault();
+        setQuery("");
+      }
+      return;
+    }
     if (options.length === 0) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      setCollapsed(false);
       const step = e.key === "ArrowDown" ? 1 : -1;
       const from = active === -1 ? (step === 1 ? -1 : options.length) : active;
       const next = options[Math.min(Math.max(from + step, 0), options.length - 1)];
       setActiveId(next?.id);
-    } else if (e.key === "Enter" && activeOption) {
+    } else if (e.key === "Enter" && expanded && activeOption) {
       // Enter picks the highlighted member, rather than submitting the form.
       e.preventDefault();
       pick(activeOption);
@@ -104,16 +122,19 @@ export function MemberSearch({
         <Input
           role="combobox"
           aria-autocomplete="list"
-          aria-expanded={options.length > 0}
+          aria-expanded={expanded}
           aria-controls={listId}
           aria-activedescendant={activeOption ? optionId(activeOption) : undefined}
           value={query}
+          // The API takes at most 100 characters.
+          maxLength={100}
           autoComplete="off"
           spellCheck={false}
           placeholder="Search members"
           onChange={(e) => {
             setQuery(e.target.value);
             setActiveId(undefined);
+            setCollapsed(false);
           }}
           onKeyDown={onKeyDown}
         />
@@ -122,7 +143,7 @@ export function MemberSearch({
         id={listId}
         role="listbox"
         aria-label={label}
-        hidden={options.length === 0}
+        hidden={!expanded}
         className="max-h-56 overflow-y-auto rounded-md border border-border bg-surface p-1"
       >
         {options.map((a) => {
@@ -170,7 +191,8 @@ export function MemberSearch({
         {status}
       </p>
       {limited ? (
-        <Callout tone="warning">
+        // An alert, so a screen reader says why the results stopped.
+        <Callout tone="warning" role="alert">
           <p>{rateLimitedMessage(limited.retryAfter)}</p>
         </Callout>
       ) : (

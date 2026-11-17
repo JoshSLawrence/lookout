@@ -326,6 +326,52 @@ describe("Teams", () => {
     });
   });
 
+  it("closes member search's results with Escape, then clears it, before closing the dialog", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({ accounts: [account(blake), account(dana)] }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    const box = within(dialog).getByRole("combobox", { name: "Organization member" });
+    expect(box).toHaveAttribute("maxlength", "100");
+    await userEvent.type(box, "in");
+    await within(dialog).findByRole("listbox", { name: "Organization member" });
+    await userEvent.keyboard("{ArrowDown}");
+    expect(box).toHaveAttribute("aria-activedescendant");
+
+    // The first Escape closes the list, and only the list.
+    await userEvent.keyboard("{Escape}");
+    expect(box).toHaveAttribute("aria-expanded", "false");
+    expect(box).not.toHaveAttribute("aria-activedescendant");
+    expect(within(dialog).queryByRole("listbox", { name: "Organization member" })).toBeNull();
+    expect(box).toHaveValue("in");
+    expect(box).toHaveFocus();
+    expect(dialog).toBeInTheDocument();
+
+    // An arrow key opens it again.
+    await userEvent.keyboard("{ArrowDown}");
+    expect(box).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+
+    // The second clears the search.
+    await userEvent.keyboard("{Escape}");
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Add a member to Payments" })).toBeInTheDocument();
+
+    // Then Escape is the dialog's again.
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
   it("deletes the Team only once its name is typed", async () => {
     const deleted: unknown[] = [];
     server.use(
@@ -588,11 +634,10 @@ describe("Teams for members who aren't Organization admins", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
     const box = within(dialog).getByRole("combobox", { name: "Organization member" });
     await userEvent.type(box, "da");
-    expect(
-      await within(dialog).findByText(
-        "You’ve searched a lot in a short time. Wait 7 seconds, then change the search to try again. Typing more of a name finds people in fewer searches.",
-      ),
-    ).toBeInTheDocument();
+    // An alert, so a screen reader says it as it appears.
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "You’ve searched a lot in a short time. Wait 7 seconds, then change the search to try again. Typing more of a name finds people in fewer searches.",
+    );
     // There's nothing to pick, so nothing to add.
     expect(box).toHaveAttribute("aria-expanded", "false");
     expect(within(dialog).queryByRole("listbox", { name: "Organization member" })).toBeNull();
