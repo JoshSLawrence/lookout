@@ -63,8 +63,8 @@ jobs:
       - name: Check web dependencies for known vulnerabilities
         run: mise run audit:web
 
-  # Not a required check yet: it fails until the web image's base has the
-  # fixes for the vulnerabilities it reports.
+  # Scans the images api, worker and web run. Not yet a required check in the
+  # branch ruleset.
   image-scan:
     needs: changes
     if: needs.changes.outputs.code == 'true'

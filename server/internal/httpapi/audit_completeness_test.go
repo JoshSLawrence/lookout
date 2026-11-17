@@ -720,11 +720,26 @@ var sensitiveLookingDetails = map[string]struct {
 	why string
 	ok  func(t *testing.T, h *harness, value any) bool
 }{
+	// Renaming it would leave the entries already written, which can't
+	// change, under the old name, and the web app's labels read it.
 	"clientSecret": {
-		why: "the client secret's display name, as Entra shows it, never its value",
+		why: "a client secret's display name, as Entra shows it (bindings, notes, cleanup); " +
+			`"replaced" in an Entra connection's changes; or a Subscription rule's {appRegistrationId, keyId}: never a value`,
 		ok: func(t *testing.T, h *harness, value any) bool {
-			name, isString := value.(string)
-			return value == nil || isString && h.count(`SELECT count(*) FROM client_secrets WHERE display_name = $1`, name) > 0
+			switch v := value.(type) {
+			case nil:
+				return true
+			case string:
+				return v == "replaced" || h.count(`SELECT count(*) FROM client_secrets WHERE display_name = $1`, v) > 0
+			case map[string]any:
+				for k := range v {
+					if k != "appRegistrationId" && k != "keyId" {
+						return false
+					}
+				}
+				return true
+			}
+			return false
 		},
 	},
 }
