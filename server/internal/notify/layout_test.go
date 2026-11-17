@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"fmt"
 	"html"
 	"io/fs"
 	"regexp"
@@ -31,7 +32,8 @@ func TestEmailFrame(t *testing.T) {
 				`<!--[if mso]><table role="presentation" width="600"`,
 				`<div role="article" aria-roledescription="email" aria-label="`,
 				`" lang="en" dir="ltr">`,
-				"Lookout sent this to " + sampleTo + " through Contoso’s Mail connection.",
+				"Lookout sent this to " + sampleTo + " through ",
+				"’s Mail connection.",
 				`<a class="lo-link" href="` + sampleBaseURL + `/account" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a>`,
 				`<a class="lo-link" href="` + sampleBaseURL + `" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>`,
 			} {
@@ -63,6 +65,33 @@ func TestLayoutTablesArePresentation(t *testing.T) {
 	for _, table := range append(regexp.MustCompile(`<table[^>]*>`).FindAllString(string(src), -1), string(msoOpen)) {
 		if !strings.Contains(table, `role="presentation"`) {
 			t.Errorf("a layout table has no role=\"presentation\": %s", table)
+		}
+	}
+}
+
+// TestFrameEscapes: the frame escapes the Organization name and subject
+// wherever it shows them: <title>, the article's label, the header and the
+// footer. The hostile_names golden file shows the result.
+func TestFrameEscapes(t *testing.T) {
+	i := slices.IndexFunc(samples(), func(s sample) bool { return s.name == "hostile_names" })
+	if i < 0 {
+		t.Fatal("no hostile_names sample")
+	}
+	h := renderSample(t, samples()[i]).HTML
+	const escaped = "Contoso &lt;R&amp;D&gt; &#34;Labs&#34;"
+	for _, want := range []string{
+		"<title>Lookout test email for " + escaped + "</title>",
+		`aria-label="Lookout test email for ` + escaped + `"`,
+		`color:#6f685f;">` + escaped + "</td>",
+		"through " + escaped + "’s Mail connection.",
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("the HTML doesn't have %q", want)
+		}
+	}
+	for _, raw := range []string{hostileOrg, "<R&D>", `"Labs"`, "<Morgan>"} {
+		if strings.Contains(h, raw) {
+			t.Errorf("the HTML has %q unescaped", raw)
 		}
 	}
 }
@@ -150,6 +179,47 @@ func TestDarkModeCoversEveryColour(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestColourDecl checks the colour checks themselves: a colour that isn't
+// hex, which no token can match, fails, as does a hex colour in a property
+// no email class switches.
+func TestColourDecl(t *testing.T) {
+	for _, c := range []struct {
+		prop, value, property string
+		hexes                 []string
+		fails                 bool
+	}{
+		{"color", "#1C1917", propColor, []string{"#1c1917"}, false},
+		{"color", "#fff", propColor, []string{"#ffffff"}, false},
+		{"background-color", "#f7f5f2 !important", propBackground, []string{"#f7f5f2"}, false},
+		{"border", "1px solid #e4e1dc", propBorder, []string{"#e4e1dc"}, false},
+		{"border-left", "3px solid #e4e1dc", propBorder, []string{"#e4e1dc"}, false},
+		{"border-radius", "14px", "", nil, false},
+		{"border-collapse", "separate", "", nil, false},
+		{"padding", "24px", "", nil, false},
+		{"color", "white", "", nil, true},
+		{"color", "inherit", "", nil, true},
+		{"background", "rgb(0,0,0)", "", nil, true},
+		{"background-color", "rgba(0, 0, 0, 0.5)", "", nil, true},
+		{"border", "1px solid red", "", nil, true},
+		{"border-top-color", "transparent", "", nil, true},
+		{"outline", "1px solid #c2410c", "", nil, true},
+	} {
+		property, hs, err := colourDecl(c.prop, c.value)
+		if (err != nil) != c.fails {
+			t.Errorf("colourDecl(%s: %s) error = %v, want failure %t", c.prop, c.value, err, c.fails)
+			continue
+		}
+		if property != c.property || !slices.Equal(hs, c.hexes) {
+			t.Errorf("colourDecl(%s: %s) = %q, %v, want %q, %v", c.prop, c.value, property, hs, c.property, c.hexes)
+		}
+	}
+	for value, ok := range map[string]bool{"#ea580c": true, "#EA580C": true, "#fff": true, "white": false, "rgb(0,0,0)": false, "#ea58": false} {
+		if hexOnlyRE.MatchString(value) != ok {
+			t.Errorf("bgcolor %q accepted = %t, want %t", value, !ok, ok)
+		}
 	}
 }
 
@@ -285,21 +355,21 @@ func elementColours(t *testing.T, dark map[string]map[string]string, raw, attrs 
 		case "class":
 			classes = strings.Fields(a[2])
 		case "bgcolor":
+			if !hexOnlyRE.MatchString(a[2]) {
+				t.Errorf("%s sets bgcolor to %q: use a token's hex value, with the class that switches it", raw, a[2])
+				continue
+			}
 			uses = append(uses, use{propBackground, normalizeHex(a[2])})
 		case "style":
 			for _, d := range declRE.FindAllStringSubmatch(html.UnescapeString(a[2]), -1) {
 				prop := strings.ToLower(strings.TrimSpace(d[1]))
-				for _, hex := range hexes(" " + d[2]) {
-					switch {
-					case prop == "color":
-						uses = append(uses, use{propColor, hex})
-					case prop == "background" || prop == "background-color":
-						uses = append(uses, use{propBackground, hex})
-					case strings.HasPrefix(prop, "border"):
-						uses = append(uses, use{propBorder, hex})
-					default:
-						t.Errorf("%s sets a colour in %s, which no email class can switch: %s", raw, prop, d[0])
-					}
+				property, hs, err := colourDecl(prop, d[2])
+				if err != nil {
+					t.Errorf("%s: %v", raw, err)
+					continue
+				}
+				for _, hex := range hs {
+					uses = append(uses, use{property, hex})
 				}
 			}
 		}
@@ -322,6 +392,47 @@ func elementColours(t *testing.T, dark map[string]map[string]string, raw, attrs 
 		}
 	}
 	return color, background
+}
+
+var (
+	hexOnlyRE = regexp.MustCompile(`(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$`)
+	// nonColourWordRE matches the words a colour property's value may hold
+	// besides a hex colour: lengths and border styles.
+	nonColourWordRE = regexp.MustCompile(`(?i)^(?:0|\d*\.?\d+(?:px|em|rem|%)|none|solid|dashed|dotted|double|!important)$`)
+)
+
+// colourDecl reads a CSS declaration. For a property that takes a colour
+// (color, background*, border* other than its radius, width, style,
+// collapse and spacing), it returns the email class property it is and
+// its hex colours, and an error for any other word in the value, such as
+// white or rgb(0,0,0), which a test can't match to a token. For any other
+// property it returns "" and an error if the value holds a hex colour.
+func colourDecl(prop, value string) (property string, hexColours []string, err error) {
+	switch {
+	case prop == "color":
+		property = propColor
+	case strings.HasPrefix(prop, "background"):
+		property = propBackground
+	case strings.HasPrefix(prop, "border") && !strings.HasSuffix(prop, "-radius") && !strings.HasSuffix(prop, "-width") &&
+		!strings.HasSuffix(prop, "-style") && prop != "border-collapse" && prop != "border-spacing":
+		property = propBorder
+	}
+	if property == "" {
+		if hs := hexes(" " + value); len(hs) > 0 {
+			return "", nil, fmt.Errorf("%s sets a colour, %s, which no email class can switch", prop, hs[0])
+		}
+		return "", nil, nil
+	}
+	for _, word := range strings.Fields(value) {
+		switch {
+		case hexOnlyRE.MatchString(word):
+			hexColours = append(hexColours, normalizeHex(word))
+		case nonColourWordRE.MatchString(word):
+		default:
+			return "", nil, fmt.Errorf("%s: %s has %q, which isn't a hex colour: use a token's hex value, with the class that switches it", prop, strings.TrimSpace(value), word)
+		}
+	}
+	return property, hexColours, nil
 }
 
 // classToken returns the class of classes that sets property to a token

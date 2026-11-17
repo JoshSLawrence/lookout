@@ -27,6 +27,8 @@ const (
 	sampleEntraConnURL = sampleBaseURL + "/o/contoso/settings/entra-tenants"
 	sampleMailConnURL  = sampleBaseURL + "/o/contoso/settings/mail"
 	sampleTeamListURL  = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
+	// hostileOrg is an Organization name with characters HTML must escape.
+	hostileOrg = `Contoso <R&D> "Labs"`
 )
 
 // sample is one email of the sample set.
@@ -188,6 +190,9 @@ func samples() []sample {
 			AccountURL: sampleBaseURL + "/account",
 		}},
 		{"mail_connection_test", KindMailConnectionTest, TestData{OrganizationName: "Contoso", SentBy: "Alex Morgan"}},
+		// An Organization name, and so a subject, that HTML must escape: in
+		// the <title>, the article's label, the header and the footer.
+		{"hostile_names", KindMailConnectionTest, TestData{OrganizationName: hostileOrg, SentBy: `Alex "Al" <Morgan> & co`}},
 		{"team_digest", KindTeamDigest, sampleDigest("Payments", "weekly", sampleBaseURL+"/o/contoso/teams/1")},
 		{"team_digest_empty", KindTeamDigest, emptyDigest()},
 		{"organization_digest", KindOrganizationDigest, sampleDigest("", "daily", sampleBaseURL+"/account")},
