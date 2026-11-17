@@ -6,16 +6,34 @@ import { defineConfig, devices } from "@playwright/test";
 const baseURL = process.env.LOOKOUT_E2E_BASE_URL ?? "http://localhost:8080";
 
 // The component gallery, /dev/components, exists only in development, so
-// the components project runs against a Vite dev server of its own. Its
+// the components projects run against a Vite dev server of their own. Its
 // port follows the stack's web port, so parallel worktrees, which each have
 // their own, don't collide.
 const galleryPort = Number(
   process.env.LOOKOUT_E2E_GALLERY_PORT ?? Number(process.env.LOOKOUT_WEB_PORT ?? "8080") + 15,
 );
 
+// The screenshot tests, tagged @visual, run in the visual projects, whose
+// browser is in the pinned Playwright container that `mise run test:e2e`
+// starts (mise-tasks/.lib/lookout.sh). So their baselines match on every
+// machine and in CI. The browser reaches the stack and the gallery on this
+// machine's localhost through the connection. Without the container those
+// tests fail, and say how to run them (e2e/helpers.ts).
+const screenshotBrowser = process.env.LOOKOUT_E2E_BROWSER_WS;
+const visual = {
+  ...devices["Desktop Chrome"],
+  connectOptions: screenshotBrowser
+    ? { wsEndpoint: screenshotBrowser, exposeNetwork: "<loopback>" }
+    : undefined,
+  locale: "en-US",
+  timezoneId: "UTC",
+};
+// No platform in the name: every baseline comes from the container.
+const visualSnapshots = "{testDir}/__screenshots__/{testFilePath}/{arg}{ext}";
+
 /**
- * Whether this run includes the components project: with no --project, or
- * with one naming it.
+ * Whether this run includes a components project: with no --project, or
+ * with one naming one.
  */
 function runsComponents(argv: string[]) {
   const projects = argv.flatMap((arg, i) => {
@@ -23,7 +41,11 @@ function runsComponents(argv: string[]) {
     if (arg === "--project") return argv[i + 1] === undefined ? [] : [argv[i + 1]];
     return [];
   });
-  return projects.length === 0 || projects.includes("components");
+  return (
+    projects.length === 0 ||
+    projects.includes("components") ||
+    projects.includes("components-visual")
+  );
 }
 
 export default defineConfig({
@@ -31,7 +53,6 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  snapshotPathTemplate: "{testDir}/__screenshots__/{testFilePath}/{arg}-{platform}{ext}",
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.01 } },
   use: {
     baseURL,
@@ -41,12 +62,28 @@ export default defineConfig({
     {
       name: "chromium",
       testIgnore: "components.spec.ts",
+      grepInvert: /@visual/,
       use: { ...devices["Desktop Chrome"] },
     },
     {
       name: "components",
       testMatch: "components.spec.ts",
+      grepInvert: /@visual/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${String(galleryPort)}` },
+    },
+    {
+      name: "visual",
+      testIgnore: "components.spec.ts",
+      grep: /@visual/,
+      snapshotPathTemplate: visualSnapshots,
+      use: visual,
+    },
+    {
+      name: "components-visual",
+      testMatch: "components.spec.ts",
+      grep: /@visual/,
+      snapshotPathTemplate: visualSnapshots,
+      use: { ...visual, baseURL: `http://localhost:${String(galleryPort)}` },
     },
   ],
   webServer: runsComponents(process.argv)

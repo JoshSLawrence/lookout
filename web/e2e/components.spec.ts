@@ -1,6 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { requireScreenshotBrowser } from "./helpers";
+
 // The component gallery, /dev/components, on the Vite dev server (see the
 // components project in playwright.config.ts): every UI component in every
 // variant, in both themes.
@@ -29,11 +31,10 @@ for (const theme of ["light", "dark"] as const) {
   test.describe(`in the ${theme} theme`, () => {
     test.use({ colorScheme: theme });
 
-    test("looks as it did", async ({ page }) => {
-      // Screenshots differ by platform, and only macOS baselines are
-      // committed so far; #71 adds Linux ones, rendered in a pinned
-      // container, for CI. Elsewhere a missing baseline would fail.
-      test.skip(process.platform !== "darwin", "Linux baselines come with #71");
+    // In the components-visual project, whose browser is in the pinned
+    // Playwright container that rendered the baseline.
+    test("looks as it did", { tag: "@visual" }, async ({ page }, testInfo) => {
+      requireScreenshotBrowser(testInfo);
       await page.setViewportSize({ width: 1280, height: 900 });
       await openGallery(page);
       await expect(page).toHaveScreenshot(`gallery-${theme}.png`, { fullPage: true });

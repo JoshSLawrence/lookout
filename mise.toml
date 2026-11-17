@@ -119,6 +119,12 @@ run = "gitleaks git --redact --verbose --no-banner ."
 description = "Run the Go, web and shell helper tests"
 depends = ["test:go", "test:web", "test:shell"]
 
+# The baselines render in the pinned Playwright container that
+# `mise run test:e2e` compares them in (mise-tasks/.lib/lookout.sh).
+[tasks."test:e2e:update-snapshots"]
+description = "Re-render the Playwright screenshot baselines, in the pinned Playwright container"
+run = [{ task = "test:e2e --update-snapshots" }]
+
 [tasks."test:web"]
 description = "Run the web unit tests (Vitest)"
 depends = ["deps:web"]

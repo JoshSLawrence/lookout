@@ -2,6 +2,7 @@
 #MISE description="Run the Playwright tests against the Compose stack in fake mode"
 #MISE depends=["deps:web"]
 #USAGE flag "--no-build" help="Use existing images instead of building them"
+#USAGE flag "--update-snapshots" help="Run only the screenshot tests, and rewrite the baselines that changed"
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -23,7 +24,16 @@ fi
 log_step "Playwright"
 cd web
 run pnpm exec playwright install chromium
+# The screenshot tests (tagged @visual) render in a pinned container, so
+# their baselines match on every machine; the rest use the local browser.
+start_screenshot_browser
 export LOOKOUT_E2E_BASE_URL="${LOOKOUT_E2E_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT}}"
 export LOOKOUT_E2E_MAILPIT_URL="${LOOKOUT_E2E_MAILPIT_URL:-http://localhost:${LOOKOUT_MAILPIT_UI_PORT}}"
-run pnpm exec playwright test
-log_ok "End-to-end tests passed. The stack is still running; stop it with 'docker compose down'."
+if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
+  run pnpm exec playwright test --project visual --project components-visual --update-snapshots=changed
+  log_ok "Screenshot baselines updated in web/e2e/__screenshots__. Review the changed images before committing them."
+else
+  run pnpm exec playwright test
+  log_ok "End-to-end tests passed."
+fi
+log_info "The stack is still running; stop it with 'docker compose down'."
