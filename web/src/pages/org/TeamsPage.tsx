@@ -105,7 +105,14 @@ export function TeamsPage() {
           </>
         )
       ) : list.data.teams.length === 0 ? (
-        <NoTeams q={search.q} mine={mine === true} onShowAll={showAll} />
+        <NoTeams
+          q={search.q}
+          mine={mine === true}
+          onClearSearch={() => {
+            setSearch({ ...search, q: undefined });
+          }}
+          onShowAll={showAll}
+        />
       ) : (
         <>
           <TeamTable orgSlug={orgSlug} teams={list.data.teams} />
@@ -244,10 +251,13 @@ function ToggleChip({
 function NoTeams({
   q,
   mine,
+  onClearSearch,
   onShowAll,
 }: {
   q: string | undefined;
   mine: boolean;
+  /** Clears the search, keeping the toggle as it is. */
+  onClearSearch: () => void;
   onShowAll: () => void;
 }) {
   if (q !== undefined) {
@@ -256,7 +266,7 @@ function NoTeams({
         icon={SearchX}
         title="Nothing matches"
         action={
-          <Button variant="primary" size="sm" onClick={onShowAll}>
+          <Button variant="primary" size="sm" onClick={onClearSearch}>
             Clear filters
           </Button>
         }

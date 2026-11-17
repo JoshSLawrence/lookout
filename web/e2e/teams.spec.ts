@@ -157,7 +157,7 @@ test("search the Teams, and switch between Your Teams and All Teams", async ({ p
     expect(await axeViolations(page)).toEqual([]);
   }
 
-  // Nothing matches; Clear filters goes back to every Team.
+  // Nothing matches; Clear filters clears the search and stays on All Teams.
   await search.fill("nothing-like-this");
   await expect(main.getByText("Nothing matches")).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {

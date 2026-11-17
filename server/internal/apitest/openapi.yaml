@@ -103,6 +103,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Meta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/auth/login:
     get:
       operationId: startSignIn
@@ -155,6 +157,8 @@ paths:
               description: The short-lived `__Host-lookout_signin` cookie, unless the redirect is to the public base URL.
               schema:
                 type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "429":
           description: |
             This client IP started signing in too often, and the request asked
@@ -308,6 +312,8 @@ paths:
       responses:
         "204":
           description: Signed out.
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -325,6 +331,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/default-organization:
@@ -370,6 +378,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MyInvitationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/teams:
@@ -389,6 +399,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MyTeamList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/invitations/{invitationId}/accept:
@@ -1252,6 +1264,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuditActions"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -3169,6 +3183,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrganizationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3220,6 +3236,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PlatformOperatorList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3441,7 +3459,10 @@ components:
         type: string
   responses:
     BadRequest:
-      description: The request doesn't match this API.
+      description: >-
+        The request doesn't match this API. Every operation answers this
+        when its path, query string or JSON body has text that isn't valid
+        UTF-8 or that contains a NUL character.
       content:
         application/json:
           schema:

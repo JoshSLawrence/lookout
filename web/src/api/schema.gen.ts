@@ -3304,7 +3304,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description The request doesn't match this API. */
+        /** @description The request doesn't match this API. Every operation answers this when its path, query string or JSON body has text that isn't valid UTF-8 or that contains a NUL character. */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -3459,6 +3459,7 @@ export interface operations {
                     "application/json": components["schemas"]["Meta"];
                 };
             };
+            400: components["responses"]["BadRequest"];
         };
     };
     startSignIn: {
@@ -3483,6 +3484,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             /**
              * @description This client IP started signing in too often, and the request asked
              *     for JSON. The code is `too_many_attempts`, and the message says
@@ -3578,6 +3580,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -3600,6 +3603,7 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -3647,6 +3651,7 @@ export interface operations {
                     "application/json": components["schemas"]["MyInvitationList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -3668,6 +3673,7 @@ export interface operations {
                     "application/json": components["schemas"]["MyTeamList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -4434,6 +4440,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuditActions"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };
@@ -5947,6 +5954,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -5997,6 +6005,7 @@ export interface operations {
                     "application/json": components["schemas"]["PlatformOperatorList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };

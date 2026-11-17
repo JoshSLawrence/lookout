@@ -152,9 +152,15 @@ describe("The Teams list", () => {
     expect(new URLSearchParams(window.location.search).get("q")).toBe("roll");
     expect(asked.at(-1)?.get("q")).toBe("roll");
 
+    // Clear filters clears the search, and keeps the toggle on Your Teams.
     await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("3 Teams · All Teams");
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 Team · Your Teams$/);
+    });
+    expect(screen.getByRole("link", { name: "Payments" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Team name contains" })).toHaveValue("");
+    expect(new URLSearchParams(window.location.search).get("mine")).toBe("true");
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
   });
 
   it("says when the list is cut short", async () => {

@@ -273,7 +273,11 @@ func TestListTeamsValidation(t *testing.T) {
 	o := newTeamOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	b := h.signedIn("member")
-	for _, q := range []string{"q=" + strings.Repeat("x", 101), "limit=0", "limit=501", "limit=ten", "mine=yes"} {
+	for _, q := range []string{
+		"q=" + strings.Repeat("x", 101), "limit=0", "limit=501", "limit=ten", "mine=yes",
+		// Text Postgres can't store.
+		"q=%00", "q=pay%FF",
+	} {
 		wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?"+q), http.StatusBadRequest, "bad_request")
 	}
 }

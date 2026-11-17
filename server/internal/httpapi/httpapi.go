@@ -103,7 +103,7 @@ func Register(mux *http.ServeMux, s *Server) {
 		// values.
 		Middlewares: []api.MiddlewareFunc{s.authorize},
 	})
-	mux.Handle("/api/", s.sessions(routes))
+	mux.Handle("/api/", s.validText(routes, s.sessions(routes)))
 }
 
 // NewHandler returns a handler serving only the API routes.
