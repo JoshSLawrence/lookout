@@ -43,6 +43,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -93,8 +94,8 @@ type harness struct {
 	// selfRotator looks after connection client secrets, as the worker
 	// does; checkSelfRotations runs it.
 	selfRotator *selfrotation.Rotator
-	// hooks run in the middle of the rotator's calls to Entra and Key
-	// Vault.
+	// hooks run in the middle of the rotator's and the self-rotator's
+	// calls to Entra and Key Vault.
 	hooks *hooks
 	// writes records every call Lookout makes to Entra's addPassword and
 	// removePassword, and to Key Vault, from the API, the rotator and the
@@ -151,6 +152,9 @@ type harnessOptions struct {
 	// memberSearches, if set, rate-limits member searches. Most tests
 	// search too little to need it.
 	memberSearches *ratelimit.Keyed
+	// auditExports, if set, caps the audit log downloads streaming at
+	// once. Otherwise the cap is the API's, for the pool.
+	auditExports *httpapi.AuditExportLimiter
 	// clientIP finds each request's client IP.
 	clientIP clientip.Resolver
 }
@@ -235,9 +239,10 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	syncer := entra.NewSyncer(pool, keys, reach, nil, log)
 	syncer.OnSynced = rotator.Reconcile
+	syncer.SignInClientID = uuid.MustParse(cfg.SignInClientID)
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
-		Keys: keys, Graph: reach, Recorder: recorder, PublicBaseURL: base, Log: log,
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, Recorder: recorder, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -245,12 +250,16 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
 
 	digestSettings := digest.New(pool, log)
+	if opts.auditExports == nil {
+		opts.auditExports = httpapi.NewAuditExportLimiter(pool.Config().MaxConns)
+	}
 	h := httpapi.NewHandler(&httpapi.Server{
-		Version:       "1.2.3",
-		Log:           log,
-		PublicBaseURL: base,
-		Identity:      idp,
-		Sessions:      sessions,
+		Version:        "1.2.3",
+		Log:            log,
+		PublicBaseURL:  base,
+		SignInClientID: uuid.MustParse(cfg.SignInClientID),
+		Identity:       idp,
+		Sessions:       sessions,
 		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
 			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: base})),
 		Entra:           entraTenants,
@@ -262,8 +271,10 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
+		Orphans:         orphans.New(pool),
 		SignInStarts:    opts.signInStarts,
 		MemberSearches:  opts.memberSearches,
+		AuditExports:    opts.auditExports,
 		ClientIP:        opts.clientIP,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
@@ -456,7 +467,14 @@ var fakeLink = regexp.MustCompile(`href="([^"]+)" data-identity="([a-z]+)"`)
 // the callback URL for the identity with key.
 func (h *harness) startSignIn(c *http.Client, key string) string {
 	h.t.Helper()
-	res := h.get(c, "/api/v1/auth/login")
+	return h.startSignInAt(c, "/api/v1/auth/login", key)
+}
+
+// startSignInAt is startSignIn from login, a GET /auth/login target with
+// its query.
+func (h *harness) startSignInAt(c *http.Client, login, key string) string {
+	h.t.Helper()
+	res := h.get(c, login)
 	wantStatus(h.t, res, http.StatusFound)
 	h.lastLogin = res
 	page := h.get(c, res.Header.Get("Location"))

@@ -398,10 +398,13 @@ RETURNING b.id, b.app_registration_id;
 -- worker to confirm with Graph before marking them broken. A sync can
 -- briefly miss a client secret a rotation has just created: one that read
 -- Entra before the rotation and wrote after it, or one that a lagging
--- Graph read answered. So one counts only once the Entra tenant's latest
--- sync, which succeeded, started more than grace_secs after the binding
--- began to manage it; and never while a rotation or cleanup holds the
--- binding's lease, younger than lease_secs.
+-- Graph read answered. So one counts only once Lookout looked at the app
+-- registration's client secrets more than grace_secs after the binding
+-- began to manage it: the Entra tenant's latest sync, which succeeded,
+-- started then, or a re-read that read the app registration did, so a
+-- tenant whose syncs keep failing still gets Broken detection. And never
+-- while a rotation or cleanup holds the binding's lease, younger than
+-- lease_secs.
 SELECT b.id, b.app_registration_id, a.object_id, c.key_id
 FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
@@ -412,8 +415,11 @@ WHERE a.entra_tenant_id = sqlc.arg(entra_tenant_id)::uuid
   AND NOT EXISTS (
       SELECT 1 FROM client_secrets s WHERE s.app_registration_id = b.app_registration_id AND s.key_id = c.key_id
   )
-  AND t.last_sync_started_at IS NOT NULL AND t.last_sync_succeeded_at >= t.last_sync_started_at
-  AND t.last_sync_started_at > c.added_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
+  AND (
+      (t.last_sync_started_at IS NOT NULL AND t.last_sync_succeeded_at >= t.last_sync_started_at
+          AND t.last_sync_started_at > c.added_at + make_interval(secs => sqlc.arg(grace_secs)::integer))
+      OR a.client_secrets_reread_at > c.added_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
+  )
   AND NOT (b.rotation_started_at IS NOT NULL
       AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))
 ORDER BY b.id;

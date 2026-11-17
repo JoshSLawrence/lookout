@@ -52,6 +52,16 @@ type RereadResult struct {
 	// reconciles the Rotation bindings when it finishes, and the next
 	// cleanup run re-reads.
 	SyncBusy bool
+	// Live is what Graph said of each app registration it read, for the
+	// orphan sweep that follows, so it needn't read them again.
+	Live []LiveClientSecrets
+}
+
+// LiveClientSecrets are an app registration's client secrets, as a re-read
+// read them live from Graph.
+type LiveClientSecrets struct {
+	AppRegistrationID uuid.UUID
+	ClientSecrets     []azure.ClientSecret
 }
 
 // rereadOutcome is what Graph said of one app registration: its client
@@ -59,7 +69,7 @@ type RereadResult struct {
 // ready is false if it wasn't read at all.
 type rereadOutcome struct {
 	row      dbq.ListAppRegistrationsWithBindingsRow
-	keys     []uuid.UUID
+	secrets  []azure.ClientSecret
 	notFound bool
 	err      error
 	ready    bool
@@ -134,6 +144,7 @@ func (s *Syncer) RereadClientSecrets(ctx context.Context, tenantID uuid.UUID) (R
 					"app_registration_id", o.row.ID, "object_id", o.row.ObjectID, "error", o.err)
 			default:
 				res.Read++
+				res.Live = append(res.Live, LiveClientSecrets{AppRegistrationID: o.row.ID, ClientSecrets: o.secrets})
 			}
 		}
 		removed, err := s.writeReread(ctx, tenantID, outcomes)
@@ -210,10 +221,7 @@ func readOne(ctx, gctx context.Context, stop context.CancelCauseFunc, tg azure.T
 			stop(err)
 		}
 	default:
-		o.keys = make([]uuid.UUID, 0, len(a.ClientSecrets))
-		for _, cs := range a.ClientSecrets {
-			o.keys = append(o.keys, cs.KeyID)
-		}
+		o.secrets = a.ClientSecrets
 	}
 	return o
 }
@@ -255,8 +263,12 @@ func (s *Syncer) writeReread(ctx context.Context, tenantID uuid.UUID, outcomes [
 				if !o.ready || o.notFound || o.err != nil {
 					continue
 				}
+				keep := make([]uuid.UUID, 0, len(o.secrets))
+				for _, cs := range o.secrets {
+					keep = append(keep, cs.KeyID)
+				}
 				keys, err := q.DropClientSecretsGoneFromEntra(ctx, dbq.DropClientSecretsGoneFromEntraParams{
-					AppRegistrationID: o.row.ID, Keep: o.keys, MirroredBefore: o.row.ReadStartedAt.Add(-RereadGrace),
+					AppRegistrationID: o.row.ID, Keep: keep, MirroredBefore: o.row.ReadStartedAt.Add(-RereadGrace),
 				})
 				if err != nil {
 					return fmt.Errorf("drop the client secrets gone from Entra: %w", err)
@@ -266,6 +278,13 @@ func (s *Syncer) writeReread(ctx context.Context, tenantID uuid.UUID, outcomes [
 						"tenant_id", tenantID, "app_registration_id", o.row.ID, "key_id", k)
 				}
 				removed += len(keys)
+				// Broken detection counts this read, even while the Entra
+				// tenant's syncs fail.
+				if err := q.RecordClientSecretsReread(ctx, dbq.RecordClientSecretsRereadParams{
+					ID: o.row.ID, ReadStartedAt: o.row.ReadStartedAt,
+				}); err != nil {
+					return fmt.Errorf("record the re-read of the app registration: %w", err)
+				}
 			}
 			return nil
 		})

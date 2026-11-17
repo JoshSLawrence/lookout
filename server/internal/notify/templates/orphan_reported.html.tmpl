@@ -1,0 +1,25 @@
+{{define "content" -}}
+<h1 style="margin:0 0 16px;font-size:20px;">Orphaned client secret: {{.AppRegistrationName}}</h1>
+<p>Lookout found an orphaned client secret on the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}{{if .TeamName}}, claimed by the <strong>{{.TeamName}}</strong> Team{{end}}. Lookout created it, but never received its value, so no Key Vault secret{{if .Connection}} or Lookout connection{{end}} holds it: it’s a working credential that nothing uses.</p>
+<table style="border-collapse:collapse;margin:16px 0;font-size:14px;">
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Client secret</td><td>{{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}</td></tr>
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Key ID</td><td><code>{{.KeyID}}</code></td></tr>
+  {{- if .Hint}}
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Hint</td><td><code>{{.Hint}}</code></td></tr>
+  {{- end}}
+  {{- if .CreatedAt}}
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Created</td><td>{{date .CreatedAt}}</td></tr>
+  {{- end}}
+  {{- if .ExpiresAt}}
+  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Expiry</td><td>{{date .ExpiresAt}}</td></tr>
+  {{- end}}
+</table>
+<p>Your Organization’s Orphan handling is Report only, so Lookout left it in Entra. Lookout won’t email about this client secret again.</p>
+<p>Delete it in Entra, for example with the Azure CLI:</p>
+<p><code>az ad app credential delete --id {{.AppID}} --key-id {{.KeyID}}</code></p>
+<p>Or ask an Organization admin to set Orphan handling to Delete, on the Organization defaults page, and Lookout deletes it on its next cleanup run.</p>
+{{if .AppRegistrationURL -}}
+{{template "button" (button "Open the app registration" .AppRegistrationURL)}}
+<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Or open this link: <a class="lo-link" href="{{.AppRegistrationURL}}" style="color:#b43b0a;">{{.AppRegistrationURL}}</a></p>
+{{- end}}
+{{- end}}
