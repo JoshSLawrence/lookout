@@ -266,6 +266,13 @@ func (s *Syncer) writeReread(ctx context.Context, tenantID uuid.UUID, outcomes [
 						"tenant_id", tenantID, "app_registration_id", o.row.ID, "key_id", k)
 				}
 				removed += len(keys)
+				// Broken detection counts this read, even while the Entra
+				// tenant's syncs fail.
+				if err := q.RecordClientSecretsReread(ctx, dbq.RecordClientSecretsRereadParams{
+					ID: o.row.ID, ReadStartedAt: o.row.ReadStartedAt,
+				}); err != nil {
+					return fmt.Errorf("record the re-read of the app registration: %w", err)
+				}
 			}
 			return nil
 		})

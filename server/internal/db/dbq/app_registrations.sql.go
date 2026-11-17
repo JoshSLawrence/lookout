@@ -501,6 +501,24 @@ func (q *Queries) MarkAppRegistrationsDeletedExcept(ctx context.Context, arg Mar
 	return result.RowsAffected(), nil
 }
 
+const recordClientSecretsReread = `-- name: RecordClientSecretsReread :exec
+UPDATE app_registrations
+SET client_secrets_reread_at = greatest(client_secrets_reread_at, $1::timestamptz)
+WHERE id = $2
+`
+
+type RecordClientSecretsRereadParams struct {
+	ReadStartedAt time.Time
+	ID            uuid.UUID
+}
+
+// Records that a re-read that started at read_started_at read the app
+// registration's client secrets, unless a later one already has.
+func (q *Queries) RecordClientSecretsReread(ctx context.Context, arg RecordClientSecretsRereadParams) error {
+	_, err := q.db.Exec(ctx, recordClientSecretsReread, arg.ReadStartedAt, arg.ID)
+	return err
+}
+
 const setAppRegistrationOwners = `-- name: SetAppRegistrationOwners :execrows
 UPDATE app_registrations
 SET owner_object_ids = $1::uuid[], last_synced_at = now()

@@ -25,19 +25,20 @@ type Account struct {
 }
 
 type AppRegistration struct {
-	ID                   uuid.UUID
-	OrganizationID       uuid.UUID
-	EntraTenantID        uuid.UUID
-	ObjectID             uuid.UUID
-	AppID                uuid.UUID
-	DisplayName          string
-	CreatedInEntraAt     *time.Time
-	OwnerObjectIds       []uuid.UUID
-	DeletedInEntraAt     *time.Time
-	FirstSyncedAt        time.Time
-	LastSyncedAt         time.Time
-	RefreshedAt          *time.Time
-	ConnectionReleasedAt *time.Time
+	ID                    uuid.UUID
+	OrganizationID        uuid.UUID
+	EntraTenantID         uuid.UUID
+	ObjectID              uuid.UUID
+	AppID                 uuid.UUID
+	DisplayName           string
+	CreatedInEntraAt      *time.Time
+	OwnerObjectIds        []uuid.UUID
+	DeletedInEntraAt      *time.Time
+	FirstSyncedAt         time.Time
+	LastSyncedAt          time.Time
+	RefreshedAt           *time.Time
+	ConnectionReleasedAt  *time.Time
+	ClientSecretsRereadAt *time.Time
 }
 
 type AppRegistrationRotationDefault struct {

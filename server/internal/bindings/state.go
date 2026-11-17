@@ -27,8 +27,9 @@ const (
 )
 
 // BrokenGrace is how long after a binding begins to manage its current
-// client secret a sync must start before that client secret's absence
-// makes the binding broken. A sync that read Entra just before a rotation
+// client secret a sync, or a re-read of its app registration, must start
+// before that client secret's absence makes the binding broken. A sync
+// that read Entra just before a rotation
 // and wrote just after it, or a Graph read that lags the rotation's write,
 // misses a new client secret briefly; the next sync finds it.
 const BrokenGrace = 10 * time.Minute
@@ -42,9 +43,10 @@ const BrokenGrace = 10 * time.Minute
 //     emits one Deleted in Entra to their recipients.
 //   - It resumes the paused bindings of one restored in Entra.
 //   - It marks broken each binding whose current client secret the mirror
-//     no longer has, once the latest sync started BrokenGrace after the
-//     binding began to manage it, and Graph, read live, confirms it's gone,
-//     and emits Broken binding to its recipients.
+//     no longer has, once the latest sync, which succeeded, or a re-read
+//     of its app registration started BrokenGrace after the binding began
+//     to manage it, and Graph, read live, confirms it's gone, and emits
+//     Broken binding to its recipients.
 //   - It clears broken from each binding whose current client secret is in
 //     the mirror again.
 //
