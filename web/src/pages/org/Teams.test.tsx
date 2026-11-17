@@ -528,6 +528,7 @@ describe("Teams", () => {
       handlers.members(orgMembers),
       // What removing refreshes before it goes back to the members.
       handlers.claimRequests([]),
+      handlers.membershipRequests([]),
       handlers.entraTenants({ entraTenants: [] }),
       handlers.member({
         member: orgMember(blake, "member"),

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, ClaimRequest, Team } from "../../api/client";
-import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -221,33 +221,16 @@ describe("claiming an app registration", () => {
       within(section).getByRole("button", { name: "Cancel the claim request of Payments" }),
     ).toBeInTheDocument();
   });
-});
 
-describe("the Requests view", () => {
-  it("shows the pending count in the nav and approves with a reason", async () => {
-    const approved: unknown[] = [];
-    useOrg(contoso);
+  it("offers Cancel only where the API says the Account may cancel", async () => {
+    useOrg();
+    // Submitted by the signed-in Account, but no longer cancellable by it.
     server.use(
-      handlers.claimRequests([request]),
-      handlers.approveClaimRequest({ ...request, status: "approved" }, (r) => {
-        void r
-          .clone()
-          .json()
-          .then((b: unknown) => approved.push(b));
-      }),
+      handlers.appRegistration(detail({ claimRequests: [{ ...request, canCancel: false }] })),
     );
-    renderApp("/o/contoso/requests");
-    expect(await screen.findByRole("link", { name: "Requests, 1 pending" })).toBeInTheDocument();
-    const item = await screen.findByRole("listitem", {
-      name: "Payments’s request for Data Export",
-    });
-    expect(item).toHaveTextContent("Payments runs the nightly export.");
-    await userEvent.type(within(item).getByRole("textbox", { name: "Reason (optional)" }), "OK");
-    await userEvent.click(
-      within(item).getByRole("button", { name: "Approve Payments’s request for Data Export" }),
-    );
-    await waitFor(() => {
-      expect(approved).toEqual([{ reason: "OK" }]);
-    });
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    const section = await screen.findByRole("region", { name: "Pending claim requests" });
+    expect(section).toHaveTextContent("Payments runs the nightly export.");
+    expect(within(section).queryByRole("button", { name: /Cancel/ })).toBeNull();
   });
 });

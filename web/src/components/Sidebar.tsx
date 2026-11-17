@@ -27,8 +27,9 @@ import {
 import { useId, type ReactNode } from "react";
 
 import type { Role } from "../api/client";
-import { claimRequestsQuery, meQuery, orgQuery } from "../api/queries";
+import { claimRequestsQuery, meQuery, membershipRequestsQuery, orgQuery } from "../api/queries";
 import { roleLabel } from "../labels";
+import { toDecideCount } from "../requests";
 import { themeChoices, useTheme, type ThemeChoice } from "../theme";
 import {
   Button,
@@ -139,6 +140,7 @@ export function Sidebar({ onSignOut, signingOut }: { onSignOut: () => void; sign
             <NavItem to="/o/$orgSlug/teams" params={{ orgSlug: org.slug }} icon={Users}>
               Teams
             </NavItem>
+            <RequestsItem orgSlug={org.slug} />
             {/* The member directory is for Organization admins (ADR-0012). */}
             {org.role === "admin" && (
               <NavItem to="/o/$orgSlug/members" params={{ orgSlug: org.slug }} icon={User}>
@@ -174,10 +176,38 @@ export function Sidebar({ onSignOut, signingOut }: { onSignOut: () => void; sign
   );
 }
 
+/**
+ * Requests, counting the pending ones the Account may decide, as the API
+ * says, so the count shows only when there's something to do.
+ */
+function RequestsItem({ orgSlug }: { orgSlug: string }) {
+  const claims = useQuery(claimRequestsQuery(orgSlug, "pending"));
+  const memberships = useQuery(membershipRequestsQuery(orgSlug, "pending"));
+  const count = toDecideCount(claims.data, memberships.data);
+  return (
+    <NavItem
+      to="/o/$orgSlug/requests"
+      params={{ orgSlug }}
+      icon={Inbox}
+      // It starts with the visible text, "Requests 1". The space between
+      // them shows nowhere, but keeps them two words for checks of that.
+      aria-label={count > 0 ? `Requests, ${String(count)} to decide` : undefined}
+    >
+      Requests
+      {count > 0 && (
+        <>
+          {" "}
+          <span className="ml-auto min-w-[18px] rounded-pill bg-accent px-1.5 text-center text-[11px] leading-[18px] font-semibold text-accent-fg tabular-nums">
+            {count}
+          </span>
+        </>
+      )}
+    </NavItem>
+  );
+}
+
 /** The pages only Organization admins have. */
 function AdministrationGroup({ orgSlug }: { orgSlug: string }) {
-  const pending = useQuery(claimRequestsQuery(orgSlug, "pending"));
-  const count = pending.data?.length ?? 0;
   return (
     <NavGroup label="Administration">
       <NavItem to="/o/$orgSlug/invitations" params={{ orgSlug }} icon={Mail}>
@@ -194,24 +224,6 @@ function AdministrationGroup({ orgSlug }: { orgSlug: string }) {
       </NavItem>
       <NavItem to="/o/$orgSlug/deliveries" params={{ orgSlug }} icon={MailCheck}>
         Email deliveries
-      </NavItem>
-      <NavItem
-        to="/o/$orgSlug/requests"
-        params={{ orgSlug }}
-        icon={Inbox}
-        // It starts with the visible text, "Requests 1". The space between
-        // them shows nowhere, but keeps them two words for checks of that.
-        aria-label={count > 0 ? `Requests, ${String(count)} pending` : undefined}
-      >
-        Requests
-        {count > 0 && (
-          <>
-            {" "}
-            <span className="ml-auto min-w-[18px] rounded-pill bg-accent px-1.5 text-center text-[11px] leading-[18px] font-semibold text-accent-fg tabular-nums">
-              {count}
-            </span>
-          </>
-        )}
       </NavItem>
       <NavItem to="/o/$orgSlug/audit" params={{ orgSlug }} icon={ScrollText}>
         Audit log
