@@ -20,6 +20,7 @@ import {
 } from "../../api/queries";
 import { TeamActivity } from "../../components/Activity";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
+import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { SubscriptionsPanel } from "../../components/Subscriptions";
 import {
   Avatar,
@@ -205,6 +206,7 @@ export function TeamPage() {
               count: members.data?.length,
               content: (
                 <>
+                  <MembershipRequestsCallout orgSlug={orgSlug} teamId={teamId} className="mb-3" />
                   <ErrorAlert error={members.error} />
                   {!members.isError && (
                     <Table head={memberColumns} label={`Members of ${t.name}`}>

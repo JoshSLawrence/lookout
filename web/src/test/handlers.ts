@@ -488,6 +488,107 @@ export const handlers = {
       onRequest,
     ),
 
+  denyClaimRequest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", "post", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
+      200,
+      body,
+      onRequest,
+    ),
+
+  cancelClaimRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel",
+      200,
+      body,
+      onRequest,
+    ),
+
+  /** Answers GET membership-requests with pending for status=pending, and decided otherwise. */
+  membershipRequests: (
+    pending: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests",
+      "get",
+      200
+    >["membershipRequests"],
+    decided: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests",
+      "get",
+      200
+    >["membershipRequests"] = [],
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/membership-requests"), ({ request }) => {
+      const status = new URL(request.url).searchParams.get("status") ?? "pending";
+      return HttpResponse.json({ membershipRequests: status === "pending" ? pending : decided });
+    }),
+
+  approveMembershipRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve",
+      200,
+      body,
+      onRequest,
+    ),
+
+  /** Answers approving a Membership request with an error, such as 409 request_decided. */
+  approveMembershipRequestFails: (status: 403 | 404 | 409, code: string, message: string) =>
+    http.post(
+      apiPath("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve"),
+      () => HttpResponse.json({ code, message }, { status }),
+    ),
+
+  denyMembershipRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny",
+      200,
+      body,
+      onRequest,
+    ),
+
+  cancelMembershipRequest: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel",
+      "post",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel",
+      200,
+      body,
+      onRequest,
+    ),
+
   createRotationBinding: (
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings",

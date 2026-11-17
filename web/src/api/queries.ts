@@ -992,6 +992,65 @@ export async function cancelClaimRequest(orgSlug: string, claimRequestId: string
   );
 }
 
+// --- Membership requests ------------------------------------------------------
+
+/**
+ * Membership requests: pending ones, oldest first, or decided ones, newest
+ * first. Organization admins see every one; other members those to join
+ * the Teams they're a Team owner of, and their own.
+ */
+export const membershipRequestsQuery = (orgSlug: string, status: "pending" | "decided") =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "membership-requests", status],
+    queryFn: async () =>
+      unwrap(
+        "Loading Membership requests",
+        await api.GET("/api/v1/orgs/{orgSlug}/membership-requests", {
+          params: { path: { orgSlug }, query: { status, limit: 100 } },
+        }),
+      ).membershipRequests,
+    retry: retryTransient,
+  });
+
+/**
+ * Approves or denies a Membership request, as one of the Team's owners or
+ * an Organization admin, with an optional reason for the requester.
+ */
+export async function decideMembershipRequest(
+  orgSlug: string,
+  membershipRequestId: string,
+  decision: "approve" | "deny",
+  reason: string,
+) {
+  const params = { path: { orgSlug, membershipRequestId } };
+  const body = reason.trim() ? { reason: reason.trim() } : {};
+  return decision === "approve"
+    ? unwrap(
+        "Approving the Membership request",
+        await api.POST("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", {
+          params,
+          body,
+        }),
+      )
+    : unwrap(
+        "Denying the Membership request",
+        await api.POST("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny", {
+          params,
+          body,
+        }),
+      );
+}
+
+/** Withdraws your own pending Membership request. */
+export async function cancelMembershipRequest(orgSlug: string, membershipRequestId: string) {
+  return unwrap(
+    "Cancelling the Membership request",
+    await api.POST("/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel", {
+      params: { path: { orgSlug, membershipRequestId } },
+    }),
+  );
+}
+
 // --- Organization defaults ---------------------------------------------------
 
 export const orgDefaultsQuery = (orgSlug: string) =>
