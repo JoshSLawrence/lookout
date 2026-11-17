@@ -1,12 +1,11 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">Expiry unknown: {{.Connection}}</h1>
-<p>Lookout can’t tell when the client secret of {{.Connection}} in {{.OrganizationName}} expires, so it doesn’t rotate it.</p>
-<p style="margin:0;white-space:pre-wrap;border-left:3px solid #e7e5e4;padding-left:12px;">{{.Reason}}</p>
-{{if .SettingsURL -}}
-<p style="margin:24px 0;">
-  <a href="{{.SettingsURL}}" style="display:inline-block;background:#ea580c;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;">Open the connection’s settings</a>
-</p>
-<p style="font-size:14px;color:#57534e;">Or open this link: <a href="{{.SettingsURL}}">{{.SettingsURL}}</a></p>
+{{define "preheader"}}Lookout can’t tell when the client secret of {{.Connection}} expires, so it doesn’t rotate it.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "warning" "Expiry unknown") (withoutArticle .Connection))}}
+{{template "title" (printf "Lookout can’t tell when the client secret of %s expires" .Connection)}}
+{{template "lede" (rich (printf "Lookout doesn’t know when the client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName) ",")) "") " expires, so it doesn’t rotate it.")}}
+{{template "callout" (callout "warning" "Why" .Reason)}}
+{{- if .SettingsURL}}
+{{template "button" (button "Open the connection’s settings" .SettingsURL)}}
 {{- end}}
 {{- end}}
-{{template "layout" .}}

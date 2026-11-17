@@ -1,17 +1,19 @@
-Broken binding: {{.AppRegistrationName}}
+{{define "title"}}A Rotation binding of {{.AppRegistrationName}} is broken{{end}}
 
-The current client secret (key ID {{.MissingKeyID}}) of the Rotation binding
-{{.KeyVaultSecretName}} in {{.VaultURI}}, on the app registration
-{{.AppRegistrationName}} in {{.OrganizationName}}, for the {{.TeamName}} Team, no
-longer exists in Entra. Something outside Lookout removed it, so the value in
-that Key Vault secret no longer works.
+{{- define "body" -}}
+The current client secret of the Rotation binding that writes to the Key Vault secret {{.KeyVaultSecretName}}, on the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, no longer exists in Entra.
 
-Lookout has stopped rotating this binding and cleaning up its superseded
-client secrets until a Team owner repairs it, from the app registration's page:
-either rotate now, which writes a new client secret to the vault, or adopt
-another existing client secret whose value the vault already holds.
-{{if .AppRegistrationURL}}
+{{deflist
+  (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
+  (row "Missing key ID" "mono" .MissingKeyID)}}
+
+Something outside Lookout removed it, so the value in that Key Vault secret no longer works. Lookout has stopped rotating this binding and cleaning up its superseded client secrets until a Team owner repairs it.
+
+{{h2 "How to repair it"}}
+From the app registration’s page, either rotate now, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds.
+{{- if .AppRegistrationURL}}
+
 Open the app registration:
-
 {{.AppRegistrationURL}}
-{{end}}
+{{- end}}
+{{- end}}

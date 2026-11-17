@@ -1,0 +1,66 @@
+Lookout · Contoso
+
+Organization digest for Contoso
+===============================
+
+Daily digest · Contoso · times in America/New_York
+
+What happened across Contoso, and what’s due before the next digest.
+
+Since the last digest
+---------------------
+Sun 15 Nov – Mon 16 Nov, 04:46 EST
+Rotations 1 · Expired client secrets 1 · Broken bindings 1 · Deleted in
+Entra 1
+
+Mon 16 Nov, 03:46 · Rotated · Payroll API (Payments Team)
+  Rotated into the Key Vault secret payroll-client-secret in
+  https://contoso-payments.vault.azure.net/. The new client secret has
+  key ID 5f0c0000-0000-4000-8000-000000000001.
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Mon 16 Nov, 00:46 · Broken binding · Ledger Export (Finance Team)
+  The current client secret (key ID
+  9a8b0000-0000-4000-8000-000000000002) of the Key Vault secret
+  ledger-export is gone from Entra, so the Rotation binding is broken.
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Sun 15 Nov, 19:46 · Expired · Legacy Reporting
+  The unmanaged client secret reporting-2025 (key ID
+  9a8b0000-0000-4000-8000-000000000002) expired.
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Sun 15 Nov, 08:46 · Deleted in Entra · Fabrikam Connector (Payments
+Team)
+  Deleted in Entra, so its Rotation bindings are paused: fabrikam-sync
+  in https://contoso-payments.vault.azure.net/. Unless it's restored,
+  Lookout drops it on 16 Dec 2026.
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Open the audit log:
+https://lookout.contoso.example/o/contoso/audit
+
+Lookout couldn’t read 1 more event, so it’s left out. Check the audit
+log:
+https://lookout.contoso.example/o/contoso/audit
+
+Coming up before the next digest
+--------------------------------
+Until Tue 17 Nov, 04:46 EST
+Cleanups 1
+
+Mon 16 Nov, 10:46 · Cleanup · Payroll API (Payments Team)
+  Cleanup deletes the superseded client secret payroll-prod (key ID
+  9a8b0000-0000-4000-8000-000000000002) of the Key Vault secret
+  payroll-client-secret from Entra when it expires.
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Open the master list:
+https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you chose to receive the Organization digest.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

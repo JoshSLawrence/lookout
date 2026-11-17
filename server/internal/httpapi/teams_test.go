@@ -196,6 +196,166 @@ func TestMyTeams(t *testing.T) {
 	wantStatus(t, h.get(newBrowser(t, h.srv), "/api/v1/me/teams"), http.StatusUnauthorized)
 }
 
+// TestListTeamsFilters filters the Teams list by name and by the
+// signed-in Account's own Teams, and bounds it, counting every match.
+func TestListTeamsFilters(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	h.createTeam(o.blake, "contoso", "Payments")
+	h.createTeam(o.blake, "contoso", "Payroll")
+	h.createTeam(o.avery, "contoso", "Identity")
+	h.createTeam(o.avery, "contoso", "Pay 100%_ups")
+	// Another Organization's Team never shows.
+	h.createOrg(o.avery, "Fabrikam", "fabrikam")
+	h.createTeam(o.avery, "fabrikam", "Payments")
+
+	list := func(b *browser, query string) api.TeamList {
+		t.Helper()
+		res := h.get(b.Client, "/api/v1/orgs/contoso/teams?"+query)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.TeamList](t, res)
+	}
+	names := func(l api.TeamList) []string {
+		out := make([]string, len(l.Teams))
+		for i, team := range l.Teams {
+			out[i] = team.Name
+		}
+		return out
+	}
+	everyTeam := []string{"Identity", "Pay 100%_ups", "Payments", "Payroll"}
+	for _, tc := range []struct {
+		who   *browser
+		query string
+		want  []string
+		total int
+	}{
+		{o.dana, "", everyTeam, 4},
+		{o.dana, "q=PAY", []string{"Pay 100%_ups", "Payments", "Payroll"}, 3},
+		{o.dana, "q=" + url.QueryEscape("  roll "), []string{"Payroll"}, 1},
+		// % and _ match themselves, not any characters.
+		{o.dana, "q=" + url.QueryEscape("%_"), []string{"Pay 100%_ups"}, 1},
+		{o.dana, "q=" + url.QueryEscape("y_"), []string{}, 0},
+		{o.blake, "mine=true", []string{"Payments", "Payroll"}, 2},
+		{o.blake, "mine=false", everyTeam, 4},
+		{o.blake, "mine=true&q=ments", []string{"Payments"}, 1},
+		{o.avery, "mine=true&q=pay", []string{"Pay 100%_ups"}, 1},
+		// An Account on no Team has none of its own.
+		{o.dana, "mine=true", []string{}, 0},
+		// The limit cuts the list short; total still counts every match.
+		{o.dana, "q=pay&limit=2", []string{"Pay 100%_ups", "Payments"}, 3},
+		{o.dana, "limit=500", everyTeam, 4},
+	} {
+		got := list(tc.who, tc.query)
+		if !slices.Equal(names(got), tc.want) || got.Total != tc.total {
+			t.Errorf("as %s, %q: %v (total %d), want %v (total %d)",
+				h.meOf(tc.who).Account.DisplayName, tc.query, names(got), got.Total, tc.want, tc.total)
+		}
+		if got.Teams == nil {
+			t.Errorf("as %s, %q: teams is null, want an array", h.meOf(tc.who).Account.DisplayName, tc.query)
+		}
+	}
+
+	// The default limit is 200, and a search of 100 characters is allowed.
+	for range 201 - len(everyTeam) {
+		h.createTeam(o.avery, "contoso", "Team "+uuid.NewString())
+	}
+	if got := list(o.dana, ""); len(got.Teams) != 200 || got.Total != 201 {
+		t.Errorf("default limit: %d Teams of %d, want 200 of 201", len(got.Teams), got.Total)
+	}
+	if got := list(o.dana, "q="+url.QueryEscape(strings.Repeat("é", 100))); len(got.Teams) != 0 || got.Total != 0 {
+		t.Errorf("100-character search: %d Teams of %d, want none", len(got.Teams), got.Total)
+	}
+}
+
+// TestTeamsPastTheListLimit reaches every Team of an Organization with more
+// Teams than one list holds: by name, among the asking Account's own Teams,
+// and by ID, each saying whether the Account can manage it. Pickers rely on
+// these rather than on one list of every Team.
+func TestTeamsPastTheListLimit(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	// 600 Teams that Avery, the Organization admin, owns, written straight
+	// to the database: Team 0001 to Team 0600.
+	if _, err := h.pool.Exec(t.Context(), `
+		WITH org AS (SELECT id FROM organizations WHERE slug = 'contoso'),
+		made AS (
+			INSERT INTO teams (organization_id, name, created_by)
+			SELECT org.id, 'Team ' || lpad(n::text, 4, '0'), $1
+			FROM org, generate_series(1, 600) AS n
+			RETURNING id, organization_id
+		)
+		INSERT INTO team_members (team_id, organization_id, account_id, role)
+		SELECT id, organization_id, $1, 'owner' FROM made`, o.avery.accountID); err != nil {
+		t.Fatal(err)
+	}
+	// Blake owns only Zeta, the last Team by name.
+	zeta := h.createTeam(o.blake, "contoso", "Zeta")
+
+	list := func(b *browser, query string) api.TeamList {
+		t.Helper()
+		res := h.get(b.Client, "/api/v1/orgs/contoso/teams?"+query)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.TeamList](t, res)
+	}
+	has := func(l api.TeamList, id uuid.UUID) bool {
+		return slices.ContainsFunc(l.Teams, func(team api.Team) bool { return team.Id == id })
+	}
+
+	// One list holds at most 500 Teams, so Zeta isn't in the first.
+	if got := list(o.dana, "limit=500"); len(got.Teams) != 500 || got.Total != 601 || has(got, zeta.Id) {
+		t.Fatalf("limit=500: %d Teams of %d, Zeta listed %v; want 500 of 601 without Zeta", len(got.Teams), got.Total, has(got, zeta.Id))
+	}
+	// Blake's own Teams have it, and he can manage it.
+	if got := list(o.blake, "mine=true&limit=500"); len(got.Teams) != 1 || got.Total != 1 || got.Teams[0].Id != zeta.Id || !got.Teams[0].CanManage {
+		t.Errorf("Blake's own Teams: %+v, want only Zeta, which he can manage", got)
+	}
+	// A search finds any Team by name, past the first 500.
+	for _, tc := range []struct {
+		who       *browser
+		query     string
+		want      string
+		canManage bool
+	}{
+		{o.dana, "q=zeta", "Zeta", false},
+		{o.dana, "q=0577", "Team 0577", false},
+		// An Organization admin can manage every Team, even one she isn't on.
+		{o.avery, "q=ZETA", "Zeta", true},
+		{o.blake, "q=zeta&mine=true", "Zeta", true},
+	} {
+		got := list(tc.who, tc.query+"&limit=20")
+		if len(got.Teams) != 1 || got.Total != 1 || got.Teams[0].Name != tc.want || got.Teams[0].CanManage != tc.canManage {
+			t.Errorf("as %s, %q: %+v, want only %s with canManage %v",
+				h.meOf(tc.who).Account.DisplayName, tc.query, got, tc.want, tc.canManage)
+		}
+	}
+	// A lookup by ID names any Team, and says whether the Account can manage it.
+	for _, tc := range []struct {
+		who       *browser
+		canManage bool
+	}{{o.dana, false}, {o.blake, true}, {o.avery, true}} {
+		got := decode[api.Team](t, h.get(tc.who.Client, teamPath("contoso", zeta.Id)))
+		if got.Name != "Zeta" || got.CanManage != tc.canManage {
+			t.Errorf("as %s, GET Zeta: %q, canManage %v; want Zeta, %v",
+				h.meOf(tc.who).Account.DisplayName, got.Name, got.CanManage, tc.canManage)
+		}
+	}
+}
+
+// TestListTeamsValidation refuses filters out of bounds, with the spec's
+// error shape.
+func TestListTeamsValidation(t *testing.T) {
+	o := newTeamOrg(t)
+	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
+	b := h.signedIn("member")
+	for _, q := range []string{
+		"q=" + strings.Repeat("x", 101), "limit=0", "limit=501", "limit=ten", "mine=yes",
+		// Text Postgres can't store.
+		"q=%00", "q=pay%FF",
+	} {
+		wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?"+q), http.StatusBadRequest, "bad_request")
+	}
+}
+
 func TestTeamNames(t *testing.T) {
 	o := newTeamOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
@@ -229,15 +389,20 @@ func TestTeamOwnersManageMembership(t *testing.T) {
 	wantError(t, h.setTeamRole(o.dana, "contoso", team, o.dana.accountID, api.TeamRoleOwner, nil), http.StatusForbidden, "forbidden")
 	wantError(t, h.removeTeamMember(o.dana, "contoso", team, o.blake.accountID, nil), http.StatusForbidden, "forbidden")
 
-	// Member lists show last sign-in.
-	members := decode[api.TeamMemberList](t, h.get(o.dana.Client, teamPath("contoso", team)+"/members")).Members
+	// Member lists show last sign-in to Organization admins only (ADR-0012).
+	members := decode[api.TeamMemberList](t, h.get(o.avery.Client, teamPath("contoso", team)+"/members")).Members
 	if len(members) != 2 {
 		t.Fatalf("members = %+v", members)
 	}
 	for _, m := range members {
-		if time.Since(m.LastSignInAt) > time.Minute {
+		if m.LastSignInAt == nil || time.Since(*m.LastSignInAt) > time.Minute {
 			t.Errorf("%s last signed in %v, want about now", m.Account.DisplayName, m.LastSignInAt)
 		}
+	}
+	res = h.get(o.dana.Client, teamPath("contoso", team)+"/members")
+	wantStatus(t, res, http.StatusOK)
+	if strings.Contains(string(res.Body), "lastSignInAt") {
+		t.Errorf("a Team member sees last sign-ins:\n%s", res.Body)
 	}
 
 	// The Organization admin acts as a Team owner of any Team.
@@ -355,8 +520,9 @@ func TestRemovingAMemberFromTheOrganizationReplacesTheirTeamOwnership(t *testing
 	other := h.createTeam(o.dana, "contoso", "Identity").Id
 	wantStatus(t, h.addTeamMember(o.dana, "contoso", other, o.blake.accountID, api.TeamRoleMember), http.StatusCreated)
 
-	// Blake's member page marks the Team that needs a replacement.
-	detail := decode[api.MemberDetail](t, h.get(o.dana.Client, "/api/v1/orgs/contoso/members/"+o.blake.accountID.String()))
+	// Blake's member page, which the Organization admin opens, marks the
+	// Team that needs a replacement.
+	detail := decode[api.MemberDetail](t, h.get(o.avery.Client, "/api/v1/orgs/contoso/members/"+o.blake.accountID.String()))
 	last := map[string]bool{}
 	for _, mt := range detail.Teams {
 		last[mt.Team.Name] = mt.LastTeamOwner

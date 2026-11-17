@@ -104,7 +104,7 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 - An **action group** is `inline-flex gap-1.5 whitespace-nowrap`, primary first, then secondary, then a divider, then ghost utilities (Subscribe, Refresh). Rows use `sm`; cards `sm`/`xs`; headers `md`.
 - One primary per view. In the master list the row's `Claim` is primary because it is the row's main verb; the page header then has no primary (`Subscribe to this filter` is secondary).
 - Destructive actions are never primary and never on the same visual weight as the primary: `Release` is a red ghost; `Delete Team` is a secondary with red text inside a danger-zone card.
-- Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`).
+- Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`). A button focus returns to as its action starts, such as a menu's trigger, stays focusable while loading (`keepFocus`: `aria-disabled` rather than `disabled`), so focus doesn't drop to the page.
 
 ### Page header
 
@@ -121,6 +121,10 @@ Container with border, lg radius, `--surface`; header row on `--surface-2`, stic
 ### Forms and fields
 
 `Field` = label (12px/500) + control + optional help (12px `--fg-3`) + error (12px danger). Controls are 34px, `--surface`, `--border-strong`, focus = `--ring` border + 3px 25% ring. Selects are styled (custom chevron, `appearance: none`), with `color-scheme` set so native popups match the theme. Settings forms group into cards with a single sticky-bottom save bar when the form is long (Defaults); short forms save inline. `Locked` checkboxes align in a fixed column beside the control.
+
+**Member search** (`MemberSearch`) is how every form picks an Organization member, never a select of everyone: a combobox `Input` with its results in a listbox under it (avatar, name, email; `--accent-soft` with a check for the one picked, a `--ring` inset for the one the arrow keys highlight). It searches 300ms after typing stops, from 2 characters, and shows at most 20 results.
+
+**Team search** (`TeamSearch`) is how every form and filter picks a Team, never a select of every Team, since an Organization can have more Teams than one list holds: a combobox `Input` with its results in a listbox under it (`--accent-soft` with a check for the one picked, a `--ring` inset for the one the arrow keys highlight). It searches 250ms after typing stops and shows at most 20 Teams, saying when more match. Claim and Request list the Teams you can manage before you type, with the first picked; filters and Subscriptions search once you type, and show the Team picked as a chip or a list item by name.
 
 ### Dialogs
 
@@ -148,7 +152,7 @@ Skeleton rows (3) with the table header visible; skeleton blocks for cards; neve
 
 ### App shell
 
-- **Sidebar** 248px, `--surface`, brand at the top, Organization switcher (card-style button opening a Radix DropdownMenu), three nav groups (Organization; Administration, admins only; Platform, operators only, with the operator console's Organizations, Platform operators and Audit log), each item icon + label, active = `--accent-soft`. Requests shows a count pill. Footer: avatar, name, email, menu (Account, theme, Sign out). Outside an Organization's pages, the sidebar is for the Default Organization.
+- **Sidebar** 248px, `--surface`, brand at the top, Organization switcher (card-style button opening a Radix DropdownMenu), three nav groups (Organization; Administration, admins only, led by Members, whose tabs are Members and Invitations, as the member directory is for admins alone (ADR-0012); Platform, operators only, with the operator console's Organizations, Platform operators and Audit log), each item icon + label, active = `--accent-soft`. Requests, in the Organization group for every member, shows a count pill of the pending requests you can decide, and none when there's nothing to decide (`aria-label="Requests, 3 to decide"`). Footer: avatar, name, email, menu (Account, theme, Sign out). Outside an Organization's pages, the sidebar is for the Default Organization.
 - **Top bar** 52px, translucent `--bg` with blur, hamburger (phone), breadcrumb built from the route tree (each route's `staticData.crumb`), right-side status (`Synced 40 s ago`: the stalest of the Organization's Entra tenants).
 - **Content** max 1280px, gutters per §2.3.
 - Below 860px the sidebar is a drawer with scrim; Escape and scrim-click close it.
@@ -227,6 +231,10 @@ Not adding:
 
 Keep `assets/icon.svg` and `favicon.svg`. Changes: express the sky gradient and ink through CSS variables when the mark is inlined in the sidebar so dark mode can soften it; use the 32-grid variant at 26px in the sidebar with a 7px radius and `--shadow-sm`. Wordmark is Inter 600 15px, `-0.01em`, next to the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
 
-## 8. What stays the same
+## 8. Email
+
+Notification emails follow their own design system, [`email.md`](email.md): an email-safe subset of the §2.1 colour tokens as inline hex with a dark-mode `<style>` block, the type scale with a 15px body, a table frame that survives Outlook for Windows, and one button per email. Its token table is tested against `index.css`, so a colour change here must also change `email.md` and `server/internal/notify/tokens.go`.
+
+## 9. What stays the same
 
 Glossary terms and all copy; TanStack routing and query structure; the `aria-label` conventions in `Claims.tsx` and the master list (the e2e tests depend on them); the API contract. The migration is in `web/src/components` and `web/src/pages` only.

@@ -23,12 +23,17 @@ type Fake struct {
 
 	mu   sync.Mutex
 	sent []Sent
+	// attempted is every message Send was given, sent or not.
+	attempted []Sent
 }
 
 // Sent is a message the Fake sent.
 type Sent struct {
 	Connection Connection
-	Message    Message
+	// Message is what was sent, inline parts included.
+	Message Message
+	// MIME is the message as Compose rendered it, as it went to SMTPAddr.
+	MIME []byte
 }
 
 var _ Mailer = (*Fake)(nil)
@@ -37,13 +42,14 @@ var _ Mailer = (*Fake)(nil)
 func (f *Fake) Send(ctx context.Context, conn Connection, msg Message) error {
 	f.mu.Lock()
 	fail := f.Fail
+	f.attempted = append(f.attempted, Sent{Connection: conn, Message: msg})
 	f.mu.Unlock()
 	if fail != nil {
 		if err := fail(conn, msg); err != nil {
 			return err
 		}
 	}
-	raw, err := Compose(conn.Sender, msg, time.Now())
+	raw, err := Compose(conn, msg, time.Now())
 	if err != nil {
 		return Permanent(err)
 	}
@@ -54,7 +60,7 @@ func (f *Fake) Send(ctx context.Context, conn Connection, msg Message) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sent = append(f.sent, Sent{Connection: conn, Message: msg})
+	f.sent = append(f.sent, Sent{Connection: conn, Message: msg, MIME: raw})
 	return nil
 }
 
@@ -70,6 +76,14 @@ func (f *Fake) Sent() []Sent {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.sent)
+}
+
+// Attempted returns every message Send was given, oldest first, including
+// those that failed, so tests can check what a failed send carried.
+func (f *Fake) Attempted() []Sent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.attempted)
 }
 
 const smtpTimeout = 30 * time.Second

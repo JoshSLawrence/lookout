@@ -52,10 +52,10 @@ func (s *Server) limitSignInStarts(next api.StrictHandlerFunc, operationID strin
 		seconds := retryAfterSeconds(wait)
 		s.Log.InfoContext(ctx, "rate-limited a sign-in start", "client_ip", client.String(), "retry_after_seconds", seconds)
 		if !wantsJSON(r) {
-			return redirect{location: s.PublicBaseURL + signInPagePath + "?" + url.Values{
+			return redirect{location: s.PublicBaseURL + signInPageURL(url.Values{
 				"error":      {string(signin.ReasonTooManyAttempts)},
 				"retryAfter": {strconv.Itoa(seconds)},
-			}.Encode()}, nil
+			}, r.URL.Query().Get("returnTo"))}, nil
 		}
 		return api.StartSignIn429JSONResponse{
 			Headers: api.StartSignIn429ResponseHeaders{RetryAfter: seconds},

@@ -1,0 +1,95 @@
+{{- include "lookout.validate" . -}}
+{{- $ctx := dict "ctx" $ "component" "api" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "lookout.fullname" . }}-api
+  labels:
+    {{- include "lookout.componentLabels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "lookout.componentSelectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "lookout.componentLabels" $ctx | nindent 8 }}
+      {{- with .Values.api.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "lookout.podSpec" (dict "ctx" $ "uid" 65532) | nindent 6 }}
+      containers:
+        - name: api
+          image: {{ include "lookout.image" (dict "image" .Values.image.server "ctx" $) }}
+          imagePullPolicy: {{ .Values.image.server.pullPolicy }}
+          args: [api]
+          env:
+            {{- include "lookout.runtimeEnv" . | nindent 12 }}
+            - name: LOOKOUT_API_LISTEN_ADDR
+              value: ":8081"
+            {{- with .Values.config.signinClientId }}
+            - name: LOOKOUT_SIGNIN_CLIENT_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.secrets.signinClientSecret.name }}
+            - name: LOOKOUT_SIGNIN_CLIENT_SECRET_FILE
+              value: /etc/lookout/signin-client-secret
+            {{- end }}
+            {{- with .Values.config.platformOperators }}
+            - name: LOOKOUT_PLATFORM_OPERATORS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.trustedProxies }}
+            - name: LOOKOUT_TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          {{- include "lookout.containerSecurityContext" . | nindent 10 }}
+          volumeMounts:
+            - name: secrets
+              mountPath: /etc/lookout
+              readOnly: true
+      volumes:
+        # Only the secrets api uses.
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- include "lookout.secretSource" (dict "ref" .Values.secrets.databaseUrl "path" "database-url") | nindent 14 }}
+              {{- if .Values.secrets.masterKey.name }}
+              {{- include "lookout.secretSource" (dict "ref" .Values.secrets.masterKey "path" "master-key") | nindent 14 }}
+              {{- end }}
+              {{- if .Values.secrets.signinClientSecret.name }}
+              {{- include "lookout.secretSource" (dict "ref" .Values.secrets.signinClientSecret "path" "signin-client-secret") | nindent 14 }}
+              {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "lookout.fullname" . }}-api
+  labels:
+    {{- include "lookout.componentLabels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "lookout.componentSelectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http

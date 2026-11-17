@@ -2,8 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import type { Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import type { AccountSummary, Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
+import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -40,9 +40,13 @@ function orgMember(a: { id: string; displayName: string }, role: Member["role"])
   };
 }
 
-const orgMembers = {
-  members: [orgMember(avery, "admin"), orgMember(blake, "member"), orgMember(dana, "member")],
-};
+/** An Account as member search returns it. */
+function account(a: { id: string; displayName: string }): AccountSummary {
+  return { ...a, email: null, username: null };
+}
+
+/** What member search finds: everyone, as these tests search. */
+const everyone = { accounts: [account(avery), account(blake), account(dana)] };
 
 /** What the Team page loads besides the Team and its members: its rail and tab counts. */
 function teamPageExtras() {
@@ -60,6 +64,135 @@ function teamPageExtras() {
   ];
 }
 
+describe("The Teams list", () => {
+  const billing: Team = {
+    ...payments,
+    id: "a0a0a0a0-0000-4000-8000-000000000011",
+    name: "Billing",
+    owners: [blake],
+    myRole: null,
+    canManage: false,
+  };
+  const payroll: Team = {
+    ...billing,
+    id: "a0a0a0a0-0000-4000-8000-000000000012",
+    name: "Payroll",
+  };
+
+  function useTeams(teams: Team[], asked: URLSearchParams[] = []) {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.teams({ teams }, (r) => asked.push(new URL(r.url).searchParams)),
+    );
+  }
+
+  const toggle = (name: RegExp) =>
+    within(screen.getByRole("group", { name: "Which Teams" })).getByRole("button", { name });
+
+  it("shows Your Teams by default for an Account on a Team", async () => {
+    useTeams([billing, payments, payroll]);
+    renderApp("/o/contoso/teams");
+    expect(await screen.findByRole("status")).toHaveTextContent("1 Team · Your Teams");
+    expect(screen.getByRole("link", { name: "Payments" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
+    expect(toggle(/^Your Teams/)).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "false");
+    // Each side counts its Teams.
+    await waitFor(() => {
+      expect(toggle(/^All Teams/)).toHaveAccessibleName(/^All Teams, ?3$/);
+    });
+    expect(toggle(/^Your Teams/)).toHaveAccessibleName(/^Your Teams, ?1$/);
+
+    await userEvent.click(toggle(/^All Teams/));
+    expect(await screen.findByRole("link", { name: "Billing" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("3 Teams · All Teams");
+    expect(new URLSearchParams(window.location.search).get("mine")).toBe("false");
+  });
+
+  it("shows All Teams by default for an Account on no Team", async () => {
+    useTeams([billing, payroll]);
+    renderApp("/o/contoso/teams");
+    expect(await screen.findByRole("status")).toHaveTextContent("2 Teams · All Teams");
+    expect(screen.getByRole("link", { name: "Billing" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Payroll" })).toBeInTheDocument();
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => {
+      expect(toggle(/^Your Teams/)).toHaveAccessibleName(/^Your Teams, ?0$/);
+    });
+
+    await userEvent.click(toggle(/^Your Teams/));
+    expect(await screen.findByText("You aren’t on a Team")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all Teams" }));
+    expect(await screen.findByRole("link", { name: "Billing" })).toBeInTheDocument();
+  });
+
+  it("restores the search and toggle from the URL, and asks the API for them", async () => {
+    const asked: URLSearchParams[] = [];
+    useTeams([billing, payments, payroll], asked);
+    renderApp("/o/contoso/teams?mine=false&q=pay");
+    expect(await screen.findByRole("status")).toHaveTextContent("2 Teams · All Teams · “pay”");
+    expect(screen.getByRole("searchbox", { name: "Team name contains" })).toHaveValue("pay");
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("link", { name: "Payroll" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
+    expect(
+      asked.some(
+        (p) => p.get("q") === "pay" && p.get("mine") === "false" && p.get("limit") === "200",
+      ),
+    ).toBe(true);
+  });
+
+  it("puts the search in the URL, and offers Clear filters when nothing matches", async () => {
+    const asked: URLSearchParams[] = [];
+    useTeams([billing, payments, payroll], asked);
+    renderApp("/o/contoso/teams?mine=true");
+    expect(await screen.findByRole("status")).toHaveTextContent("1 Team · Your Teams");
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Team name contains" }), "roll");
+    expect(await screen.findByText("Nothing matches")).toBeInTheDocument();
+    expect(
+      screen.getByText("None of your Teams has a name containing “roll”."),
+    ).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("roll");
+    expect(asked.at(-1)?.get("q")).toBe("roll");
+
+    // Clear filters clears the search, and keeps the toggle on Your Teams.
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 Team · Your Teams$/);
+    });
+    expect(screen.getByRole("link", { name: "Payments" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Team name contains" })).toHaveValue("");
+    expect(new URLSearchParams(window.location.search).get("mine")).toBe("true");
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+  });
+
+  it("says when the list is cut short", async () => {
+    const many = Array.from({ length: 205 }, (_, i) => ({
+      ...billing,
+      id: `a0a0a0a0-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      name: `Team ${String(i).padStart(3, "0")}`,
+    }));
+    useTeams(many);
+    renderApp("/o/contoso/teams");
+    expect(await screen.findByRole("status")).toHaveTextContent("205 Teams · All Teams");
+    expect(
+      screen.getByText("Showing 200 of 205 Teams. Search by name to narrow the list."),
+    ).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Teams" })).getAllByRole("link")).toHaveLength(
+      200,
+    );
+  });
+
+  it("doesn't say so when every Team is listed", async () => {
+    useTeams([billing, payroll]);
+    renderApp("/o/contoso/teams");
+    expect(await screen.findByRole("status")).toHaveTextContent("2 Teams · All Teams");
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+  });
+});
+
 describe("Teams", () => {
   it("lists Teams and creates one", async () => {
     const sent: unknown[] = [];
@@ -75,7 +208,6 @@ describe("Teams", () => {
       ),
       handlers.team({ ...payments, id: "a0a0a0a0-0000-4000-8000-000000000002", name: "Billing" }),
       handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
-      handlers.members(orgMembers),
       ...teamPageExtras(),
     );
     renderApp("/o/contoso/teams");
@@ -100,7 +232,7 @@ describe("Teams", () => {
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
-      handlers.members(orgMembers),
+      handlers.searchMembers({ accounts: [account(avery), account(dana)] }),
       handlers.setTeamMemberRole(teamMember(avery, "member"), (r) => {
         void r.json().then((b: unknown) => sent.push(b));
       }),
@@ -122,10 +254,19 @@ describe("Teams", () => {
       name: "Make Avery Operator a Team member",
     });
     expect(confirm).toBeDisabled();
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "Replacement Team owner" }),
-      "Dana Invitee",
-    );
+    const replacement = within(form).getByRole("combobox", { name: "Replacement Team owner" });
+    // The replacement is found by searching, not from a list of everyone.
+    expect(within(form).queryByRole("option")).toBeNull();
+    await userEvent.type(replacement, "a");
+    expect(within(form).queryByRole("option")).toBeNull();
+    await userEvent.type(replacement, "v");
+    const results = await within(form).findByRole("listbox", { name: "Replacement Team owner" });
+    const option = await within(results).findByRole("option", { name: "Dana Invitee" });
+    // Avery can't replace herself.
+    expect(within(results).queryByRole("option", { name: "Avery Operator" })).toBeNull();
+    expect(confirm).toBeDisabled();
+    await userEvent.click(option);
+    expect(option).toHaveAttribute("aria-selected", "true");
     await userEvent.click(confirm);
     await waitFor(() => {
       expect(sent).toEqual([{ role: "member", replacementOwnerId: dana.id }]);
@@ -139,7 +280,7 @@ describe("Teams", () => {
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
-      handlers.members(orgMembers),
+      handlers.searchMembers({ accounts: [account(blake)] }),
       handlers.removeTeamMember((r, p) => {
         removed.push({ accountId: p.accountId, search: new URL(r.url).search });
       }),
@@ -155,10 +296,11 @@ describe("Teams", () => {
     const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
     const confirm = within(dialog).getByRole("button", { name: "Leave this Team" });
     expect(confirm).toBeDisabled();
-    await userEvent.selectOptions(
+    await userEvent.type(
       within(dialog).getByRole("combobox", { name: "Replacement Team owner" }),
-      "Blake Member",
+      "bl",
     );
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Blake Member" }));
     await userEvent.click(confirm);
     await waitFor(() => {
       expect(removed).toEqual([{ accountId: avery.id, search: `?replacementOwnerId=${blake.id}` }]);
@@ -176,7 +318,6 @@ describe("Teams", () => {
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
-      handlers.members(orgMembers),
       handlers.removeTeamMember((_, p) => {
         removed.push(p.accountId);
       }),
@@ -224,14 +365,17 @@ describe("Teams", () => {
     });
   });
 
-  it("adds a member from the Add a member dialog", async () => {
+  it("adds a member found by searching, from the Add a member dialog", async () => {
     const added: unknown[] = [];
+    const searches: (string | null)[] = [];
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
-      handlers.members(orgMembers),
+      handlers.searchMembers({ accounts: [account(avery), account(dana)] }, (r) => {
+        searches.push(new URL(r.url).searchParams.get("q"));
+      }),
       handlers.addTeamMember(teamMember(dana, "owner"), (r) => {
         void r.json().then((b: unknown) => added.push(b));
       }),
@@ -241,11 +385,16 @@ describe("Teams", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
     const member = within(dialog).getByRole("combobox", { name: "Organization member" });
-    // Avery is on the Team already.
-    expect(within(member).queryByRole("option", { name: "Avery Operator" })).toBeNull();
     const add = within(dialog).getByRole("button", { name: "Add to Team" });
     expect(add).toBeDisabled();
-    await userEvent.selectOptions(member, "Dana Invitee");
+    await userEvent.type(member, "  in  ");
+    const results = await within(dialog).findByRole("listbox", { name: "Organization member" });
+    await within(results).findByRole("option", { name: "Dana Invitee" });
+    // Spaces at either end don't count.
+    expect(searches.at(-1)).toBe("in");
+    // Avery is on the Team already.
+    expect(within(results).queryByRole("option", { name: "Avery Operator" })).toBeNull();
+    await userEvent.click(within(results).getByRole("option", { name: "Dana Invitee" }));
     await userEvent.selectOptions(
       within(dialog).getByRole("combobox", { name: "Team role" }),
       "Team owner",
@@ -258,6 +407,100 @@ describe("Teams", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("picks a member found by searching with the arrow keys and Enter", async () => {
+    const added: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({
+        accounts: [account(blake), { ...account(dana), email: "dana@fabrikam.example" }],
+      }),
+      handlers.addTeamMember(teamMember(dana, "member"), (r) => {
+        void r.json().then((b: unknown) => added.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    const box = within(dialog).getByRole("combobox", { name: "Organization member" });
+    expect(box).toHaveAttribute("aria-expanded", "false");
+    await userEvent.type(box, "in");
+    const results = await within(dialog).findByRole("listbox", { name: "Organization member" });
+    const [blakeOption, danaOption] = await within(results).findAllByRole("option");
+    expect(box).toHaveAttribute("aria-expanded", "true");
+    expect(box).toHaveAttribute("aria-controls", results.id);
+    // Each result shows the member's email, where they have one.
+    expect(danaOption).toHaveAccessibleName("Dana Invitee dana@fabrikam.example");
+    expect(within(dialog).getByText("2 members match.")).toBeInTheDocument();
+
+    // Focus stays in the box; the arrow keys move the highlight.
+    await userEvent.keyboard("{ArrowDown}");
+    expect(box).toHaveFocus();
+    expect(box).toHaveAttribute("aria-activedescendant", blakeOption?.id);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(box).toHaveAttribute("aria-activedescendant", danaOption?.id);
+    await userEvent.keyboard("{ArrowUp}{ArrowDown}");
+    // Enter picks the highlighted member, and doesn't submit the form.
+    await userEvent.keyboard("{Enter}");
+    expect(danaOption).toHaveAttribute("aria-selected", "true");
+    expect(blakeOption).toHaveAttribute("aria-selected", "false");
+    expect(added).toEqual([]);
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add to Team" }));
+    await waitFor(() => {
+      expect(added).toEqual([{ accountId: dana.id, role: "member" }]);
+    });
+  });
+
+  it("closes member search's results with Escape, then clears it, before closing the dialog", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({ accounts: [account(blake), account(dana)] }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    const box = within(dialog).getByRole("combobox", { name: "Organization member" });
+    expect(box).toHaveAttribute("maxlength", "100");
+    await userEvent.type(box, "in");
+    await within(dialog).findByRole("listbox", { name: "Organization member" });
+    await userEvent.keyboard("{ArrowDown}");
+    expect(box).toHaveAttribute("aria-activedescendant");
+
+    // The first Escape closes the list, and only the list.
+    await userEvent.keyboard("{Escape}");
+    expect(box).toHaveAttribute("aria-expanded", "false");
+    expect(box).not.toHaveAttribute("aria-activedescendant");
+    expect(within(dialog).queryByRole("listbox", { name: "Organization member" })).toBeNull();
+    expect(box).toHaveValue("in");
+    expect(box).toHaveFocus();
+    expect(dialog).toBeInTheDocument();
+
+    // An arrow key opens it again.
+    await userEvent.keyboard("{ArrowDown}");
+    expect(box).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+
+    // The second clears the search.
+    await userEvent.keyboard("{Escape}");
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Add a member to Payments" })).toBeInTheDocument();
+
+    // Then Escape is the dialog's again.
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
   it("deletes the Team only once its name is typed", async () => {
     const deleted: unknown[] = [];
     server.use(
@@ -266,7 +509,6 @@ describe("Teams", () => {
       handlers.team(payments),
       handlers.teams({ teams: [] }),
       handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
-      handlers.members(orgMembers),
       handlers.deleteTeam((r) => {
         void r.json().then((b: unknown) => deleted.push(b));
       }),
@@ -301,12 +543,11 @@ describe("Teams", () => {
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
-      handlers.members(orgMembers),
       handlers.entraTenants({ entraTenants: [] }),
       ...teamPageExtras(),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const members = await screen.findByRole("tab", { name: /^Members, ?2$/ });
+    const members = await screen.findByRole("tab", { name: "Members, 2" });
     expect(members).toHaveAttribute("aria-selected", "true");
     for (const tab of screen.getAllByRole("tab")) {
       const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
@@ -333,7 +574,7 @@ describe("Teams", () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
-      handlers.members(orgMembers),
+      handlers.searchMembers(everyone),
       handlers.member({
         member: orgMember(blake, "member"),
         teams: [
@@ -351,10 +592,12 @@ describe("Teams", () => {
     expect(await screen.findByRole("heading", { name: "Blake Member" })).toBeInTheDocument();
     expect(screen.getByText("Last Team owner")).toBeInTheDocument();
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "New Team owner" }),
-      "Dana Invitee",
-    );
+    await userEvent.type(screen.getByRole("combobox", { name: "New Team owner" }), "in");
+    const results = await screen.findByRole("listbox", { name: "New Team owner" });
+    await within(results).findByRole("option", { name: "Dana Invitee" });
+    // Blake can't take over from himself.
+    expect(within(results).queryByRole("option", { name: "Blake Member" })).toBeNull();
+    await userEvent.click(within(results).getByRole("option", { name: "Dana Invitee" }));
     await userEvent.click(
       screen.getByRole("checkbox", { name: "Remove Blake Member from those Teams" }),
     );
@@ -379,7 +622,14 @@ describe("Teams", () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
-      handlers.members(orgMembers),
+      handlers.searchMembers(everyone),
+      // What removing refreshes before it goes back to the members, and
+      // what the Members page then loads.
+      handlers.claimRequests([]),
+      handlers.membershipRequests([]),
+      handlers.entraTenants({ entraTenants: [] }),
+      handlers.members({ members: [orgMember(avery, "admin"), orgMember(dana, "member")] }),
+      handlers.invitations({ invitations: [] }),
       handlers.member({
         member: orgMember(blake, "member"),
         teams: [
@@ -393,10 +643,8 @@ describe("Teams", () => {
     renderApp(`/o/contoso/members/${blake.id}`);
     const remove = await screen.findByRole("button", { name: "Remove from the Organization" });
     expect(remove).toBeDisabled();
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Team owner of Payments" }),
-      "Avery Operator",
-    );
+    await userEvent.type(screen.getByRole("combobox", { name: "Team owner of Payments" }), "av");
+    await userEvent.click(await screen.findByRole("option", { name: "Avery Operator" }));
     await userEvent.click(remove);
     await userEvent.click(screen.getByRole("button", { name: "Remove Blake Member" }));
     await waitFor(() => {
@@ -404,5 +652,125 @@ describe("Teams", () => {
         `?replacementOwner=${encodeURIComponent(`${payments.id}:${avery.id}`)}`,
       ]);
     });
+    // It then goes back to the members, before the next test starts.
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/o/contoso/members");
+    });
+  });
+});
+
+// Only Organization admins can list every member (ADR-0012). Avery is a
+// plain member of Fabrikam, so these pages never ask for the member list,
+// and any request without a handler fails the test.
+describe("Teams for members who aren't Organization admins", () => {
+  it("lets a Team owner add a member found by searching", async () => {
+    const added: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({ accounts: [account(dana)] }),
+      handlers.addTeamMember(teamMember(dana, "member"), (r) => {
+        void r.json().then((b: unknown) => added.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    // Last sign-ins are for Organization admins.
+    const members = await screen.findByRole("table", { name: "Members of Payments" });
+    expect(
+      within(members)
+        .getAllByRole("columnheader")
+        .map((c) => c.textContent),
+    ).toEqual(["Name", "Team role", "Actions"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    await userEvent.type(
+      within(dialog).getByRole("combobox", { name: "Organization member" }),
+      "da",
+    );
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Dana Invitee" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add to Team" }));
+    await waitFor(() => {
+      expect(added).toEqual([{ accountId: dana.id, role: "member" }]);
+    });
+    // Nor is the member directory in the sidebar.
+    expect(
+      screen.getByRole("navigation", { name: "Organization" }).querySelector('a[href$="/members"]'),
+    ).toBeNull();
+  });
+
+  it("shows someone outside the Team only its Team owners", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.team({ ...payments, owners: [blake], myRole: null, canManage: false }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    const owners = await screen.findByRole("table", { name: "Team owners of Payments" });
+    expect(within(owners).getAllByRole("cell").length).toBe(1);
+    expect(within(owners).getByRole("cell", { name: "Blake Member" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team owners to add you, or request to join.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Members, 2" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add a member" })).not.toBeInTheDocument();
+  });
+
+  // Each Account may search members only about 30 times a minute.
+  it("searches once typing stops, and only with 2 characters or more", async () => {
+    const searches: (string | null)[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({ accounts: [account(dana)] }, (r) => {
+        searches.push(new URL(r.url).searchParams.get("q"));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    const box = within(dialog).getByRole("combobox", { name: "Organization member" });
+
+    // One character isn't enough to search.
+    await userEvent.type(box, "d");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(searches).toEqual([]);
+
+    // Typing the rest sends one search, once typing stops.
+    await userEvent.type(box, "ana invitee");
+    await within(dialog).findByRole("option", { name: "Dana Invitee" });
+    expect(searches).toEqual(["dana invitee"]);
+  });
+
+  it("says how long to wait once member search is rate-limited", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembersRateLimited(7),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    const box = within(dialog).getByRole("combobox", { name: "Organization member" });
+    await userEvent.type(box, "da");
+    // An alert, so a screen reader says it as it appears.
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "You’ve searched a lot in a short time. Wait 7 seconds, then change the search to try again. Typing more of a name finds people in fewer searches.",
+    );
+    // There's nothing to pick, so nothing to add.
+    expect(box).toHaveAttribute("aria-expanded", "false");
+    expect(within(dialog).queryByRole("listbox", { name: "Organization member" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Add to Team" })).toBeDisabled();
   });
 });

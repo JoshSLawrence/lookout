@@ -1,0 +1,51 @@
+{{- $ctx := dict "ctx" $ "component" "migrate" -}}
+# Applies migrations before each install and upgrade, as the owner role, so
+# the new api and worker roll out only onto a migrated database. A hook runs
+# before the release's other resources exist, so it reads no ConfigMap.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "lookout.fullname" . }}-migrate
+  labels:
+    {{- include "lookout.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    # A Job's pod template can't change: replace the last release's Job.
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: {{ .Values.migrate.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "lookout.componentLabels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "lookout.podSpec" (dict "ctx" $ "uid" 65532) | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "lookout.image" (dict "image" .Values.image.server "ctx" $) }}
+          imagePullPolicy: {{ .Values.image.server.pullPolicy }}
+          args: [migrate]
+          env:
+            {{- include "lookout.commonEnv" . | nindent 12 }}
+            - name: LOOKOUT_MIGRATE_DATABASE_URL_FILE
+              value: /etc/lookout-migrate/database-url
+            - name: LOOKOUT_DATABASE_APP_ROLE
+              value: {{ .Values.database.appRole | quote }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          {{- include "lookout.containerSecurityContext" . | nindent 10 }}
+          volumeMounts:
+            - name: secrets
+              mountPath: /etc/lookout-migrate
+              readOnly: true
+      volumes:
+        # The owner role's URL, which only this Job mounts.
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- include "lookout.secretSource" (dict "ref" .Values.secrets.migrateDatabaseUrl "path" "database-url") | nindent 14 }}
