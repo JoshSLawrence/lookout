@@ -135,7 +135,7 @@ test.describe("at 1280px", () => {
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(8);
 
     // Beside the sidebar, every column fits: nothing scrolls sideways, and
-    // every name shows in full.
+    // every name shows in full, give or take a subpixel.
     await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
     const table = page.getByRole("table");
     const fit = await table.evaluate((t) => {
@@ -146,8 +146,20 @@ test.describe("at 1280px", () => {
     const names = table.locator("tbody > tr > td:nth-child(2) a");
     await expect(names).toHaveCount(6);
     const clipped = await names.evaluateAll((links) =>
-      links.filter((a) => a.scrollWidth > a.clientWidth).map((a) => a.textContent),
+      links.filter((a) => a.scrollWidth > a.clientWidth + 1).map((a) => a.textContent),
     );
     expect(clipped).toEqual([]);
+    // A pill beside a name shows whole, or wraps out of sight: never cut.
+    const cutPills = await names.evaluateAll((links) =>
+      links.flatMap((a) => {
+        const pills = a.nextElementSibling as HTMLElement;
+        const box = pills.getBoundingClientRect();
+        return [...pills.children]
+          .map((p) => p.getBoundingClientRect())
+          .filter((p) => p.width > 0 && p.top < box.bottom && p.right > box.right + 1)
+          .map(() => a.textContent);
+      }),
+    );
+    expect(cutPills).toEqual([]);
   });
 });

@@ -28,42 +28,19 @@ export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
   return (
     <>
       {app.isEntraConnection || app.isMailConnection ? (
-        <ShrinkingPill tone="info">Lookout connection</ShrinkingPill>
+        <Pill tone="info">Lookout connection</Pill>
       ) : app.managed ? (
-        <ShrinkingPill tone="success">Managed</ShrinkingPill>
+        <Pill tone="success">Managed</Pill>
       ) : (
-        <ShrinkingPill>Unmanaged</ShrinkingPill>
+        <Pill>Unmanaged</Pill>
       )}
       {app.selfRotation && <SelfRotationBadge selfRotation={app.selfRotation} />}
       {app.deletedInEntraAt && (
-        <ShrinkingPill tone="danger" dot>
+        <Pill tone="danger" dot>
           Deleted in Entra
-        </ShrinkingPill>
+        </Pill>
       )}
     </>
-  );
-}
-
-/**
- * A Pill that, short of room, such as beside a name in the master list,
- * shortens its text with an ellipsis rather than pushing what's beside it
- * out. Its title has the whole text.
- */
-function ShrinkingPill({
-  tone,
-  dot,
-  children,
-}: {
-  tone?: PillTone;
-  dot?: boolean;
-  children: string;
-}) {
-  return (
-    <Pill tone={tone} dot={dot} className="min-w-0">
-      <span title={children} className="truncate">
-        {children}
-      </span>
-    </Pill>
   );
 }
 

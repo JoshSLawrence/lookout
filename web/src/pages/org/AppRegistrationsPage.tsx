@@ -140,9 +140,10 @@ const columns: Column[] = [
   { label: "Name", className: "w-full" },
   "Entra tenant",
   "Team",
-  { label: "Client secrets", kind: "num" },
+  // Two-word headings may wrap, to spare the width a one-line row needs.
+  { label: "Client secrets", kind: "num", className: "whitespace-normal!" },
   "Next expiry",
-  "Write access",
+  { label: "Write access", className: "whitespace-normal!" },
   { label: "Actions", hidden: true, kind: "actions", className: "right-0 z-[2]" },
 ];
 
@@ -767,26 +768,30 @@ function Row({
             controls={open ? detailId : undefined}
           />
         </Cell>
-        {/* The name column takes the room the others leave. Short of room,
-            the pills shorten first, then the name, down to its minimum, so
-            the row stays one line and the name stays readable. */}
+        {/* The name column takes the room the others leave. The name comes
+            first, whole unless it's wider than the column. The pills after it
+            wrap onto a second line, which is clipped, so each shows whole or
+            not at all; the empty first item makes even the first pill wrap
+            rather than show cut. The detail page has them all. */}
         <Cell className="max-w-0 min-w-52">
-          <div className="flex items-center gap-2">
+          {/* 2px here and the pills' 6px gap after the empty item: 8px. */}
+          <div className="flex items-center gap-0.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
               params={{ orgSlug, appRegistrationId: app.id }}
               title={app.displayName}
-              className="min-w-28 truncate font-medium text-fg hover:text-link hover:underline"
+              className="max-w-full shrink-0 truncate font-medium text-fg hover:text-link hover:underline"
             >
               {app.displayName}
             </Link>
-            <span className="flex min-w-0 shrink-[100] items-center gap-1.5 overflow-hidden">
+            <span className="flex h-[22px] min-w-0 flex-1 flex-wrap gap-x-1.5 overflow-hidden">
+              <span aria-hidden className="h-[22px] w-0" />
               <AppRegistrationBadges app={app} />
             </span>
           </div>
         </Cell>
         <Cell>
-          <span title={tenant?.displayName} className="block max-w-28 truncate">
+          <span title={tenant?.displayName} className="block max-w-24 truncate">
             {tenant?.displayName ?? "—"}
           </span>
         </Cell>
@@ -796,7 +801,7 @@ function Row({
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId: app.teamId }}
               title={app.teamName ?? undefined}
-              className={cx("block max-w-28 truncate", linkStyles)}
+              className={cx("block max-w-24 truncate", linkStyles)}
             >
               {app.teamName ?? "A Team"}
             </Link>
@@ -811,7 +816,7 @@ function Row({
         <Cell>
           <WriteAccess app={app} tenant={tenant} />
         </Cell>
-        <Cell actions className={stickyActions}>
+        <Cell actions className={cx("pl-0.5", stickyActions)}>
           <ClaimActions orgSlug={orgSlug} app={app} size="sm" />
         </Cell>
       </tr>
