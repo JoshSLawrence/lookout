@@ -98,6 +98,13 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
+	// Filtering an audit log by another Organization's Team, app
+	// registration, Entra tenant or admin finds nothing of it.
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "teamId={teamId}", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "appRegistrationId={appRegistrationId}", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "entraTenantId={tenantId}", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "actor={adminId}", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/actions", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/entra-tenants", nil),
 	{
 		// Registering another Organization's Entra tenant is refused, even

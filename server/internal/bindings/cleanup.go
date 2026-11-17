@@ -236,6 +236,7 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 				if err := audit.Record(ctx, q, audit.Entry{
 					Organization: &row.OrganizationID, Actor: audit.System(), Action: audit.ClientSecretCleanedUp,
 					TargetType: audit.TargetAppRegistration, TargetID: row.AppRegistrationID.String(), Details: d,
+					Related: rowRelated(row),
 				}); err != nil {
 					return err
 				}
@@ -265,6 +266,7 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 				if err := audit.Record(ctx, q, audit.Entry{
 					Organization: &cur.OrganizationID, Actor: audit.System(), Action: audit.CleanupFailed,
 					TargetType: audit.TargetRotationBinding, TargetID: cur.ID.String(), Details: d,
+					Related: rowRelated(cur),
 				}); err != nil {
 					return err
 				}
@@ -290,6 +292,7 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 			if err := audit.Record(ctx, q, audit.Entry{
 				Organization: &cur.OrganizationID, Actor: audit.System(), Action: audit.ClientSecretCleanedUp,
 				TargetType: audit.TargetRotationBinding, TargetID: cur.ID.String(), Details: d,
+				Related: rowRelated(cur),
 			}); err != nil {
 				return err
 			}

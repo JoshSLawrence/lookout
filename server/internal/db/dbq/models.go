@@ -78,15 +78,18 @@ type AppRegistrationView struct {
 }
 
 type AuditEntry struct {
-	ID             int64
-	OrganizationID *uuid.UUID
-	ActorAccountID *uuid.UUID
-	ActingRole     string
-	Action         string
-	TargetType     string
-	TargetID       string
-	Details        []byte
-	CreatedAt      time.Time
+	ID                int64
+	OrganizationID    *uuid.UUID
+	ActorAccountID    *uuid.UUID
+	ActingRole        string
+	Action            string
+	TargetType        string
+	TargetID          string
+	Details           []byte
+	CreatedAt         time.Time
+	AppRegistrationID *uuid.UUID
+	TeamID            *uuid.UUID
+	EntraTenantID     *uuid.UUID
 }
 
 type BindingClientSecret struct {
