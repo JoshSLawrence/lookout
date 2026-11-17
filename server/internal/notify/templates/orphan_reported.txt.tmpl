@@ -1,0 +1,28 @@
+Orphaned client secret: {{.AppRegistrationName}}
+
+Lookout found an orphaned client secret on the app registration
+{{.AppRegistrationName}} in {{.OrganizationName}}{{if .TeamName}}, claimed by the
+{{.TeamName}} Team{{end}}. Lookout created it, but never received its value, so no
+Key Vault secret{{if .Connection}} or Lookout connection{{end}} holds it: it's a
+working credential that nothing uses.
+
+Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
+Key ID: {{.KeyID}}
+{{if .Hint}}Hint: {{.Hint}}
+{{end}}{{if .CreatedAt}}Created: {{date .CreatedAt}}
+{{end}}{{if .ExpiresAt}}Expiry: {{date .ExpiresAt}}
+{{end}}
+Your Organization's Orphan handling is Report only, so Lookout left it in
+Entra. Lookout won't email about this client secret again.
+
+Delete it in Entra, for example with the Azure CLI:
+
+az ad app credential delete --id {{.AppID}} --key-id {{.KeyID}}
+
+Or ask an Organization admin to set Orphan handling to Delete, on the
+Organization defaults page, and Lookout deletes it on its next cleanup run.
+{{if .AppRegistrationURL}}
+Open the app registration:
+
+{{.AppRegistrationURL}}
+{{end}}

@@ -23,7 +23,8 @@ const SEARCH_DEBOUNCE_MS = 300;
  * row, the date range and app registration under More filters, and the
  * filters that are set as chips, each removable. It shows only the filters
  * it's given options for, so a Team's Activity can leave out the Team. The
- * page keeps the filters in the URL.
+ * page keeps the filters in the URL. actions, such as the audit log's
+ * Export button, go at the row's end.
  */
 export function AuditFilterBar({
   label = "Filter the audit log",
@@ -36,6 +37,7 @@ export function AuditFilterBar({
   entraTenants,
   appRegistrations = false,
   appRegistrationTeamId,
+  actions,
 }: {
   label?: string;
   orgSlug: string;
@@ -53,6 +55,8 @@ export function AuditFilterBar({
   appRegistrations?: boolean;
   /** With appRegistrations, searches only the app registrations this Team claims. */
   appRegistrationTeamId?: string;
+  /** Controls for what the filters keep, at the end of the row. */
+  actions?: ReactNode;
 }) {
   const moreId = useId();
   const set = (patch: Partial<AuditFilters>) => {
@@ -159,6 +163,7 @@ export function AuditFilterBar({
         >
           More filters
         </Button>
+        {actions && <div className="ml-auto">{actions}</div>}
       </div>
 
       <div
