@@ -36,6 +36,21 @@ func (h *harness) registerFakeTenant(b *browser, slug string, seed azure.FakeTen
 	return decode[api.EntraTenant](h.t, res)
 }
 
+// syncClockStart is when useSyncClock's clock starts: midday UTC, so
+// moving it on by minutes never reaches entra.NightlyFullSyncHour, whatever
+// the real time.
+var syncClockStart = time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+
+// useSyncClock drives the syncer from a testClock that starts at
+// syncClockStart, until the test ends.
+func (h *harness) useSyncClock() *testClock {
+	h.t.Helper()
+	c := &testClock{now: syncClockStart}
+	h.syncer.Now = c.Now
+	h.t.Cleanup(func() { h.syncer.Now = time.Now })
+	return c
+}
+
 // sync syncs an Entra tenant from the fake Graph, as the worker does.
 func (h *harness) sync(tenantID uuid.UUID) entra.SyncResult {
 	h.t.Helper()
@@ -412,6 +427,7 @@ func TestConnectionTestReportsProblems(t *testing.T) {
 // and re-checked during sync.
 func TestWriteModeDetected(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
+	clock := h.useSyncClock()
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
 	tailspin := azure.FakeTenants[2]
@@ -451,13 +467,14 @@ func TestWriteModeDetected(t *testing.T) {
 
 	// A permission change shows up at the next check during sync.
 	h.graph.SetWriteMode(fabrikamSeed.TenantID, azure.WriteModeTenantWide)
-	h.syncer.Now = func() time.Time { return time.Now().Add(entra.WriteModeRecheck + time.Minute) }
+	clock.Set(clock.Now().Add(entra.WriteModeRecheck + time.Minute))
 	h.sync(fabrikamSeed.TenantID)
 	if w := h.entraTenant(avery, "contoso", fabrikamSeed.TenantID).WriteMode.Mode; w == nil || *w != "tenant_wide" {
 		t.Errorf("after granting Application.ReadWrite.All, write mode = %v", w)
 	}
 	// Losing Application.Read.All stops the sync, and says why.
 	h.graph.SetWriteMode(fabrikamSeed.TenantID, azure.WriteModeInsufficient)
+	clock.Set(clock.Now().Add(entra.WriteModeRecheck + time.Minute))
 	if _, err := h.syncer.Sync(t.Context(), fabrikamSeed.TenantID); azure.ProblemOf(err) != azure.ProblemConsentMissing {
 		t.Errorf("sync without consent: err = %v", err)
 	}
@@ -472,6 +489,7 @@ func TestWriteModeDetected(t *testing.T) {
 // cycles appears within one cycle, and a deleted one is detected.
 func TestSyncMirrorsEntraTenant(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
+	clock := h.useSyncClock()
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
 	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
@@ -572,11 +590,10 @@ func TestSyncMirrorsEntraTenant(t *testing.T) {
 
 	// Once the interval has passed, a delta sync reads them all.
 	h.graph.SetOwners(tid, export.ObjectId, []uuid.UUID{ownerB})
-	h.syncer.Now = func() time.Time { return time.Now().Add(entra.OwnersRefreshInterval + time.Minute) }
+	clock.Set(clock.Now().Add(entra.OwnersRefreshInterval + time.Minute))
 	if res := h.sync(tid); res.OwnersChanged != 1 {
 		t.Errorf("sync after the owners refresh interval = %+v, want 1 owner change", res)
 	}
-	h.syncer.Now = time.Now
 	if got := ownersOf("Contoso Data Export"); !slices.Equal(got, []uuid.UUID{ownerB}) {
 		t.Errorf("after the owners refresh, owners = %v", got)
 	}
@@ -598,7 +615,7 @@ func TestSyncMirrorsEntraTenant(t *testing.T) {
 	}
 
 	// The nightly full sync.
-	h.exec(`UPDATE entra_tenants SET last_full_sync_at = now() - interval '2 days' WHERE tenant_id = $1`, tid)
+	h.exec(`UPDATE entra_tenants SET last_full_sync_at = $2 WHERE tenant_id = $1`, tid, clock.Now().Add(-2*day))
 	if res := h.sync(tid); res.Kind != entra.KindFull {
 		t.Errorf("a day after the last full sync, sync was %s", res.Kind)
 	}
