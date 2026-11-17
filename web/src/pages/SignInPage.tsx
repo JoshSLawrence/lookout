@@ -1,9 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouteContext, useSearch } from "@tanstack/react-router";
+import { LoaderCircle } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { metaQuery } from "../api/queries";
+import { Callout, buttonStyles, cx } from "../components/ui";
 import { signInPath } from "../signIn";
 import { signInErrorMessage } from "../signInErrors";
+
+/** The page, outside the shell: one card, centred on the page background. */
+function Centred({ children }: { children: ReactNode }) {
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-bg px-4 py-10">
+      <div className="w-full max-w-[420px] rounded-lg border border-border bg-surface px-6 py-7 text-fg shadow-md min-[480px]:px-8">
+        {children}
+      </div>
+    </main>
+  );
+}
 
 export function SignInPage() {
   const { error, retryAfter, signedOut } = useSearch({ from: "/sign-in" });
@@ -13,39 +27,39 @@ export function SignInPage() {
   // The browser is already on its way to sign in.
   if (signingIn) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6">
-        <p className="text-fg-2">Signing you in…</p>
-      </main>
+      <Centred>
+        <p className="flex items-center justify-center gap-2 text-fg-2">
+          <LoaderCircle aria-hidden size={16} className="shrink-0 animate-spin" />
+          Signing you in…
+        </p>
+      </Centred>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6">
-      <img src="/icon-192.png" alt="" width={64} height={64} />
-      <h1 className="text-3xl font-semibold tracking-tight text-fg">
-        {signedOut ? "You’re signed out" : "Sign in to Lookout"}
-      </h1>
-      <p className="text-fg-2">
+    <Centred>
+      <img src="/icon-192.png" alt="" width={56} height={56} className="rounded-[12px]" />
+      <h1 className="mt-5 text-title">{signedOut ? "You’re signed out" : "Sign in to Lookout"}</h1>
+      <p className="mt-2 text-fg-2">
         Sign in with your work or school Microsoft account. You need an Invitation to a Lookout
         Organization, or to be a member of one already.
       </p>
       {error !== undefined && (
-        <p role="alert" className="rounded-md bg-danger-soft px-4 py-3 text-sm text-danger-soft-fg">
-          {signInErrorMessage(error, { retryAfter, publicBaseUrl: meta.data?.publicBaseUrl })}
-        </p>
+        <Callout tone="danger" className="mt-5">
+          <p>
+            {signInErrorMessage(error, { retryAfter, publicBaseUrl: meta.data?.publicBaseUrl })}
+          </p>
+        </Callout>
       )}
       {/* A full page navigation: the API redirects to Entra and back. */}
-      <a
-        href={signInPath}
-        className="rounded-md bg-accent px-4 py-2 text-center font-medium text-accent-fg hover:bg-accent-hover"
-      >
+      <a href={signInPath} className={cx(buttonStyles("primary"), "mt-6 w-full")}>
         Sign in with Microsoft
       </a>
       {meta.isSuccess && (
-        <p className="text-sm text-fg-3">
-          Server version <span className="font-mono text-fg">{meta.data.version}</span>
+        <p className="mt-6 border-t border-border pt-4 text-xs text-fg-3">
+          Server version <span className="font-mono text-fg-2">{meta.data.version}</span>
         </p>
       )}
-    </main>
+    </Centred>
   );
 }

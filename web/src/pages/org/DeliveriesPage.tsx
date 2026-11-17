@@ -1,17 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
+import { Mail, RefreshCw } from "lucide-react";
 
+import type { NotificationDelivery } from "../../api/client";
 import { deliveriesQuery } from "../../api/queries";
-import { Button, Cell, ErrorAlert, Loading, Table, Time, pageWidth } from "../../components/ui";
+import {
+  Button,
+  Cell,
+  EmptyState,
+  ErrorAlert,
+  PageHeader,
+  Pill,
+  SkeletonRows,
+  Table,
+  Time,
+  pageWidth,
+  type PillTone,
+} from "../../components/ui";
 import { deliveryStatusLabel, eventKindLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
-const statusStyles = {
-  sent: "text-green-700",
-  pending: "text-amber-700",
-  sending: "text-amber-700",
-  failed: "text-red-700",
-  unknown: "text-red-700",
+const statusTones: Record<NotificationDelivery["status"], PillTone> = {
+  sent: "success",
+  pending: "warning",
+  sending: "warning",
+  failed: "danger",
+  unknown: "danger",
 };
+
+const head = ["When", "Email", "To", "Status", { label: "Attempts", kind: "num" as const }];
 
 /**
  * The Organization's recent notification emails, for its Organization
@@ -23,45 +39,54 @@ export function DeliveriesPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-title">Email deliveries</h1>
-        <Button
-          disabled={deliveries.isFetching}
-          onClick={() => {
-            void deliveries.refetch();
-          }}
-        >
-          Refresh
-        </Button>
-      </div>
-      <p className="mt-1 mb-4 text-sm text-stone-600">
-        The 100 most recent notification emails, newest first. Pending emails are retried with
-        backoff for about four hours before they fail.
-      </p>
-      {deliveries.isPending && <Loading />}
+      <PageHeader
+        title="Email deliveries"
+        description="The 100 most recent notification emails, newest first. Pending emails are retried with backoff for about four hours before they fail."
+        actions={
+          <Button
+            icon={RefreshCw}
+            loading={deliveries.isFetching && !deliveries.isPending}
+            loadingLabel="Refreshing…"
+            disabled={deliveries.isFetching}
+            onClick={() => {
+              void deliveries.refetch();
+            }}
+          >
+            Refresh
+          </Button>
+        }
+      />
       <ErrorAlert error={deliveries.error} />
+      {deliveries.isPending && (
+        <Table head={head} label="Email deliveries">
+          <SkeletonRows columns={head.length} />
+        </Table>
+      )}
       {deliveries.data?.length === 0 && (
-        <p className="mt-2 text-sm text-stone-500">No emails yet.</p>
+        <EmptyState icon={Mail} title="No emails yet">
+          Lookout lists each notification email here once it sends one, such as an Invitation or a
+          test email.
+        </EmptyState>
       )}
       {deliveries.data && deliveries.data.length > 0 && (
-        <Table head={["When", "Email", "To", "Status", "Attempts"]}>
+        <Table head={head} label="Email deliveries">
           {deliveries.data.map((d) => (
             <tr key={d.id}>
-              <Cell className="whitespace-nowrap text-stone-600">
+              <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
                 <Time at={d.createdAt} />
               </Cell>
-              <Cell>
+              <Cell className="min-w-56">
                 <div className="font-medium">{eventKindLabel[d.eventKind]}</div>
-                <div className="text-stone-600">{d.subject}</div>
+                <div className="text-fg-2">{d.subject}</div>
               </Cell>
-              <Cell className="break-all">{d.recipient}</Cell>
-              <Cell>
-                <span className={`font-medium ${statusStyles[d.status]}`}>
+              <Cell className="min-w-48 [overflow-wrap:anywhere]">{d.recipient}</Cell>
+              <Cell className="min-w-40">
+                <Pill tone={statusTones[d.status]} dot>
                   {deliveryStatusLabel[d.status]}
-                </span>
-                {d.lastError && <div className="mt-1 text-xs text-stone-600">{d.lastError}</div>}
+                </Pill>
+                {d.lastError && <div className="mt-1 text-xs text-fg-2">{d.lastError}</div>}
               </Cell>
-              <Cell>{d.attempts}</Cell>
+              <Cell num>{d.attempts}</Cell>
             </tr>
           ))}
         </Table>

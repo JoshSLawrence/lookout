@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ShieldPlus } from "lucide-react";
 import { useState } from "react";
 
 import type { PlatformOperator } from "../../api/client";
@@ -10,15 +11,20 @@ import {
 } from "../../api/queries";
 import {
   Button,
+  Card,
   Cell,
   ConfirmDialog,
   ErrorAlert,
-  Loading,
+  Field,
+  Input,
+  Pill,
   Section,
+  SkeletonRows,
   Table,
   Time,
-  inputStyles,
 } from "../../components/ui";
+
+const head = ["Name", "Role from", { label: "Actions", kind: "actions" as const, hidden: true }];
 
 /** Who's a Platform operator, and granting and revoking the role. */
 export function PlatformOperatorsPage() {
@@ -39,41 +45,52 @@ export function PlatformOperatorsPage() {
 
   return (
     <div>
-      <Section
-        title="Grant the Platform operator role"
-        description="They must have signed in to Lookout at least once."
+      <form
+        className="mt-7"
+        aria-label="Grant the Platform operator role"
+        onSubmit={(e) => {
+          e.preventDefault();
+          grant.mutate(upn);
+        }}
       >
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            grant.mutate(upn);
-          }}
+        <Card
+          title="Grant the Platform operator role"
+          description="They must have signed in to Lookout at least once."
+          footer={
+            <Button
+              type="submit"
+              variant="primary"
+              icon={ShieldPlus}
+              loading={grant.isPending}
+              loadingLabel="Granting…"
+            >
+              Grant
+            </Button>
+          }
         >
-          <label className="flex flex-col gap-1 text-sm text-stone-700">
-            UPN
-            <input
+          <Field label="UPN" help="Their user principal name." className="max-w-sm">
+            <Input
               required
               value={upn}
               onChange={(e) => {
                 setUpn(e.target.value);
               }}
               placeholder="someone@contoso.example"
-              className={`${inputStyles} w-80`}
             />
-          </label>
-          <Button type="submit" variant="primary" disabled={grant.isPending}>
-            Grant
-          </Button>
-        </form>
-        <ErrorAlert error={grant.error ?? revoke.error} />
-      </Section>
+          </Field>
+          <ErrorAlert error={grant.error} />
+        </Card>
+      </form>
 
       <Section title="Platform operators">
-        {operators.isPending && <Loading />}
-        <ErrorAlert error={operators.error} />
+        <ErrorAlert error={operators.error ?? revoke.error} />
+        {operators.isPending && (
+          <Table head={head} label="Platform operators">
+            <SkeletonRows columns={head.length} />
+          </Table>
+        )}
         {operators.data && (
-          <Table head={["Name", "Role from", ""]}>
+          <Table head={head} label="Platform operators">
             {operators.data.map((op) => (
               <OperatorRow
                 key={op.account.id}
@@ -107,18 +124,17 @@ function OperatorRow({
   let action;
   if (op.fromConfig) {
     action = (
-      <span className="text-xs text-stone-500">
+      <span className="text-xs text-fg-3">
         Set in deployment config. Remove them from LOOKOUT_PLATFORM_OPERATORS to revoke it.
       </span>
     );
   } else if (isMe) {
-    action = (
-      <span className="text-xs text-stone-500">Another Platform operator can revoke yours.</span>
-    );
+    action = <span className="text-xs text-fg-3">Another Platform operator can revoke yours.</span>;
   } else {
     action = (
       <ConfirmDialog
         label="Revoke"
+        size="sm"
         confirmLabel={`Revoke ${account.displayName}`}
         description={`${account.displayName} stops being a Platform operator. They keep their Organizations.`}
         disabled={busy}
@@ -130,17 +146,21 @@ function OperatorRow({
     <tr>
       <Cell>
         <span className="font-medium">{account.displayName}</span>
-        <span className="block text-xs text-stone-500">{account.email ?? account.username}</span>
+        <span className="block text-xs text-fg-3">{account.email ?? account.username}</span>
       </Cell>
-      <Cell className="text-stone-600">
-        {op.fromConfig && <span className="block">Deployment config</span>}
+      <Cell className="text-fg-2">
+        {op.fromConfig && (
+          <span className="block">
+            <Pill tone="info">Deployment config</Pill>
+          </span>
+        )}
         {grant && (
           <span className="block">
             Granted by {grant.grantedBy.displayName}, <Time at={grant.grantedAt} />
           </span>
         )}
       </Cell>
-      <Cell className="max-w-56 text-right">{action}</Cell>
+      <Cell className="max-w-64 text-right whitespace-normal">{action}</Cell>
     </tr>
   );
 }

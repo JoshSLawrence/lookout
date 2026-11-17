@@ -36,7 +36,7 @@ export function AuditTable({
     return (
       <>
         <p className="sr-only">Loading the audit log…</p>
-        <Table head={columns}>
+        <Table head={columns} label="Audit log">
           <SkeletonRows columns={columns.length} />
         </Table>
       </>
@@ -74,7 +74,7 @@ export function AuditTable({
           ? `The newest ${count}${filtered ? " that match these filters" : ""}. Load older ones below.`
           : `${count}${filtered ? (entries.length === 1 ? " matches" : " match") + " these filters" : ""}.`}
       </p>
-      <Table head={columns}>
+      <Table head={columns} label="Audit log">
         {entries.map((e) => {
           const outcome = auditOutcome(e.action);
           return (

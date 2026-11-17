@@ -69,6 +69,7 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
   // The worker delivers the Invitation email through the pipeline.
   const invitee = `invitee-${org.suffix}@fabrikam.example`;
   await orgTab(page, "Invitations").click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByRole("textbox", { name: "Email address" }).fill(invitee);
   await page.getByRole("button", { name: "Send Invitation" }).click();
   await expect(page.getByRole("row", { name: new RegExp(invitee) })).toContainText("Pending");

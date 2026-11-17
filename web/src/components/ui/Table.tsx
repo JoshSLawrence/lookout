@@ -1,5 +1,12 @@
 import { ChevronRight } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { controlMotion, cx } from "./styles";
 
@@ -20,6 +27,43 @@ const kindStyles = {
   actions: "text-right whitespace-nowrap",
 } as const;
 
+/** Whether the element's content is larger than it, so that it scrolls. */
+function useScrolls(ref: RefObject<HTMLElement | null>): boolean {
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const check = () => {
+      setScrolls(el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight);
+    };
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    // The table grows as rows arrive, without the container resizing.
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => {
+      observer.disconnect();
+    };
+  }, [ref]);
+  return scrolls;
+}
+
+/**
+ * The name of the part of the page el is in: the first heading of its
+ * section, tab panel or main, or the tab panel's own name. Table when
+ * there's none.
+ */
+function surroundingName(el: HTMLElement | null): string {
+  let container = el?.parentElement?.closest<HTMLElement>("section, [role=tabpanel], main");
+  while (container) {
+    const heading = container.querySelector("h1, h2, h3")?.textContent.trim();
+    if (heading) return heading;
+    const own = container.getAttribute("aria-label");
+    if (own) return own;
+    container = container.parentElement?.closest<HTMLElement>("section, [role=tabpanel], main");
+  }
+  return "Table";
+}
+
 /**
  * A table in a bordered container. Wide tables scroll inside it, never the
  * page; with maxHeight, it scrolls down inside it too, under a sticky
@@ -33,14 +77,32 @@ export function Table({
   children,
 }: {
   head: Column[];
-  /** The table's accessible name, when nothing on the page labels it. */
+  /**
+   * The table's accessible name, and its region's once it scrolls. Without
+   * it, the region takes the name of the heading the table sits under.
+   */
   label?: string;
   maxHeight?: string;
   className?: string;
   children: ReactNode;
 }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const scrolls = useScrolls(scroller);
+  // Without a label, the region takes the name of the part of the page
+  // the table is in, once it scrolls and so becomes a tab stop.
+  const [fallback, setFallback] = useState<string>();
+  useEffect(() => {
+    if (scrolls && label === undefined) setFallback(surroundingName(scroller.current));
+  }, [scrolls, label]);
   return (
     <div
+      ref={scroller}
+      // A table wider than its container, such as on a phone, scrolls
+      // inside it, so the keyboard must be able to reach it to scroll it,
+      // and a screen reader must be able to say what it is.
+      tabIndex={scrolls ? 0 : undefined}
+      role={scrolls ? "region" : undefined}
+      aria-label={scrolls ? (label ?? fallback) : undefined}
       className={cx(
         "overflow-x-auto rounded-lg border border-border bg-surface shadow-sm",
         className,

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import type { DigestCadence, DigestWeekday, Me, OrganizationDigest } from "../api/client";
 import {
@@ -9,7 +9,7 @@ import {
   teamDigestQuery,
 } from "../api/queries";
 import { timeZoneOptions } from "../timeZones";
-import { Button, ErrorAlert, Loading, Section, Time, inputStyles } from "./ui";
+import { Button, Card, ErrorAlert, Field, Loading, Section, Select, Time, inputStyles } from "./ui";
 
 const cadences: [DigestCadence, string][] = [
   ["off", "Off"],
@@ -246,36 +246,34 @@ function TeamDigestForm({
  */
 export function OrganizationDigestSection({ me }: { me: Me }) {
   const [chosen, setSlug] = useState<string>();
-  const id = useId();
   const slug = me.organizations.some((o) => o.slug === chosen)
     ? chosen
     : (me.defaultOrganizationSlug ?? me.organizations[0]?.slug);
   // Without an Organization there's no digest; the page says how to join one.
   if (slug === undefined) return null;
   return (
-    <Section
+    <Card
+      region
+      className="mt-4"
       title="Organization digest"
       description="A summary email of a whole Organization, sent only to you: what happened since the last one, and what’s due before the next. It’s off until you opt in. An empty digest isn’t sent."
     >
-      <label htmlFor={id} className="flex flex-col gap-1 text-sm text-stone-700">
-        Digest of
-        <select
-          id={id}
+      <Field label="Digest of" className="max-w-xs">
+        <Select
           value={slug}
           onChange={(e) => {
             setSlug(e.target.value);
           }}
-          className={`w-64 ${inputStyles}`}
         >
           {me.organizations.map((o) => (
             <option key={o.slug} value={o.slug}>
               {o.name}
             </option>
           ))}
-        </select>
-      </label>
+        </Select>
+      </Field>
       <OrganizationDigestSettings key={slug} orgSlug={slug} />
-    </Section>
+    </Card>
   );
 }
 
