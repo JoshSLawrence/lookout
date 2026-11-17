@@ -9,12 +9,12 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 )
 
-// TestAppMaxConnsCatchesASecondConnection checks that, with the App pool
-// capped at one connection, code that holds a transaction and queries the
+// TestAppMaxConnsCatchesASecondConnection checks that, with the App pool's
+// default of one connection, code that holds a transaction and queries the
 // pool waits for a connection that never comes, so the tests hang on it
 // rather than pass.
 func TestAppMaxConnsCatchesASecondConnection(t *testing.T) {
-	t.Setenv(dbtest.EnvAppMaxConns, "1")
+	t.Setenv(dbtest.EnvAppMaxConns, "")
 	d := dbtest.New(t)
 	if got := d.App.Config().MaxConns; got != 1 {
 		t.Fatalf("App pool MaxConns = %d, want 1", got)

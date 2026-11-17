@@ -33,7 +33,9 @@ type DB struct {
 	// `lookout migrate` does.
 	Owner *pgxpool.Pool
 	// App connects as the app role, as api and worker do: it holds only
-	// what Migrate grants it.
+	// what Migrate grants it. It has one connection, unless
+	// EnvAppMaxConns says otherwise, so code that takes a second
+	// connection while it holds one hangs the test.
 	App *pgxpool.Pool
 	// AppRole is the app role's name, to pass to db.Migrate.
 	AppRole string
@@ -155,17 +157,22 @@ func New(t testing.TB) *DB {
 	}
 }
 
-// EnvAppMaxConns names the variable that, if set, caps the App pool at
-// that many connections. Run the tests with it at 1 to find code that
-// takes a second connection while it holds one, such as a query on the
-// pool inside a transaction: with one connection, that hangs at once,
-// where a deployment's pool hangs only under load.
-const EnvAppMaxConns = "LOOKOUT_TEST_APP_MAX_CONNS"
+// The App pool has DefaultAppMaxConns connections, unless EnvAppMaxConns
+// names another number. One connection finds code that takes a second
+// connection while it holds one, such as a query on the pool inside a
+// transaction: with one connection, that hangs the test at once, and its
+// goroutine dump shows the second pgxpool Acquire, where a deployment's
+// pool hangs only under load. A test that plays another process uses
+// OtherProcess.
+const (
+	EnvAppMaxConns     = "LOOKOUT_TEST_APP_MAX_CONNS"
+	DefaultAppMaxConns = 1
+)
 
 // OtherProcess returns a second pool to pool's database, as the same role,
 // for a test that plays another api or worker process: one that holds a
 // transaction while the code under test runs, say. It has connections of
-// its own, so it works however few EnvAppMaxConns leaves pool. It's closed
+// its own, so it works however few connections pool has. It's closed
 // when the test ends.
 func OtherProcess(t testing.TB, pool *pgxpool.Pool) *pgxpool.Pool {
 	t.Helper()
@@ -183,7 +190,7 @@ func appMaxConns(t testing.TB) int32 {
 	t.Helper()
 	v := os.Getenv(EnvAppMaxConns)
 	if v == "" {
-		return 0
+		return DefaultAppMaxConns
 	}
 	n, err := strconv.ParseInt(v, 10, 32)
 	if err != nil || n < 1 {
