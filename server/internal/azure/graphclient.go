@@ -158,6 +158,22 @@ func (t *graphTenant) token() (*oauth2.Token, error) {
 	return tok, nil
 }
 
+// retryableTokenCodes are the AADSTS codes of token request failures that
+// Microsoft documents as transient, so a retry later may succeed, although
+// Entra often answers them with a 400. With the OAuth error
+// temporarily_unavailable, they're the token failures Temporary counts as
+// temporary whatever the status. See
+// https://learn.microsoft.com/entra/identity-platform/reference-error-codes.
+var retryableTokenCodes = map[string]string{
+	"50033": "RetryableError",
+	"50196": "LoopDetected",
+	"90006": "ExternalServerRetryableError",
+	"90024": "RequestBudgetExceededError",
+	"90033": "MsodsServiceUnavailable",
+	"90055": "TenantThrottlingError",
+	"90090": "GraphRetryableError",
+}
+
 // tokenError turns a failed token request into a *ConnectionError.
 func tokenError(err error) error {
 	if err == nil {
@@ -172,24 +188,34 @@ func tokenError(err error) error {
 		// Entra's description names the tenant and client; keep only the
 		// code and the first line.
 		detail := fmt.Errorf("token request: %s AADSTS%s", re.ErrorCode, code)
+		status := 0
+		if re.Response != nil {
+			status = re.Response.StatusCode
+		}
+		if _, ok := retryableTokenCodes[code]; ok || re.ErrorCode == "temporarily_unavailable" {
+			// Entra says to try again later, often with a 400.
+			return &ConnectionError{Problem: ProblemFailed, Err: detail, Status: status, Retryable: true}
+		}
 		switch code {
 		case "7000215":
-			return &ConnectionError{ProblemInvalidSecret, detail}
+			return &ConnectionError{Problem: ProblemInvalidSecret, Err: detail, Status: status}
 		case "7000222":
-			return &ConnectionError{ProblemSecretExpired, detail}
+			return &ConnectionError{Problem: ProblemSecretExpired, Err: detail, Status: status}
 		case "90002", "900023", "90072":
-			return &ConnectionError{ProblemTenantNotFound, detail}
+			return &ConnectionError{Problem: ProblemTenantNotFound, Err: detail, Status: status}
 		case "700016":
-			return &ConnectionError{ProblemAppNotFound, detail}
+			return &ConnectionError{Problem: ProblemAppNotFound, Err: detail, Status: status}
 		case "65001", "500011", "7000112":
-			return &ConnectionError{ProblemConsentMissing, detail}
+			return &ConnectionError{Problem: ProblemConsentMissing, Err: detail, Status: status}
 		}
-		if re.Response != nil && re.Response.StatusCode >= 500 {
-			return &ConnectionError{ProblemUnreachable, detail}
+		if status >= 500 {
+			return &ConnectionError{Problem: ProblemUnreachable, Err: detail, Status: status}
 		}
-		return &ConnectionError{ProblemFailed, detail}
+		// A refusal Lookout doesn't know, such as Conditional Access
+		// blocking the connection: Status tells whether it may pass.
+		return &ConnectionError{Problem: ProblemFailed, Err: detail, Status: status}
 	}
-	return &ConnectionError{ProblemUnreachable, fmt.Errorf("token request: %w", unwrapURLError(err))}
+	return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("token request: %w", unwrapURLError(err))}
 }
 
 // unwrapURLError drops the URL from a *url.Error, which for token requests
@@ -243,12 +269,12 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return &ConnectionError{ProblemUnreachable, fmt.Errorf("GET %s: %w", u.Path, unwrapURLError(err))}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: %w", u.Path, unwrapURLError(err))}
 		}
 		body, readErr := io.ReadAll(io.LimitReader(res.Body, 64<<20))
 		_ = res.Body.Close()
 		if readErr != nil {
-			return &ConnectionError{ProblemUnreachable, fmt.Errorf("GET %s: read response: %w", u.Path, readErr)}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: read response: %w", u.Path, readErr)}
 		}
 
 		if retryable(res.StatusCode) && attempt < t.g.opts.MaxRetries {
@@ -311,7 +337,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return &ConnectionError{ProblemUnreachable, fmt.Errorf("POST %s: %w", path, unwrapURLError(err))}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: %w", path, unwrapURLError(err))}
 		}
 		resBody, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		_ = res.Body.Close()
@@ -329,7 +355,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 			return graphError(res.StatusCode, resBody)
 		}
 		if readErr != nil {
-			return &ConnectionError{ProblemUnreachable, fmt.Errorf("POST %s: read response: %w", path, readErr)}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: read response: %w", path, readErr)}
 		}
 		if out == nil {
 			return nil
@@ -384,9 +410,9 @@ func graphError(status int, body []byte) error {
 	ge := &GraphError{Status: status, Code: e.Error.Code, Message: e.Error.Message}
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return &ConnectionError{ProblemConsentMissing, ge}
+		return &ConnectionError{Problem: ProblemConsentMissing, Err: ge}
 	case status >= 500:
-		return &ConnectionError{ProblemUnreachable, ge}
+		return &ConnectionError{Problem: ProblemUnreachable, Err: ge}
 	}
 	return ge
 }
@@ -605,7 +631,7 @@ func (t *graphTenant) Permissions(ctx context.Context) (Permissions, error) {
 	var own graphServicePrincipal
 	err = t.get(ctx, "/servicePrincipals(appId='"+t.creds.ClientID.String()+"')?$select=id,appOwnerOrganizationId", &own)
 	if isStatus(err, http.StatusNotFound) {
-		return Permissions{}, &ConnectionError{ProblemAppNotFound, errors.New("the connection's app registration has no service principal in this tenant")}
+		return Permissions{}, &ConnectionError{Problem: ProblemAppNotFound, Err: errors.New("the connection's app registration has no service principal in this tenant")}
 	}
 	if err != nil {
 		return Permissions{}, err

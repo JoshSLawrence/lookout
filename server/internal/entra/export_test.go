@@ -1,11 +1,24 @@
 package entra
 
 import (
+	"context"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
+
+// TakeRefreshBudget is takeRefreshBudget, for tests.
+func TakeRefreshBudget(ctx context.Context, q *dbq.Queries, limit RefreshLimit, subject uuid.UUID) (wait time.Duration, err error) {
+	return takeRefreshBudget(ctx, q, limit, subject)
+}
+
+// TakeRefreshBudgets is takeRefreshBudgets, for tests.
+func TakeRefreshBudgets(ctx context.Context, q *dbq.Queries, tenantID, accountID uuid.UUID) error {
+	return takeRefreshBudgets(ctx, q, tenantID, accountID)
+}
 
 // ListSQL returns the master list's page and count queries for o in the
 // Organization, as of now, with their arguments, so tests can EXPLAIN them.

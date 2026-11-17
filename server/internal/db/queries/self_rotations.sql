@@ -110,7 +110,7 @@ RETURNING *;
 -- connection: what Lookout knew about the old one no longer holds.
 UPDATE connection_self_rotations
 SET generation = generation + 1,
-    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL,
+    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
     expiry_warned_offset = NULL, blocked = NULL,
     pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
     consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
@@ -122,7 +122,7 @@ WHERE connection = 'entra' AND entra_tenant_id = @tenant_id::uuid;
 -- longer holds.
 UPDATE connection_self_rotations
 SET generation = generation + 1,
-    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL,
+    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
     expiry_warned_offset = NULL, blocked = NULL,
     pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
     consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
@@ -130,9 +130,11 @@ WHERE connection = 'mail' AND mail_organization_id = @organization_id::uuid;
 
 -- name: RecordSelfRotationCheck :execrows
 -- Records what a look at the connection found, unless its client secret
--- changed meanwhile.
+-- changed meanwhile, with when the run of looks that couldn't tell started,
+-- if one is going on.
 UPDATE connection_self_rotations
 SET key_id = @key_id, end_at = @end_at, expiry_status = @expiry_status, blocked = @blocked,
+    expiry_unsure_since = sqlc.narg(expiry_unsure_since)::timestamptz, expiry_unseen_by_outage = @expiry_unseen_by_outage,
     last_checked_at = now(), updated_at = now()
 WHERE id = @id AND generation = @generation;
 
@@ -229,7 +231,7 @@ WHERE id = @id AND lease = @lease;
 UPDATE connection_self_rotations
 SET generation = generation + 1,
     key_id = pending_key_id, end_at = pending_end_at, expiry_status = 'known',
-    expiry_unknown_notified_at = NULL, expiry_warned_offset = NULL,
+    expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false, expiry_warned_offset = NULL,
     pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
     lease = NULL, started_at = NULL, attempt_name = NULL, attempt_end = NULL,
     consecutive_failures = 0, failing_since = NULL, last_error = NULL,

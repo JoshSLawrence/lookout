@@ -295,10 +295,74 @@ func AddPasswordMayHaveActed(err error) bool {
 	return true
 }
 
+// Temporary reports whether err may pass on its own, rather than being a
+// definite answer from Entra or Graph: a timeout, throttling (429), a
+// server error (5xx), a network failure, a token request Entra asked to
+// retry later (retryableTokenCodes), or any other failure Lookout
+// can't tell is definite. A definite answer is ErrNotFound, a refusal such
+// as 400, 401 or 403, or a token request Entra refused for a reason Lookout
+// knows, such as an expired client secret, or with a 400 or 401 for one it
+// doesn't, such as Conditional Access blocking the connection.
+func Temporary(err error) bool {
+	if errors.Is(err, ErrNotFound) {
+		return false
+	}
+	var ce *ConnectionError
+	if errors.As(err, &ce) {
+		switch ce.Problem {
+		case ProblemInvalidSecret, ProblemSecretExpired, ProblemTenantNotFound, ProblemAppNotFound, ProblemConsentMissing:
+			return false
+		}
+		if ce.Retryable {
+			return true
+		}
+		if ce.Status != 0 {
+			return temporaryStatus(ce.Status)
+		}
+	}
+	var ge *GraphError
+	if errors.As(err, &ge) {
+		return temporaryStatus(ge.Status)
+	}
+	return true
+}
+
+// throttledAdvice is what to do when Entra or Graph throttles Lookout, or
+// asks it to try again later.
+const throttledAdvice = "Entra or Microsoft Graph is throttling Lookout, or asked it to try again later. Lookout keeps trying by itself. " +
+	"If it lasts, check Microsoft's service health for Entra, and whether other apps make many requests to Microsoft Graph in this tenant."
+
+// Advice says what to do about err, a failure talking to Entra or Graph:
+// throttling, or a token request Entra asked Lookout to retry later, gets
+// advice of its own, and anything else its connection problem's.
+func Advice(err error) string {
+	var ce *ConnectionError
+	if errors.As(err, &ce) && (ce.Retryable || ce.Status == http.StatusTooManyRequests) {
+		return throttledAdvice
+	}
+	var ge *GraphError
+	if errors.As(err, &ge) && ge.Status == http.StatusTooManyRequests {
+		return throttledAdvice
+	}
+	return ProblemOf(err).Advice()
+}
+
+// temporaryStatus reports whether an HTTP status may pass on its own:
+// 408, 429 or a server error.
+func temporaryStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
+}
+
 // ConnectionError means the Entra connection doesn't work.
 type ConnectionError struct {
 	Problem ConnectionProblem
 	Err     error
+	// Status is the HTTP status Entra answered a token request it refused
+	// with, or 0 if it didn't answer one.
+	Status int
+	// Retryable means Entra said to try the token request again later,
+	// whatever Status says (retryableTokenCodes).
+	Retryable bool
 }
 
 func (e *ConnectionError) Error() string {
