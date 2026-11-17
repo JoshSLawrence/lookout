@@ -196,6 +196,92 @@ func TestMyTeams(t *testing.T) {
 	wantStatus(t, h.get(newBrowser(t, h.srv), "/api/v1/me/teams"), http.StatusUnauthorized)
 }
 
+// TestListTeamsFilters filters the Teams list by name and by the
+// signed-in Account's own Teams, and bounds it, counting every match.
+func TestListTeamsFilters(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	h.createTeam(o.blake, "contoso", "Payments")
+	h.createTeam(o.blake, "contoso", "Payroll")
+	h.createTeam(o.avery, "contoso", "Identity")
+	h.createTeam(o.avery, "contoso", "Pay 100%_ups")
+	// Another Organization's Team never shows.
+	h.createOrg(o.avery, "Fabrikam", "fabrikam")
+	h.createTeam(o.avery, "fabrikam", "Payments")
+
+	list := func(b *browser, query string) api.TeamList {
+		t.Helper()
+		res := h.get(b.Client, "/api/v1/orgs/contoso/teams?"+query)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.TeamList](t, res)
+	}
+	names := func(l api.TeamList) []string {
+		out := make([]string, len(l.Teams))
+		for i, team := range l.Teams {
+			out[i] = team.Name
+		}
+		return out
+	}
+	everyTeam := []string{"Identity", "Pay 100%_ups", "Payments", "Payroll"}
+	for _, tc := range []struct {
+		who   *browser
+		query string
+		want  []string
+		total int
+	}{
+		{o.dana, "", everyTeam, 4},
+		{o.dana, "q=PAY", []string{"Pay 100%_ups", "Payments", "Payroll"}, 3},
+		{o.dana, "q=" + url.QueryEscape("  roll "), []string{"Payroll"}, 1},
+		// % and _ match themselves, not any characters.
+		{o.dana, "q=" + url.QueryEscape("%_"), []string{"Pay 100%_ups"}, 1},
+		{o.dana, "q=" + url.QueryEscape("y_"), []string{}, 0},
+		{o.blake, "mine=true", []string{"Payments", "Payroll"}, 2},
+		{o.blake, "mine=false", everyTeam, 4},
+		{o.blake, "mine=true&q=ments", []string{"Payments"}, 1},
+		{o.avery, "mine=true&q=pay", []string{"Pay 100%_ups"}, 1},
+		// An Account on no Team has none of its own.
+		{o.dana, "mine=true", []string{}, 0},
+		// The limit cuts the list short; total still counts every match.
+		{o.dana, "q=pay&limit=2", []string{"Pay 100%_ups", "Payments"}, 3},
+		{o.dana, "limit=500", everyTeam, 4},
+	} {
+		got := list(tc.who, tc.query)
+		if !slices.Equal(names(got), tc.want) || got.Total != tc.total {
+			t.Errorf("as %s, %q: %v (total %d), want %v (total %d)",
+				h.meOf(tc.who).Account.DisplayName, tc.query, names(got), got.Total, tc.want, tc.total)
+		}
+		if got.Teams == nil {
+			t.Errorf("as %s, %q: teams is null, want an array", h.meOf(tc.who).Account.DisplayName, tc.query)
+		}
+	}
+
+	// The default limit is 200, and a search of 100 characters is allowed.
+	for range 201 - len(everyTeam) {
+		h.createTeam(o.avery, "contoso", "Team "+uuid.NewString())
+	}
+	if got := list(o.dana, ""); len(got.Teams) != 200 || got.Total != 201 {
+		t.Errorf("default limit: %d Teams of %d, want 200 of 201", len(got.Teams), got.Total)
+	}
+	if got := list(o.dana, "q="+url.QueryEscape(strings.Repeat("é", 100))); len(got.Teams) != 0 || got.Total != 0 {
+		t.Errorf("100-character search: %d Teams of %d, want none", len(got.Teams), got.Total)
+	}
+}
+
+// TestListTeamsValidation refuses filters out of bounds, with the spec's
+// error shape.
+func TestListTeamsValidation(t *testing.T) {
+	o := newTeamOrg(t)
+	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
+	b := h.signedIn("member")
+	for _, q := range []string{
+		"q=" + strings.Repeat("x", 101), "limit=0", "limit=501", "limit=ten", "mine=yes",
+		// Text Postgres can't store.
+		"q=%00", "q=pay%FF",
+	} {
+		wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?"+q), http.StatusBadRequest, "bad_request")
+	}
+}
+
 func TestTeamNames(t *testing.T) {
 	o := newTeamOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})

@@ -62,6 +62,25 @@ describe("Button", () => {
     }
   });
 
+  it("with keepFocus, stays focused while loading, marked aria-disabled", () => {
+    const { rerender } = render(
+      <Button loading={false} keepFocus loadingLabel="Exporting…">
+        Export
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: "Export" });
+    button.focus();
+    rerender(
+      <Button loading keepFocus loadingLabel="Exporting…">
+        Export
+      </Button>,
+    );
+    expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+  });
+
   it("is a square icon button when it has only an icon", () => {
     render(<Button icon={Plus} aria-label="Add" size="sm" />);
     expect(screen.getByRole("button", { name: "Add" })).toHaveClass("w-7");

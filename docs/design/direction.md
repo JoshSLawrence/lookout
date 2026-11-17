@@ -104,7 +104,7 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 - An **action group** is `inline-flex gap-1.5 whitespace-nowrap`, primary first, then secondary, then a divider, then ghost utilities (Subscribe, Refresh). Rows use `sm`; cards `sm`/`xs`; headers `md`.
 - One primary per view. In the master list the row's `Claim` is primary because it is the row's main verb; the page header then has no primary (`Subscribe to this filter` is secondary).
 - Destructive actions are never primary and never on the same visual weight as the primary: `Release` is a red ghost; `Delete Team` is a secondary with red text inside a danger-zone card.
-- Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`).
+- Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`). A button focus returns to as its action starts, such as a menu's trigger, stays focusable while loading (`keepFocus`: `aria-disabled` rather than `disabled`), so focus doesn't drop to the page.
 
 ### Page header
 
@@ -150,7 +150,7 @@ Skeleton rows (3) with the table header visible; skeleton blocks for cards; neve
 
 ### App shell
 
-- **Sidebar** 248px, `--surface`, brand at the top, Organization switcher (card-style button opening a Radix DropdownMenu), three nav groups (Organization; Administration, admins only, led by Members, whose tabs are Members and Invitations, as the member directory is for admins alone (ADR-0012); Platform, operators only, with the operator console's Organizations, Platform operators and Audit log), each item icon + label, active = `--accent-soft`. Requests shows a count pill. Footer: avatar, name, email, menu (Account, theme, Sign out). Outside an Organization's pages, the sidebar is for the Default Organization.
+- **Sidebar** 248px, `--surface`, brand at the top, Organization switcher (card-style button opening a Radix DropdownMenu), three nav groups (Organization; Administration, admins only, led by Members, whose tabs are Members and Invitations, as the member directory is for admins alone (ADR-0012); Platform, operators only, with the operator console's Organizations, Platform operators and Audit log), each item icon + label, active = `--accent-soft`. Requests, in the Organization group for every member, shows a count pill of the pending requests you can decide, and none when there's nothing to decide (`aria-label="Requests, 3 to decide"`). Footer: avatar, name, email, menu (Account, theme, Sign out). Outside an Organization's pages, the sidebar is for the Default Organization.
 - **Top bar** 52px, translucent `--bg` with blur, hamburger (phone), breadcrumb built from the route tree (each route's `staticData.crumb`), right-side status (`Synced 40 s ago`: the stalest of the Organization's Entra tenants).
 - **Content** max 1280px, gutters per §2.3.
 - Below 860px the sidebar is a drawer with scrim; Escape and scrim-click close it.

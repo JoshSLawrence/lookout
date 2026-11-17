@@ -89,6 +89,9 @@ type Filter struct {
 	// HasExpiredClientSecrets keeps those with (true) or without (false) a
 	// client secret that has expired, other than a superseded one.
 	HasExpiredClientSecrets *bool
+	// HasOrphanedClientSecrets keeps those with (true) or without (false)
+	// an orphaned client secret Lookout found and left in Entra.
+	HasOrphanedClientSecrets *bool
 	// WriteAccess keeps those Lookout can (true) or can't (false) rotate
 	// client secrets on. In an Owned-only Entra tenant that's whether
 	// Lookout is one of its Entra owners.
@@ -314,6 +317,14 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		q.add(either(*f.HasExpiredClientSecrets, "", "NOT ") +
 			"EXISTS (SELECT 1 FROM client_secrets x WHERE x.app_registration_id = a.id AND x.end_at <= @now AND " +
 			fmt.Sprintf(notSuperseded, "x") + ")")
+	}
+	if f.HasOrphanedClientSecrets != nil {
+		// Read through client_secret_view, which says whether each one found
+		// orphaned still is: neither managed nor superseded since.
+		q.add(either(*f.HasOrphanedClientSecrets, "", "NOT ") +
+			"EXISTS (SELECT 1 FROM orphaned_client_secrets o JOIN client_secret_view x" +
+			" ON x.app_registration_id = o.app_registration_id AND x.key_id = o.key_id" +
+			" WHERE o.app_registration_id = a.id AND x.orphaned)")
 	}
 	if f.WriteAccess != nil {
 		q.add(either(*f.WriteAccess, "a.write_access", "NOT a.write_access"))

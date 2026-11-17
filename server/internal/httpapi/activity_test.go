@@ -311,3 +311,26 @@ func flatten(query url.Values) []string {
 	}
 	return out
 }
+
+// TestAuditAccessComesBeforeTheFilter checks that a malformed actor is a
+// 400 only for someone who may read the audit log or Activity asked for:
+// anyone else gets the 403 or 404 they get without it.
+func TestAuditAccessComesBeforeTheFilter(t *testing.T) {
+	f := newActivityFixture(t)
+	// The spec forbids a malformed actor, so only a harness that allows
+	// invalid requests sends one.
+	h := newHarness(t, harnessOptions{invalidRequests: true, pool: f.h.pool})
+	avery, blake, mallory := h.signedIn("operator"), h.signedIn("member"), h.signedIn("spoofer")
+	orgAudit := "/api/v1/orgs/contoso/audit"
+	teamActivity := "/api/v1/orgs/contoso/teams/" + f.payments.String() + "/activity"
+	appActivity := "/api/v1/orgs/contoso/app-registrations/" + f.appID.String() + "/activity"
+	const bad = "?actor=nobody"
+
+	wantError(t, h.get(blake.Client, orgAudit+bad), http.StatusForbidden, "organization_admin_required")
+	wantError(t, h.get(mallory.Client, teamActivity+bad), http.StatusNotFound, "activity_not_found")
+	wantError(t, h.get(mallory.Client, appActivity+bad), http.StatusNotFound, "activity_not_found")
+	for _, path := range []string{orgAudit, teamActivity, appActivity} {
+		wantError(t, h.get(avery.Client, path+bad), http.StatusBadRequest, "bad_request")
+	}
+	wantError(t, h.get(blake.Client, teamActivity+bad), http.StatusBadRequest, "bad_request")
+}

@@ -26,6 +26,7 @@ import {
 import { TeamActivity } from "../../components/Activity";
 import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
+import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { SubscriptionsPanel } from "../../components/Subscriptions";
 import {
   Avatar,
@@ -213,6 +214,7 @@ export function TeamPage() {
                 <TeamOwners team={t} />
               ) : (
                 <>
+                  <MembershipRequestsCallout orgSlug={orgSlug} teamId={teamId} className="mb-3" />
                   <ErrorAlert error={members.error} />
                   {!members.isError && (
                     <Table head={columns} label={`Members of ${t.name}`}>

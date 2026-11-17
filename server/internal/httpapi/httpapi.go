@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
@@ -23,6 +25,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -39,6 +42,11 @@ type Server struct {
 	Log *slog.Logger
 	// PublicBaseURL is where redirects back into the web app point.
 	PublicBaseURL string
+	// SignInClientID is the client ID of the deployment's sign-in app
+	// registration, which each Entra tenant's admin-consent link names.
+	// Without it, Entra tenants show Organization admins no sign-in
+	// approval.
+	SignInClientID uuid.UUID
 	// Identity is the identity provider. The fake sign-in page is served
 	// only when it's an *auth.FakeIdentityProvider.
 	Identity auth.IdentityProvider
@@ -70,12 +78,17 @@ type Server struct {
 	Digests *digest.Service
 	// Subscriptions manages Accounts' and Teams' Subscriptions.
 	Subscriptions *subscriptions.Service
+	// Orphans reads and changes the Organization's Orphan handling.
+	Orphans *orphans.Service
 	// SignInStarts, if set, rate-limits sign-in starts per client IP; see
 	// NewSignInStartLimiter.
 	SignInStarts *ratelimit.Keyed
 	// MemberSearches, if set, rate-limits member searches per Account, for
 	// members who aren't Organization admins; see NewMemberSearchLimiter.
 	MemberSearches *ratelimit.Keyed
+	// AuditExports caps the audit log downloads streaming at once; see
+	// NewAuditExportLimiter. If nil, one streams at a time.
+	AuditExports *AuditExportLimiter
 	// ClientIP finds each request's client IP. The zero value trusts no
 	// proxy.
 	ClientIP clientip.Resolver
@@ -106,7 +119,7 @@ func Register(mux *http.ServeMux, s *Server) {
 		// values.
 		Middlewares: []api.MiddlewareFunc{s.authorize},
 	})
-	mux.Handle("/api/", s.sessions(routes))
+	mux.Handle("/api/", s.limitBody(s.validText(routes, s.sessions(routes))))
 }
 
 // NewHandler returns a handler serving only the API routes.
@@ -117,6 +130,10 @@ func NewHandler(s *Server) http.Handler {
 }
 
 func (s *Server) badRequest(w http.ResponseWriter, r *http.Request, err error) {
+	if tooLarge(err) {
+		s.payloadTooLarge(w, r)
+		return
+	}
 	s.Log.InfoContext(r.Context(), "bad request", "method", r.Method, "path", r.URL.Path, "error", err)
 	writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("The request doesn't match the Lookout API: %v. Check it against openapi.yaml.", err))
 }

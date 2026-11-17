@@ -70,7 +70,10 @@ func (s *Service) Defaults(ctx context.Context, m Membership) (OrganizationDefau
 // Lookout knows, fail with
 // rotationpolicy.Violations. Either way nothing changes. A change is
 // audited with the old and new values; saving the same ones again changes
-// and records nothing.
+// and records nothing. Locking a default clears the Rotation bindings'
+// and app registration defaults' overrides of it; the audit entry lists
+// each with its old value, and each app registration whose overrides it
+// cleared gets an entry of its own, for its Activity and its Team's.
 func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationDefaults) (OrganizationDefaults, error) {
 	if !m.IsAdmin() {
 		return OrganizationDefaults{}, ErrForbidden
@@ -104,6 +107,7 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 		if old.Equal(d) {
 			return nil
 		}
+		var cleared []RotationOverride
 		if !old.Defaults.Equal(d.Defaults) {
 			row, err := defaultsRow(m.OrgID, d.Defaults)
 			if err != nil {
@@ -111,6 +115,9 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 			}
 			if err := q.UpsertOrganizationDefaults(ctx, row); err != nil {
 				return fmt.Errorf("save the Organization defaults: %w", err)
+			}
+			if cleared, err = clearLockedOverrides(ctx, q, m.OrgID, d.Defaults); err != nil {
+				return err
 			}
 		}
 		if old.SyncIntervalSeconds != d.SyncIntervalSeconds {
@@ -124,14 +131,21 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 				return fmt.Errorf("save the sync interval: %w", err)
 			}
 		}
-		return audit.Record(ctx, q, audit.Entry{
+		details := map[string]any{"from": old, "to": d}
+		if len(cleared) > 0 {
+			details["clearedOverrides"] = clearedJSON(cleared)
+		}
+		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
 			Actor:        m.actor(),
 			Action:       audit.OrganizationDefaultsChanged,
 			TargetType:   audit.TargetOrganization,
 			TargetID:     m.OrgID.String(),
-			Details:      map[string]any{"from": old, "to": d},
-		})
+			Details:      details,
+		}); err != nil {
+			return err
+		}
+		return auditClearedOverrides(ctx, q, m.OrgID, m.actor(), cleared)
 	})
 	if err != nil {
 		return OrganizationDefaults{}, err

@@ -6,7 +6,6 @@ import {
   cancelClaimRequest,
   claimAppRegistration,
   createClaimRequest,
-  meQuery,
   releaseAppRegistration,
   teamsQuery,
 } from "../api/queries";
@@ -539,7 +538,8 @@ export function ReleaseDialog({
 
 /**
  * The pending claim requests for an app registration that the signed-in
- * Account may see, each cancellable by whoever submitted it.
+ * Account may see, each cancellable by whoever submitted it, as the API
+ * says.
  */
 export function PendingClaimRequests({
   orgSlug,
@@ -548,7 +548,6 @@ export function PendingClaimRequests({
   orgSlug: string;
   requests: ClaimRequest[];
 }) {
-  const me = useQuery(meQuery);
   const reload = useReloadClaims(orgSlug);
   const cancel = useMutation({
     mutationFn: (id: string) => cancelClaimRequest(orgSlug, id),
@@ -575,7 +574,7 @@ export function PendingClaimRequests({
             <p className="mt-1 whitespace-pre-wrap text-fg-2 [overflow-wrap:anywhere]">
               {r.justification}
             </p>
-            {r.requestedBy?.id === me.data?.account.id && (
+            {r.canCancel && (
               <Button
                 size="sm"
                 className="mt-2.5"

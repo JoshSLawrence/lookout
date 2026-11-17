@@ -139,6 +139,8 @@ const pendingClaimRequest = {
   decidedBy: null,
   reason: null,
   automatic: false,
+  canDecide: true,
+  canCancel: false,
 };
 
 const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -173,19 +175,19 @@ for (const colorScheme of ["light", "dark"] as const) {
       const org = unique("E2E Sidebar");
       await signIn(page, /Avery Operator/);
       await createOrganization(page, org);
-      // A pending Claim request, so Requests shows its count.
+      // A pending Claim request to decide, so Requests shows its count.
       await page.route("**/api/v1/orgs/*/claim-requests?status=pending*", (route) =>
         route.fulfill({ json: { claimRequests: [pendingClaimRequest] } }),
       );
       await page.reload();
 
       await page.setViewportSize({ width: 1280, height: 800 });
-      await expect(orgTab(page, "Requests, 1 pending")).toBeVisible();
+      await expect(orgTab(page, "Requests, 1 to decide")).toBeVisible();
       expect(await axeViolations(page, 'nav[aria-label="Main"]')).toEqual([]);
 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.getByRole("button", { name: "Open navigation" }).click();
-      await expect(orgTab(page, "Requests, 1 pending")).toBeVisible();
+      await expect(orgTab(page, "Requests, 1 to decide")).toBeVisible();
       expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
     });
   });
