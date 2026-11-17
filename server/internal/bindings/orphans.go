@@ -28,15 +28,20 @@ type SweepResult struct {
 	// orphaned client secrets that couldn't be deleted this time, which the
 	// next cleanup run tries again.
 	Failed int
+	// Ambiguous counts the attempts whose display name several client
+	// secrets have, which the sweep leaves alone.
+	Ambiguous int
 }
 
 // SweepOrphans looks for orphaned client secrets on the Entra tenant's app
 // registrations: for each addPassword attempt of this deployment, made
-// more than orphans.MinAge ago, that never resolved, the client secret it
-// created (orphans.Attempt.Created), if Lookout doesn't track it and no
-// other attempt created it. A client secret with no such attempt is never
-// one, whatever its name: another deployment's, a person's, or one a
-// released Rotation binding tracked, whose attempt resolved. It reads the
+// more than orphans.MinAge ago by the database's clock, that never
+// resolved, the one client secret with its exact display name, which names
+// that attempt, if Lookout doesn't track it and no other attempt created
+// it (orphans.Match). A client secret with no such attempt is never one:
+// another deployment's, a person's, or one a released Rotation binding
+// tracked, whose attempt resolved. If several have an attempt's display
+// name, it acts on none of them (orphans.Ambiguous). It reads the
 // client secrets from what a re-read just read of them live (live), and
 // reads Graph only for the app registrations the re-read didn't.
 //
@@ -53,7 +58,7 @@ func (r *Rotator) SweepOrphans(ctx context.Context, tenantID uuid.UUID, live []e
 	log := r.log.With("tenant_id", tenantID)
 	now := r.Now().UTC()
 	attempts, err := r.q.ListUnresolvedAttempts(ctx, dbq.ListUnresolvedAttemptsParams{
-		EntraTenantID: tenantID, MadeBefore: now.Add(-orphans.MinAge),
+		EntraTenantID: tenantID, MinAgeSecs: int32(orphans.MinAge / time.Second),
 	})
 	if err != nil {
 		return res, fmt.Errorf("list the attempts that never resolved: %w", err)
@@ -144,12 +149,22 @@ func (r *Rotator) sweepOne(ctx context.Context, log *slog.Logger, tg azure.Tenan
 	var matched []uuid.UUID
 	for _, row := range attempts {
 		a := orphans.Attempt{ID: row.ID, DisplayName: row.DisplayName, End: row.EndAt, CreatedAt: row.CreatedAt, KeyID: row.KeyID}
-		s, ok := orphans.Match(a, live, append(orphans.Excluded(a.ID, target.Tracked, keys), matched...))
-		if !ok {
-			continue
+		found := orphans.Match(a, live, append(orphans.Excluded(a.ID, target.Tracked, keys), matched...))
+		for _, f := range found {
+			matched = append(matched, f.KeyID)
 		}
-		matched = append(matched, s.KeyID)
-		r.sweepOrphan(ctx, log.With("key_id", s.KeyID, "attempt_id", a.ID), tg, target, a, s, handling, res)
+		switch {
+		case len(found) == 1:
+			r.sweepOrphan(ctx, log.With("key_id", found[0].KeyID, "attempt_id", a.ID), tg, target, a, found[0], handling, res)
+		case len(found) > 1:
+			res.Ambiguous++
+			log.WarnContext(ctx, "several client secrets have an attempt's display name, so Lookout can't tell which it created, and leaves them all",
+				"attempt_id", a.ID, "client_secrets", len(found))
+			if err := orphans.Ambiguous(ctx, r.q, a.ID, r.sweptOrphan(target, found[0]), found); err != nil {
+				res.Failed++
+				log.WarnContext(ctx, "couldn't record an ambiguous attempt", "attempt_id", a.ID, "error", err)
+			}
+		}
 	}
 }
 
@@ -164,16 +179,17 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 	still := false
 	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		still = false
-		ok, err := stillOrphaned(ctx, q, target.ID, a.ID, s.KeyID)
+		ok, err := orphans.Still(ctx, q, target.ID, a.ID, s.KeyID)
 		if err != nil || !ok {
 			return err
 		}
 		still = true
 		if deleting {
 			// Claimed: no rotation can track it as its attempt's meanwhile.
-			return q.ResolveAttempt(ctx, dbq.ResolveAttemptParams{ID: a.ID, KeyID: &s.KeyID})
+			_, err := q.ResolveAttempt(ctx, dbq.ResolveAttemptParams{ID: a.ID, KeyID: &s.KeyID})
+			return err
 		}
-		return recordFound(ctx, tx, q, r.recorder, a.ID, o, handling)
+		return orphans.RecordFound(ctx, tx, q, r.recorder, a.ID, o, handling)
 	})
 	switch {
 	case err != nil:
@@ -216,7 +232,7 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 		if temporary {
 			return nil
 		}
-		return recordFound(ctx, tx, q, r.recorder, a.ID, o, handling)
+		return orphans.RecordFound(ctx, tx, q, r.recorder, a.ID, o, handling)
 	})
 	switch {
 	case rerr != nil:
@@ -230,45 +246,6 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 		res.Reported++
 		log.WarnContext(ctx, "Entra refused to delete an orphaned client secret; recorded it as orphaned", "error", err)
 	}
-}
-
-// stillOrphaned locks attempt id, in q's transaction, and reports whether
-// it still hasn't resolved, and key, on app registration appID, is still
-// neither tracked by Lookout nor another attempt's: so the sweep never acts
-// on a client secret a rotation, a self-rotation or a release has since
-// changed the standing of.
-func stillOrphaned(ctx context.Context, q *dbq.Queries, appID, id, key uuid.UUID) (bool, error) {
-	a, err := q.LockAttempt(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lock the attempt: %w", err)
-	}
-	if a.ResolvedAt != nil || (a.KeyID != nil && *a.KeyID != key) {
-		return false, nil
-	}
-	targets, err := q.ListOrphanSweepTargets(ctx, []uuid.UUID{appID})
-	if err != nil {
-		return false, fmt.Errorf("list the tracked client secrets: %w", err)
-	}
-	if len(targets) == 0 {
-		return false, nil
-	}
-	keys, err := q.ListAttemptKeys(ctx, appID)
-	if err != nil {
-		return false, fmt.Errorf("list the client secrets attempts created: %w", err)
-	}
-	return !slices.Contains(orphans.Excluded(id, targets[0].Tracked, keys), key), nil
-}
-
-// recordFound records o, the orphan attempt id left, as found and left in
-// Entra (orphans.Found), with its attempt pointing at it.
-func recordFound(ctx context.Context, tx pgx.Tx, q *dbq.Queries, rec Recorder, id uuid.UUID, o orphans.Orphan, h orphans.Handling) error {
-	if err := q.MarkAttemptOrphan(ctx, dbq.MarkAttemptOrphanParams{ID: id, KeyID: &o.Secret.KeyID}); err != nil {
-		return fmt.Errorf("record the attempt's orphan: %w", err)
-	}
-	return orphans.Found(ctx, tx, q, rec, o, h)
 }
 
 // sweptOrphan is s, an orphaned client secret the sweep found on target.

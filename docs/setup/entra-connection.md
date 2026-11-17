@@ -109,7 +109,8 @@ Vault.
 Self-rotation is on by default: Lookout matches the client secret you enter to
 its password credential by its hint, the first three characters Entra shows,
 and once it's within the Organization default rotation threshold, creates a
-new one named `Lookout: self-rotation <date>` with the Organization default
+new one named `Lookout: self-rotation <date> · <attempt>`, where
+`<attempt>` is 8 hex digits that name that one attempt, with the Organization default
 Lifetime. It keeps the new value encrypted, and switches to it only once Entra
 has issued tokens for it three times in a row, a few seconds apart, within two
 minutes; otherwise it removes it again and keeps the old one. The old client
@@ -203,18 +204,21 @@ deletion. This re-read adds no client secrets, which the next sync picks up,
 and never takes from the refresh budgets that people's refreshes use.
 
 The same run sweeps for orphaned client secrets: ones Lookout created but
-never received the value of. Before each `addPassword`, a rotation or a
-connection's self-rotation records the attempt in Lookout's database, and
-resolves it once it tracks the client secret it created. So a client secret
-is orphaned only if it matches an attempt of this deployment, more than an
-hour old, that never resolved, and Lookout doesn't track it. A client secret
-another deployment of Lookout created, even with the same name, is never
-one, nor is one a released Rotation binding left behind. The sweep reuses
-what the re-read read, and reads Graph only for the other app registrations
-with such an attempt, one request each. Attempts are deleted a week after
-the last of their kind. The Organization's Orphan handling, on the
-Organization defaults page,
-decides whether Lookout deletes them from Entra (Delete, the default) or
+never received the value of. Just before each `addPassword`, a rotation or a
+connection's self-rotation records the attempt in Lookout's database, with
+the display name it asks for, which ends with 8 hex digits naming that one
+attempt, and resolves it once it tracks the client secret it created. A
+client secret is orphaned only if it's the one client secret with the exact
+display name of an attempt of this deployment that's more than an hour old
+and never resolved, and Lookout doesn't track it. So a client secret another
+deployment of Lookout, or another Organization, created is never one, nor is
+one a released Rotation binding left behind. If several client secrets have
+an attempt's display name, Lookout can't tell which it created, so it
+deletes and reports none of them, and records that in the audit log. The
+sweep reuses what the re-read read, and reads Graph only for the other app
+registrations with such an attempt, one request each. Attempts are deleted a
+week after the last of their kind. The Organization's Orphan handling, on
+the Organization defaults page, decides whether Lookout deletes them from Entra (Delete, the default) or
 leaves them and tells their Recipients once (Report only). Deleting one
 needs the same write access as rotating.
 

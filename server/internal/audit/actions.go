@@ -126,6 +126,7 @@ var specs = []spec{
 	{CleanupFailed, GroupCleanup, relApp},
 	{OrphanDeleted, GroupCleanup, relApp},
 	{OrphanReported, GroupCleanup, relApp},
+	{OrphanAmbiguous, GroupCleanup, relApp},
 }
 
 var specByAction = func() map[Action]spec {

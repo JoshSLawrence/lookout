@@ -5,15 +5,17 @@
 // interrupted before it records what it created. Nobody holds such a
 // client secret, so it's a working credential with no use.
 //
-// Lookout tells one by provenance, never by its name alone: before each
-// addPassword, a rotation or self-rotation records an attempt in this
-// deployment's database (the app registration, display name and expiry it
-// asks for, and when), and resolves it in the transaction that tracks the
-// client secret it created. A client secret is orphaned only if it matches
-// an attempt of this deployment that never resolved (Attempt.Created), and
-// Lookout doesn't track it. So a client secret another deployment, or a
-// person, made with the same name is never one, and nor is one that a
-// released Rotation binding tracked, whose attempt resolved.
+// Lookout tells one by provenance: just before each addPassword, a rotation
+// or self-rotation records an attempt in this deployment's database (the
+// app registration, display name and expiry it asks for, and when), whose
+// display name ends with part of the attempt's own ID (DisplayName), and
+// resolves it in the transaction that tracks the client secret it created.
+// A client secret is orphaned only if it's the one client secret with an
+// unresolved attempt's exact display name (Match), and Lookout doesn't
+// track it. So a client secret another deployment, or a person, made is
+// never one, nor is one that a released Rotation binding tracked, whose
+// attempt resolved. When several share an attempt's display name, Lookout
+// acts on none of them (Ambiguous).
 //
 // Each Organization's Orphan handling decides what Lookout does with one it
 // finds, wherever it finds it: a rotation of a Rotation binding that
@@ -31,8 +33,9 @@
 //
 // Only Organization admins change it, and Teams can't override it (Service).
 // This package holds what's common to every finder: the setting, which
-// client secret an attempt created (Attempt), and how one found or deleted
-// is recorded (Found, Deleted).
+// client secret an attempt created (Attempt, Match), the check made with
+// the attempt locked before acting (Still), and how one found or deleted is
+// recorded (RecordFound, Found, Deleted).
 package orphans
 
 import (
@@ -88,29 +91,6 @@ const MinAge = time.Hour
 // app registration and display name (PurgeAttempts).
 const AttemptRetention = 7 * 24 * time.Hour
 
-// Matching a client secret to the attempt that created it.
-const (
-	// endWindow is how far a client secret's expiry may be from the one
-	// asked for: Graph may round it.
-	endWindow = time.Hour
-	// startBefore and startAfter bound when, around the attempt, the client
-	// secret may start: Entra starts it as it creates it, a moment after
-	// Lookout records the attempt, and clocks differ.
-	startBefore = 5 * time.Minute
-	startAfter  = 15 * time.Minute
-)
-
-// Attempt is an addPassword this deployment made: the display name and
-// expiry it asked for, and when it asked.
-type Attempt struct {
-	ID          uuid.UUID
-	DisplayName string
-	End         time.Time
-	CreatedAt   time.Time
-	// KeyID is the client secret it created, once Lookout knows it.
-	KeyID *uuid.UUID
-}
-
 // PurgeAttempts deletes the attempts made more than AttemptRetention
 // before now, once every other attempt of the same app registration and
 // display name is that old too, and none is an orphan still recorded, and
@@ -123,32 +103,57 @@ func PurgeAttempts(ctx context.Context, q *dbq.Queries, now time.Time) (int64, e
 	return n, nil
 }
 
+// endWindow is how far a client secret's expiry may be from the one asked
+// for: Graph may round it.
+const endWindow = time.Hour
+
+// DisplayName is the display name an attempt with ID id asks Graph for:
+// base, such as "Lookout: payroll-client-secret 2026-11-16", and the first
+// 8 hex digits of id, which no other attempt of the app registration is
+// likely to share. Even with a 127-character Key Vault secret name it's
+// well within Entra's limit for a display name.
+func DisplayName(base string, id uuid.UUID) string {
+	return base + " · " + id.String()[:8]
+}
+
+// Attempt is an addPassword this deployment made: the display name and
+// expiry it asked for, and when it asked.
+type Attempt struct {
+	ID          uuid.UUID
+	DisplayName string
+	End         time.Time
+	CreatedAt   time.Time
+	// KeyID is the client secret it created, once Lookout knows it.
+	KeyID *uuid.UUID
+}
+
 // AttemptOf is a recorded attempt.
 func AttemptOf(a dbq.ClientSecretAttempt) Attempt {
 	return Attempt{ID: a.ID, DisplayName: a.DisplayName, End: a.EndAt, CreatedAt: a.CreatedAt, KeyID: a.KeyID}
 }
 
 // Created reports whether s may be the client secret a created: the one it
-// knows it created, or, until it knows, one with the display name and
-// expiry it asked for that Entra started within moments of it.
+// knows it created, or, until it knows, one with exactly the display name
+// it asked for and about the expiry.
 func (a Attempt) Created(s azure.ClientSecret) bool {
 	if a.KeyID != nil {
 		return s.KeyID == *a.KeyID
 	}
-	return s.DisplayName != nil && *s.DisplayName == a.DisplayName &&
-		s.End != nil && s.End.Sub(a.End).Abs() <= endWindow &&
-		s.Start != nil && !s.Start.Before(a.CreatedAt.Add(-startBefore)) && !s.Start.After(a.CreatedAt.Add(startAfter))
+	return s.DisplayName != nil && *s.DisplayName == a.DisplayName && s.End != nil && s.End.Sub(a.End).Abs() <= endWindow
 }
 
-// Match returns the client secret among secrets that a created and that
-// isn't excluded: tracked by Lookout, or known to be another attempt's.
-func Match(a Attempt, secrets []azure.ClientSecret, excluded []uuid.UUID) (azure.ClientSecret, bool) {
-	for _, s := range secrets {
-		if a.Created(s) && !slices.Contains(excluded, s.KeyID) {
-			return s, true
+// Match returns the client secrets among secrets that a may have created
+// and that aren't excluded: tracked by Lookout, or known to be another
+// attempt's. Only when there's exactly one is it a's: with several, Lookout
+// can't tell which, and acts on none (Ambiguous).
+func Match(a Attempt, secrets []azure.ClientSecret, excluded []uuid.UUID) []azure.ClientSecret {
+	var found []azure.ClientSecret
+	for _, c := range secrets {
+		if a.Created(c) && !slices.Contains(excluded, c.KeyID) {
+			found = append(found, c)
 		}
 	}
-	return azure.ClientSecret{}, false
+	return found
 }
 
 // Excluded is what the client secret of attempt id can't be on an app
@@ -162,6 +167,77 @@ func Excluded(id uuid.UUID, tracked []uuid.UUID, attemptKeys []dbq.ListAttemptKe
 		}
 	}
 	return out
+}
+
+// Tracked returns the key IDs Lookout tracks on the app registration, as a
+// Rotation binding's or a connection's, and those the app registration's
+// attempts other than id created: what attempt id's client secret can't be.
+func Tracked(ctx context.Context, q *dbq.Queries, appID, id uuid.UUID) ([]uuid.UUID, error) {
+	targets, err := q.ListOrphanSweepTargets(ctx, []uuid.UUID{appID})
+	if err != nil {
+		return nil, fmt.Errorf("list the tracked client secrets: %w", err)
+	}
+	var tracked []uuid.UUID
+	if len(targets) > 0 {
+		tracked = targets[0].Tracked
+	}
+	keys, err := q.ListAttemptKeys(ctx, appID)
+	if err != nil {
+		return nil, fmt.Errorf("list the client secrets attempts created: %w", err)
+	}
+	return Excluded(id, tracked, keys), nil
+}
+
+// Still locks attempt id, in q's transaction, and reports whether it still
+// hasn't resolved, and key, on app registration appID, is still neither
+// tracked by Lookout nor another attempt's: so no finder acts on a client
+// secret a rotation, a self-rotation or a release has since changed the
+// standing of. Act in the same transaction: resolve the attempt with key
+// to claim it for deletion, or RecordFound.
+func Still(ctx context.Context, q *dbq.Queries, appID, id, key uuid.UUID) (bool, error) {
+	a, err := q.LockAttempt(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock the attempt: %w", err)
+	}
+	if a.ResolvedAt != nil || (a.KeyID != nil && *a.KeyID != key) {
+		return false, nil
+	}
+	excluded, err := Tracked(ctx, q, appID, id)
+	if err != nil {
+		return false, err
+	}
+	return !slices.Contains(excluded, key), nil
+}
+
+// RecordFound records o, the orphan attempt id left, as found and left in
+// Entra (Found), with its attempt pointing at it.
+func RecordFound(ctx context.Context, tx pgx.Tx, q *dbq.Queries, rec Recorder, id uuid.UUID, o Orphan, h Handling) error {
+	if err := q.MarkAttemptOrphan(ctx, dbq.MarkAttemptOrphanParams{ID: id, KeyID: &o.Secret.KeyID}); err != nil {
+		return fmt.Errorf("record the attempt's orphan: %w", err)
+	}
+	return Found(ctx, tx, q, rec, o, h)
+}
+
+// Ambiguous records, once, that several client secrets on o's app
+// registration have attempt id's display name, so Lookout can't tell which
+// it created and deletes or reports none: it's audited, for Organization
+// admins to look into. o.Secret is the first of them; found are them all.
+func Ambiguous(ctx context.Context, q *dbq.Queries, id uuid.UUID, o Orphan, found []azure.ClientSecret) error {
+	n, err := q.MarkAttemptAmbiguous(ctx, id)
+	if err != nil || n == 0 {
+		return err
+	}
+	e := o.entry(audit.OrphanAmbiguous)
+	ids := make([]string, len(found))
+	for i, f := range found {
+		ids[i] = f.KeyID.String()
+	}
+	e.Details["keyIds"] = ids
+	delete(e.Details, "keyId")
+	return audit.Record(ctx, q, e)
 }
 
 // FoundBy is what found an orphaned client secret.

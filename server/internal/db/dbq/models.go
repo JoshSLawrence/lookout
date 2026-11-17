@@ -160,6 +160,7 @@ type ClientSecretAttempt struct {
 	CreatedAt         time.Time
 	KeyID             *uuid.UUID
 	ResolvedAt        *time.Time
+	AmbiguousAt       *time.Time
 }
 
 type ClientSecretView struct {

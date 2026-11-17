@@ -1,6 +1,7 @@
 package orphans_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -11,33 +12,44 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 )
 
+// TestDisplayName covers the display name an attempt asks for: its base,
+// and part of its own ID, so it names that one attempt, well within
+// Entra's limit even with the longest Key Vault secret name.
+func TestDisplayName(t *testing.T) {
+	id := uuid.MustParse("3f9a1c2e-0000-4000-8000-000000000001")
+	if got := orphans.DisplayName("Lookout: billing-api-client-secret 2026-11-16", id); got != "Lookout: billing-api-client-secret 2026-11-16 · 3f9a1c2e" {
+		t.Errorf("DisplayName = %q", got)
+	}
+	long := orphans.DisplayName("Lookout: "+strings.Repeat("a", 127)+" 2026-11-16", uuid.New())
+	if n := len([]rune(long)); n > 200 {
+		t.Errorf("a display name for the longest Key Vault secret name has %d characters", n)
+	}
+}
+
 // TestAttemptCreated covers which client secret an attempt created: the
-// display name and expiry it asked for, started within moments of it, or
-// the one Lookout knows it created. Nothing else, whatever its name.
+// one with exactly the display name it asked for, about the expiry it
+// asked for, or the one Lookout knows it created. A name and a time alone
+// are never enough.
 func TestAttemptCreated(t *testing.T) {
 	asked := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	name := "Lookout: payroll-client-secret 2026-11-16"
-	a := orphans.Attempt{ID: uuid.New(), DisplayName: name, End: asked.AddDate(0, 6, 0), CreatedAt: asked}
-	secret := func(name string, started time.Duration, end time.Duration) azure.ClientSecret {
-		start, e := asked.Add(started), a.End.Add(end)
+	id := uuid.New()
+	base := "Lookout: payroll-client-secret 2026-11-16"
+	a := orphans.Attempt{ID: id, DisplayName: orphans.DisplayName(base, id), End: asked.AddDate(0, 6, 0), CreatedAt: asked}
+	secret := func(name string, end time.Duration) azure.ClientSecret {
+		start, e := asked.Add(time.Second), a.End.Add(end)
 		return azure.ClientSecret{KeyID: uuid.New(), DisplayName: &name, Start: &start, End: &e}
 	}
-	noStart := secret(name, 0, 0)
-	noStart.Start = nil
 	for _, c := range []struct {
 		what    string
 		s       azure.ClientSecret
 		created bool
 	}{
-		{"its name and expiry, started as it asked", secret(name, time.Second, 0), true},
-		{"its expiry rounded by Graph", secret(name, time.Second, 30*time.Minute), true},
-		{"started a little before, by another clock", secret(name, -4*time.Minute, 0), true},
-		{"another name", secret("Lookout: other 2026-11-16", time.Second, 0), false},
-		{"another expiry", secret(name, time.Second, 2*time.Hour), false},
-		// Another deployment's, or a person's, named the same way.
-		{"started an hour after it asked", secret(name, time.Hour, 0), false},
-		{"started a day before it asked", secret(name, -24*time.Hour, 0), false},
-		{"with no start", noStart, false},
+		{"its display name and expiry", secret(a.DisplayName, 0), true},
+		{"its expiry rounded by Graph", secret(a.DisplayName, 30*time.Minute), true},
+		// Another deployment's, or another Organization's, at the same time.
+		{"the same base name, started at the same moment", secret(base, 0), false},
+		{"another attempt's display name", secret(orphans.DisplayName(base, uuid.New()), 0), false},
+		{"another expiry", secret(a.DisplayName, 2*time.Hour), false},
 	} {
 		if got := a.Created(c.s); got != c.created {
 			t.Errorf("%s: Created = %v, want %v", c.what, got, c.created)
@@ -45,35 +57,38 @@ func TestAttemptCreated(t *testing.T) {
 	}
 
 	// Once Lookout knows the key ID, only that one.
-	known := secret(name, time.Second, 0)
+	known := secret(a.DisplayName, 0)
 	a.KeyID = &known.KeyID
-	if !a.Created(known) || a.Created(secret(name, time.Second, 0)) {
+	if !a.Created(known) || a.Created(secret(a.DisplayName, 0)) {
 		t.Error("an attempt whose client secret Lookout knows matched another")
 	}
 }
 
-// TestMatchExcludes covers Match leaving out the client secrets Lookout
-// tracks and those other attempts created.
-func TestMatchExcludes(t *testing.T) {
+// TestMatch covers Match: it leaves out the client secrets Lookout tracks
+// and those other attempts created, and returns every candidate, so a
+// finder acts only when there's exactly one.
+func TestMatch(t *testing.T) {
 	asked := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	name := "Lookout: payroll-client-secret 2026-11-16"
-	a := orphans.Attempt{ID: uuid.New(), DisplayName: name, End: asked.AddDate(0, 6, 0), CreatedAt: asked}
-	start, end := asked.Add(time.Second), a.End
+	id := uuid.New()
+	a := orphans.Attempt{ID: id, DisplayName: orphans.DisplayName("Lookout: payroll-client-secret 2026-11-16", id), End: asked.AddDate(0, 6, 0), CreatedAt: asked}
+	end := a.End
 	mk := func() azure.ClientSecret {
-		return azure.ClientSecret{KeyID: uuid.New(), DisplayName: &name, Start: &start, End: &end}
+		return azure.ClientSecret{KeyID: uuid.New(), DisplayName: &a.DisplayName, End: &end}
 	}
-	tracked, others, orphan := mk(), mk(), mk()
+	tracked, others, orphan, twin := mk(), mk(), mk(), mk()
 	excluded := orphans.Excluded(a.ID, []uuid.UUID{tracked.KeyID}, []dbq.ListAttemptKeysRow{
 		{ID: uuid.New(), KeyID: others.KeyID},
 		// Its own known key isn't excluded from itself.
 		{ID: a.ID, KeyID: orphan.KeyID},
 	})
-	got, ok := orphans.Match(a, []azure.ClientSecret{tracked, others, orphan}, excluded)
-	if !ok || got.KeyID != orphan.KeyID {
-		t.Errorf("Match = %v, %v; want the orphan", got.KeyID, ok)
+	if got := orphans.Match(a, []azure.ClientSecret{tracked, others, orphan}, excluded); len(got) != 1 || got[0].KeyID != orphan.KeyID {
+		t.Errorf("Match = %v, want only the orphan", got)
 	}
-	if _, ok := orphans.Match(a, []azure.ClientSecret{tracked, others}, excluded); ok {
-		t.Error("matched a tracked client secret, or another attempt's")
+	if got := orphans.Match(a, []azure.ClientSecret{tracked, others}, excluded); len(got) != 0 {
+		t.Errorf("matched a tracked client secret, or another attempt's: %v", got)
+	}
+	if got := orphans.Match(a, []azure.ClientSecret{orphan, twin}, excluded); len(got) != 2 {
+		t.Errorf("Match of two with the same display name = %v, want both, so neither is acted on", got)
 	}
 }
 

@@ -178,7 +178,8 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 //  1. Under the binding's row lock, it checks a rotation is due and takes
 //     the binding's rotation lease.
 //  2. It creates a client secret through Graph's addPassword, named
-//     "Lookout: <Key Vault secret name> <date>" and expiring after the
+//     "Lookout: <Key Vault secret name> <date> · <attempt>", recording
+//     the attempt first (orphans.DisplayName), and expiring after the
 //     Lifetime. The value stays in memory.
 //  3. It writes the value to the Key Vault secret, expiring with the
 //     client secret, as text/plain, tagged with the app ID, tenant ID and
@@ -249,18 +250,14 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		eff, effErr = Effective(d.Defaults, overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays), policy)
 		params := dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease}
 		if effErr == nil {
-			// Recorded before Graph is asked, so whatever it creates is known
-			// to be this deployment's, even if its answer is lost.
-			a, err := q.RecordAttempt(ctx, dbq.RecordAttemptParams{
-				AppRegistrationID: row.AppRegistrationID, OrganizationID: row.OrganizationID,
-				DisplayName: fmt.Sprintf("Lookout: %s %s", row.KeyVaultSecretName, now.Format(time.DateOnly)),
-				EndAt:       now.AddDate(0, 0, eff.LifetimeDays).Truncate(time.Second),
-			})
-			if err != nil {
-				return fmt.Errorf("record the rotation's attempt: %w", err)
+			// Its display name names this one attempt. It's recorded just
+			// before Graph is asked (recordAttempt).
+			id := uuid.New()
+			attempt = &orphans.Attempt{
+				ID:          id,
+				DisplayName: orphans.DisplayName(fmt.Sprintf("Lookout: %s %s", row.KeyVaultSecretName, now.Format(time.DateOnly)), id),
+				End:         now.AddDate(0, 0, eff.LifetimeDays).Truncate(time.Second),
 			}
-			rec := orphans.AttemptOf(a)
-			attempt = &rec
 			params.AttemptName, params.AttemptEnd = &attempt.DisplayName, &attempt.End
 		}
 		if err := q.TakeRotationLease(ctx, params); err != nil {
@@ -301,6 +298,15 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		// tracked as superseded once this rotation succeeds.
 		r.findOrphans(ctx, log, tg, row, *interrupted, 1, false)
 	}
+	// Recorded just before Graph is asked, so whatever it creates is known
+	// to be this deployment's, even if its answer is lost, and no rotation
+	// that stopped short of Graph leaves one.
+	if _, err := r.q.RecordAttempt(ctx, dbq.RecordAttemptParams{
+		ID: attempt.ID, AppRegistrationID: row.AppRegistrationID, OrganizationID: row.OrganizationID,
+		DisplayName: attempt.DisplayName, EndAt: attempt.End,
+	}); err != nil {
+		return r.fail(ctx, log, row, lease, "Lookout couldn't record the rotation in its database before creating the client secret. It tries again.", err)
+	}
 	created, err := tg.AddPassword(ctx, row.ObjectID, attempt.DisplayName, attempt.End)
 	if err != nil {
 		message := describeGraph(err)
@@ -325,6 +331,12 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// anywhere: if the rotation is interrupted from here on, the next one
 	// finds it. Tracked, it resolves its attempt.
 	err = r.trackPending(ctx, row, *attempt, newSecret)
+	if errors.Is(err, errAttemptClaimed) {
+		// A sweep took it for an orphan, and deletes it: its value goes
+		// nowhere.
+		created.Value = ""
+		return r.fail(ctx, log, row, lease, "An orphan sweep took the client secret this rotation had just created for an orphan, so Lookout didn't write it to Key Vault. It tries again.", err)
+	}
 	if err != nil {
 		created.Value = ""
 		r.remove(ctx, log, tg, row, newSecret.KeyID)
@@ -368,9 +380,15 @@ const orphanReads = 3
 // whether Graph created the client secret (azure.AddPasswordMayHaveActed).
 func mayHaveActed(err error) bool { return azure.AddPasswordMayHaveActed(err) }
 
+// errAttemptClaimed means an orphan sweep resolved the attempt first,
+// claiming its client secret as an orphan to delete.
+var errAttemptClaimed = errors.New("an orphan sweep claimed the attempt's client secret")
+
 // trackPending records secret, which attempt created, as pending on the
 // binding, and resolves attempt, in one transaction: so a client secret
 // Lookout tracks is never one its attempt might still claim as an orphan.
+// If a sweep resolved the attempt first, it records nothing and fails with
+// errAttemptClaimed: the client secret's value must go nowhere.
 func (r *Rotator) trackPending(ctx context.Context, row dbq.LockBindingForRotationRow, attempt orphans.Attempt, secret azure.ClientSecret) error {
 	return inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
 		if err := q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{
@@ -379,23 +397,32 @@ func (r *Rotator) trackPending(ctx context.Context, row dbq.LockBindingForRotati
 			return err
 		}
 		key := secret.KeyID
-		return q.ResolveAttempt(ctx, dbq.ResolveAttemptParams{ID: attempt.ID, KeyID: &key})
+		n, err := q.ResolveAttempt(ctx, dbq.ResolveAttemptParams{ID: attempt.ID, KeyID: &key})
+		if err != nil {
+			return fmt.Errorf("resolve the attempt: %w", err)
+		}
+		if n == 0 {
+			return errAttemptClaimed
+		}
+		return nil
 	})
 }
 
 // resolveAttempt resolves an attempt, logging a failure: one left
 // unresolved only means a sweep looks for its client secret.
 func (r *Rotator) resolveAttempt(ctx context.Context, log *slog.Logger, q *dbq.Queries, id uuid.UUID, key *uuid.UUID) {
-	if err := q.ResolveAttempt(ctx, dbq.ResolveAttemptParams{ID: id, KeyID: key}); err != nil {
+	if _, err := q.ResolveAttempt(ctx, dbq.ResolveAttemptParams{ID: id, KeyID: key}); err != nil {
 		log.WarnContext(ctx, "couldn't resolve a rotation's attempt", "attempt_id", id, "error", err)
 	}
 }
 
 // findOrphans looks, up to reads times, for the client secret on the app
-// registration that attempt created (orphans.Attempt.Created) and that no
-// binding tracks, nor another attempt created. Without remove, for an
-// interrupted rotation, it records it as pending, so a successful rotation
-// tracks it as superseded, and returns 1 if it found it.
+// registration that attempt created: the one with its exact display name
+// and about its expiry (orphans.Match) that no binding tracks, nor another
+// attempt created. If several are, it can't tell which, and acts on none
+// (orphans.Ambiguous). Without remove, for an interrupted rotation, it
+// records the one it found as pending, so a successful rotation tracks it
+// as superseded, and returns 1.
 //
 // With remove, it's an orphaned client secret, whose value Lookout never
 // had, and the Organization's Orphan handling, which it returns, decides:
@@ -417,26 +444,19 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		}
 		handling = h
 	}
-	tracked, err := r.q.ListTrackedKeyIDs(ctx, row.AppRegistrationID)
+	excluded, err := orphans.Tracked(ctx, r.q, row.AppRegistrationID, attempt.ID)
 	if err != nil {
-		log.WarnContext(ctx, "couldn't list tracked client secrets", "error", err)
+		log.WarnContext(ctx, "couldn't list the tracked client secrets", "error", err)
 		return 0, handling
 	}
-	keys, err := r.q.ListAttemptKeys(ctx, row.AppRegistrationID)
-	if err != nil {
-		log.WarnContext(ctx, "couldn't list the client secrets earlier attempts created", "error", err)
-		return 0, handling
-	}
-	excluded := orphans.Excluded(attempt.ID, tracked, keys)
-	var found azure.ClientSecret
-	ok := false
+	var found []azure.ClientSecret
 	for read := 1; read <= reads; read++ {
 		app, err := tg.Application(ctx, row.ObjectID)
 		if err != nil {
 			log.WarnContext(ctx, "couldn't read the app registration to look for a rotation's client secret", "error", err)
 			return 0, handling
 		}
-		if found, ok = orphans.Match(attempt, app.ClientSecrets, excluded); ok || read == reads {
+		if found = orphans.Match(attempt, app.ClientSecrets, excluded); len(found) > 0 || read == reads {
 			break
 		}
 		select {
@@ -444,38 +464,52 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		case <-time.After(removeWait):
 		}
 	}
-	if !ok {
+	switch {
+	case len(found) == 0:
+		return 0, handling
+	case len(found) > 1:
+		log.WarnContext(ctx, "several client secrets have a rotation's display name, so Lookout can't tell which it created, and leaves them all", "client_secrets", len(found))
+		if err := orphans.Ambiguous(ctx, r.q, attempt.ID, r.orphan(row, found[0]), found); err != nil {
+			log.WarnContext(ctx, "couldn't record an ambiguous attempt", "error", err)
+		}
 		return 0, handling
 	}
+	s := found[0]
 	if remove && handling == orphans.ReportOnly {
 		log.WarnContext(ctx, "found an orphaned client secret a rotation created without hearing of it; Orphan handling is Report only, so it stays in Entra",
-			"key_id", found.KeyID)
+			"key_id", s.KeyID)
+		reported := false
 		if err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
-			if err := q.MarkAttemptOrphan(ctx, dbq.MarkAttemptOrphanParams{ID: attempt.ID, KeyID: &found.KeyID}); err != nil {
-				return fmt.Errorf("record the attempt's orphan: %w", err)
+			ok, err := orphans.Still(ctx, q, row.AppRegistrationID, attempt.ID, s.KeyID)
+			if err != nil || !ok {
+				return err
 			}
-			return orphans.Found(ctx, tx, q, r.recorder, r.orphan(row, found), handling)
+			reported = true
+			return orphans.RecordFound(ctx, tx, q, r.recorder, attempt.ID, r.orphan(row, s), handling)
 		}); err != nil {
-			log.WarnContext(ctx, "couldn't report an orphaned client secret", "key_id", found.KeyID, "error", err)
+			log.WarnContext(ctx, "couldn't report an orphaned client secret", "key_id", s.KeyID, "error", err)
+			return 0, handling
+		}
+		if !reported {
 			return 0, handling
 		}
 		return 1, handling
 	}
-	if err := r.trackPending(ctx, row, attempt, found); err != nil {
-		log.WarnContext(ctx, "couldn't record a rotation's client secret as pending", "key_id", found.KeyID, "error", err)
+	if err := r.trackPending(ctx, row, attempt, s); err != nil {
+		log.WarnContext(ctx, "couldn't record a rotation's client secret as pending", "key_id", s.KeyID, "error", err)
 		return 0, handling
 	}
-	log.WarnContext(ctx, "found a client secret a rotation created without hearing of it", "key_id", found.KeyID, "removing", remove)
+	log.WarnContext(ctx, "found a client secret a rotation created without hearing of it", "key_id", s.KeyID, "removing", remove)
 	if !remove {
 		return 1, handling
 	}
-	if !r.remove(ctx, log, tg, row, found.KeyID) {
+	if !r.remove(ctx, log, tg, row, s.KeyID) {
 		return 0, handling
 	}
 	if err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
-		return orphans.Deleted(ctx, tx, q, r.recorder, r.orphan(row, found))
+		return orphans.Deleted(ctx, tx, q, r.recorder, r.orphan(row, s))
 	}); err != nil {
-		log.WarnContext(ctx, "couldn't record the deletion of an orphaned client secret", "key_id", found.KeyID, "error", err)
+		log.WarnContext(ctx, "couldn't record the deletion of an orphaned client secret", "key_id", s.KeyID, "error", err)
 	}
 	return 1, handling
 }

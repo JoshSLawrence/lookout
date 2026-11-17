@@ -13,7 +13,7 @@ import (
 )
 
 const findAttempt = `-- name: FindAttempt :one
-SELECT id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at FROM client_secret_attempts
+SELECT id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at, ambiguous_at FROM client_secret_attempts
 WHERE app_registration_id = $1 AND display_name = $2 AND end_at = $3
 ORDER BY created_at DESC
 LIMIT 1
@@ -39,6 +39,7 @@ func (q *Queries) FindAttempt(ctx context.Context, arg FindAttemptParams) (Clien
 		&i.CreatedAt,
 		&i.KeyID,
 		&i.ResolvedAt,
+		&i.AmbiguousAt,
 	)
 	return i, err
 }
@@ -223,17 +224,17 @@ func (q *Queries) ListOrphanSweepTargets(ctx context.Context, appRegistrationIds
 }
 
 const listUnresolvedAttempts = `-- name: ListUnresolvedAttempts :many
-SELECT x.id, x.app_registration_id, x.organization_id, x.display_name, x.end_at, x.created_at, x.key_id, x.resolved_at, a.object_id
+SELECT x.id, x.app_registration_id, x.organization_id, x.display_name, x.end_at, x.created_at, x.key_id, x.resolved_at, x.ambiguous_at, a.object_id
 FROM client_secret_attempts x
 JOIN app_registrations a ON a.id = x.app_registration_id
 WHERE a.entra_tenant_id = $1 AND a.deleted_in_entra_at IS NULL
-  AND x.resolved_at IS NULL AND x.created_at < $2
+  AND x.resolved_at IS NULL AND x.created_at < now() - make_interval(secs => $2::integer)
 ORDER BY x.app_registration_id, x.created_at, x.id
 `
 
 type ListUnresolvedAttemptsParams struct {
 	EntraTenantID uuid.UUID
-	MadeBefore    time.Time
+	MinAgeSecs    int32
 }
 
 type ListUnresolvedAttemptsRow struct {
@@ -245,14 +246,16 @@ type ListUnresolvedAttemptsRow struct {
 	CreatedAt         time.Time
 	KeyID             *uuid.UUID
 	ResolvedAt        *time.Time
+	AmbiguousAt       *time.Time
 	ObjectID          uuid.UUID
 }
 
 // The attempts on the Entra tenant's app registrations, not deleted in
-// Entra, that never resolved and were made before made_before: those an
-// orphan sweep looks for the client secret of. Oldest first.
+// Entra, that never resolved and were made more than min_age_secs ago, by
+// the database's clock, which made them: those an orphan sweep looks for
+// the client secret of. Oldest first.
 func (q *Queries) ListUnresolvedAttempts(ctx context.Context, arg ListUnresolvedAttemptsParams) ([]ListUnresolvedAttemptsRow, error) {
-	rows, err := q.db.Query(ctx, listUnresolvedAttempts, arg.EntraTenantID, arg.MadeBefore)
+	rows, err := q.db.Query(ctx, listUnresolvedAttempts, arg.EntraTenantID, arg.MinAgeSecs)
 	if err != nil {
 		return nil, err
 	}
@@ -269,6 +272,7 @@ func (q *Queries) ListUnresolvedAttempts(ctx context.Context, arg ListUnresolved
 			&i.CreatedAt,
 			&i.KeyID,
 			&i.ResolvedAt,
+			&i.AmbiguousAt,
 			&i.ObjectID,
 		); err != nil {
 			return nil, err
@@ -282,7 +286,7 @@ func (q *Queries) ListUnresolvedAttempts(ctx context.Context, arg ListUnresolved
 }
 
 const lockAttempt = `-- name: LockAttempt :one
-SELECT id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at FROM client_secret_attempts WHERE id = $1 FOR UPDATE
+SELECT id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at, ambiguous_at FROM client_secret_attempts WHERE id = $1 FOR UPDATE
 `
 
 // Locks an attempt while a sweep decides about the orphan it left.
@@ -298,8 +302,24 @@ func (q *Queries) LockAttempt(ctx context.Context, id uuid.UUID) (ClientSecretAt
 		&i.CreatedAt,
 		&i.KeyID,
 		&i.ResolvedAt,
+		&i.AmbiguousAt,
 	)
 	return i, err
+}
+
+const markAttemptAmbiguous = `-- name: MarkAttemptAmbiguous :execrows
+UPDATE client_secret_attempts SET ambiguous_at = now() WHERE id = $1 AND ambiguous_at IS NULL
+`
+
+// Records that several client secrets have the attempt's display name, so
+// Lookout can't tell which it created and acts on none. It returns 0 if it
+// was recorded already.
+func (q *Queries) MarkAttemptAmbiguous(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markAttemptAmbiguous, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markAttemptOrphan = `-- name: MarkAttemptOrphan :exec
@@ -363,22 +383,24 @@ func (q *Queries) PurgeAttempts(ctx context.Context, madeBefore time.Time) (int6
 }
 
 const recordAttempt = `-- name: RecordAttempt :one
-INSERT INTO client_secret_attempts (app_registration_id, organization_id, display_name, end_at)
-VALUES ($1, $2, $3, $4)
-RETURNING id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at
+INSERT INTO client_secret_attempts (id, app_registration_id, organization_id, display_name, end_at)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at, ambiguous_at
 `
 
 type RecordAttemptParams struct {
+	ID                uuid.UUID
 	AppRegistrationID uuid.UUID
 	OrganizationID    uuid.UUID
 	DisplayName       string
 	EndAt             time.Time
 }
 
-// Records an addPassword this deployment is about to make, before it calls
-// Graph.
+// Records an addPassword this deployment is about to make, just before it
+// calls Graph. id is the one its display name ends with.
 func (q *Queries) RecordAttempt(ctx context.Context, arg RecordAttemptParams) (ClientSecretAttempt, error) {
 	row := q.db.QueryRow(ctx, recordAttempt,
+		arg.ID,
 		arg.AppRegistrationID,
 		arg.OrganizationID,
 		arg.DisplayName,
@@ -394,6 +416,7 @@ func (q *Queries) RecordAttempt(ctx context.Context, arg RecordAttemptParams) (C
 		&i.CreatedAt,
 		&i.KeyID,
 		&i.ResolvedAt,
+		&i.AmbiguousAt,
 	)
 	return i, err
 }
@@ -441,7 +464,7 @@ func (q *Queries) ReopenAttempt(ctx context.Context, arg ReopenAttemptParams) er
 	return err
 }
 
-const resolveAttempt = `-- name: ResolveAttempt :exec
+const resolveAttempt = `-- name: ResolveAttempt :execrows
 UPDATE client_secret_attempts SET resolved_at = now(), key_id = coalesce($1::uuid, key_id)
 WHERE id = $2 AND resolved_at IS NULL
 `
@@ -453,10 +476,15 @@ type ResolveAttemptParams struct {
 
 // Resolves an attempt: the client secret it created, key_id, is tracked, or
 // deleted, or it surely created none (key_id NULL). Call it in the
-// transaction that tracks the client secret.
-func (q *Queries) ResolveAttempt(ctx context.Context, arg ResolveAttemptParams) error {
-	_, err := q.db.Exec(ctx, resolveAttempt, arg.KeyID, arg.ID)
-	return err
+// transaction that tracks the client secret. It changes nothing, and so
+// returns 0, if the attempt resolved already, such as by a sweep that
+// claimed its client secret as an orphan.
+func (q *Queries) ResolveAttempt(ctx context.Context, arg ResolveAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resolveAttempt, arg.KeyID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resolveAttemptsGoneFromEntra = `-- name: ResolveAttemptsGoneFromEntra :exec

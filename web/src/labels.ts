@@ -216,6 +216,7 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.cleanup_failed": "Cleanup failed",
   "client_secret.orphan_deleted": "Orphaned client secret deleted",
   "client_secret.orphan_reported": "Orphaned client secret reported",
+  "client_secret.orphan_ambiguous": "Orphaned client secret ambiguous",
 };
 
 export function auditActionLabel(action: string): string {
@@ -356,6 +357,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Deleted the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} of ${text(d, "appRegistration")} from Entra`;
     case "client_secret.orphan_reported":
       return `Found the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} on ${text(d, "appRegistration")}, and left it in Entra`;
+    case "client_secret.orphan_ambiguous":
+      return `Found several client secrets named ${text(d, "clientSecret")} on ${text(d, "appRegistration")}, so couldn’t tell which Lookout created, and left them all`;
     case "organization.orphan_handling_changed":
       return `Changed the Orphan handling from ${orphanHandlingName(text(d, "from"))} to ${orphanHandlingName(text(d, "to"))}`;
     case "rotation_binding.recovered":

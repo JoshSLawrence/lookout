@@ -36,10 +36,10 @@ WHERE app_registration_id = @app_registration_id
   AND found_at < @found_before;
 
 -- name: RecordAttempt :one
--- Records an addPassword this deployment is about to make, before it calls
--- Graph.
-INSERT INTO client_secret_attempts (app_registration_id, organization_id, display_name, end_at)
-VALUES (@app_registration_id, @organization_id, @display_name, @end_at)
+-- Records an addPassword this deployment is about to make, just before it
+-- calls Graph. id is the one its display name ends with.
+INSERT INTO client_secret_attempts (id, app_registration_id, organization_id, display_name, end_at)
+VALUES (@id, @app_registration_id, @organization_id, @display_name, @end_at)
 RETURNING *;
 
 -- name: FindAttempt :one
@@ -50,10 +50,12 @@ WHERE app_registration_id = @app_registration_id AND display_name = @display_nam
 ORDER BY created_at DESC
 LIMIT 1;
 
--- name: ResolveAttempt :exec
+-- name: ResolveAttempt :execrows
 -- Resolves an attempt: the client secret it created, key_id, is tracked, or
 -- deleted, or it surely created none (key_id NULL). Call it in the
--- transaction that tracks the client secret.
+-- transaction that tracks the client secret. It changes nothing, and so
+-- returns 0, if the attempt resolved already, such as by a sweep that
+-- claimed its client secret as an orphan.
 UPDATE client_secret_attempts SET resolved_at = now(), key_id = coalesce(sqlc.narg(key_id)::uuid, key_id)
 WHERE id = @id AND resolved_at IS NULL;
 
@@ -78,14 +80,21 @@ WHERE app_registration_id = @app_registration_id AND key_id IS NOT NULL;
 
 -- name: ListUnresolvedAttempts :many
 -- The attempts on the Entra tenant's app registrations, not deleted in
--- Entra, that never resolved and were made before made_before: those an
--- orphan sweep looks for the client secret of. Oldest first.
+-- Entra, that never resolved and were made more than min_age_secs ago, by
+-- the database's clock, which made them: those an orphan sweep looks for
+-- the client secret of. Oldest first.
 SELECT x.*, a.object_id
 FROM client_secret_attempts x
 JOIN app_registrations a ON a.id = x.app_registration_id
 WHERE a.entra_tenant_id = @entra_tenant_id AND a.deleted_in_entra_at IS NULL
-  AND x.resolved_at IS NULL AND x.created_at < @made_before
+  AND x.resolved_at IS NULL AND x.created_at < now() - make_interval(secs => sqlc.arg(min_age_secs)::integer)
 ORDER BY x.app_registration_id, x.created_at, x.id;
+
+-- name: MarkAttemptAmbiguous :execrows
+-- Records that several client secrets have the attempt's display name, so
+-- Lookout can't tell which it created and acts on none. It returns 0 if it
+-- was recorded already.
+UPDATE client_secret_attempts SET ambiguous_at = now() WHERE id = @id AND ambiguous_at IS NULL;
 
 -- name: ResolveAttemptsGoneFromEntra :exec
 -- Resolves the app registration's unresolved attempts whose orphan a live

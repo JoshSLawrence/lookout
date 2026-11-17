@@ -93,6 +93,6 @@ func Reread(ctx context.Context, syncer *entra.Syncer, rotator *Rotator, log *sl
 		return errors.Join(rereadErr, fmt.Errorf("sweep for orphaned client secrets: %w", err))
 	}
 	log.DebugContext(ctx, "swept for orphaned client secrets", "tenant_id", tenantID,
-		"deleted", swept.Deleted, "reported", swept.Reported, "failed", swept.Failed)
+		"deleted", swept.Deleted, "reported", swept.Reported, "ambiguous", swept.Ambiguous, "failed", swept.Failed)
 	return rereadErr
 }

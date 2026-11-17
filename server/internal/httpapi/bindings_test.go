@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -157,8 +158,9 @@ func TestCreateBindingRotatesAtOnce(t *testing.T) {
 		t.Fatalf("after rotating: %+v", got)
 	}
 	current := *got.CurrentClientSecret
-	wantName := "Lookout: contoso-hr-portal-client-secret " + now.Format(time.DateOnly)
-	if current.DisplayName == nil || *current.DisplayName != wantName || current.EndAt == nil ||
+	// The display name ends with part of its attempt's ID, which names it.
+	wantName := regexp.MustCompile(`^Lookout: contoso-hr-portal-client-secret ` + now.Format(time.DateOnly) + ` · [0-9a-f]{8}$`)
+	if current.DisplayName == nil || !wantName.MatchString(*current.DisplayName) || current.EndAt == nil ||
 		current.EndAt.Sub(now.AddDate(0, 0, 180)).Abs() > time.Minute || current.ClientSecretId == nil {
 		t.Errorf("new current client secret = %+v, want %q expiring in 180 days, mirrored", current, wantName)
 	}

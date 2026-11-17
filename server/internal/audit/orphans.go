@@ -18,4 +18,9 @@ const (
 	// Orphan handling Report only, leaving it in Entra and emailing its
 	// app registration's Recipients about it. Each is reported once.
 	OrphanReported Action = "client_secret.orphan_reported"
+	// OrphanAmbiguous is the system finding several client secrets with the
+	// display name one of its addPassword attempts asked for, so it can't
+	// tell which it created, and deleting or reporting none of them.
+	// details.keyIds lists them. Each attempt is audited once.
+	OrphanAmbiguous Action = "client_secret.orphan_ambiguous"
 )

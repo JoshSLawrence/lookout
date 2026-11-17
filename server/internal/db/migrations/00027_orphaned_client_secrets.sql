@@ -9,20 +9,23 @@
 ALTER TABLE organizations
     ADD COLUMN orphan_handling text NOT NULL DEFAULT 'delete' CHECK (orphan_handling IN ('delete', 'report_only'));
 
--- Every addPassword this deployment makes, recorded before it calls Graph,
--- by a rotation of a Rotation binding or a self-rotation: the app
--- registration, the display name and expiry it asks for, and when. It's
--- how Lookout knows a client secret is one it created: a client secret is
--- orphaned only if it matches an attempt of this deployment that never
--- resolved. An attempt resolves, with key_id, in the same transaction that
--- tracks the client secret it created (as pending, for a binding or a
--- self-rotation), or when Lookout deletes the orphan it left; one that
--- surely created nothing resolves without one. key_id on an unresolved
--- attempt is the orphan it left, once found. Attempts are deleted a week
--- after the last one of their app registration and display name, so
--- matching ones never outlive each other. Never a value.
+-- Every addPassword this deployment makes, by a rotation of a Rotation
+-- binding or a self-rotation, recorded just before it calls Graph: the app
+-- registration, the display name and expiry it asks for, and when. The
+-- display name ends with the first 8 hex digits of the attempt's ID, so it
+-- names that one attempt. It's how Lookout knows a client secret is one it
+-- created: a client secret is orphaned only if it has an unresolved
+-- attempt's exact display name, and it's the only one that does. An attempt
+-- resolves, with key_id, in the same transaction that tracks the client
+-- secret it created (as pending, for a binding or a self-rotation), or when
+-- Lookout deletes the orphan it left; one that surely created nothing
+-- resolves without one. key_id on an unresolved attempt is the orphan it
+-- left, once found. ambiguous_at is when Lookout first found several client
+-- secrets with its display name, which it then never acts on. Attempts are
+-- deleted a week after the last one of their app registration and display
+-- name. Never a value.
 CREATE TABLE client_secret_attempts (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id uuid PRIMARY KEY,
     app_registration_id uuid NOT NULL,
     organization_id uuid NOT NULL,
     display_name text NOT NULL,
@@ -30,6 +33,7 @@ CREATE TABLE client_secret_attempts (
     created_at timestamptz NOT NULL DEFAULT now(),
     key_id uuid,
     resolved_at timestamptz,
+    ambiguous_at timestamptz,
     FOREIGN KEY (app_registration_id, organization_id)
         REFERENCES app_registrations (id, organization_id) ON DELETE CASCADE
 );
