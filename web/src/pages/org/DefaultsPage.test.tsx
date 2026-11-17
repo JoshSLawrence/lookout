@@ -250,4 +250,36 @@ describe("Organization defaults", () => {
       expect(sent).toEqual([{ ...builtinDefaults(), syncIntervalSeconds: 120 }]);
     });
   });
+
+  it("saves the defaults and the time zone together, from one save bar", async () => {
+    const sent: { defaults: unknown[]; timeZone: unknown[] } = { defaults: [], timeZone: [] };
+    useDefaults();
+    server.use(
+      handlers.setOrgDefaults((body) => {
+        sent.defaults.push(body);
+      }),
+      handlers.setOrgTimeZone((body) => {
+        sent.timeZone.push(body);
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const threshold = await field("Rotation threshold (days)");
+    expect(screen.getAllByRole("button", { name: /^Save/ })).toHaveLength(1);
+    const save = screen.getByRole("button", { name: "Save defaults" });
+
+    await userEvent.clear(threshold);
+    await userEvent.type(threshold, "25");
+    await userEvent.selectOptions(
+      await screen.findByRole("combobox", { name: "Organization time zone" }),
+      "Europe/London",
+    );
+    await userEvent.click(save);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    expect(sent).toEqual({
+      defaults: [{ ...builtinDefaults(), rotationThreshold: { days: 25, locked: false } }],
+      timeZone: [{ timeZone: "Europe/London" }],
+    });
+    expect(save).toBeDisabled();
+  });
 });
