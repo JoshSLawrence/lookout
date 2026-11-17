@@ -71,11 +71,11 @@ export const inputStyles = cx(
 export const linkStyles = "text-link underline decoration-1 underline-offset-2 hover:decoration-2";
 
 /**
- * The one column every part of the shell sits in: the header, an
- * Organization's tabs and each page's content, so their edges line up. It's
- * wide enough for the master list's table.
+ * The column each page's content sits in, beside the sidebar: up to 1280px,
+ * with the gutters of direction.md §2.3, 16px on a phone, 24px on a tablet
+ * and 32px on a desktop.
  */
-export const pageWidth = "mx-auto w-full max-w-6xl px-6";
+export const pageWidth = "w-full max-w-[1280px] px-4 min-[860px]:px-6 min-[1024px]:px-8";
 
 /** One tab, routed or local. Active: --fg text with a 2px accent bar. */
 export const tabStyles = cx(

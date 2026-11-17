@@ -124,7 +124,7 @@ export function TeamPage() {
   return (
     <main className={`${pageWidth} py-8`}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold text-stone-900">{team.data.name}</h2>
+        <h1 className="text-title">{team.data.name}</h1>
         <Link
           to="/o/$orgSlug/subscriptions"
           params={{ orgSlug }}

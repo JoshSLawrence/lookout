@@ -1,16 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
+import { Menu, RefreshCw, TriangleAlert } from "lucide-react";
+import { Dialog as RadixDialog } from "radix-ui";
+import { useEffect, useState } from "react";
 
-import { meQuery, signOut } from "../api/queries";
+import { entraTenantsQuery, signOut } from "../api/queries";
+import { formatLag } from "../labels";
 import { clearSignedOut, markSignedOut } from "../signIn";
-import { ThemeToggle } from "./ThemeToggle";
-import { pageWidth } from "./ui";
+import { Breadcrumbs } from "./Breadcrumbs";
+import { Sidebar } from "./Sidebar";
+import { Button, pageWidth } from "./ui";
 
-/** The frame around every signed-in page. */
+// Below this width the sidebar is a drawer (direction.md §3).
+const drawerQuery = "(width < 860px)";
+
+/**
+ * The frame around every signed-in page: the sidebar, and a top bar with
+ * the breadcrumbs and the last sync. On a phone the sidebar is a drawer
+ * that the top bar's menu button opens.
+ */
 export function AppShell() {
-  const me = useQuery(meQuery);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const signOutMutation = useMutation({
     // Recorded first, so a request that finds the session gone before the
     // navigation below lands on the signed-out page too.
@@ -25,88 +37,106 @@ export function AppShell() {
       await navigate({ to: "/sign-in", search: { signedOut: true } });
     },
   });
+  const sidebar = (
+    <Sidebar
+      onSignOut={() => {
+        signOutMutation.mutate();
+      }}
+      signingOut={signOutMutation.isPending}
+    />
+  );
+
+  // A window widened past the phone layout shows the sidebar beside the
+  // page, so the drawer closes.
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(drawerQuery);
+    const onChange = () => {
+      if (!media.matches) setDrawerOpen(false);
+    };
+    media.addEventListener("change", onChange);
+    return () => {
+      media.removeEventListener("change", onChange);
+    };
+  }, []);
 
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-border">
-        <nav
-          aria-label="Main"
-          className={`${pageWidth} flex flex-wrap items-center gap-x-6 gap-y-2 py-3 text-sm text-fg-2`}
-        >
-          <Link to="/" className="flex items-center gap-2 text-base font-semibold text-fg">
-            <img src="/favicon.svg" alt="" width={24} height={24} />
-            Lookout
-          </Link>
-          <OrganizationSwitcher />
-          {me.data?.isPlatformOperator && (
-            <Link to="/platform" className="whitespace-nowrap hover:text-fg [&.active]:font-medium">
-              Operator console
-            </Link>
+    <div className="min-h-dvh min-[860px]:grid min-[860px]:grid-cols-[248px_minmax(0,1fr)]">
+      <div className="sticky top-0 h-dvh border-r border-border max-[860px]:hidden">{sidebar}</div>
+      <RadixDialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <div className="min-w-0">
+          <header className="sticky top-0 z-30 flex h-[52px] items-center gap-3 border-b border-border bg-bg/85 px-4 backdrop-blur-md min-[860px]:px-6 min-[1024px]:px-8">
+            <RadixDialog.Trigger asChild>
+              <Button
+                variant="ghost"
+                icon={Menu}
+                aria-label="Open navigation"
+                className="-ml-2 min-[860px]:hidden"
+              />
+            </RadixDialog.Trigger>
+            <Breadcrumbs />
+            <SyncStatus />
+          </header>
+          {signOutMutation.isError && (
+            <p role="alert" className={`${pageWidth} pt-4 text-sm text-danger`}>
+              {signOutMutation.error.message}
+            </p>
           )}
-          <Link to="/account" className="hover:text-fg [&.active]:font-medium">
-            Account
-          </Link>
-          <div className="ml-auto flex items-center gap-x-6">
-            {/* For now; it moves to the Account menu with the sidebar (#65). */}
-            <ThemeToggle />
-            {/* The Account page shows it too, so it makes way on narrow screens. */}
-            <span className="hidden whitespace-nowrap lg:inline">
-              {me.data?.account.displayName}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                signOutMutation.mutate();
-              }}
-              disabled={signOutMutation.isPending}
-              className="rounded-md border border-border-strong px-3 py-1 whitespace-nowrap hover:bg-surface-2 disabled:opacity-50"
-            >
-              Sign out
-            </button>
-          </div>
-        </nav>
-      </header>
-      {signOutMutation.isError && (
-        <p role="alert" className={`${pageWidth} pt-4 text-sm text-danger`}>
-          {signOutMutation.error.message}
-        </p>
-      )}
-      <Outlet />
+          <Outlet />
+        </div>
+        <RadixDialog.Portal>
+          <RadixDialog.Overlay
+            data-testid="drawer-scrim"
+            className="fixed inset-0 z-50 bg-scrim data-[state=open]:animate-fade-in min-[860px]:hidden"
+          />
+          <RadixDialog.Content
+            aria-describedby={undefined}
+            // Following a link in it, to a page or another Organization,
+            // closes it. Its menus are portals, but their clicks bubble here
+            // through React.
+            onClick={(e) => {
+              if (e.target instanceof Element && e.target.closest("a[href]")) {
+                setDrawerOpen(false);
+              }
+            }}
+            className="fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] border-r border-border shadow-lg data-[state=open]:animate-drawer-in min-[860px]:hidden"
+          >
+            <RadixDialog.Title className="sr-only">Navigation</RadixDialog.Title>
+            {sidebar}
+          </RadixDialog.Content>
+        </RadixDialog.Portal>
+      </RadixDialog.Root>
     </div>
   );
 }
 
 /**
- * Moves between the Account's Organizations. It shows the Organization in
- * the URL, or else the Default Organization.
+ * When Lookout last synced the open Organization's Entra tenants: the
+ * longest ago of them, so a stale one isn't hidden by a fresh one.
  */
-function OrganizationSwitcher() {
-  const me = useQuery(meQuery);
-  const navigate = useNavigate();
+function SyncStatus() {
   const { orgSlug } = useParams({ strict: false });
-  const orgs = me.data?.organizations ?? [];
-  if (orgs.length === 0) return null;
+  const tenants = useQuery({
+    ...entraTenantsQuery(orgSlug ?? ""),
+    enabled: orgSlug !== undefined,
+    refetchInterval: 30_000,
+  });
+  if (orgSlug === undefined || !tenants.data || tenants.data.length === 0) return null;
 
-  const current = orgSlug ?? me.data?.defaultOrganizationSlug ?? "";
+  const syncs = tenants.data.map((t) => t.sync);
+  const failed = syncs.some((s) => s.lastError !== null);
+  const lags = syncs.map((s) => s.lagSeconds);
+  const text = failed
+    ? "Last sync failed"
+    : lags.some((lag) => lag === null)
+      ? "Not synced yet"
+      : `Synced ${formatLag(Math.max(...(lags as number[])))} ago`;
+  const Icon = failed ? TriangleAlert : RefreshCw;
+
   return (
-    <select
-      aria-label="Organization"
-      value={orgs.some((o) => o.slug === current) ? current : ""}
-      onChange={(e) => {
-        void navigate({ to: "/o/$orgSlug", params: { orgSlug: e.target.value } });
-      }}
-      className="max-w-48 rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-fg"
-    >
-      {!orgs.some((o) => o.slug === current) && (
-        <option value="" disabled>
-          Choose an Organization
-        </option>
-      )}
-      {orgs.map((o) => (
-        <option key={o.slug} value={o.slug}>
-          {o.name}
-        </option>
-      ))}
-    </select>
+    <p className="ml-auto flex shrink-0 items-center gap-1.5 text-[12.5px] whitespace-nowrap text-fg-2 max-[860px]:hidden">
+      <Icon aria-hidden size={14} className={failed ? "text-danger" : "text-fg-3"} />
+      {text}
+    </p>
   );
 }

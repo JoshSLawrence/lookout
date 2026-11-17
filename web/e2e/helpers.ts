@@ -54,8 +54,33 @@ export async function createOrganization(page: Page, org: { name: string; slug: 
   await expect(page.getByRole("heading", { name: org.name })).toBeVisible();
 }
 
+/**
+ * A page of the open Organization in the sidebar, such as Members or, in
+ * its Administration group, Invitations.
+ */
 export function orgTab(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "Organization" }).getByRole("link", { name });
+  return page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("navigation", { name: "Organization" })
+    .getByRole("link", { name });
+}
+
+/** Opens the signed-in Account's menu, at the foot of the sidebar, and returns it. */
+export async function openAccountMenu(page: Page) {
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("button", { name: "Account menu" })
+    .click();
+  const menu = page.getByRole("menu", { name: "Account" });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** Opens the Account page from the Account menu. */
+export async function openAccountPage(page: Page) {
+  const menu = await openAccountMenu(page);
+  await menu.getByRole("menuitem", { name: "Account" }).click();
+  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
 }
 
 /**
@@ -75,10 +100,7 @@ export async function inviteDana(
   const danaContext = await browser.newContext();
   const dana = await danaContext.newPage();
   await signIn(dana, /Dana Invitee/);
-  await dana
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: "Account" })
-    .click();
+  await openAccountPage(dana);
   await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
   await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
   await danaContext.close();

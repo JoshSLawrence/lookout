@@ -33,7 +33,7 @@ export function SubscriptionsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">My Subscriptions</h2>
+      <h1 className="text-title">My Subscriptions</h1>
       <p className="mt-1 text-sm text-stone-600">
         Subscriptions email you about notification events in this Organization, as they happen, by
         Entra tenant, Team, app registration, client secret and whether something is managed. You

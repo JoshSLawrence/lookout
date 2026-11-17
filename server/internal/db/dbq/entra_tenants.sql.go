@@ -561,19 +561,20 @@ UPDATE entra_tenants
 SET delta_link = $1,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
-    last_full_sync_at = CASE WHEN $2::boolean THEN now() ELSE last_full_sync_at END,
-    owners_refreshed_at = CASE WHEN $3::boolean THEN now() ELSE owners_refreshed_at END,
+    last_full_sync_at = CASE WHEN $2::boolean THEN $3::timestamptz ELSE last_full_sync_at END,
+    owners_refreshed_at = CASE WHEN $4::boolean THEN $3::timestamptz ELSE owners_refreshed_at END,
     last_sync_error = NULL,
     last_sync_error_at = NULL,
     -- The sync reached Entra, so its client secret decrypted.
     client_secret_unreadable_at = NULL,
     client_secret_unreadable_reason = NULL
-WHERE tenant_id = $4 AND client_secret_set_at = $5
+WHERE tenant_id = $5 AND client_secret_set_at = $6
 `
 
 type RecordSyncSucceededParams struct {
 	DeltaLink       *string
 	FullSync        bool
+	StartedAt       time.Time
 	OwnersRefreshed bool
 	TenantID        uuid.UUID
 	ConnectionSetAt time.Time
@@ -582,10 +583,13 @@ type RecordSyncSucceededParams struct {
 // Records a sync through the connection whose client secret was set at
 // connection_set_at. If the connection changed while it ran, nothing
 // changes, so the next sync starts afresh with the new connection.
+// started_at, when the sync started by the syncer's clock, dates the full
+// sync and the owners refresh, since that clock decides when each is due.
 func (q *Queries) RecordSyncSucceeded(ctx context.Context, arg RecordSyncSucceededParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordSyncSucceeded,
 		arg.DeltaLink,
 		arg.FullSync,
+		arg.StartedAt,
 		arg.OwnersRefreshed,
 		arg.TenantID,
 		arg.ConnectionSetAt,
@@ -601,26 +605,29 @@ UPDATE entra_tenants
 SET write_mode = $1,
     granted_permissions = $2,
     service_principal_id = $3,
-    write_mode_checked_at = now()
-WHERE tenant_id = $4 AND client_secret_set_at = $5
+    write_mode_checked_at = $4::timestamptz
+WHERE tenant_id = $5 AND client_secret_set_at = $6
 `
 
 type RecordWriteModeParams struct {
 	WriteMode          *string
 	GrantedPermissions []string
 	ServicePrincipalID *uuid.UUID
+	CheckedAt          time.Time
 	TenantID           uuid.UUID
 	ConnectionSetAt    time.Time
 }
 
-// Stores the write mode detected through the connection whose client
-// secret was set at connection_set_at. If the connection has changed since,
-// the result is stale and nothing changes.
+// Stores the write mode detected at checked_at through the connection whose
+// client secret was set at connection_set_at. If the connection has changed
+// since, the result is stale and nothing changes. checked_at comes from the
+// caller's clock, which also decides when to check again.
 func (q *Queries) RecordWriteMode(ctx context.Context, arg RecordWriteModeParams) error {
 	_, err := q.db.Exec(ctx, recordWriteMode,
 		arg.WriteMode,
 		arg.GrantedPermissions,
 		arg.ServicePrincipalID,
+		arg.CheckedAt,
 		arg.TenantID,
 		arg.ConnectionSetAt,
 	)

@@ -43,7 +43,7 @@ export function MailConnectionPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h2 className="text-lg font-semibold text-stone-900">Mail connection</h2>
+      <h1 className="text-title">Mail connection</h1>
       <p className="mt-1 text-sm text-stone-600">
         Lookout sends notification email, such as Invitations, as a shared mailbox, through an app
         registration that has <code>Mail.Send</code> for that mailbox only. Keep it separate from

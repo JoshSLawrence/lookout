@@ -67,7 +67,7 @@ export function MemberPage() {
   return (
     <main className={`${pageWidth} py-8`}>
       <div className="flex items-center gap-3">
-        <h2 className="text-lg font-semibold text-stone-900">{member.account.displayName}</h2>
+        <h1 className="text-title">{member.account.displayName}</h1>
         <Badge>{roleLabel[member.role]}</Badge>
       </div>
       <p className="mt-1 text-sm text-stone-600">
