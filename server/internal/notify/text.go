@@ -103,12 +103,24 @@ func width(s string) int {
 	return utf8.RuneCountInString(s)
 }
 
+// preformatted starts a line that textDefList has laid out already, which
+// wrapText leaves as it is, but for dropping the mark. A definition row's
+// value too long for its column, such as a 60-character Key Vault secret
+// name, would otherwise be wrapped again, onto a line of its own, away
+// from its label.
+const preformatted = "\x1f"
+
 // wrapText wraps each line of s at textWidth columns, between words. A
 // wrapped line's continuation lines keep its indent, and a list item's
-// ("- ") hang under its text. A word too long for a line is never broken.
+// ("- ") hang under its text. A word too long for a line is never broken,
+// and a preformatted line is never wrapped.
 func wrapText(s string) string {
 	var out []string
 	for line := range strings.SplitSeq(s, "\n") {
+		if rest, ok := strings.CutPrefix(line, preformatted); ok {
+			out = append(out, strings.TrimRight(rest, " \t"))
+			continue
+		}
 		out = append(out, wrapLine(line, textWidth)...)
 	}
 	return strings.Join(out, "\n")
@@ -159,7 +171,8 @@ func textH2(s string) string {
 // textDefList is a definition table as text, made from the same arguments
 // as deftable but its caption: each row's label in a column of its own,
 // indented two spaces, and its value, and sub line, aligned beside it,
-// wrapped to fit.
+// wrapped to fit. Its lines are preformatted, so the layout's wrap leaves
+// them be: a value too long for its column stays beside its label.
 //
 //	Key ID         5f0c0000-0000-4000-8000-000000000001
 //	Writes to      payroll-client-secret
@@ -186,10 +199,10 @@ func textDefList(args ...any) (string, error) {
 		}
 		for j, l := range lines {
 			if j == 0 {
-				b.WriteString("  " + r.Label + strings.Repeat(" ", col-2-width(r.Label)) + l)
+				b.WriteString(preformatted + "  " + r.Label + strings.Repeat(" ", col-2-width(r.Label)) + l)
 				continue
 			}
-			b.WriteString("\n" + pad + l)
+			b.WriteString("\n" + preformatted + pad + l)
 		}
 	}
 	return b.String(), nil
