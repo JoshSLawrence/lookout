@@ -148,6 +148,9 @@ type harnessOptions struct {
 	// signInStarts, if set, rate-limits sign-in starts. Most tests sign in
 	// often enough to need none.
 	signInStarts *ratelimit.Keyed
+	// memberSearches, if set, rate-limits member searches. Most tests
+	// search too little to need it.
+	memberSearches *ratelimit.Keyed
 	// clientIP finds each request's client IP.
 	clientIP clientip.Resolver
 }
@@ -260,6 +263,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
 		SignInStarts:    opts.signInStarts,
+		MemberSearches:  opts.memberSearches,
 		ClientIP:        opts.clientIP,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
