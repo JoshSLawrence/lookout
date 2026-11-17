@@ -119,7 +119,33 @@ func Register(mux *http.ServeMux, s *Server) {
 		// values.
 		Middlewares: []api.MiddlewareFunc{s.authorize},
 	})
-	mux.Handle("/api/", s.limitBody(s.validText(routes, s.sessions(routes))))
+	mux.Handle("/api/", securityHeaders(s.limitBody(s.validText(routes, s.sessions(routes)))))
+}
+
+// apiSecurityHeaders are the headers on every API response, errors and
+// redirects included. The API serves JSON, never a page, so its CSP lets a
+// response load nothing and be framed nowhere. The web container's nginx
+// adds these only where a response lacks them, so the API's always win.
+var apiSecurityHeaders = map[string]string{
+	"Content-Security-Policy":      "default-src 'none'; frame-ancestors 'none'",
+	"X-Content-Type-Options":       "nosniff",
+	"Referrer-Policy":              "no-referrer",
+	"Cross-Origin-Resource-Policy": "same-origin",
+	// Responses are per session, and some carry the CSRF token.
+	"Cache-Control": "no-store",
+}
+
+// securityHeaders sets apiSecurityHeaders on every response. A handler may
+// replace one with a stricter or more specific value, as the fake sign-in
+// page does its CSP.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		for name, value := range apiSecurityHeaders {
+			h.Set(name, value)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // NewHandler returns a handler serving only the API routes.
@@ -160,7 +186,6 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 // session cookie is another layer.
 func (s *Server) sessions(routes *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
 		// Unknown paths and methods get their 404 or 405 first.
 		if _, pattern := routes.Handler(r); pattern == "" {
 			routes.ServeHTTP(w, r)
