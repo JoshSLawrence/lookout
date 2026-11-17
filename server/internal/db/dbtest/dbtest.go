@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -113,11 +114,18 @@ func New(t testing.TB) *DB {
 		}
 	})
 
-	connect := func(user *url.Userinfo) *pgxpool.Pool {
+	connect := func(user *url.Userinfo, maxConns int32) *pgxpool.Pool {
 		t.Helper()
 		c := *u
 		c.User, c.Path = user, "/"+name
-		pool, err := pgxpool.New(ctx, c.String())
+		cfg, err := pgxpool.ParseConfig(c.String())
+		if err != nil {
+			t.Fatalf("open test database: %v", err)
+		}
+		if maxConns > 0 {
+			cfg.MaxConns = maxConns
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
 		if err != nil {
 			t.Fatalf("open test database: %v", err)
 		}
@@ -127,7 +135,7 @@ func New(t testing.TB) *DB {
 	}
 
 	// The roles' schema privileges, as the setup SQL grants them.
-	setup := connect(u.User)
+	setup := connect(u.User, 0)
 	for _, stmt := range []string{
 		"REVOKE CREATE ON SCHEMA public FROM PUBLIC",
 		"GRANT USAGE, CREATE ON SCHEMA public TO " + pgx.Identifier{owner}.Sanitize(),
@@ -141,10 +149,47 @@ func New(t testing.TB) *DB {
 	return &DB{
 		Admin:   setup,
 		Name:    name,
-		Owner:   connect(url.UserPassword(owner, ownerPassword)),
-		App:     connect(url.UserPassword(app, appPassword)),
+		Owner:   connect(url.UserPassword(owner, ownerPassword), 0),
+		App:     connect(url.UserPassword(app, appPassword), appMaxConns(t)),
 		AppRole: app,
 	}
+}
+
+// EnvAppMaxConns names the variable that, if set, caps the App pool at
+// that many connections. Run the tests with it at 1 to find code that
+// takes a second connection while it holds one, such as a query on the
+// pool inside a transaction: with one connection, that hangs at once,
+// where a deployment's pool hangs only under load.
+const EnvAppMaxConns = "LOOKOUT_TEST_APP_MAX_CONNS"
+
+// OtherProcess returns a second pool to pool's database, as the same role,
+// for a test that plays another api or worker process: one that holds a
+// transaction while the code under test runs, say. It has connections of
+// its own, so it works however few EnvAppMaxConns leaves pool. It's closed
+// when the test ends.
+func OtherProcess(t testing.TB, pool *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	cfg := pool.Config()
+	cfg.MaxConns = 4
+	other, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("open a second pool to the test database: %v", err)
+	}
+	t.Cleanup(other.Close)
+	return other
+}
+
+func appMaxConns(t testing.TB) int32 {
+	t.Helper()
+	v := os.Getenv(EnvAppMaxConns)
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n < 1 {
+		t.Fatalf("%s is %q: set it to a whole number of connections, 1 or more, or unset it", EnvAppMaxConns, v)
+	}
+	return int32(n)
 }
 
 func randomHex(t testing.TB) string {

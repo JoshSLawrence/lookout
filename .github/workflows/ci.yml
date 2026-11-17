@@ -89,6 +89,42 @@ jobs:
           go: "true"
       - run: mise run test:go
 
+  # The Go tests again, with the app role's pool capped at one connection,
+  # so code that holds a connection, such as an open transaction, and takes
+  # another from the pool hangs here rather than under load in production.
+  # A hang's goroutine dump shows the second pgxpool Acquire.
+  test-go-one-conn:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.12-trixie@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+        env:
+          POSTGRES_USER: lookout
+          POSTGRES_PASSWORD: lookout
+          POSTGRES_DB: lookout
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lookout -d lookout"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      LOOKOUT_TEST_DATABASE_URL: postgres://lookout:lookout@localhost:5432/lookout?sslmode=disable
+      LOOKOUT_TEST_APP_MAX_CONNS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: go
+          go: "true"
+      - run: mise run test:go
+
   test-web:
     needs: changes
     if: needs.changes.outputs.code == 'true'
