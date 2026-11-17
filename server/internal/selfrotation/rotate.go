@@ -365,31 +365,49 @@ func match(value string, secrets []candidate, savedAt time.Time, superseded []uu
 	return nil, ExpiryAmbiguous, soonest
 }
 
+// sight is whether Lookout can see a connection's client secrets.
+type sight int
+
+const (
+	// seen means Lookout read them.
+	seen sight = iota
+	// unseen means Lookout can't see them: no Entra connection of the
+	// Entra tenant may read app registrations, or Graph definitely refused.
+	unseen
+	// unsure means Graph failed in a way that may pass, such as a timeout,
+	// throttling or a server error, so Lookout can't tell this time.
+	unsure
+)
+
 // candidates are the client secrets of the connection's app registration:
 // from the mirror, if a sync has run since the stored one was saved, and
 // otherwise read live through the Entra connection of its Entra tenant, if
-// it may read app registrations. It reports false if Lookout can't see them.
-func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, since time.Time) ([]candidate, bool) {
+// it may read app registrations. It reports whether Lookout saw them.
+func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, since time.Time) ([]candidate, sight) {
 	if t.app != nil && t.writer.LastSyncSucceededAt != nil && t.writer.LastSyncSucceededAt.After(since) {
-		return mirrored(t.secrets), true
+		return mirrored(t.secrets), seen
 	}
 	if t.writer == nil || (t.writer.WriteMode != nil && *t.writer.WriteMode == string(azure.WriteModeInsufficient)) {
-		return nil, false
+		return nil, unseen
 	}
 	creds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
 		log.WarnContext(ctx, "couldn't open the Entra connection to read the connection's app registration", "error", err)
-		return nil, false
+		return nil, unseen
 	}
 	app, err := r.graph.Tenant(creds).ApplicationByAppID(ctx, t.clientID)
 	if errors.Is(err, azure.ErrNotFound) {
-		return nil, true
+		return nil, seen
+	}
+	if err != nil && azure.Temporary(err) {
+		log.WarnContext(ctx, "couldn't read the connection's app registration this time; keeping what Lookout knew", "error", err)
+		return nil, unsure
 	}
 	if err != nil {
-		log.WarnContext(ctx, "couldn't read the connection's app registration", "error", err)
-		return nil, false
+		log.WarnContext(ctx, "Graph refused to read the connection's app registration", "error", err)
+		return nil, unseen
 	}
-	return live(app.ClientSecrets), true
+	return live(app.ClientSecrets), seen
 }
 
 // Check looks at one connection's client secret, as the CheckArgs job
@@ -399,7 +417,9 @@ func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, si
 //     stored one, if it doesn't know, and so when it expires: from the
 //     mirror, or read live through the Entra connection of its Entra
 //     tenant. If it can't tell, it tells Organization admins
-//     (noticeExpiryUnknown).
+//     (noticeExpiryUnknown). A Graph failure that may pass, such as a
+//     timeout, throttling or a server error, changes nothing and tells
+//     nobody: only a definite answer makes it unseen.
 //  2. It removes the client secrets self-rotation superseded that have
 //     expired.
 //  3. If self-rotation is on, Lookout can write to the app registration,
@@ -432,6 +452,7 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 
 	// 1. Which client secret is the stored one?
 	keyID, endAt, status := t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus
+	unsureExpiry := false
 	if status == ExpiryKnown && keyID != nil && t.app != nil && !slices.ContainsFunc(t.secrets, func(s dbq.ClientSecretView) bool { return s.KeyID == *keyID }) {
 		// It's gone from Entra: look again.
 		status = ExpiryUnchecked
@@ -449,13 +470,20 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 			for i, s := range superseded {
 				keys[i] = s.KeyID
 			}
-			keyID, endAt, status = nil, nil, ExpiryUnseen
-			if secrets, ok := r.candidates(ctx, log, t, since); ok {
+			switch secrets, sees := r.candidates(ctx, log, t, since); sees {
+			case seen:
 				found, st, soonest := match(value.Reveal(), secrets, since, keys)
-				status, endAt = st, soonest
+				keyID, endAt, status = nil, soonest, st
 				if found != nil {
 					keyID, endAt = &found.KeyID, found.End
 				}
+			case unseen:
+				keyID, endAt, status = nil, nil, ExpiryUnseen
+			case unsure:
+				// A Graph failure that may pass says nothing about the
+				// credential: keep what Lookout knew, and tell nobody.
+				keyID, endAt, status = t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus
+				unsureExpiry = true
 			}
 		}
 	}
@@ -471,8 +499,10 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 		return OutcomeSkipped, nil
 	}
 	t.row.KeyID, t.row.EndAt, t.row.ExpiryStatus, t.row.Blocked = keyID, endAt, status, (*string)(blocked)
-	if err := r.noticeExpiryUnknown(ctx, t); err != nil {
-		return OutcomeSkipped, err
+	if !unsureExpiry {
+		if err := r.noticeExpiryUnknown(ctx, t); err != nil {
+			return OutcomeSkipped, err
+		}
 	}
 
 	// 2. Clean up.

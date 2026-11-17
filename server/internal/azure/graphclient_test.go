@@ -476,3 +476,31 @@ func TestDetectWriteMode(t *testing.T) {
 		}
 	}
 }
+
+// TestTemporary covers telling a failure that may pass on its own from a
+// definite answer, as Graph's answers become errors.
+func TestTemporary(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"not found", fmt.Errorf("read: %w", ErrNotFound), false},
+		{"400", graphError(http.StatusBadRequest, nil), false},
+		{"401", graphError(http.StatusUnauthorized, nil), false},
+		{"403", graphError(http.StatusForbidden, nil), false},
+		{"expired client secret", &ConnectionError{ProblemSecretExpired, errors.New("AADSTS7000222")}, false},
+		{"408", graphError(http.StatusRequestTimeout, nil), true},
+		{"429", graphError(http.StatusTooManyRequests, nil), true},
+		{"500", graphError(http.StatusInternalServerError, nil), true},
+		{"503", graphError(http.StatusServiceUnavailable, nil), true},
+		{"unreachable", &ConnectionError{ProblemUnreachable, errors.New("dial tcp: i/o timeout")}, true},
+		{"unknown token failure", &ConnectionError{ProblemFailed, errors.New("AADSTS9999999")}, true},
+		{"timeout", fmt.Errorf("read: %w", context.DeadlineExceeded), true},
+		{"canceled", context.Canceled, true},
+	} {
+		if got := Temporary(tc.err); got != tc.want {
+			t.Errorf("%s: Temporary(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+		}
+	}
+}

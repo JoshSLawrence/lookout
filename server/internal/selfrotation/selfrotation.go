@@ -81,7 +81,8 @@ const (
 	ExpiryAmbiguous = "ambiguous"
 	ExpiryNotFound  = "not_found"
 	// ExpiryUnseen means no Entra connection of the Organization can read
-	// the app registration's client secrets.
+	// the app registration's client secrets, or Graph definitely refused
+	// to, such as with a 403.
 	ExpiryUnseen = "unseen"
 )
 

@@ -295,6 +295,30 @@ func AddPasswordMayHaveActed(err error) bool {
 	return true
 }
 
+// Temporary reports whether err may pass on its own, rather than being a
+// definite answer from Entra or Graph: a timeout, throttling (429), a
+// server error (5xx), a network failure, or any other failure Lookout
+// can't tell is definite. A definite answer is ErrNotFound, a refusal such
+// as 400, 401 or 403, or a token request Entra refused for a reason Lookout
+// knows, such as an expired client secret.
+func Temporary(err error) bool {
+	if errors.Is(err, ErrNotFound) {
+		return false
+	}
+	var ce *ConnectionError
+	if errors.As(err, &ce) {
+		switch ce.Problem {
+		case ProblemInvalidSecret, ProblemSecretExpired, ProblemTenantNotFound, ProblemAppNotFound, ProblemConsentMissing:
+			return false
+		}
+	}
+	var ge *GraphError
+	if errors.As(err, &ge) {
+		return ge.Status == http.StatusRequestTimeout || ge.Status == http.StatusTooManyRequests || ge.Status >= 500
+	}
+	return true
+}
+
 // ConnectionError means the Entra connection doesn't work.
 type ConnectionError struct {
 	Problem ConnectionProblem
