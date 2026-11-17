@@ -1116,6 +1116,20 @@ export async function cancelClaimRequest(orgSlug: string, claimRequestId: string
 // --- Membership requests ------------------------------------------------------
 
 /**
+ * Asks to join a Team as a Team member, with an optional message for its
+ * Team owners.
+ */
+export async function createMembershipRequest(orgSlug: string, teamId: string, message: string) {
+  return unwrap(
+    "Asking to join the Team",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", {
+      params: { path: { orgSlug, teamId } },
+      body: message.trim() ? { message: message.trim() } : {},
+    }),
+  );
+}
+
+/**
  * Membership requests: pending ones, oldest first, or decided ones, newest
  * first. Organization admins see every one; other members those to join
  * the Teams they're a Team owner of, and their own.

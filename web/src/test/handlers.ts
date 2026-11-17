@@ -550,6 +550,21 @@ export const handlers = {
       onRequest,
     ),
 
+  createMembershipRequest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", 201, body, onRequest),
+
+  /** Refuses a Membership request: 409 for a duplicate, or 429, with Retry-After, past the budget. */
+  createMembershipRequestFails: (status: 409 | 429, code: string, message: string) =>
+    http.post(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests"), () =>
+      HttpResponse.json(
+        { code, message },
+        { status, headers: status === 429 ? { "Retry-After": "1800" } : {} },
+      ),
+    ),
+
   denyClaimRequest: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", "post", 200>,
     onRequest?: (r: Request, p: Record<string, string>) => void,
