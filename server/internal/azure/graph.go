@@ -251,6 +251,10 @@ const (
 	ProblemConsentMissing ConnectionProblem = "consent_missing"
 	ProblemUnreachable    ConnectionProblem = "unreachable"
 	ProblemFailed         ConnectionProblem = "failed"
+	// ProblemClientSecretUnreadable is found by Lookout, not Entra: it
+	// can't decrypt the connection's stored client secret, so it never
+	// reached Entra.
+	ProblemClientSecretUnreadable ConnectionProblem = "client_secret_unreadable"
 )
 
 // Advice says what to do about the problem.
@@ -268,6 +272,8 @@ func (p ConnectionProblem) Advice() string {
 		return "The connection signed in, but it hasn't been granted the Microsoft Graph permissions Lookout needs. Grant Application.ReadWrite.All (Tenant-wide), or Application.Read.All and Application.ReadWrite.OwnedBy (Owned-only), as application permissions with admin consent."
 	case ProblemUnreachable:
 		return "Lookout couldn't reach Entra or Microsoft Graph. Check the network path and DNS from Lookout to login.microsoftonline.com and graph.microsoft.com, then try again."
+	case ProblemClientSecretUnreadable:
+		return "Lookout can't decrypt the connection's stored client secret, so it can't reach the Entra tenant. Enter the connection's client secret again."
 	default:
 		return "Something unexpected went wrong talking to Entra. Try again; if it keeps failing, check Lookout's logs."
 	}
