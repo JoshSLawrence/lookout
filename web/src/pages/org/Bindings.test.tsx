@@ -56,6 +56,7 @@ const payrollProd: ClientSecret = {
   endAt: "2027-01-01T00:00:00Z",
   managed: false,
   superseded: false,
+  orphaned: false,
 };
 
 const app: AppRegistration = {
@@ -490,6 +491,7 @@ describe("a Broken binding", () => {
     endAt: "2027-02-01T00:00:00Z",
     managed: false,
     superseded: false,
+    orphaned: false,
   };
 
   it("says so, and repairs it by adopting another client secret", async () => {
@@ -625,6 +627,69 @@ describe("the app registration default", () => {
           vaultUri: "https://contoso-payments.vault.azure.net/",
           overrides: { rotationThresholdDays: 21 },
           extraRecipients: [],
+        },
+      ]);
+    });
+  });
+
+  it("shows a Locked value over one saved before the Lock, and saves the rest without it", async () => {
+    const sent: unknown[] = [];
+    const defaults = builtinDefaults();
+    defaults.lifetime = { ...defaults.lifetime, days: 365, locked: true };
+    defaults.rotationThreshold = { days: 30, locked: true };
+    useOrg(defaults);
+    server.use(
+      handlers.appRegistration(
+        detail({
+          // Saved before the Organization Locked them.
+          appRegistrationDefault: {
+            vaultUri: null,
+            overrides: {
+              lifetimeDays: 90,
+              rotationThresholdDays: 21,
+              deletionWarningOffsetDays: 10,
+            },
+            extraRecipients: [],
+            updatedAt: "2026-11-15T00:00:00Z",
+          },
+        }),
+      ),
+      handlers.setAppRegistrationDefault(
+        { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
+        (r) => {
+          void r
+            .clone()
+            .json()
+            .then((b: unknown) => sent.push(b));
+        },
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Edit the app registration default" }),
+    );
+    const form = screen.getByRole("form", { name: "App registration default" });
+    const field = (name: string) => within(form).getByLabelText(name);
+
+    expect(field("Default rotation threshold (days)")).toBeDisabled();
+    expect(field("Default rotation threshold (days)")).toHaveValue("30");
+    expect(field("Default Lifetime")).toBeDisabled();
+    expect(field("Default Lifetime")).toHaveValue("365");
+    expect(field("Default deletion-warning offset (days)")).toHaveValue("10");
+    expect(form).toHaveTextContent("Locked by the Organization defaults.");
+    expect(form).not.toHaveTextContent("Leave it at");
+
+    await userEvent.type(field("Default vault URI"), "https://contoso-payments.vault.azure.net/");
+    await userEvent.type(field("Default extra recipients"), "oncall@contoso.example");
+    const save = within(form).getByRole("button", { name: "Save the app registration default" });
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(sent).toEqual([
+        {
+          vaultUri: "https://contoso-payments.vault.azure.net/",
+          overrides: { deletionWarningOffsetDays: 10 },
+          extraRecipients: ["oncall@contoso.example"],
         },
       ]);
     });

@@ -9,6 +9,7 @@ import type {
   OwnershipTransfer,
   Role,
   RotationBinding,
+  RotationOverride,
   SelfRotation,
   TeamRole,
   WriteMode,
@@ -192,7 +193,9 @@ const auditActionLabels: Record<string, string> = {
   "connection.rotation_failed": "Self-rotation failed",
   "connection.cleaned_up": "Connection’s superseded client secret removed",
   "organization_defaults.changed": "Organization defaults changed",
+  "organization_defaults.overrides_cleared": "Overrides of Locked defaults cleared",
   "organization.time_zone_changed": "Time zone changed",
+  "organization.orphan_handling_changed": "Orphan handling changed",
   "subscription.created": "Subscription created",
   "subscription.updated": "Subscription changed",
   "subscription.deleted": "Subscription deleted",
@@ -217,9 +220,13 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.paused": "Rotation binding paused",
   "rotation_binding.resumed": "Rotation binding resumed",
   "app_registration.rotation_default_changed": "App registration default changed",
+  "app_registration.overrides_cleared": "Overrides cleared by a Lock",
   "rotation_binding.cleanup_forced": "Cleanup forced",
   "rotation_binding.cleaned_up": "Cleaned up",
   "rotation_binding.cleanup_failed": "Cleanup failed",
+  "client_secret.orphan_deleted": "Orphaned client secret deleted",
+  "client_secret.orphan_reported": "Orphaned client secret reported",
+  "client_secret.orphan_ambiguous": "Orphaned client secret ambiguous",
 };
 
 export function auditActionLabel(action: string): string {
@@ -317,6 +324,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Transferred Team ownership of ${text(d, "team")} from ${name(d, "from")} to ${name(d, "to")}`;
     case "organization_defaults.changed":
       return describeDefaultsChange(d);
+    case "organization_defaults.overrides_cleared":
+      return `Cleared overrides of Locked Organization defaults, kept from before a Lock cleared them: ${describeClearedOverrides(d.clearedOverrides)}`;
     case "organization.time_zone_changed":
       return `Changed the Organization’s time zone from ${text(d, "from")} to ${text(d, "to")}`;
     case "team.digest_changed":
@@ -370,6 +379,14 @@ export function describeAuditEntry(e: AuditEntry): string {
         : `Deleted ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra${d.forced === true ? ", as forced" : ""}`;
     case "rotation_binding.cleanup_failed":
       return `Couldn’t delete ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra`;
+    case "client_secret.orphan_deleted":
+      return `Deleted the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} of ${text(d, "appRegistration")} from Entra`;
+    case "client_secret.orphan_reported":
+      return `Found the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} on ${text(d, "appRegistration")}, and left it in Entra`;
+    case "client_secret.orphan_ambiguous":
+      return `Found several client secrets named ${text(d, "clientSecret")} on ${text(d, "appRegistration")}, so couldn’t tell which Lookout created, and left them all`;
+    case "organization.orphan_handling_changed":
+      return `Changed the Orphan handling from ${orphanHandlingName(text(d, "from"))} to ${orphanHandlingName(text(d, "to"))}`;
     case "rotation_binding.recovered":
       return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is no longer broken: its current client secret is in Entra`;
     case "rotation_binding.broken":
@@ -400,6 +417,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Changed a Subscription${subscriber(d)}`;
     case "subscription.deleted":
       return `Deleted a Subscription${subscriber(d)}`;
+    case "app_registration.overrides_cleared":
+      return `Cleared overrides of Locked Organization defaults on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`;
     case "app_registration.rotation_default_changed":
       return d.cleared === true
         ? `Cleared the app registration default of ${text(d, "appRegistration")}`
@@ -412,6 +431,18 @@ export function describeAuditEntry(e: AuditEntry): string {
 /** Whose Subscription an audit entry is about: a Team's, or the actor's own. */
 function subscriber(d: Record<string, unknown>): string {
   return text(d, "subscriber") === "team" ? ` for the Team ${text(d, "team")}` : "";
+}
+
+/** How an Orphan handling reads in a sentence. */
+function orphanHandlingName(h: string): string {
+  switch (h) {
+    case "delete":
+      return "Delete";
+    case "report_only":
+      return "Report only";
+    default:
+      return h;
+  }
 }
 
 /** A client secret in an audit entry: its display name, or its key ID. */
@@ -571,7 +602,8 @@ export function expiryTone(
   return "neutral";
 }
 
-function plural(n: number, unit: string): string {
+/** "1 override", "2 overrides". */
+export function plural(n: number, unit: string): string {
   return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
 }
 
@@ -614,9 +646,65 @@ function describeDefaultsChange(d: Record<string, unknown>): string {
   const changed = Object.keys(defaultNames)
     .filter((k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]))
     .map((k) => defaultNames[k]);
-  return changed.length > 0
-    ? `Changed the Organization defaults: ${changed.join(", ")}`
-    : "Changed the Organization defaults";
+  const said =
+    changed.length > 0
+      ? `Changed the Organization defaults: ${changed.join(", ")}`
+      : "Changed the Organization defaults";
+  const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
+  return cleared > 0
+    ? `${said}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
+    : said;
+}
+
+const overrideFieldNames: Record<string, string> = {
+  lifetimeDays: "Lifetime",
+  rotationThresholdDays: "rotation threshold",
+  headsUpOffsetDays: "heads-up offset",
+  deletionWarningOffsetDays: "deletion-warning offset",
+};
+
+/** What keeps an override, and which value it is. */
+type OverrideOf = Pick<RotationOverride, "kind" | "appRegistration" | "field"> & {
+  keyVaultSecretName?: string | null;
+};
+
+/**
+ * One override of an Organization default, set to days, as a phrase:
+ * "rotation threshold 21 days on the Rotation binding payroll of Payroll API".
+ */
+export function describeOverride(o: OverrideOf, days: number): string {
+  const where =
+    o.kind === "rotation_binding"
+      ? `the Rotation binding ${o.keyVaultSecretName ?? ""} of ${o.appRegistration}`
+      : `the app registration default of ${o.appRegistration}`;
+  return `${overrideFieldNames[o.field] ?? o.field} ${String(days)} days on ${where}`;
+}
+
+/**
+ * The overrides an audit entry says a Lock cleared, each with its old
+ * value, so an Organization admin can set it again after unlocking.
+ */
+function describeClearedOverrides(v: unknown): string {
+  if (!Array.isArray(v)) return "";
+  return v
+    .flatMap((x: unknown) => {
+      if (typeof x !== "object" || x === null) return [];
+      const o = x as Record<string, unknown>;
+      const old = typeof o.old === "number" ? o.old : NaN;
+      const kind = o.kind === "rotation_binding" ? "rotation_binding" : "app_registration_default";
+      return [
+        describeOverride(
+          {
+            kind,
+            appRegistration: text(o, "appRegistration"),
+            keyVaultSecretName: text(o, "keyVaultSecretName"),
+            field: text(o, "field") as RotationOverride["field"],
+          },
+          old,
+        ),
+      ];
+    })
+    .join("; ");
 }
 
 function roleName(role: string): string {

@@ -80,10 +80,11 @@ func (s *Server) signInOnPublicHost(f api.StrictHandlerFunc, operationID string)
 const movedParam = "moved"
 
 // StartSignIn implements GET /api/v1/auth/login.
-func (s *Server) StartSignIn(ctx context.Context, _ api.StartSignInRequestObject) (api.StartSignInResponseObject, error) {
-	attempt, err := s.SignIn.Begin(ctx)
+func (s *Server) StartSignIn(ctx context.Context, req api.StartSignInRequestObject) (api.StartSignInResponseObject, error) {
+	returnTo := deref(req.Params.ReturnTo)
+	attempt, err := s.SignIn.Begin(ctx, returnTo)
 	if err != nil {
-		return s.signInFailed(ctx, err), nil
+		return s.signInFailed(ctx, err, returnTo), nil
 	}
 	return redirect{
 		location: attempt.RedirectURL,
@@ -99,7 +100,8 @@ func (s *Server) CompleteSignIn(ctx context.Context, req api.CompleteSignInReque
 		if *p.Error == "access_denied" {
 			reason = signin.ReasonCancelled
 		}
-		return s.signInFailed(ctx, &signin.Error{Reason: reason, Err: errors.New("the identity provider returned " + *p.Error + ": " + deref(p.ErrorDescription))}), nil
+		returnTo := s.SignIn.Abandon(ctx, deref(p.UnderscoreUnderscoreHostLookoutSignin))
+		return s.signInFailed(ctx, &signin.Error{Reason: reason, Err: errors.New("the identity provider returned " + *p.Error + ": " + deref(p.ErrorDescription))}, returnTo), nil
 	}
 	// Entra returns here from an Entra tenant's admin-consent link, too,
 	// with no code: nobody signs in, and the sign-in page says the approval
@@ -112,7 +114,7 @@ func (s *Server) CompleteSignIn(ctx context.Context, req api.CompleteSignInReque
 
 	done, err := s.SignIn.Complete(ctx, deref(p.UnderscoreUnderscoreHostLookoutSignin), deref(p.State), deref(p.Code))
 	if err != nil {
-		return s.signInFailed(ctx, err), nil
+		return s.signInFailed(ctx, err, ""), nil
 	}
 	// A new sign-in replaces any session this browser already had, so a
 	// session token planted before sign-in can't survive it.
@@ -126,28 +128,46 @@ func (s *Server) CompleteSignIn(ctx context.Context, req api.CompleteSignInReque
 		"entra_tenant_id", done.Account.EntraTenantID,
 		"config_platform_operator", done.Account.IsConfigPlatformOperator)
 
-	// Land in the Default Organization, if there is one.
-	landing := "/"
-	memberships, err := s.Tenancy.Memberships(ctx, done.Account.ID)
-	if err != nil {
-		s.Log.WarnContext(ctx, "read the Default Organization to land in after sign-in", "error", err)
-	} else if slug := tenancy.DefaultSlug(done.Account, memberships); slug != "" {
-		landing = "/o/" + url.PathEscape(slug)
-	}
 	return redirect{
-		location: s.PublicBaseURL + landing,
+		location: s.PublicBaseURL + s.landing(ctx, done),
 		cookies:  []*http.Cookie{clearAttemptCookie()},
 		session:  &done.Session,
 	}, nil
 }
 
+// landing is the path of the web app to send someone who just signed in
+// to: the page they started from, or else their Default Organization, if
+// they have one. The page was checked when sign-in started, and is checked
+// again here, so only a path on the public base URL is ever used. If it
+// names an Organization they aren't a member of, the web app says it
+// wasn't found, as it would if they'd opened it signed in.
+func (s *Server) landing(ctx context.Context, done signin.Completed) string {
+	if returnTo := signin.ReturnTo(done.ReturnTo); returnTo != "" {
+		return returnTo
+	}
+	memberships, err := s.Tenancy.Memberships(ctx, done.Account.ID)
+	if err != nil {
+		s.Log.WarnContext(ctx, "read the Default Organization to land in after sign-in", "error", err)
+		return "/"
+	}
+	if slug := tenancy.DefaultSlug(done.Account, memberships); slug != "" {
+		return "/o/" + url.PathEscape(slug)
+	}
+	return "/"
+}
+
 // signInFailed logs err and redirects to the sign-in page, which explains
-// the failure's reason.
-func (s *Server) signInFailed(ctx context.Context, err error) redirect {
+// the failure's reason. The page keeps the page to return to, from
+// returnTo or err, if signin.ReturnTo accepts it, so signing in again from
+// there still returns to it.
+func (s *Server) signInFailed(ctx context.Context, err error, returnTo string) redirect {
 	reason := signin.ReasonFailed
 	var se *signin.Error
 	if errors.As(err, &se) {
 		reason = se.Reason
+		if returnTo == "" {
+			returnTo = se.ReturnTo
+		}
 	}
 	level := s.Log.WarnContext
 	if reason == signin.ReasonTenantNotRegistered || reason == signin.ReasonPersonalAccount || reason == signin.ReasonGuestAccount || reason == signin.ReasonCancelled {
@@ -155,9 +175,18 @@ func (s *Server) signInFailed(ctx context.Context, err error) redirect {
 	}
 	level(ctx, "sign-in failed", "reason", reason, "error", err)
 	return redirect{
-		location: s.PublicBaseURL + signInPagePath + "?" + url.Values{"error": {string(reason)}}.Encode(),
+		location: s.PublicBaseURL + signInPageURL(url.Values{"error": {string(reason)}}, returnTo),
 		cookies:  []*http.Cookie{clearAttemptCookie()},
 	}
+}
+
+// signInPageURL is the sign-in page's path with query, plus returnTo if
+// signin.ReturnTo accepts it.
+func signInPageURL(query url.Values, returnTo string) string {
+	if page := signin.ReturnTo(returnTo); page != "" {
+		query.Set("returnTo", page)
+	}
+	return signInPagePath + "?" + query.Encode()
 }
 
 func clearAttemptCookie() *http.Cookie {

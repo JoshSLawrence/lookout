@@ -6,10 +6,47 @@
  * the host that started the flow. So the app first moves to that origin
  * (publicOriginURL), and then, with no session, starts sign-in straight
  * away (claimAutoSignIn), so someone with an Entra session gets straight in.
+ * Sign-in returns to the page it started from (returnToPath, signInURL).
  */
 
 /** GET /api/v1/auth/login, which starts signing in. */
 export const signInPath = "/api/v1/auth/login";
+
+/** The longest return-to path the API accepts. */
+export const maxReturnToLength = 2048;
+
+/**
+ * value, if it may be the page to return to after sign-in: a path of this
+ * app, other than the home page, which lands in the Default Organization
+ * anyway, and the sign-in page, which would only sign in again. Undefined
+ * otherwise. The API checks it again, more strictly (openapi.yaml lists
+ * its rules), and ignores anything it doesn't accept.
+ */
+export function returnToPath(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > maxReturnToLength) return undefined;
+  // Exactly one leading slash, and nothing a browser might read as a host.
+  if (!value.startsWith("/") || value.includes("//") || value.includes("\\")) return undefined;
+  // Only printable ASCII: a page's own URL percent-encodes anything else.
+  if (!/^[\x21-\x7e]+$/.test(value)) return undefined;
+  const query = value.indexOf("?");
+  const path = (query === -1 ? value : value.slice(0, query)).toLowerCase();
+  if (path === "/") return undefined;
+  for (const reserved of ["/api", "/sign-in"]) {
+    if (path === reserved || path.startsWith(`${reserved}/`)) return undefined;
+  }
+  return value;
+}
+
+/**
+ * GET /api/v1/auth/login, returning to returnTo once signed in, if
+ * returnToPath accepts it.
+ */
+export function signInURL(returnTo?: string): string {
+  const page = returnToPath(returnTo);
+  return page === undefined
+    ? signInPath
+    : `${signInPath}?${new URLSearchParams({ returnTo: page })}`;
+}
 
 /**
  * Full-page navigations, which jsdom can't perform. Tests replace them.
@@ -62,6 +99,8 @@ export interface SignInSearch {
    * an Entra tenant's admin-consent link.
    */
   notice?: "sign_in_approved";
+  /** The page to return to once signed in (returnToPath). */
+  returnTo?: string;
 }
 
 // sessionStorage, so the guard is per tab and ends with it.

@@ -6,8 +6,11 @@ import {
   clearAutoSignInGuard,
   clearSignedOut,
   markSignedOut,
+  maxReturnToLength,
   publicOriginURL,
+  returnToPath,
   signedOutHere,
+  signInURL,
 } from "./signIn";
 
 const publicBaseUrl = "https://lookout.contoso.example";
@@ -110,5 +113,56 @@ describe("claimAutoSignIn", () => {
   it("ignores an attempt recorded in the future", () => {
     sessionStorage.setItem("lookout.autoSignInAt", String(2_000_000));
     expect(claimAutoSignIn({}, 1_000_000)).toBe(true);
+  });
+});
+
+describe("returnToPath", () => {
+  it.each([
+    "/account",
+    "/o/contoso",
+    "/o/contoso/teams/0b6f3c1e-1d2a-4b5c-8d9e-0f1a2b3c4d5e",
+    "/o/contoso/app-registrations?status=expiring&q=a%2Fb",
+    "/apis",
+    `/${"a".repeat(maxReturnToLength - 1)}`,
+  ])("keeps %s", (path) => {
+    expect(returnToPath(path)).toBe(path);
+  });
+
+  it.each([
+    ["not a string", 42],
+    ["empty", ""],
+    ["the home page", "/"],
+    ["the home page with a query", "/?x=1"],
+    ["relative", "o/contoso"],
+    ["too long", `/${"a".repeat(maxReturnToLength)}`],
+    ["an absolute URL", "https://evil.example/"],
+    ["a javascript URL", "javascript:alert(1)"],
+    ["scheme-relative", "//evil.example"],
+    ["slash backslash", "/\\evil.example"],
+    ["a backslash", "/o\\contoso"],
+    ["a double slash in the path", "/o//contoso"],
+    ["a double slash in the query", "/o/contoso?next=//evil.example"],
+    ["a tab", "/\t/evil.example"],
+    ["a newline", "/o/contoso\n"],
+    ["a space", "/o/con toso"],
+    ["a Unicode slash", "/\u2215evil.example"],
+    ["the API", "/api/v1/me"],
+    ["the API, upper case", "/API"],
+    ["the sign-in page", "/sign-in?error=failed"],
+  ])("drops %s", (_, value) => {
+    expect(returnToPath(value)).toBeUndefined();
+  });
+});
+
+describe("signInURL", () => {
+  it("adds the return-to page", () => {
+    expect(signInURL("/o/contoso/teams?tab=1")).toBe(
+      "/api/v1/auth/login?returnTo=%2Fo%2Fcontoso%2Fteams%3Ftab%3D1",
+    );
+  });
+
+  it("starts sign-in without one it can't return to", () => {
+    expect(signInURL()).toBe("/api/v1/auth/login");
+    expect(signInURL("//evil.example")).toBe("/api/v1/auth/login");
   });
 });

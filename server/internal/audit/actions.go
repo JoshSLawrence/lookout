@@ -98,7 +98,9 @@ var specs = []spec{
 	{ConnectionCleanedUp, GroupConnections, RelEntraTenant},
 
 	{OrganizationDefaultsChanged, GroupSettings, 0},
+	{OrganizationOverridesCleared, GroupSettings, 0},
 	{OrganizationTimeZoneChanged, GroupSettings, 0},
+	{OrphanHandlingChanged, GroupSettings, 0},
 
 	// A Team's Subscription names its Team.
 	{SubscriptionCreated, GroupNotifications, 0},
@@ -129,10 +131,14 @@ var specs = []spec{
 	{BindingPaused, GroupRotation, relApp},
 	{BindingResumed, GroupRotation, relApp},
 	{AppRegistrationDefaultChanged, GroupRotation, relApp},
+	{AppRegistrationOverridesCleared, GroupRotation, relApp},
 
 	{CleanupForced, GroupCleanup, relApp},
 	{ClientSecretCleanedUp, GroupCleanup, relApp},
 	{CleanupFailed, GroupCleanup, relApp},
+	{OrphanDeleted, GroupCleanup, relApp},
+	{OrphanReported, GroupCleanup, relApp},
+	{OrphanAmbiguous, GroupCleanup, relApp},
 }
 
 var specByAction = func() map[Action]spec {

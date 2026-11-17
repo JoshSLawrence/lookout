@@ -1116,6 +1116,23 @@ older backup does lose what Lookout did since: a rotation it made after the
 backup looks like a change made outside Lookout, so its binding may show as
 broken, to be repaired from the app registration's page.
 
+A backup, or a snapshot you clone, taken in the middle of a rotation can hold
+that rotation's attempt to create a client secret without the record that it
+succeeded. The restored database then sees an attempt that never resolved,
+and its first cleanup run's sweep would take the client secret that rotation
+created, which the original deployment may be using, for an orphaned client
+secret. So when you restore, or clone, set every Organization's **Orphan
+handling** to **Report only** in the restored database before you start the
+worker:
+
+```sql
+UPDATE organizations SET orphan_handling = 'report_only';
+```
+
+After the first cleanup run, ten minutes after the worker starts, check what
+it reported, and set Orphan handling back to Delete, on each Organization's
+defaults page, where you want it.
+
 ## Troubleshooting
 
 **A command exits at start-up with `invalid configuration:`.** It lists every

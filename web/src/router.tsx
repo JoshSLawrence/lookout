@@ -48,8 +48,9 @@ import {
   browser,
   claimAutoSignIn,
   clearAutoSignInGuard,
+  returnToPath,
   signedOutHere,
-  signInPath,
+  signInURL,
   type SignInSearch,
 } from "./signIn";
 import { validateSubscriptionDraft, type SubscriptionDraft } from "./subscriptions";
@@ -62,10 +63,10 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: Outlet,
 });
 
-// Without a session, every page lands here. It starts sign-in straight
-// away, unless the person just signed out, there's an error to show, such
-// as too_many_attempts, or this tab already tried a moment ago (see
-// claimAutoSignIn).
+// Without a session, every page lands here, with the page in returnTo, so
+// sign-in returns there. It starts sign-in straight away, unless the person
+// just signed out, there's an error to show, such as too_many_attempts, or
+// this tab already tried a moment ago (see claimAutoSignIn).
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
@@ -78,22 +79,23 @@ const signInRoute = createRoute({
       retryAfter: Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
       signedOut: search.signedOut === true || search.signedOut === "true" ? true : undefined,
       notice: search.notice === "sign_in_approved" ? "sign_in_approved" : undefined,
+      returnTo: returnToPath(search.returnTo),
     };
   },
   beforeLoad: ({ search }) => {
     const signingIn = claimAutoSignIn(search);
-    if (signingIn) browser.replace(signInPath);
+    if (signingIn) browser.replace(signInURL(search.returnTo));
     return { signingIn };
   },
   component: SignInPage,
 });
 
 // Every route under this one needs a signed-in Account. Without one, it
-// redirects to the sign-in page.
+// redirects to the sign-in page, which returns here once signed in.
 const signedInRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "signed-in",
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, location }) => {
     try {
       // Reuses the signed-in Account if it has already loaded.
       await context.queryClient.query({ ...meQuery, staleTime: "static" });
@@ -102,7 +104,10 @@ const signedInRoute = createRoute({
       if (error instanceof UnauthorizedError) {
         redirect({
           to: "/sign-in",
-          search: signedOutHere() ? { signedOut: true } : {},
+          search: {
+            signedOut: signedOutHere() ? true : undefined,
+            returnTo: returnToPath(location.pathname + location.searchStr),
+          },
           throw: true,
         });
       }

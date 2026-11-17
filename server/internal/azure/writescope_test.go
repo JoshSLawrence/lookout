@@ -264,20 +264,85 @@ func importNames(f *ast.File, path string) []string {
 }
 
 // TestNoCodeReachesAKeyVaultDelete scans every non-test Go file of the
-// server for anything that could delete Key Vault data:
+// server for anything that could delete Key Vault data
+// (scanKeyVaultDeletes).
+func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
+	fset, files := goFiles(t, serverRoot)
+	violations, outboundSeen := scanKeyVaultDeletes(fset, files)
+	for _, v := range violations {
+		t.Error(v)
+	}
+	// The scan sees the clients it allows, so it's looking in the right
+	// places.
+	for _, d := range outboundDirs {
+		if !outboundSeen[d] {
+			t.Errorf("no outbound HTTP found in %s: the scan or outboundDirs is out of date", d)
+		}
+	}
+}
+
+// TestScanKeyVaultDeletesSelfTest runs the scan over planted code: it
+// catches a DELETE request built in a package that may call out, whether
+// by http.MethodDelete, an uppercase method string, or any string passed
+// as http.NewRequest's method; and it ignores a word like "delete" that
+// isn't an HTTP method, such as a setting's value.
+func TestScanKeyVaultDeletesSelfTest(t *testing.T) {
+	mailDir := filepath.Join(serverRoot, "internal", "mail")
+	for _, c := range []struct {
+		what, src string
+		flagged   bool
+	}{
+		{"http.MethodDelete passed to NewRequestWithContext", `package mail
+import "net/http"
+func f(ctx context.Context, vault, name string) { http.NewRequestWithContext(ctx, http.MethodDelete, vault+"secrets/"+name, nil) }`, true},
+		{"an uppercase method string", `package mail
+const m = "DELETE"`, true},
+		{"a lowercase string as NewRequest's method", `package mail
+import "net/http"
+func f(u string) { http.NewRequest("delete", u, nil) }`, true},
+		{"a lowercase string as NewRequestWithContext's method", `package mail
+import h "net/http"
+func f(ctx context.Context, u string) { h.NewRequestWithContext(ctx, "Delete", u, nil) }`, true},
+		{"a setting's value", `package mail
+type Handling string
+const Delete Handling = "delete"`, false},
+		{"a GET", `package mail
+import "net/http"
+func f(ctx context.Context, u string) { http.NewRequestWithContext(ctx, http.MethodGet, u, nil) }`, false},
+	} {
+		fset := token.NewFileSet()
+		path := filepath.Join(mailDir, "planted.go")
+		f, err := parser.ParseFile(fset, path, c.src, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		violations, _ := scanKeyVaultDeletes(fset, map[string]*ast.File{path: f})
+		if got := len(violations) > 0; got != c.flagged {
+			t.Errorf("%s: flagged %v (%v), want %v", c.what, got, violations, c.flagged)
+		}
+	}
+}
+
+// scanKeyVaultDeletes reports, in files, anything that could delete Key
+// Vault data, and which outboundDirs it saw outbound HTTP in:
 //
 //   - a URL path of Key Vault's delete, purge or recover operations;
 //   - an outbound HTTP request or client, or a client credentials token
 //     source, outside outboundDirs;
 //   - an HTTP method other than GET, POST, PUT and PATCH anywhere but the
 //     inbound API packages (inboundDirs), and in this package other than
-//     GET, POST and PUT;
+//     GET, POST and PUT: an http.Method constant, an uppercase method
+//     string such as "DELETE", or any string passed as the method of
+//     http.NewRequest or http.NewRequestWithContext. A lowercase word such
+//     as a setting's "delete" isn't one;
 //   - in this package, a vault request (do) that isn't a GET, or a PUT of
 //     /secrets/{name}, or a Graph POST (post) to anything but addPassword
 //     or removePassword.
-func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
-	fset, files := goFiles(t, serverRoot)
+func scanKeyVaultDeletes(fset *token.FileSet, files map[string]*ast.File) ([]string, map[string]bool) {
+	var violations []string
+	errorf := func(format string, args ...any) { violations = append(violations, fmt.Sprintf(format, args...)) }
 	forbidden := []string{"deletedsecrets", "/purge", "/recover", "/backup", "/restore"}
+	unsafeMethods := []string{`"DELETE"`, `"PATCH"`, `"PURGE"`, `"HEAD"`, `"OPTIONS"`, `"TRACE"`, `"CONNECT"`}
 	outboundSeen := map[string]bool{}
 	for path, f := range files {
 		dir := filepath.Dir(path)
@@ -286,7 +351,7 @@ func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
 		mayCallOut := slices.Contains(outboundDirs, dir)
 		httpNames := importNames(f, "net/http")
 		if len(importNames(f, "golang.org/x/oauth2/clientcredentials")) > 0 && !mayCallOut {
-			t.Errorf("%s: imports clientcredentials, which fetches tokens over HTTP, outside the packages that may call out", path)
+			errorf("%s: imports clientcredentials, which fetches tokens over HTTP, outside the packages that may call out", path)
 		}
 		methods := []string{"MethodGet", "MethodPost", "MethodPut", "MethodPatch"}
 		literals := []string{`"GET"`, `"POST"`, `"PUT"`, `"PATCH"`}
@@ -302,13 +367,13 @@ func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
 				s := strings.ToLower(n.Value)
 				for _, bad := range forbidden {
 					if strings.Contains(s, bad) {
-						t.Errorf("%s: string %s names a Key Vault operation Lookout must never call", fset.Position(n.Pos()), n.Value)
+						errorf("%s: string %s names a Key Vault operation Lookout must never call", fset.Position(n.Pos()), n.Value)
 					}
 				}
-				method := strings.ToUpper(n.Value)
-				if !inRouter && slices.Contains([]string{`"DELETE"`, `"PATCH"`, `"PURGE"`, `"HEAD"`, `"OPTIONS"`, `"TRACE"`, `"CONNECT"`}, method) &&
-					!slices.Contains(literals, method) {
-					t.Errorf("%s: HTTP method %s", fset.Position(n.Pos()), n.Value)
+				// Only an uppercase method name: HTTP methods are case
+				// sensitive, and Go's own are uppercase.
+				if !inRouter && slices.Contains(unsafeMethods, n.Value) && !slices.Contains(literals, n.Value) {
+					errorf("%s: HTTP method %s", fset.Position(n.Pos()), n.Value)
 				}
 			case *ast.SelectorExpr:
 				x, ok := n.X.(*ast.Ident)
@@ -316,22 +381,38 @@ func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
 					return true
 				}
 				if strings.HasPrefix(n.Sel.Name, "Method") && !inRouter && !slices.Contains(methods, n.Sel.Name) {
-					t.Errorf("%s: http.%s: Lookout only makes GET, POST, PUT and PATCH requests, and its Azure clients only GET, POST and PUT",
+					errorf("%s: http.%s: Lookout only makes GET, POST, PUT and PATCH requests, and its Azure clients only GET, POST and PUT",
 						fset.Position(n.Pos()), n.Sel.Name)
 				}
 				if slices.Contains(outboundHTTP, n.Sel.Name) {
 					if !mayCallOut {
-						t.Errorf("%s: http.%s outside the packages that may call out over HTTP (outboundDirs): add the package there only after a security review",
+						errorf("%s: http.%s outside the packages that may call out over HTTP (outboundDirs): add the package there only after a security review",
 							fset.Position(n.Pos()), n.Sel.Name)
 					}
 					outboundSeen[dir] = true
 				}
 			case *ast.CallExpr:
-				if !inAzure {
-					return true
-				}
 				sel, ok := n.Fun.(*ast.SelectorExpr)
 				if !ok {
+					return true
+				}
+				// A string passed as http.NewRequest's method, whatever its
+				// case.
+				if x, ok := sel.X.(*ast.Ident); ok && slices.Contains(httpNames, x.Name) && !inRouter {
+					arg := -1
+					switch sel.Sel.Name {
+					case "NewRequest":
+						arg = 0
+					case "NewRequestWithContext":
+						arg = 1
+					}
+					if arg >= 0 && len(n.Args) > arg {
+						if lit, ok := n.Args[arg].(*ast.BasicLit); ok && lit.Kind == token.STRING && !slices.Contains(literals, strings.ToUpper(lit.Value)) {
+							errorf("%s: HTTP method %s passed to http.%s", fset.Position(lit.Pos()), lit.Value, sel.Sel.Name)
+						}
+					}
+				}
+				if !inAzure {
 					return true
 				}
 				switch sel.Sel.Name {
@@ -342,10 +423,10 @@ func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
 					}
 					m, ok := n.Args[2].(*ast.SelectorExpr)
 					if !ok || (m.Sel.Name != "MethodGet" && m.Sel.Name != "MethodPut") {
-						t.Errorf("%s: a vault request that isn't a GET or a PUT", fset.Position(n.Pos()))
+						errorf("%s: a vault request that isn't a GET or a PUT", fset.Position(n.Pos()))
 					}
 					if ok && m.Sel.Name == "MethodPut" && !startsWithLiteral(n.Args[3], `"/secrets/"`) {
-						t.Errorf("%s: a PUT to something other than /secrets/{name}", fset.Position(n.Pos()))
+						errorf("%s: a PUT to something other than /secrets/{name}", fset.Position(n.Pos()))
 					}
 				case "post":
 					// post(ctx, path, body, out)
@@ -353,20 +434,14 @@ func TestNoCodeReachesAKeyVaultDelete(t *testing.T) {
 						return true
 					}
 					if !endsWithLiteral(n.Args[1], `"/addPassword"`) && !endsWithLiteral(n.Args[1], `"/removePassword"`) {
-						t.Errorf("%s: a Graph POST to something other than addPassword or removePassword", fset.Position(n.Pos()))
+						errorf("%s: a Graph POST to something other than addPassword or removePassword", fset.Position(n.Pos()))
 					}
 				}
 			}
 			return true
 		})
 	}
-	// The scan sees the clients it allows, so it's looking in the right
-	// places.
-	for _, d := range outboundDirs {
-		if !outboundSeen[d] {
-			t.Errorf("no outbound HTTP found in %s: the scan or outboundDirs is out of date", d)
-		}
-	}
+	return violations, outboundSeen
 }
 
 // startsWithLiteral reports whether e is, or is a concatenation that

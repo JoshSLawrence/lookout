@@ -43,6 +43,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -93,8 +94,8 @@ type harness struct {
 	// selfRotator looks after connection client secrets, as the worker
 	// does; checkSelfRotations runs it.
 	selfRotator *selfrotation.Rotator
-	// hooks run in the middle of the rotator's calls to Entra and Key
-	// Vault.
+	// hooks run in the middle of the rotator's and the self-rotator's
+	// calls to Entra and Key Vault.
 	hooks *hooks
 	// writes records every call Lookout makes to Entra's addPassword and
 	// removePassword, and to Key Vault, from the API, the rotator and the
@@ -238,7 +239,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.SignInClientID = uuid.MustParse(cfg.SignInClientID)
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
-		Keys: keys, Graph: reach, Recorder: recorder, PublicBaseURL: base, Log: log,
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, Recorder: recorder, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -264,6 +265,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
+		Orphans:         orphans.New(pool),
 		SignInStarts:    opts.signInStarts,
 		MemberSearches:  opts.memberSearches,
 		ClientIP:        opts.clientIP,
@@ -458,7 +460,14 @@ var fakeLink = regexp.MustCompile(`href="([^"]+)" data-identity="([a-z]+)"`)
 // the callback URL for the identity with key.
 func (h *harness) startSignIn(c *http.Client, key string) string {
 	h.t.Helper()
-	res := h.get(c, "/api/v1/auth/login")
+	return h.startSignInAt(c, "/api/v1/auth/login", key)
+}
+
+// startSignInAt is startSignIn from login, a GET /auth/login target with
+// its query.
+func (h *harness) startSignInAt(c *http.Client, login, key string) string {
+	h.t.Helper()
+	res := h.get(c, login)
 	wantStatus(h.t, res, http.StatusFound)
 	h.lastLogin = res
 	page := h.get(c, res.Header.Get("Location"))

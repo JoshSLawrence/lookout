@@ -25,19 +25,20 @@ type Account struct {
 }
 
 type AppRegistration struct {
-	ID                   uuid.UUID
-	OrganizationID       uuid.UUID
-	EntraTenantID        uuid.UUID
-	ObjectID             uuid.UUID
-	AppID                uuid.UUID
-	DisplayName          string
-	CreatedInEntraAt     *time.Time
-	OwnerObjectIds       []uuid.UUID
-	DeletedInEntraAt     *time.Time
-	FirstSyncedAt        time.Time
-	LastSyncedAt         time.Time
-	RefreshedAt          *time.Time
-	ConnectionReleasedAt *time.Time
+	ID                    uuid.UUID
+	OrganizationID        uuid.UUID
+	EntraTenantID         uuid.UUID
+	ObjectID              uuid.UUID
+	AppID                 uuid.UUID
+	DisplayName           string
+	CreatedInEntraAt      *time.Time
+	OwnerObjectIds        []uuid.UUID
+	DeletedInEntraAt      *time.Time
+	FirstSyncedAt         time.Time
+	LastSyncedAt          time.Time
+	RefreshedAt           *time.Time
+	ConnectionReleasedAt  *time.Time
+	ClientSecretsRereadAt *time.Time
 }
 
 type AppRegistrationRotationDefault struct {
@@ -151,6 +152,18 @@ type ClientSecret struct {
 	Superseded        bool
 }
 
+type ClientSecretAttempt struct {
+	ID                uuid.UUID
+	AppRegistrationID uuid.UUID
+	OrganizationID    uuid.UUID
+	DisplayName       string
+	EndAt             time.Time
+	CreatedAt         time.Time
+	KeyID             *uuid.UUID
+	ResolvedAt        *time.Time
+	AmbiguousAt       *time.Time
+}
+
 type ClientSecretView struct {
 	ID                uuid.UUID
 	AppRegistrationID uuid.UUID
@@ -162,6 +175,7 @@ type ClientSecretView struct {
 	FirstSyncedAt     time.Time
 	Managed           *bool
 	Superseded        bool
+	Orphaned          *bool
 }
 
 type ConnectionSelfRotation struct {
@@ -366,6 +380,7 @@ type Organization struct {
 	CreatedAt           time.Time
 	SyncIntervalSeconds int32
 	TimeZone            string
+	OrphanHandling      string
 }
 
 type OrganizationDefault struct {
@@ -399,6 +414,16 @@ type OrganizationMember struct {
 	AccountID      uuid.UUID
 	Role           string
 	JoinedAt       time.Time
+}
+
+type OrphanedClientSecret struct {
+	AppRegistrationID uuid.UUID
+	OrganizationID    uuid.UUID
+	KeyID             uuid.UUID
+	DisplayName       *string
+	EndAt             *time.Time
+	FoundAt           time.Time
+	ReportedAt        *time.Time
 }
 
 type PlatformOperatorGrant struct {
@@ -467,6 +492,7 @@ type SignInAttempt struct {
 	CodeVerifier string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
+	ReturnTo     *string
 }
 
 type Subscription struct {
