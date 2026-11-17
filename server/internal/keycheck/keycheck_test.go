@@ -136,7 +136,10 @@ func TestRefusedWhileRecordingRecordsNothing(t *testing.T) {
 
 	// A is recording version 3 but hasn't committed, so B finds neither
 	// version recorded, and waits for A when it records version 3.
-	a, err := pool.Begin(ctx)
+	// A is another process, with connections of its own, which also
+	// watches for B to wait.
+	other := dbtest.OtherProcess(t, pool)
+	a, err := other.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +156,7 @@ func TestRefusedWhileRecordingRecordsNothing(t *testing.T) {
 			t.Fatalf("B finished before A recorded version 3: %v", err)
 		case <-time.After(10 * time.Millisecond):
 		}
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		if err := other.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
