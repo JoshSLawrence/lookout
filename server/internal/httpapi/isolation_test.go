@@ -945,7 +945,13 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'teamDigests', (SELECT jsonb_agg(d ORDER BY d.team_id) FROM team_digest_settings d WHERE d.organization_id = $1),
 		'organizationDigests', (SELECT jsonb_agg(d ORDER BY d.account_id) FROM organization_digest_settings d WHERE d.organization_id = $1),
 		'digestRuns', (SELECT jsonb_agg(r ORDER BY r.id) FROM digest_runs r WHERE r.organization_id = $1),
-		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1)
+		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1),
+		'connectionSelfRotations', (SELECT jsonb_agg(c ORDER BY c.id) FROM connection_self_rotations c WHERE c.organization_id = $1),
+		'rotationPendingClientSecrets', (SELECT jsonb_agg(p ORDER BY p.binding_id, p.key_id) FROM rotation_pending_client_secrets p
+			JOIN rotation_bindings b ON b.id = p.binding_id WHERE b.organization_id = $1),
+		-- The refresh budgets of its Entra tenants.
+		'refreshBudgets', (SELECT jsonb_agg(r ORDER BY r.subject_id) FROM refresh_budgets r
+			WHERE r.scope = 'entra_tenant' AND r.subject_id IN (SELECT tenant_id FROM entra_tenants WHERE organization_id = $1))
 	)::text`, orgID).Scan(&s)
 	if err != nil {
 		t.Fatal(err)

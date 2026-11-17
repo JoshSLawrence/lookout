@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -26,7 +30,16 @@ type outcome struct {
 	// skipped while the gap reproduces, and fails once it doesn't, so the
 	// marker comes out with the fix.
 	gap string
+	// refreshesFirst marks a refusal that comes after refreshing the app
+	// registration from Entra, as the documented check does: a claim reads
+	// the Entra owners live, within the refresh budgets. The refusal may
+	// change that bookkeeping (refreshBookkeeping), and nothing else.
+	refreshesFirst bool
 }
+
+// refreshBookkeeping matches what refreshing an app registration from
+// Entra writes: the refresh budgets, and when the mirror was refreshed.
+var refreshBookkeeping = regexp.MustCompile(`"refreshBudgets": (\[[^\]]*\]|null)|"(refreshed_at|last_synced_at)": ("[^"]*"|null)`)
 
 var (
 	allowed          = outcome{}
@@ -58,12 +71,15 @@ func (e expect) with(p persona, o outcome) expect {
 // inOrg is the expectation for an operation under /api/v1/orgs/{orgSlug},
 // given what each role in the Organization gets. Signed out, it's 401;
 // for a non-member, the Platform operator included, the Organization
-// doesn't exist; and the member of two Organizations is a plain member of
-// this one, whatever they are in the other.
+// doesn't exist; the member of two Organizations is a plain member of
+// this one, whatever they are in the other; and the owner of another Team
+// is on none of the Teams the requests name, so gets what a plain member
+// gets, unless a row says otherwise with expect.with.
 func inOrg(member, teamMember, teamOwner, admin outcome) expect {
 	return expect{
 		asSignedOut: unauthorized, asNonMember: orgNotFound, asOperator: orgNotFound,
-		asMember: member, asDual: member, asTeamMember: teamMember, asTeamOwner: teamOwner, asAdmin: admin,
+		asMember: member, asDual: member, asOtherOwner: member,
+		asTeamMember: teamMember, asTeamOwner: teamOwner, asAdmin: admin,
 	}
 }
 
@@ -75,11 +91,12 @@ var (
 	// anyAccount is every signed-in Account.
 	anyAccount = expect{
 		asSignedOut: unauthorized, asNonMember: allowed, asOperator: allowed,
-		asMember: allowed, asDual: allowed, asTeamMember: allowed, asTeamOwner: allowed, asAdmin: allowed,
+		asMember: allowed, asDual: allowed, asOtherOwner: allowed, asTeamMember: allowed, asTeamOwner: allowed, asAdmin: allowed,
 	}
 	operatorsOnly = expect{
 		asSignedOut: unauthorized, asNonMember: operatorRequired, asOperator: allowed,
-		asMember: operatorRequired, asDual: operatorRequired, asTeamMember: operatorRequired, asTeamOwner: operatorRequired, asAdmin: operatorRequired,
+		asMember: operatorRequired, asDual: operatorRequired, asOtherOwner: operatorRequired,
+		asTeamMember: operatorRequired, asTeamOwner: operatorRequired, asAdmin: operatorRequired,
 	}
 )
 
@@ -181,7 +198,14 @@ var roleMatrix = []matrixRow{
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", expect: teamMembers},
 	// The Team owner is an Entra owner of the app registration, so claims
 	// it directly.
-	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", variant: "Team owner is an Entra owner", expect: teamOwners},
+	// A Team owner who isn't an Entra owner must ask instead; an
+	// Organization admin needn't be one.
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", variant: "Team owner isn't an Entra owner",
+		build: func(tg target) opRequest {
+			return tg.at(http.MethodPost, appPathOf(tg.o.freshAppOwnedBy(nil))+"/claim", api.ClaimAppRegistrationRequest{TeamId: tg.o.team.Id})
+		},
+		expect: inOrg(forbidden, forbidden, notEntraOwner, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", expect: teamOwners},
@@ -266,6 +290,7 @@ var (
 	ownRequest                = outcome{status: http.StatusForbidden, code: "own_request"}
 	notRequester              = outcome{status: http.StatusForbidden, code: "not_requester"}
 	activityNotFound          = outcome{status: http.StatusNotFound, code: "activity_not_found"}
+	notEntraOwner             = outcome{status: http.StatusForbidden, code: "not_entra_owner", refreshesFirst: true}
 )
 
 // decideOwn approves or denies the persona's own Membership request, if it
@@ -315,6 +340,7 @@ func (s *matrixScene) state(t *testing.T) string {
 		'organizations', (SELECT jsonb_agg(o.id ORDER BY o.id) FROM organizations o),
 		'operatorGrants', (SELECT jsonb_agg(g.account_id ORDER BY g.account_id) FROM platform_operator_grants g),
 		'platformAudit', (SELECT count(*) FROM audit_entries WHERE organization_id IS NULL),
+		'refreshBudgets', (SELECT jsonb_agg(r ORDER BY r.scope, r.subject_id) FROM refresh_budgets r),
 		'jobs', (SELECT jsonb_object_agg(kind, n) FROM (SELECT kind, count(*) AS n FROM river_job GROUP BY kind) j)
 	)::text`).Scan(&platform); err != nil {
 		t.Fatal(err)
@@ -359,6 +385,7 @@ func TestRoleMatrix(t *testing.T) {
 		if build == nil {
 			build = requestBuilders[row.op]
 		}
+		s.freshRequestBudgets()
 		for _, p := range personas {
 			want := row.expect[p]
 			t.Run(row.name()+"/"+string(p), func(t *testing.T) {
@@ -367,7 +394,11 @@ func TestRoleMatrix(t *testing.T) {
 				res := s.send(p, req)
 				problem := want.check(res)
 				if problem == "" && want.status != 0 {
-					if after := s.state(t); after != before {
+					after := s.state(t)
+					if want.refreshesFirst {
+						before, after = refreshBookkeeping.ReplaceAllString(before, ""), refreshBookkeeping.ReplaceAllString(after, "")
+					}
+					if after != before {
 						problem = fmt.Sprintf("refused, but changed state:\nbefore %s\nafter  %s", before, after)
 					}
 				}
@@ -442,10 +473,7 @@ func TestRoleMatrixCoversEveryOperation(t *testing.T) {
 	}
 	// Every route the authorization layer opens to plain members has a row
 	// that a plain member isn't refused at that layer.
-	for _, routes := range []map[string]bool{
-		httpapi.OrgMemberRoutes, httpapi.TeamRoutes, httpapi.NoteRoutes, httpapi.ClaimRoutes,
-		httpapi.BindingRoutes, httpapi.SubscriptionRoutes, httpapi.DigestRoutes, httpapi.MembershipRequestRoutes,
-	} {
+	for _, routes := range memberRouteLists(t) {
 		for route := range routes {
 			for _, row := range roleMatrix {
 				if row.op == route && row.expect[asMember] == adminRequired {
@@ -454,6 +482,47 @@ func TestRoleMatrixCoversEveryOperation(t *testing.T) {
 			}
 		}
 	}
+}
+
+// memberRouteLists are the route lists in authz.go that open routes to
+// plain members. It reads authz.go for every package-level map whose name
+// ends in Routes, and fails the test if one isn't here, so a new list
+// can't escape the guard.
+func memberRouteLists(t *testing.T) map[string]map[string]bool {
+	t.Helper()
+	lists := map[string]map[string]bool{
+		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
+		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
+		"DigestRoutes": httpapi.DigestRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
+		"ActivityRoutes": httpapi.ActivityRoutes,
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "authz.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			for _, name := range spec.(*ast.ValueSpec).Names {
+				if strings.HasSuffix(name.Name, "Routes") {
+					found[name.Name] = true
+					if lists[name.Name] == nil {
+						t.Errorf("authz.go declares %s, which memberRouteLists doesn't check: add it", name.Name)
+					}
+				}
+			}
+		}
+	}
+	for name := range lists {
+		if !found[name] {
+			t.Errorf("memberRouteLists checks %s, which authz.go no longer declares: remove it", name)
+		}
+	}
+	return lists
 }
 
 // publicOperations are the operations anyone may use signed out.
@@ -560,6 +629,7 @@ func TestMemberOfTwoOrganizationsCannotMixThem(t *testing.T) {
 				if _, p, _ := strings.Cut(op, " "); !strings.HasPrefix(p, httpapi.OrgPrefix) {
 					continue
 				}
+				s.freshRequestBudgets()
 				req := s.build(op, requestBuilders[op], target{slug: dir.slug.slug, o: dir.objectsOf, as: asDual})
 				if !req.namesObjects() {
 					continue

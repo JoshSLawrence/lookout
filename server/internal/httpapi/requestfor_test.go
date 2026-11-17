@@ -17,6 +17,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // The request builder: one valid request for every operation in
@@ -42,14 +43,19 @@ const (
 	asMember   persona = "Organization member"
 	// asDual is a plain member of the Organization under test and an
 	// Organization admin and Team owner in the other one.
-	asDual       persona = "member of two Organizations"
+	asDual persona = "member of two Organizations"
+	// asOtherOwner is a plain member who is the Team owner of another
+	// Team, and, like the Team owner, an Entra owner of every fresh app
+	// registration: owning a Team, or the app registration in Entra,
+	// mustn't reach a Team they don't own.
+	asOtherOwner persona = "owner of another Team"
 	asTeamMember persona = "Team member"
 	asTeamOwner  persona = "Team owner"
 	asAdmin      persona = "Organization admin"
 )
 
 // personas are every persona, least privileged first.
-var personas = []persona{asSignedOut, asNonMember, asOperator, asMember, asDual, asTeamMember, asTeamOwner, asAdmin}
+var personas = []persona{asSignedOut, asNonMember, asOperator, asMember, asDual, asOtherOwner, asTeamMember, asTeamOwner, asAdmin}
 
 // matrixScene is the fixture: alpha, the Organization under test, with an
 // Account in each role, and bravo, the other Organization, which the
@@ -77,11 +83,12 @@ type matrixOrg struct {
 	members map[persona]*browser
 	mayAsk  map[persona]bool
 	// teamOwner and teamMember hold those roles on team and on every
-	// fresh Team; teamMember may be nil. teamOwnerObjectID is the Team
-	// owner's Entra object ID, which every fresh app registration lists as
-	// an Entra owner, so the Team owner may claim it directly.
+	// fresh Team; teamMember may be nil. entraOwners are the Entra object
+	// IDs, the Team owner's and the owner of another Team's, that every
+	// fresh app registration lists as Entra owners, so the Team owner may
+	// claim it directly.
 	teamOwner, teamMember *browser
-	teamOwnerObjectID     uuid.UUID
+	entraOwners           []uuid.UUID
 	// memberID is a plain member who never signs in.
 	memberID   uuid.UUID
 	tenant     azure.FakeTenantSeed
@@ -113,7 +120,7 @@ func newMatrixScene(t *testing.T) *matrixScene {
 	a.members[asAdmin], b.members[asAdmin] = a.admin, b.admin
 
 	// Alpha's personas.
-	ownerObjectID := uuid.New()
+	ownerObjectID, otherOwnerObjectID := uuid.New(), uuid.New()
 	for _, p := range []struct {
 		persona persona
 		tenant  uuid.UUID
@@ -121,9 +128,10 @@ func newMatrixScene(t *testing.T) *matrixScene {
 	}{
 		{asMember, uuid.New(), uuid.New()},
 		{asTeamMember, uuid.New(), uuid.New()},
-		// The Team owner's home Entra tenant is alpha's, so being an Entra
+		// The Team owners' home Entra tenant is alpha's, so being an Entra
 		// owner of an app registration there counts.
 		{asTeamOwner, a.tenant.TenantID, ownerObjectID},
+		{asOtherOwner, a.tenant.TenantID, otherOwnerObjectID},
 		{asDual, uuid.New(), uuid.New()},
 	} {
 		id := s.account(string(p.persona), p.tenant, p.object)
@@ -131,8 +139,11 @@ func newMatrixScene(t *testing.T) *matrixScene {
 		s.as[p.persona] = s.browserFor(id)
 		a.members[p.persona] = s.as[p.persona]
 	}
-	a.teamOwner, a.teamMember, a.teamOwnerObjectID = s.as[asTeamOwner], s.as[asTeamMember], ownerObjectID
-	a.mayAsk[asMember], a.mayAsk[asDual] = true, true
+	a.teamOwner, a.teamMember = s.as[asTeamOwner], s.as[asTeamMember]
+	a.entraOwners = []uuid.UUID{ownerObjectID, otherOwnerObjectID}
+	// The owner of another Team is on none of the Teams requests name, so
+	// may ask to join them.
+	a.mayAsk[asMember], a.mayAsk[asDual], a.mayAsk[asOtherOwner] = true, true, true
 
 	// Bravo's: the non-member of alpha is a plain member here, and the
 	// member of two Organizations an Organization admin and Team owner.
@@ -150,6 +161,8 @@ func newMatrixScene(t *testing.T) *matrixScene {
 		wantStatus(t, h.call(o.admin, http.MethodDelete, "/api/v1/orgs/"+o.slug+"/members/"+avery.accountID.String(), nil), http.StatusNoContent)
 		o.populate()
 	}
+	// The owner of another Team creates it, so owns it.
+	h.createTeam(s.as[asOtherOwner], a.slug, "Other Team")
 	if me := h.meOf(avery); len(me.Organizations) != 0 || !me.IsPlatformOperator {
 		t.Fatalf("the Platform operator should be in no Organization: %+v", me)
 	}
@@ -309,15 +322,15 @@ func (o *matrixOrg) freshTenant() api.EntraTenant {
 }
 
 // freshApp is a new, unclaimed app registration in the Organization's
-// Entra tenant, synced, with two client secrets. The Team owner persona is
-// an Entra owner of it.
-func (o *matrixOrg) freshApp() api.AppRegistration {
+// Entra tenant, synced, with two client secrets. The Team owner persona, and
+// the owner of another Team, are Entra owners of it.
+func (o *matrixOrg) freshApp() api.AppRegistration { return o.freshAppOwnedBy(o.entraOwners) }
+
+// freshAppOwnedBy is a fresh app registration whose Entra owners are
+// owners.
+func (o *matrixOrg) freshAppOwnedBy(owners []uuid.UUID) api.AppRegistration {
 	h := o.s.h
 	h.t.Helper()
-	var owners []uuid.UUID
-	if o.teamOwnerObjectID != uuid.Nil {
-		owners = []uuid.UUID{o.teamOwnerObjectID}
-	}
 	added := h.graph.AddApplication(o.tenant.TenantID, azure.FakeApp{
 		DisplayName: o.unique(o.name + " App"), Owners: owners,
 		ClientSecrets: []azure.FakeCredential{{DisplayName: "first", Lifetime: 90 * 24 * time.Hour}, {DisplayName: "second", Lifetime: 120 * 24 * time.Hour}},
@@ -396,6 +409,16 @@ func (o *matrixOrg) bindingOf(appID, bindingID uuid.UUID) api.RotationBinding {
 	}
 	h.t.Fatalf("binding %s is gone", bindingID)
 	return api.RotationBinding{}
+}
+
+// freshRequestBudgets moves every claim request and Membership request out
+// of the window that each Account's Request budget counts, so the requests
+// one row makes can't spend a budget that later rows need.
+func (s *matrixScene) freshRequestBudgets() {
+	s.h.t.Helper()
+	age := int((tenancy.RequestWindow + time.Minute).Seconds())
+	s.h.exec(`UPDATE claim_requests SET created_at = created_at - make_interval(secs => $1)`, age)
+	s.h.exec(`UPDATE membership_requests SET created_at = created_at - make_interval(secs => $1)`, age)
 }
 
 // freshClaimRequest is a pending claim request by b, a Team owner of
