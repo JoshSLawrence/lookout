@@ -10,12 +10,15 @@ import {
 import {
   entraTenantsQuery,
   orgDefaultsQuery,
+  orgQuery,
   orgTimeZoneQuery,
   orphanHandlingQuery,
+  rotationOverridesQuery,
   setOrgDefaults,
   setOrgTimeZone,
   setOrphanHandling,
 } from "../../api/queries";
+import { describeOverride, plural } from "../../labels";
 import { timeZoneOptions } from "../../timeZones";
 import {
   Button,
@@ -202,10 +205,19 @@ function DefaultsForm({
   const [outcome, setOutcome] = useState<SavePart[] | null>(null);
   const saveDefaults = useMutation({
     mutationFn: (d: OrganizationDefaults) => setOrgDefaults(orgSlug, d),
-    onSuccess: (d) => {
+    onSuccess: async (d) => {
       setDraft(draftOf(d));
       queryClient.setQueryData(orgDefaultsQuery(orgSlug).queryKey, d);
+      // A Lock cleared the overrides of it.
+      await queryClient.invalidateQueries({ queryKey: rotationOverridesQuery(orgSlug).queryKey });
     },
+  });
+  // What locking a default would clear, which only Organization admins may
+  // read. If they don't load, the page can't say, but saving still works.
+  const org = useQuery(orgQuery(orgSlug));
+  const overrides = useQuery({
+    ...rotationOverridesQuery(orgSlug),
+    enabled: org.data?.role === "admin",
   });
   const saveTimeZone = useMutation({
     mutationFn: (tz: string) => setOrgTimeZone(orgSlug, tz),
@@ -256,6 +268,17 @@ function DefaultsForm({
     }
   }
   const invalid = Object.keys(errors).length > 0;
+  // Locking a default clears every override of it, so say which before
+  // they're gone.
+  const locking = new Set<string>();
+  if (draft.lifetimeLocked && !saved.lifetime.locked) locking.add("lifetimeDays");
+  if (draft.thresholdLocked && !saved.rotationThreshold.locked)
+    locking.add("rotationThresholdDays");
+  if (draft.headsUpLocked && !saved.headsUpOffset.locked) locking.add("headsUpOffsetDays");
+  if (draft.deletionWarningLocked && !saved.deletionWarningOffset.locked) {
+    locking.add("deletionWarningOffsetDays");
+  }
+  const clearing = (overrides.data ?? []).filter((o) => locking.has(o.field));
   const defaultsChanged = JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
   const timeZoneChanged = timeZoneDraft !== undefined && timeZoneDraft !== timeZone.data;
   const orphanChanged = orphanDraft !== undefined && orphanDraft !== orphanHandling.data;
@@ -474,6 +497,23 @@ function DefaultsForm({
         </Card>
       </div>
 
+      {clearing.length > 0 && (
+        <Callout
+          tone="warning"
+          className="mt-5"
+          title={`Locking clears ${plural(clearing.length, "override")}:`}
+        >
+          <ul aria-label="Overrides the Lock clears" className="list-disc pl-4">
+            {clearing.map((o) => (
+              <li key={`${o.kind} ${o.id} ${o.field}`}>{describeOverride(o, o.days)}</li>
+            ))}
+          </ul>
+          <p className="mt-1">
+            Every Rotation binding then uses the Locked value. The audit log records each override
+            and its value, so it can be set again after unlocking.
+          </p>
+        </Callout>
+      )}
       <SaveBar changed={changed} invalid={invalid} saving={saving} outcome={outcome} />
     </form>
   );

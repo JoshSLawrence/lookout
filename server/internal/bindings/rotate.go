@@ -247,7 +247,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			}
 		}
 		policy := tenantPolicy(row.EntraTenantName, row.PasswordLifetimeStatus, row.PasswordLifetimeDays)
-		eff, effErr = Effective(d.Defaults, overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays), policy)
+		eff, effErr = rotationpolicy.Resolve(d.Defaults, overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays), policy)
 		params := dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease}
 		if effErr == nil {
 			// Its display name names this one attempt. It's recorded just

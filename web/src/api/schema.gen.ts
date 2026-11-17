@@ -844,10 +844,46 @@ export interface paths {
          *     A sync interval outside 30 to 3600 seconds answers 400
          *     `invalid_sync_interval`.
          *
-         *     Every change is audited, with the old and new defaults. Saving the
-         *     same defaults again records nothing.
+         *     Lookout keeps no override of a Locked default, so locking one
+         *     clears every Rotation binding's and app registration default's
+         *     override of it, and deletes any app registration default left
+         *     setting nothing. Their effective values don't change: a Locked
+         *     default is what they used already. `GET /defaults/overrides` lists
+         *     what a Lock would clear.
+         *
+         *     Every change is audited, with the old and new defaults. A Lock that
+         *     clears overrides lists each in the entry's
+         *     `details.clearedOverrides`, with its old value, so it can be set
+         *     again after unlocking; each app registration whose overrides it
+         *     cleared gets an `app_registration.overrides_cleared` entry too,
+         *     which its Activity and its Team's show. Saving the same defaults
+         *     again records nothing.
          */
         put: operations["setOrganizationDefaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/defaults/overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the overrides of the Organization defaults
+         * @description Organization admins only. Every value the Organization's Rotation
+         *     bindings and app registration defaults set for themselves instead
+         *     of taking the Organization default, one item per value, ordered by
+         *     app registration. Locking a default clears the overrides of it, so
+         *     the Defaults page lists those before saving.
+         */
+        get: operations["listRotationOverrides"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3171,10 +3207,37 @@ export interface components {
         KeyVaultSecretName: string;
         /** @description Email addresses that hear about the binding's events, besides the claiming Team's members. */
         ExtraRecipients: string[];
+        RotationOverrides: {
+            overrides: components["schemas"]["RotationOverride"][];
+        };
+        /** @description One value a Rotation binding or an app registration default sets for itself. */
+        RotationOverride: {
+            /** @enum {string} */
+            kind: "rotation_binding" | "app_registration_default";
+            /**
+             * Format: uuid
+             * @description The Rotation binding's ID, or for an app registration default, its app registration's.
+             */
+            id: string;
+            /** Format: uuid */
+            appRegistrationId: string;
+            /** @description The app registration's display name. */
+            appRegistration: string;
+            /** @description A Rotation binding's Key Vault secret name. Null for an app registration default. */
+            keyVaultSecretName: string | null;
+            /**
+             * @description The value's field in `BindingOverrides`.
+             * @enum {string}
+             */
+            field: "lifetimeDays" | "rotationThresholdDays" | "headsUpOffsetDays" | "deletionWarningOffsetDays";
+            days: number;
+        };
         /**
          * @description The values a Rotation binding, or an app registration default, sets
-         *     for itself, in days. Null or missing takes the Organization default;
-         *     a Locked default can't be overridden.
+         *     for itself, in days. Null or missing takes the Organization default.
+         *     A Locked default can't be overridden: a value that differs from it
+         *     answers 422 `locked`, and one equal to it is accepted but not kept,
+         *     so a Locked value never comes back here.
          */
         BindingOverrides: {
             /** @description The Lifetime, one of the Organization's allowed Lifetimes. */
@@ -4980,6 +5043,33 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
+        };
+    };
+    listRotationOverrides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The overrides. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationOverrides"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getOrganizationTimeZone: {

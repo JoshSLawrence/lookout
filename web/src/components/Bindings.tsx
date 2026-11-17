@@ -942,15 +942,17 @@ function orgValues(d: OrganizationDefaults) {
 }
 
 /**
- * The overrides a binding sends: a value differs from its Organization
- * default, or it's Locked (so the API can say it is). A value equal to an
- * unlocked default follows the default.
+ * The overrides a binding, or an app registration default, sends: each
+ * value that differs from its Organization default. A value equal to an
+ * unlocked default follows the default, and a Locked one is never sent:
+ * every binding uses it, whatever the form says.
  */
 function overridesOf(days: Days, d: OrganizationDefaults, blankIsDefault: boolean) {
   const org = orgValues(d);
   const overrides: Overrides & BindingOverrides = {};
   const errors: Record<string, string[]> = {};
   for (const [key, field] of dayFields) {
+    if (org[key].locked) continue;
     const text = days[key].trim();
     if (text === "" && blankIsDefault) continue;
     if (!/^\d{1,4}$/.test(text)) {
@@ -958,7 +960,7 @@ function overridesOf(days: Days, d: OrganizationDefaults, blankIsDefault: boolea
       continue;
     }
     const n = Number(text);
-    if (n !== org[key].days || org[key].locked) overrides[field] = n;
+    if (n !== org[key].days) overrides[field] = n;
   }
   return { overrides, errors };
 }
@@ -1407,13 +1409,19 @@ function AppDefaultForm({
 }) {
   const reload = useReload(orgSlug);
   const org = orgValues(defaults);
-  const text = (n: number | null | undefined) => (n === null || n === undefined ? "" : String(n));
+  // A Locked value shows as it is, whatever was saved before it was
+  // Locked, and isn't sent.
+  const start = (key: keyof Days, field: (typeof dayFields)[number][1]): string => {
+    if (org[key].locked) return String(org[key].days);
+    const n = saved.overrides[field];
+    return n === null || n === undefined ? "" : String(n);
+  };
   const [vaultUri, setVaultUri] = useState(saved.vaultUri ?? "");
   const [days, setDays] = useState<Days>({
-    lifetime: text(saved.overrides.lifetimeDays),
-    threshold: text(saved.overrides.rotationThresholdDays),
-    headsUp: text(saved.overrides.headsUpOffsetDays),
-    deletionWarning: text(saved.overrides.deletionWarningOffsetDays),
+    lifetime: start("lifetime", "lifetimeDays"),
+    threshold: start("threshold", "rotationThresholdDays"),
+    headsUp: start("headsUp", "headsUpOffsetDays"),
+    deletionWarning: start("deletionWarning", "deletionWarningOffsetDays"),
   });
   const [recipients, setRecipients] = useState(saved.extraRecipients.join(", "));
   const save = useMutation({
@@ -1486,11 +1494,13 @@ function AppDefaultForm({
             }}
           >
             <option value="">{`Organization default (${String(org.lifetime.days)} days)`}</option>
-            {defaults.lifetime.allowedDays.map((d) => (
-              <option key={d} value={String(d)}>
-                {d} days
-              </option>
-            ))}
+            {(org.lifetime.locked ? [org.lifetime.days] : defaults.lifetime.allowedDays).map(
+              (d) => (
+                <option key={d} value={String(d)}>
+                  {d} days
+                </option>
+              ),
+            )}
           </Select>
         </Field>
         <DaysField
