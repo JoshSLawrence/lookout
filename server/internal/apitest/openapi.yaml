@@ -140,6 +140,19 @@ paths:
         rewriting it. Sign-in then starts anyway, rather than redirecting in
         a loop, and the API logs a warning.
 
+        `returnTo` names the page of the web app to return to once signed
+        in, such as `/o/contoso/teams?tab=1`. It's stored with the sign-in
+        attempt on the server, never in a cookie or Entra's `state`, and is
+        checked when sign-in starts and again when it finishes. Only a path
+        on the public base URL is accepted: at most 2048 characters of
+        printable ASCII, starting with exactly one `/`, with no `//`,
+        backslash or fragment, a path of only letters, digits, `-`, `.`,
+        `_`, `~` and `/` with no `.` or `..` segment, a query with no `//`,
+        backslash, control character or look-alike of a slash even once
+        percent-decoded, and nothing under `/api` or `/sign-in`. Any other
+        value is ignored, and sign-in lands in the Default Organization, as
+        it does without one. The redirect to the public base URL keeps it.
+
         If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
 
         Each client IP may start signing in about 10 times a minute, in
@@ -156,6 +169,14 @@ paths:
         - name: moved
           in: query
           description: Set to `1` by the redirect to the public base URL, so that redirect happens at most once.
+          schema:
+            type: string
+        - name: returnTo
+          in: query
+          description: |
+            The page of the web app to return to once signed in, such as
+            `/o/contoso/teams`. A value that isn't a safe path of the web app
+            is ignored, rather than refused.
           schema:
             type: string
       responses:
@@ -193,9 +214,11 @@ paths:
         authorization code, validates the ID token, applies the sign-in gate,
         creates or updates the Account and starts a session.
 
-        It always redirects: with the session cookie set, to `/o/<slug>`
-        for the Account's Default Organization, or to `/` if it has none; or
-        to `/sign-in?error=<code>`, where the code says why sign-in failed:
+        It always redirects: with the session cookie set, to the `returnTo`
+        page that GET /api/v1/auth/login stored with the attempt, if it
+        still passes the same checks, or else to `/o/<slug>` for the
+        Account's Default Organization, or to `/` if it has none; or to
+        `/sign-in?error=<code>`, where the code says why sign-in failed:
 
         - `tenant_not_registered`: the person isn't a Platform operator or an
           Organization member, no pending Invitation is addressed to their

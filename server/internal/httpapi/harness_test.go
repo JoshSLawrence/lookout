@@ -456,7 +456,14 @@ var fakeLink = regexp.MustCompile(`href="([^"]+)" data-identity="([a-z]+)"`)
 // the callback URL for the identity with key.
 func (h *harness) startSignIn(c *http.Client, key string) string {
 	h.t.Helper()
-	res := h.get(c, "/api/v1/auth/login")
+	return h.startSignInAt(c, "/api/v1/auth/login", key)
+}
+
+// startSignInAt is startSignIn from login, a GET /auth/login target with
+// its query.
+func (h *harness) startSignInAt(c *http.Client, login, key string) string {
+	h.t.Helper()
+	res := h.get(c, login)
 	wantStatus(h.t, res, http.StatusFound)
 	h.lastLogin = res
 	page := h.get(c, res.Header.Get("Location"))

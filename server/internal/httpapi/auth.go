@@ -76,8 +76,8 @@ func (s *Server) signInOnPublicHost(f api.StrictHandlerFunc, operationID string)
 const movedParam = "moved"
 
 // StartSignIn implements GET /api/v1/auth/login.
-func (s *Server) StartSignIn(ctx context.Context, _ api.StartSignInRequestObject) (api.StartSignInResponseObject, error) {
-	attempt, err := s.SignIn.Begin(ctx)
+func (s *Server) StartSignIn(ctx context.Context, req api.StartSignInRequestObject) (api.StartSignInResponseObject, error) {
+	attempt, err := s.SignIn.Begin(ctx, deref(req.Params.ReturnTo))
 	if err != nil {
 		return s.signInFailed(ctx, err), nil
 	}
@@ -114,19 +114,32 @@ func (s *Server) CompleteSignIn(ctx context.Context, req api.CompleteSignInReque
 		"entra_tenant_id", done.Account.EntraTenantID,
 		"config_platform_operator", done.Account.IsConfigPlatformOperator)
 
-	// Land in the Default Organization, if there is one.
-	landing := "/"
-	memberships, err := s.Tenancy.Memberships(ctx, done.Account.ID)
-	if err != nil {
-		s.Log.WarnContext(ctx, "read the Default Organization to land in after sign-in", "error", err)
-	} else if slug := tenancy.DefaultSlug(done.Account, memberships); slug != "" {
-		landing = "/o/" + url.PathEscape(slug)
-	}
 	return redirect{
-		location: s.PublicBaseURL + landing,
+		location: s.PublicBaseURL + s.landing(ctx, done),
 		cookies:  []*http.Cookie{clearAttemptCookie()},
 		session:  &done.Session,
 	}, nil
+}
+
+// landing is the path of the web app to send someone who just signed in
+// to: the page they started from, or else their Default Organization, if
+// they have one. The page was checked when sign-in started, and is checked
+// again here, so only a path on the public base URL is ever used. If it
+// names an Organization they aren't a member of, the web app says it
+// wasn't found, as it would if they'd opened it signed in.
+func (s *Server) landing(ctx context.Context, done signin.Completed) string {
+	if returnTo := signin.ReturnTo(done.ReturnTo); returnTo != "" {
+		return returnTo
+	}
+	memberships, err := s.Tenancy.Memberships(ctx, done.Account.ID)
+	if err != nil {
+		s.Log.WarnContext(ctx, "read the Default Organization to land in after sign-in", "error", err)
+		return "/"
+	}
+	if slug := tenancy.DefaultSlug(done.Account, memberships); slug != "" {
+		return "/o/" + url.PathEscape(slug)
+	}
+	return "/"
 }
 
 // signInFailed logs err and redirects to the sign-in page, which explains

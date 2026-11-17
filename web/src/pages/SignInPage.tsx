@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 
 import { metaQuery } from "../api/queries";
 import { Callout, buttonStyles, cx } from "../components/ui";
-import { signInPath } from "../signIn";
+import { signInURL } from "../signIn";
 import { signInErrorMessage } from "../signInErrors";
 
 /** The page, outside the shell: one card, centred on the page background. */
@@ -20,7 +20,7 @@ function Centred({ children }: { children: ReactNode }) {
 }
 
 export function SignInPage() {
-  const { error, retryAfter, signedOut } = useSearch({ from: "/sign-in" });
+  const { error, retryAfter, signedOut, returnTo } = useSearch({ from: "/sign-in" });
   const signingIn = useRouteContext({ from: "/sign-in", select: (c) => c.signingIn });
   const meta = useQuery(metaQuery);
 
@@ -52,7 +52,7 @@ export function SignInPage() {
         </Callout>
       )}
       {/* A full page navigation: the API redirects to Entra and back. */}
-      <a href={signInPath} className={cx(buttonStyles("primary"), "mt-6 w-full")}>
+      <a href={signInURL(returnTo)} className={cx(buttonStyles("primary"), "mt-6 w-full")}>
         Sign in with Microsoft
       </a>
       {meta.isSuccess && (

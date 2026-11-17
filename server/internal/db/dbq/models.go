@@ -464,6 +464,7 @@ type SignInAttempt struct {
 	CodeVerifier string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
+	ReturnTo     *string
 }
 
 type Subscription struct {
