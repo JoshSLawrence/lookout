@@ -55,6 +55,16 @@ async function freeTenant(page: Page) {
   }
 }
 
+interface SelfRotationState {
+  status: string;
+  expiresAt: string | null;
+}
+
+/** Whether the worker has checked a connection's self-rotation: scheduled, with its expiry. */
+function settled(sr: SelfRotationState | null | undefined) {
+  return sr?.status === "scheduled" && sr.expiresAt !== null;
+}
+
 let sample: {
   /** Midnight UTC on the day the fake Graph dated the tenant's credentials from. */
   seededOn: number;
@@ -109,6 +119,25 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     const prod = detail.appRegistration.clientSecrets.find((s) => s.displayName === "payroll-prod");
     if (!prod?.endAt) throw new Error("Contoso Payroll API has no payroll-prod client secret");
     const seededOn = new Date(prod.endAt).getTime() - 20 * 24 * 60 * 60 * 1000;
+
+    // The worker checks the connection's self-rotation soon after the first
+    // sync. Until then the Entra tenant and the connection's row show it as
+    // not checked, so wait until both show it scheduled, with its expiry.
+    await expect
+      .poll(
+        async () => {
+          const tenant = (await (
+            await page.request.get(`/api/v1/orgs/${slug}/entra-tenants/${tenantId}`)
+          ).json()) as { selfRotation: SelfRotationState };
+          const list = (await (
+            await page.request.get(`/api/v1/orgs/${slug}/app-registrations`)
+          ).json()) as { appRegistrations: { selfRotation: SelfRotationState | null }[] };
+          const connection = list.appRegistrations.find((a) => a.selfRotation !== null);
+          return [settled(tenant.selfRotation), settled(connection?.selfRotation)];
+        },
+        { timeout: 90_000, intervals: [1_000] },
+      )
+      .toEqual([true, true]);
 
     const base = `/o/${slug}`;
     sample = {
@@ -184,9 +213,20 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     });
 
     test("the master list", async ({ page }) => {
-      await compare(page, "master-list", sample.masterList, () =>
-        expect(page.getByRole("status")).toHaveText("6 app registrations."),
-      );
+      await compare(page, "master-list", sample.masterList, async () => {
+        await expect(page.getByRole("status")).toHaveText("6 app registrations.");
+        // The Entra tenant and Team filters size to their options, which
+        // load on their own.
+        await expect(
+          page.getByRole("combobox", { name: "Entra tenant" }).getByRole("option"),
+        ).toHaveText(["Any Entra tenant", "Contoso"]);
+        await expect(page.getByRole("combobox", { name: "Team" }).getByRole("option")).toHaveText([
+          "Any Team",
+          "Unclaimed",
+          "Claimed by any Team",
+          "Payments",
+        ]);
+      });
     });
 
     test("an app registration", async ({ page }) => {

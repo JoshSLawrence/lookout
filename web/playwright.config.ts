@@ -53,7 +53,10 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.01 } },
+  // The baselines render in the same pinned container they're compared in,
+  // so the comparison can be strict: Playwright's default per-pixel
+  // threshold, 0.2, lets a darker or lighter accent through unseen.
+  expect: { toHaveScreenshot: { threshold: 0.1, maxDiffPixels: 50 } },
   use: {
     baseURL,
     trace: "retain-on-failure",

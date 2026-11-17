@@ -64,5 +64,41 @@ check "this and another checkout" 1 "p${tab}${root}"$'\n'"p${tab}${work}/other-c
 check "a checkout that no longer exists" 0 "p${tab}${work}/moved-away" 0 "no longer exists"
 check "docker compose ps fails" 1 "" 1 "Couldn't list"
 
+log_step "on_exit"
+# A task that registers three commands, the second of which fails, and a
+# path to remove, then exits 3. The first command records whether the path
+# still exists, so the commands must run before the paths are removed.
+mkdir -p "$work/on exit/tracked"
+cat >"$work/on-exit-task" <<'EOF'
+set -euo pipefail
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/common.sh"
+install_traps
+dir="$1" log="$2"
+track_cleanup "$dir"
+on_exit "if [[ -d $(printf '%q' "$dir") ]]; then echo 'first, before the path went' >>$(printf '%q' "$log"); fi"
+on_exit "false"
+on_exit "echo second >>$(printf '%q' "$log")"
+exit 3
+EOF
+got=0
+output="$(bash "$work/on-exit-task" "$work/on exit/tracked" "$work/on exit/log" 2>&1)" || got=$?
+want_log=$'first, before the path went\nsecond'
+got_log="$(cat "$work/on exit/log" 2>/dev/null || true)"
+if [[ "$got" != 3 ]]; then
+  log_error "on_exit: the task exited $got, want 3. Output: $output"
+  failures=$((failures + 1))
+elif [[ "$got_log" != "$want_log" ]]; then
+  log_error "on_exit: the commands wrote '$got_log', want '$want_log'"
+  failures=$((failures + 1))
+elif [[ -e "$work/on exit/tracked" ]]; then
+  log_error "on_exit: the tracked path wasn't removed"
+  failures=$((failures + 1))
+elif ! grep -q "Cleanup command failed: false" <<<"$output"; then
+  log_error "on_exit: no warning about the failed command. Output: $output"
+  failures=$((failures + 1))
+else
+  log_ok "commands run in order, before tracked paths go, past a failure, keeping the exit status"
+fi
+
 [[ "$failures" -eq 0 ]] || die "$failures shell helper test(s) failed. See the errors above."
 log_ok "Shell helper tests passed"
