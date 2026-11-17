@@ -1,7 +1,9 @@
 package httpapi_test
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -9,10 +11,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 // Key Vault secret names: the one issue #121 binds, and one a binding
@@ -421,7 +427,10 @@ func TestRotationFailsWhenKeyVaultTagsCantBeRead(t *testing.T) {
 // latest version's lookout-app-id tag isn't an app ID at all: it's still
 // not this app registration's, so the rotation is refused, but the tag's
 // text, which anyone who may write to the vault sets, goes into neither
-// the binding's last error, its emails nor the audit log.
+// the rotation's error, the binding's last error, its emails, the audit
+// log, Lookout's or River's logs, nor the job's errors River keeps in
+// Postgres. The rotation runs through a real River client, as the worker
+// runs it.
 func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
@@ -431,12 +440,64 @@ func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
 	const tag = "Urgent: sign in at https://phish.example to keep access"
 	h.keyVault.SeedSecret(vaultURI(t, testVault), b.KeyVaultSecretName, map[string]string{azure.TagAppID: tag})
 
+	// The rotation's own error.
 	o.forceRotation(o.hr.Id, b.Id)
-	err := h.rotateAll()[b.Id]
+	_, err := h.rotator.Rotate(t.Context(), b.Id)
 	var failure *bindings.RotationError
 	if !errors.As(err, &failure) || !failure.Failing || !strings.Contains(failure.Message, "refused to write over it") {
 		t.Fatalf("rotation = %v, want a refusal", err)
 	}
+	if strings.Contains(err.Error(), "phish") {
+		t.Errorf("the rotation's error holds the tag's text: %v", err)
+	}
+
+	// Again, as the worker runs it: River cancels the job of a failing
+	// binding, and keeps its error.
+	riverLogs := &lockedBuffer{}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &bindings.RotateWorker{Rotator: h.rotator})
+	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
+	worker, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
+		Logger:            logging.New(riverLogs, slog.LevelDebug),
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
+		Workers:           workers,
+		FetchCooldown:     20 * time.Millisecond,
+		FetchPollInterval: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, bindings.RotateArgs{}.Kind())
+	if err := worker.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		_ = worker.Stop(ctx)
+	})
+	o.forceRotation(o.hr.Id, b.Id)
+	cancelled := `SELECT count(*) FROM river_job WHERE kind = 'rotate_binding' AND state = 'cancelled' AND jsonb_array_length(to_jsonb(errors)) > 0`
+	for deadline := time.Now().Add(20 * time.Second); h.count(cancelled) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for River to cancel the refused rotation's job")
+		}
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = 'rotate_binding' AND to_jsonb(errors)::text LIKE '%refused to write over it%'`); n != 1 {
+		t.Fatalf("%d jobs hold the refusal's error: the check below reads the wrong rows", n)
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE to_jsonb(errors)::text LIKE '%phish%'`); n != 0 {
+		t.Errorf("%d jobs' errors hold the tag's text", n)
+	}
+	if !strings.Contains(h.logs.String(), "refused a rotation") {
+		t.Fatal("Lookout's captured logs don't hold the refusal: the check below reads the wrong logs")
+	}
+	for what, logs := range map[string]string{"Lookout's logs": h.logs.String(), "River's logs": riverLogs.String()} {
+		if strings.Contains(logs, "phish") {
+			t.Errorf("%s hold the tag's text", what)
+		}
+	}
+
 	got := o.binding(o.hr.Id, b.Id)
 	if got.State != api.Failing || got.LastError == nil || strings.Contains(*got.LastError, "phish") {
 		t.Errorf("after the refusal: %s, last error %v", got.State, got.LastError)
@@ -445,8 +506,11 @@ func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
 		t.Errorf("the Rotation failed email is missing or holds the tag's text:\n%s", body)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_refused'
-		AND NOT details ? 'keyVaultSecretAppId' AND details::text NOT LIKE '%phish%'`); n != 1 {
-		t.Errorf("%d refusals audited without the tag's text, want 1", n)
+		AND NOT details ? 'keyVaultSecretAppId' AND details::text NOT LIKE '%phish%'`); n != 2 {
+		t.Errorf("%d refusals audited without the tag's text, want 2", n)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE details::text LIKE '%phish%'`); n != 0 {
+		t.Errorf("%d audit entries hold the tag's text", n)
 	}
 	if n := h.graph.PasswordsAdded(o.contoso); n != 0 {
 		t.Errorf("addPassword called %d times", n)

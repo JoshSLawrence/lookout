@@ -334,6 +334,11 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// And again just before the write, in case the Key Vault secret changed
 	// while Graph created the client secret. A refusal now removes that
 	// client secret, whose value goes nowhere.
+	//
+	// Known risk: this narrows the race but can't close it. Key Vault has no
+	// conditional write (no If-Match on a secret), and a version's created
+	// time is only to the second, so a version written between this check
+	// and SetSecret, one Key Vault call later, is still overwritten.
 	if err := checkVaultSecret(ctx, kv, vault, row); err != nil {
 		created.Value = ""
 		removed := " Lookout removed the client secret it had just created."
@@ -417,6 +422,24 @@ func refusalOf(err error) *refusal {
 	return out
 }
 
+// errVaultSecretInUse is the cause a refusal for another app
+// registration's tag records, in place of the *SecretInUseError, whose
+// AppID is the tag's raw text.
+var errVaultSecretInUse = errors.New("the Key Vault secret's latest version is tagged as another app registration's client secret")
+
+// cause is the error a refusal records as its cause. It names only a valid
+// application ID, never the tag's text: RotationError.Error includes it,
+// and that reaches the worker's log and River's job errors in Postgres.
+func (ref *refusal) cause() error {
+	switch {
+	case ref.untagged:
+		return ErrVaultSecretUntagged
+	case ref.appID != "":
+		return fmt.Errorf("%w: app %s", errVaultSecretInUse, ref.appID)
+	}
+	return errVaultSecretInUse
+}
+
 // failCheck records a rotation that checkVaultSecret stopped. removed says
 // what became of the client secret the rotation had already created, or is
 // "" if it hadn't created one. A refusal makes the binding failing at once.
@@ -439,7 +462,7 @@ func (r *Rotator) failCheck(ctx context.Context, log *slog.Logger, row dbq.LockB
 	}
 	message += fmt.Sprintf("Point this binding at another Key Vault secret, or, once nothing else uses this one, "+
 		"add a version tagged %s = %s; then force a rotation.", azure.TagAppID, row.AppID)
-	return r.record(ctx, log, row, lease, message, err, ref)
+	return r.record(ctx, log, row, lease, message, ref.cause(), ref)
 }
 
 // attemptKey is how a rotation's client secret is found again in Entra

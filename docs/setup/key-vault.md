@@ -67,12 +67,29 @@ What Lookout does with the role:
   version decide. One tagged `lookout-app-id` with another app
   registration's application ID is that app's rotated client secret, so
   Lookout refuses to bind it. One Lookout didn't write is overwritten by
-  every rotation, so Lookout asks you to confirm that first.
+  the binding's first rotation, so Lookout asks you to confirm that first.
 - **Each rotation** writes a new version of the Key Vault secret: the client
   secret's value, content type `text/plain`, expiring (`exp`) when the
   client secret does, and tagged `lookout-app-id`, `lookout-tenant-id` and
   `lookout-key-id`, so you can tell which app registration and client secret
   a version holds.
+- **Before each rotation writes**, it checks the latest version's tags
+  again, both before it creates the client secret and just before the
+  write. It refuses to write over a version tagged with another
+  `lookout-app-id`, or, once the binding has written to the Key Vault
+  secret, a version with no `lookout-app-id` tag: every version Lookout
+  writes has one, so something else wrote it. The binding is then
+  **failing** at once (see below). To free the Key Vault secret, add a
+  version tagged `lookout-app-id` with this app registration's application
+  ID once nothing else uses it, or point the binding at another Key Vault
+  secret name. A Key Vault secret with more than 500 versions fails the
+  check, and the rotation with it, since Lookout can't tell which version
+  is the latest.
+- **The check can't close every race.** Key Vault has no conditional write
+  (no `If-Match`), and a version's `created` time is only to the second, so
+  a version written in the moment between Lookout's last check and its
+  write can still be overwritten. The window is the length of one Key Vault
+  call.
 
 Whatever reads the value, such as the application itself, needs its own
 role on the vault, typically **Key Vault Secrets User**.
@@ -131,6 +148,7 @@ off), and Lookout says **"vault firewall/public access blocks Lookout"**.
 | This Key Vault secret holds the client secret of another app registration  | Its latest version is tagged with another `lookout-app-id`            | Choose another Key Vault secret name                                                    |
 | This Key Vault secret already exists, and Lookout didn't write it          | It exists with no Lookout tags                                        | Confirm it may be overwritten, or choose another name                                   |
 | A deleted Key Vault secret with this name is waiting in soft-delete       | A secret of that name was deleted and not purged                      | Recover or purge it in the vault, or choose another Key Vault secret name               |
+| This Key Vault secret has more than 500 versions                           | Lookout can't tell which version is the latest                        | Delete and purge the Key Vault secret, or choose another Key Vault secret name          |
 
 ## When a rotation fails
 
@@ -151,8 +169,9 @@ expires. Graph's reads can lag its writes by a few seconds, so a client
 secret Graph created silently and didn't show yet can still be missed. It
 then stays, unmanaged, until it expires.
 
-After 5 failures in a row, or at the first failure once the current client
-secret expires within 3 days, the binding is **failing**: its page shows
+After 5 failures in a row, at the first failure once the current client
+secret expires within 3 days, or at once when the tag check refuses a
+rotation, the binding is **failing**: its page shows
 the last error and what to fix, and Rotation failed is emailed to the Team,
 the binding's extra recipients and every Organization admin. A failing
 binding is tried once an hour, a single attempt each time, or when someone
