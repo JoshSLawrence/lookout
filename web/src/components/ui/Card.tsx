@@ -6,7 +6,9 @@ import { cx } from "./styles";
  * One object with internal structure, such as an Entra tenant or a group of
  * settings: a head with its title, pills and actions, a body, and an
  * optional footer on --surface-2. With region, it's a landmark named by its
- * title, for a list of objects a screen reader can jump between.
+ * title, for a list of objects a screen reader can jump between. The danger
+ * tone is for a danger zone, such as Delete this Team: a --danger-border
+ * and a red title.
  */
 export function Card({
   title,
@@ -15,6 +17,7 @@ export function Card({
   description,
   footer,
   region = false,
+  tone = "default",
   className,
   bodyClassName,
   children,
@@ -30,6 +33,7 @@ export function Card({
   footer?: ReactNode;
   /** Whether it's a region, named by its title. */
   region?: boolean;
+  tone?: "default" | "danger";
   className?: string;
   bodyClassName?: string;
   children?: ReactNode;
@@ -39,13 +43,23 @@ export function Card({
   return (
     <section
       aria-labelledby={region && title !== undefined ? titleId : undefined}
-      className={cx("rounded-lg border border-border bg-surface text-fg shadow-sm", className)}
+      className={cx(
+        "rounded-lg border bg-surface text-fg shadow-sm",
+        tone === "danger" ? "border-danger-border" : "border-border",
+        className,
+      )}
     >
       {hasHead && (
         <div className="border-b border-border px-[18px] py-3.5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             {title !== undefined && (
-              <h2 id={titleId} className="min-w-0 text-subheading [overflow-wrap:anywhere]">
+              <h2
+                id={titleId}
+                className={cx(
+                  "min-w-0 text-subheading [overflow-wrap:anywhere]",
+                  tone === "danger" && "text-danger",
+                )}
+              >
                 {title}
               </h2>
             )}

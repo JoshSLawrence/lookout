@@ -16,6 +16,7 @@ import {
 import { timeZoneOptions } from "../../timeZones";
 import {
   Button,
+  Callout,
   Card,
   ErrorAlert,
   Input,
@@ -187,7 +188,8 @@ function DefaultsForm({
   const [draft, setDraft] = useState(() => draftOf(saved));
   // Unset until the person chooses one; until then it's the saved one.
   const [timeZoneDraft, setTimeZoneDraft] = useState<string>();
-  const [justSaved, setJustSaved] = useState(false);
+  // What the last save did, half by half, until the next change.
+  const [outcome, setOutcome] = useState<SaveHalf[] | null>(null);
   const saveDefaults = useMutation({
     mutationFn: (d: OrganizationDefaults) => setOrgDefaults(orgSlug, d),
     onSuccess: (d) => {
@@ -208,7 +210,7 @@ function DefaultsForm({
 
   const update = (change: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...change }));
-    setJustSaved(false);
+    setOutcome(null);
     saveDefaults.reset();
   };
 
@@ -241,13 +243,28 @@ function DefaultsForm({
   const timeZoneChanged = timeZoneDraft !== undefined && timeZoneDraft !== timeZone.data;
   const changed = defaultsChanged || timeZoneChanged;
 
+  // The defaults and the time zone save separately, so either can fail
+  // alone. The half that saved resets its draft; the other stays unsaved.
   const submit = async () => {
     if (invalid || !changed) return;
-    const results = await Promise.allSettled([
-      defaultsChanged && defaults ? saveDefaults.mutateAsync(defaults) : null,
-      timeZoneChanged ? saveTimeZone.mutateAsync(timeZoneDraft) : null,
-    ]);
-    setJustSaved(results.every((r) => r.status === "fulfilled"));
+    const halves: [SaveHalf["name"], Promise<unknown>][] = [];
+    if (defaultsChanged && defaults) halves.push(["defaults", saveDefaults.mutateAsync(defaults)]);
+    if (timeZoneChanged) halves.push(["time zone", saveTimeZone.mutateAsync(timeZoneDraft)]);
+    const results = await Promise.allSettled(halves.map(([, saving]) => saving));
+    setOutcome(
+      halves.map(([name], i) => {
+        const r = results[i];
+        return {
+          name,
+          error:
+            r?.status === "rejected"
+              ? r.reason instanceof Error
+                ? r.reason
+                : new Error(String(r.reason))
+              : null,
+        };
+      }),
+    );
   };
 
   return (
@@ -413,42 +430,68 @@ function DefaultsForm({
             error={saveTimeZone.error}
             onChange={(tz) => {
               setTimeZoneDraft(tz);
-              setJustSaved(false);
+              setOutcome(null);
               saveTimeZone.reset();
             }}
           />
         </Card>
       </div>
 
-      <SaveBar
-        changed={changed}
-        invalid={invalid}
-        saving={saving}
-        justSaved={justSaved}
-        error={saveDefaults.error instanceof ValidationFailedError ? null : saveDefaults.error}
-      />
+      <SaveBar changed={changed} invalid={invalid} saving={saving} outcome={outcome} />
     </form>
   );
+}
+
+/** One of the two things the save bar saves, and why it failed, if it did. */
+interface SaveHalf {
+  name: "defaults" | "time zone";
+  error: Error | null;
+}
+
+/**
+ * What a save that failed, in whole or in part, did: which half saved and
+ * why the other didn't. Nothing when all of it saved, or when only the
+ * defaults were saved and the API refused them, as its reasons are shown
+ * against their settings.
+ */
+function describeFailure(outcome: SaveHalf[]): string | null {
+  const failed = outcome.filter((h) => h.error);
+  const [only] = outcome;
+  if (failed.length === 0) return null;
+  if (outcome.length === 1 && only?.error instanceof ValidationFailedError) return null;
+  const why = (h: SaveHalf) =>
+    `the ${h.name} didn’t save: ${
+      h.error instanceof ValidationFailedError
+        ? "fix the settings marked above."
+        : (h.error?.message ?? "")
+    }`;
+  const saved = outcome.find((h) => !h.error);
+  if (saved && failed[0]) return `${capitalize(saved.name)} saved; ${why(failed[0])}`;
+  return failed.map((h) => capitalize(why(h))).join(" ");
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 /**
  * The page's one save bar. It sticks to the bottom of the window, so Save
  * defaults is in reach from every setting, and says whether anything is
- * waiting to be saved.
+ * waiting to be saved, and what the last save did.
  */
 function SaveBar({
   changed,
   invalid,
   saving,
-  justSaved,
-  error,
+  outcome,
 }: {
   changed: boolean;
   invalid: boolean;
   saving: boolean;
-  justSaved: boolean;
-  error: Error | null;
+  outcome: SaveHalf[] | null;
 }) {
+  const saved = outcome !== null && outcome.every((h) => !h.error);
+  const failure = outcome && describeFailure(outcome);
   return (
     <div className="sticky bottom-4 z-20 mt-5 rounded-lg border border-border bg-surface px-4 py-3 shadow-md">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -462,7 +505,7 @@ function SaveBar({
         >
           Save defaults
         </Button>
-        {justSaved ? (
+        {saved ? (
           <p role="status" className="text-sm text-fg-2">
             Saved.
           </p>
@@ -476,7 +519,11 @@ function SaveBar({
           </p>
         )}
       </div>
-      <ErrorAlert error={error} />
+      {failure && (
+        <Callout tone="danger" className="mt-3">
+          <p>{failure}</p>
+        </Callout>
+      )}
     </div>
   );
 }
