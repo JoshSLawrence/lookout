@@ -36,8 +36,9 @@
 //	active  → failing  MaxFailures rotations fail in a row, or one does with
 //	                   the current client secret within FailingWithin of expiry
 //	failing → active   a rotation succeeds
-//	any     → broken   a sync no longer finds the current client secret in
-//	                   Entra (Reconcile), unless paused
+//	any     → broken   a sync, or a cleanup run's re-read (Reread), no
+//	                   longer finds the current client secret in Entra
+//	                   (Reconcile), unless paused
 //	broken  → active   a Team owner repairs it: by rotating now, once the
 //	                   rotation succeeds, or by adopting another client secret
 //	                   as current (Repair)

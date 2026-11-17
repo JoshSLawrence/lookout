@@ -431,11 +431,14 @@ type ScheduleCleanupsArgs struct{}
 func (ScheduleCleanupsArgs) Kind() string { return "schedule_cleanups" }
 
 // ScheduleCleanupsWorker queues a CleanupArgs job for each binding with a
-// superseded client secret that has expired, or that someone forced.
+// superseded client secret that has expired, or that someone forced. With
+// Reread, it also queues a RereadArgs job for each Entra tenant with a
+// Rotation binding, so every cleanup run re-reads their client secrets.
 type ScheduleCleanupsWorker struct {
 	river.WorkerDefaults[ScheduleCleanupsArgs]
 	Queries *dbq.Queries
 	Log     *slog.Logger
+	Reread  bool
 }
 
 // Work implements river.Worker.
@@ -444,17 +447,28 @@ func (w *ScheduleCleanupsWorker) Work(ctx context.Context, _ *river.Job[Schedule
 	if err != nil {
 		return err
 	}
-	if len(ids) == 0 {
+	params := make([]river.InsertManyParams, 0, len(ids))
+	for _, id := range ids {
+		params = append(params, river.InsertManyParams{Args: CleanupArgs{BindingID: id}})
+	}
+	var tenants []uuid.UUID
+	if w.Reread {
+		if tenants, err = w.Queries.ListEntraTenantsWithBindings(ctx); err != nil {
+			return fmt.Errorf("list the Entra tenants with Rotation bindings: %w", err)
+		}
+		for _, id := range tenants {
+			params = append(params, river.InsertManyParams{Args: RereadArgs{TenantID: id}})
+		}
+	}
+	if len(params) == 0 {
 		return nil
 	}
-	params := make([]river.InsertManyParams, len(ids))
-	for i, id := range ids {
-		params[i] = river.InsertManyParams{Args: CleanupArgs{BindingID: id}}
-	}
+	// A re-read of an Entra tenant that's still queued or running is
+	// skipped: the job is unique per tenant until it finishes.
 	if _, err := river.ClientFromContext[pgx.Tx](ctx).InsertMany(ctx, params); err != nil {
 		return fmt.Errorf("queue cleanups: %w", err)
 	}
-	w.Log.DebugContext(ctx, "queued cleanups", "bindings", len(ids))
+	w.Log.DebugContext(ctx, "queued cleanups", "bindings", len(ids), "rereads", len(tenants))
 	return nil
 }
 

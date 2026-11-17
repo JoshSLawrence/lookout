@@ -194,6 +194,14 @@ take up to 15 minutes to show in Lookout.** Refreshing a single app
 registration, and the ownership check when a Team claims one, read its
 owners live, so they never act on stale owners.
 
+Delta queries can also miss a deleted client secret. So every 10 minutes the
+worker reads each app registration that has a Rotation binding from Graph,
+one request each and 8 at a time, and drops from Lookout's copy the client
+secrets Entra no longer has. **A Broken binding is found, and its recipients
+are told, within 10 minutes**, even when the delta query never reports the
+deletion. This re-read adds no client secrets, which the next sync picks up,
+and never takes from the refresh budgets that people's refreshes use.
+
 Each Entra tenant shows when it last synced, when it last had a full sync,
 and, if the last sync failed, why. The worker's `/metrics` export
 `lookout_entra_sync_lag_seconds` (seconds since each tenant last synced),
