@@ -19,8 +19,11 @@ import (
 // Graph is the real Mailer. It gets an app-only token for the Mail
 // connection's app registration with the client-credentials flow, then
 // sends the message as the sender mailbox with
-// POST /users/{sender}/sendMail, in MIME format so both the plain-text and
-// HTML bodies arrive. The app registration needs Mail.Send, scoped to the
+// POST /users/{sender}/sendMail, in MIME format: Compose's bytes, so the
+// plain-text and HTML bodies, the inline parts, the From display name and
+// the auto-reply headers all arrive. (sendMail's JSON format only takes
+// custom headers named x-…, so it couldn't send Auto-Submitted.) The app
+// registration needs Mail.Send, scoped to the
 // sender mailbox by Exchange RBAC for Applications
 // (docs/setup/mail-connection.md).
 type Graph struct {
@@ -55,7 +58,7 @@ func (g *Graph) client() *http.Client {
 
 // Send implements Mailer.
 func (g *Graph) Send(ctx context.Context, conn Connection, msg Message) error {
-	raw, err := Compose(conn.Sender, msg, time.Now())
+	raw, err := Compose(conn, msg, time.Now())
 	if err != nil {
 		return Permanent(err)
 	}
