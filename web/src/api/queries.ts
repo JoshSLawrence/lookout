@@ -1034,6 +1034,24 @@ export const orgDefaultsQuery = (orgSlug: string) =>
     retry: retryTransient,
   });
 
+/**
+ * Every override of the Organization defaults that Rotation bindings and
+ * app registration defaults keep: what locking a default would clear.
+ * Organization admins only.
+ */
+export const rotationOverridesQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "defaults", "overrides"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the overrides of the Organization defaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/defaults/overrides", {
+          params: { path: { orgSlug } },
+        }),
+      ).overrides,
+    retry: retryTransient,
+  });
+
 /** Saves the Organization defaults. Broken rules throw ValidationFailedError. */
 export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefaults) {
   return unwrap(

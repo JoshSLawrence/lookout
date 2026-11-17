@@ -365,6 +365,10 @@ export const handlers = {
   orgDefaults: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/defaults", 200, body),
 
+  rotationOverrides: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults/overrides", "get", 200> = { overrides: [] },
+  ) => json("get", "/api/v1/orgs/{orgSlug}/defaults/overrides", 200, body),
+
   /** Answers each PUT with the defaults it was sent. */
   setOrgDefaults: (onRequest: (body: unknown, request: Request) => void = () => undefined) =>
     http.put(apiPath("/api/v1/orgs/{orgSlug}/defaults"), async ({ request }) => {
