@@ -1,37 +1,27 @@
-{{define "section" -}}
-{{if .Total -}}
-<p style="margin:0 0 8px;">{{range $i, $c := .Counts}}{{if $i}} · {{end}}<strong>{{$c.Label}}:</strong> {{$c.Count}}{{end}}</p>
-<ul style="margin:0 0 8px;padding-left:20px;">
-{{- range .Items}}
-  <li style="margin:0 0 8px;">
-    <span class="lo-fg2" style="color:#5c554e;">{{local .At $.TimeZone}}</span> · <strong>{{.What}}</strong> ·
-    {{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;">{{.AppRegistrationName}}</a>{{else}}{{.AppRegistrationName}}{{end}}{{if .TeamName}} ({{.TeamName}}){{end}}<br>
-    {{.Detail}}
-  </li>
+{{define "preheader"}}{{(digest .).Preheader}}{{end}}
+
+{{- define "content" -}}
+{{- $d := digest . -}}
+{{template "eyebrow" $d.Eyebrow}}
+{{template "title" $d.Title}}
+{{template "lede" $d.Lede}}
+{{- range $d.Sections}}
+{{template "section-heading" (sectionHeading .Heading .Aside)}}
+{{- if .Any}}
+{{- if .Pills}}
+{{template "pill-row" .Pills}}
 {{- end}}
-</ul>
-{{if .More -}}
-<p>…and {{.More}} more{{if .ListURL}}: <a class="lo-link" href="{{.ListURL}}" style="color:#b43b0a;">see them in Lookout</a>{{end}}.</p>
-{{- else if .ListURL -}}
-<p><a class="lo-link" href="{{.ListURL}}" style="color:#b43b0a;">See them in Lookout</a>.</p>
+{{- with .Table}}
+{{template "item-table" .}}
 {{- end}}
-{{- else -}}
-<p class="lo-fg2" style="color:#5c554e;">Nothing.</p>
+{{- if .SeeAll.Parts}}
+{{template "detail" .SeeAll}}
 {{- end}}
-{{if .Skipped -}}
-<p class="lo-fg2" style="font-size:14px;color:#5c554e;">Lookout couldn’t read {{.Skipped}} more event(s), so they’re left out. Check the audit log.</p>
+{{- else}}
+{{template "muted" "Nothing to report."}}
 {{- end}}
+{{- with .Skipped}}
+{{template "muted" .}}
 {{- end}}
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">{{if .TeamName}}Team digest for {{.TeamName}}{{else}}Organization digest for {{.OrganizationName}}{{end}}</h1>
-<p>{{if .TeamName}}What happened to the <strong>{{.TeamName}}</strong> Team’s claimed app registrations in {{.OrganizationName}}{{else}}What happened across <strong>{{.OrganizationName}}</strong>{{end}}, and what’s due before the next digest. Times are in {{.TimeZone}}.</p>
-<h2 style="margin:24px 0 8px;font-size:16px;">Since the last digest</h2>
-<p class="lo-fg2" style="margin:0 0 8px;font-size:14px;color:#5c554e;">{{local .PeriodStart .TimeZone}} to {{local .PeriodEnd .TimeZone}}</p>
-{{template "section" section .Since .TimeZone}}
-<h2 style="margin:24px 0 8px;font-size:16px;">Coming up before the next digest</h2>
-<p class="lo-fg2" style="margin:0 0 8px;font-size:14px;color:#5c554e;">Until {{local .NextDigestAt .TimeZone}}</p>
-{{template "section" section .Upcoming .TimeZone}}
-{{if .SettingsURL -}}
-<p class="lo-fg2" style="font-size:14px;color:#5c554e;margin-top:24px;"><a class="lo-link" href="{{.SettingsURL}}" style="color:#b43b0a;">Change this digest’s settings</a>.</p>
 {{- end}}
 {{- end}}
