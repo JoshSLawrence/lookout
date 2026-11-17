@@ -1,0 +1,275 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+)
+
+// The member directory and Team rosters (ADR-0012): the directory is for
+// Organization admins, any member can search it by name, and a Team's
+// member list is for its own Team members and Organization admins. Anyone
+// else in the Organization sees only a Team's owners.
+
+// browserFor signs a new browser in as accountID by starting a session for
+// it directly, for Accounts the fake sign-in page doesn't list.
+func (h *harness) browserFor(accountID uuid.UUID) *browser {
+	h.t.Helper()
+	n, err := h.sessions.Create(h.t.Context(), accountID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	c := newBrowser(h.t, h.srv)
+	u, err := url.Parse(h.base)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	c.Jar.SetCookies(u, []*http.Cookie{session.Cookie(session.CookieName, n.Token, session.Lifetime)})
+	return &browser{Client: c, csrf: n.CSRFToken, accountID: accountID}
+}
+
+// seedAccount adds an Account that has never signed in, with an email and
+// username, as a plain member of the Organization with slug, and returns
+// its ID.
+func (h *harness) seedAccount(slug, name, email, username string) uuid.UUID {
+	h.t.Helper()
+	var id uuid.UUID
+	err := h.pool.QueryRow(h.t.Context(), `INSERT INTO accounts (entra_tenant_id, entra_object_id, display_name, email, username)
+		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, '')) RETURNING id`, uuid.New(), uuid.New(), name, email, username).Scan(&id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.exec(`INSERT INTO organization_members (organization_id, account_id, role)
+		SELECT id, $2, 'member' FROM organizations WHERE slug = $1`, slug, id)
+	return id
+}
+
+func (h *harness) searchMembers(b *browser, slug, query string) []api.AccountSummary {
+	h.t.Helper()
+	res := h.get(b.Client, "/api/v1/orgs/"+slug+"/members/search?"+query)
+	wantStatus(h.t, res, http.StatusOK)
+	return decode[api.MemberSearchResults](h.t, res).Accounts
+}
+
+func accountNames(accounts []api.AccountSummary) []string {
+	names := make([]string, len(accounts))
+	for i, a := range accounts {
+		names[i] = a.DisplayName
+	}
+	return names
+}
+
+// memberDirectoryOrg is Contoso, where Avery is the Organization admin and
+// on no Team; Blake, a plain member, owns the Payments Team; Dana is a Team
+// member of it; and Erin is a member who isn't on it. Frank is a member of
+// Fabrikam only.
+type memberDirectoryOrg struct {
+	h                               *harness
+	avery, blake, dana, erin, frank *browser
+	payments                        api.Team
+}
+
+func newMemberDirectoryOrg(t *testing.T) *memberDirectoryOrg {
+	t.Helper()
+	h := newHarness(t, harnessOptions{})
+	o := &memberDirectoryOrg{h: h, avery: h.signedIn("operator")}
+	h.createOrg(o.avery, "Contoso", "contoso")
+	o.blake = h.join(o.avery, "contoso", "member")
+	o.dana = h.join(o.avery, "contoso", "invitee")
+	o.erin = h.browserFor(h.seedAccount("contoso", "Erin Outsider", "erin@contoso.example", "erin@contoso.example"))
+	h.createOrg(o.avery, "Fabrikam", "fabrikam")
+	o.frank = h.browserFor(h.seedAccount("fabrikam", "Frank Fabrikam", "frank@fabrikam.example", "frank@fabrikam.example"))
+
+	o.payments = h.createTeam(o.blake, "contoso", "Payments")
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", o.payments.Id, o.dana.accountID, api.TeamRoleMember), http.StatusCreated)
+	return o
+}
+
+// TestMemberDirectoryIsForOrganizationAdmins checks each endpoint that
+// lists or describes members, for each role: the Organization admin, a
+// Team owner, a Team member, an Organization member who isn't on the Team,
+// and someone from another Organization.
+func TestMemberDirectoryIsForOrganizationAdmins(t *testing.T) {
+	o := newMemberDirectoryOrg(t)
+	h := o.h
+	team := teamPath("contoso", o.payments.Id)
+
+	type want struct {
+		status int
+		code   string
+	}
+	ok := want{status: http.StatusOK}
+	adminOnly := want{http.StatusForbidden, "organization_admin_required"}
+	teamOnly := want{http.StatusForbidden, "team_member_required"}
+	notFound := want{http.StatusNotFound, "organization_not_found"}
+	endpoints := []struct {
+		path string
+		// Each role's answer: Avery, Blake, Dana, Erin and Frank.
+		admin, owner, member, outsider, otherOrg want
+	}{
+		{"/api/v1/orgs/contoso/members", ok, adminOnly, adminOnly, adminOnly, notFound},
+		{"/api/v1/orgs/contoso/members/" + o.blake.accountID.String(), ok, adminOnly, adminOnly, adminOnly, notFound},
+		{"/api/v1/orgs/contoso/members/search?q=blake", ok, ok, ok, ok, notFound},
+		{team + "/members", ok, ok, ok, teamOnly, notFound},
+		{team, ok, ok, ok, ok, notFound},
+		{"/api/v1/orgs/contoso/teams", ok, ok, ok, ok, notFound},
+	}
+	roles := []struct {
+		name string
+		who  *browser
+		want func(i int) want
+	}{
+		{"Organization admin", o.avery, func(i int) want { return endpoints[i].admin }},
+		{"Team owner", o.blake, func(i int) want { return endpoints[i].owner }},
+		{"Team member", o.dana, func(i int) want { return endpoints[i].member }},
+		{"Organization member not on the Team", o.erin, func(i int) want { return endpoints[i].outsider }},
+		{"member of another Organization", o.frank, func(i int) want { return endpoints[i].otherOrg }},
+	}
+	for _, role := range roles {
+		t.Run(role.name, func(t *testing.T) {
+			for i, ep := range endpoints {
+				w := role.want(i)
+				res := h.get(role.who.Client, ep.path)
+				if w.code == "" {
+					wantStatus(t, res, w.status)
+				} else {
+					wantError(t, res, w.status, w.code)
+				}
+			}
+		})
+	}
+
+	// The roster is the whole Team, with last sign-ins, for the admin even
+	// though she isn't on it.
+	roster := decode[api.TeamMemberList](t, h.get(o.avery.Client, team+"/members")).Members
+	if len(roster) != 2 {
+		t.Errorf("roster = %+v, want Blake and Dana", roster)
+	}
+	// Someone outside the Team sees only who owns it, and how many are on
+	// it, and its refusal says whom to ask.
+	res := h.get(o.erin.Client, team+"/members")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "Team owners") {
+		t.Errorf("the refusal doesn't say whom to ask: %q", msg)
+	}
+	for _, path := range []string{team, "/api/v1/orgs/contoso/teams"} {
+		res := h.get(o.erin.Client, path)
+		if strings.Contains(string(res.Body), o.dana.accountID.String()) {
+			t.Errorf("GET %s shows Erin a Team member who isn't a Team owner:\n%s", path, res.Body)
+		}
+	}
+	got := decode[api.Team](t, h.get(o.erin.Client, team))
+	if len(got.Owners) != 1 || got.Owners[0].Id != o.blake.accountID || got.MemberCount != 2 {
+		t.Errorf("Erin sees %+v, want Blake as the only Team owner, of 2", got)
+	}
+
+	// Joining the Team shows Erin its roster; leaving hides it again.
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", o.payments.Id, o.erin.accountID, api.TeamRoleMember), http.StatusCreated)
+	wantStatus(t, h.get(o.erin.Client, team+"/members"), http.StatusOK)
+	wantStatus(t, h.removeTeamMember(o.erin, "contoso", o.payments.Id, o.erin.accountID, nil), http.StatusNoContent)
+	wantError(t, h.get(o.erin.Client, team+"/members"), http.StatusForbidden, "team_member_required")
+
+	// A Team owner promoted to Organization admin sees the directory, and
+	// loses it again when demoted.
+	wantStatus(t, h.setRole(o.avery, "contoso", o.blake.accountID, api.RoleAdmin), http.StatusOK)
+	wantStatus(t, h.get(o.blake.Client, "/api/v1/orgs/contoso/members"), http.StatusOK)
+	wantStatus(t, h.setRole(o.avery, "contoso", o.blake.accountID, api.RoleMember), http.StatusOK)
+	wantError(t, h.get(o.blake.Client, "/api/v1/orgs/contoso/members"), http.StatusForbidden, "organization_admin_required")
+}
+
+// TestTeamOwnerAddsAMemberFoundBySearch is the picker's path: a Team owner
+// who isn't an Organization admin can't list the members, but finds one by
+// name and adds them.
+func TestTeamOwnerAddsAMemberFoundBySearch(t *testing.T) {
+	o := newMemberDirectoryOrg(t)
+	h := o.h
+	wantError(t, h.get(o.blake.Client, "/api/v1/orgs/contoso/members"), http.StatusForbidden, "organization_admin_required")
+
+	found := h.searchMembers(o.blake, "contoso", "q=erin")
+	if len(found) != 1 || found[0].Id != o.erin.accountID {
+		t.Fatalf("search for erin = %+v, want Erin", found)
+	}
+	res := h.addTeamMember(o.blake, "contoso", o.payments.Id, found[0].Id, api.TeamRoleMember)
+	wantStatus(t, res, http.StatusCreated)
+	roster := decode[api.TeamMemberList](t, h.get(o.blake.Client, teamPath("contoso", o.payments.Id)+"/members")).Members
+	if !slices.ContainsFunc(roster, func(m api.TeamMember) bool { return m.Account.Id == o.erin.accountID }) {
+		t.Errorf("roster = %+v, want Erin on it", roster)
+	}
+	// Erin, now on the Team, sees its roster.
+	wantStatus(t, h.get(o.erin.Client, teamPath("contoso", o.payments.Id)+"/members"), http.StatusOK)
+}
+
+func TestMemberSearch(t *testing.T) {
+	o := newMemberDirectoryOrg(t)
+	h := o.h
+	// Matched by name, email or username, ignoring case.
+	h.seedAccount("contoso", "Quinn Byemail", "quinn.nomatch@contoso.example", "")
+	h.seedAccount("contoso", "Riley Byusername", "", "R.Handle@contoso.example")
+	h.seedAccount("contoso", "Per%cent_ Person", "", "")
+	h.seedAccount("contoso", "Member Mo", "", "")
+	// Someone in another Organization whose name would match.
+	h.seedAccount("fabrikam", "Blake Lookalike", "blake@fabrikam.example", "")
+
+	for _, tc := range []struct {
+		q    string
+		want []string
+	}{
+		{"BLAKE", []string{"Blake Member"}},
+		{"nomatch", []string{"Quinn Byemail"}},
+		{"r.handle", []string{"Riley Byusername"}},
+		{"fabrikam", []string{"Dana Invitee"}},
+		// % and _ match themselves, not any characters.
+		{"t_", []string{"Per%cent_ Person"}},
+		{"%c", []string{"Per%cent_ Person"}},
+		// Those whose display name starts with it come first.
+		{"member", []string{"Member Mo", "Blake Member"}},
+		// Spaces at either end don't count.
+		{"  erin  ", []string{"Erin Outsider"}},
+		{"nobody-has-this", []string{}},
+	} {
+		got := accountNames(h.searchMembers(o.blake, "contoso", "q="+url.QueryEscape(tc.q)))
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("search for %q = %v, want %v", tc.q, got, tc.want)
+		}
+	}
+	// Frank searches his own Organization only.
+	if got := accountNames(h.searchMembers(o.frank, "fabrikam", "q=blake")); !slices.Equal(got, []string{"Blake Lookalike"}) {
+		t.Errorf("Frank's search for blake = %v, want only Fabrikam's", got)
+	}
+
+	// Only who they are: no role, sign-ins or Teams.
+	res := h.get(o.erin.Client, "/api/v1/orgs/contoso/members/search?q=blake")
+	for _, field := range []string{"role", "lastSignInAt", "joinedAt", "teams"} {
+		if strings.Contains(string(res.Body), `"`+field+`"`) {
+			t.Errorf("search results include %s:\n%s", field, res.Body)
+		}
+	}
+
+	// At most 20, or limit.
+	for i := range 25 {
+		h.seedAccount("contoso", fmt.Sprintf("Bulk Person %02d", i), "", "")
+	}
+	if n := len(h.searchMembers(o.erin, "contoso", "q=bulk")); n != 20 {
+		t.Errorf("search returned %d, want the most, 20", n)
+	}
+	if got := accountNames(h.searchMembers(o.erin, "contoso", "q=bulk&limit=3")); !slices.Equal(got, []string{"Bulk Person 00", "Bulk Person 01", "Bulk Person 02"}) {
+		t.Errorf("limit=3 returned %v", got)
+	}
+
+	// A query of one character, not counting spaces, is refused.
+	wantError(t, h.get(o.erin.Client, "/api/v1/orgs/contoso/members/search?q="+url.QueryEscape(" b ")), http.StatusBadRequest, "invalid_member_search")
+	// So are ones the spec forbids, which a client that ignores it might
+	// still send.
+	raw := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
+	erin := raw.browserFor(o.erin.accountID)
+	for _, query := range []string{"q=b", "q=", "", "q=" + strings.Repeat("x", 101), "q=bulk&limit=21", "q=bulk&limit=0"} {
+		wantStatus(t, raw.get(erin.Client, "/api/v1/orgs/contoso/members/search?"+query), http.StatusBadRequest)
+	}
+}

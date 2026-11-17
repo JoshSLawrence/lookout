@@ -1,16 +1,23 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useDeferredValue, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
-import { ApiError, type Member, type Team, type TeamMember, type TeamRole } from "../../api/client";
+import {
+  ApiError,
+  type AccountSummary,
+  type Team,
+  type TeamMember,
+  type TeamRole,
+} from "../../api/client";
 import {
   addTeamMember,
   appRegistrationCountQuery,
   deleteTeam,
   meQuery,
-  membersQuery,
+  memberSearchMinLength,
+  memberSearchQuery,
   removeTeamMember,
   setTeamMemberRole,
   teamMembersQuery,
@@ -70,7 +77,8 @@ const memberColumns: Column[] = [
  * A Team: its members, and the app registrations it claims (the master list
  * scoped to the Team). Team owners and Organization admins add, promote,
  * demote and remove members, and delete the Team; any Team member can
- * leave it.
+ * leave it. Anyone else in the Organization sees only its Team owners
+ * (ADR-0012).
  */
 export function TeamPage() {
   const orgSlug = useOrgSlug();
@@ -79,8 +87,10 @@ export function TeamPage() {
   const me = useQuery(meQuery);
   const team = useQuery(teamQuery(orgSlug, teamId));
   const canManage = team.data?.canManage === true;
-  const members = useQuery(teamMembersQuery(orgSlug, teamId));
-  const orgMembers = useQuery({ ...membersQuery(orgSlug), enabled: canManage });
+  // A Team's member list is for its own members and Organization admins,
+  // who can manage every Team.
+  const canSeeMembers = team.data !== undefined && (team.data.myRole !== null || canManage);
+  const members = useQuery({ ...teamMembersQuery(orgSlug, teamId), enabled: canSeeMembers });
   const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId }));
   // A Team's Subscriptions are for its Team owners and Organization admins.
   const subscriptions = useQuery({
@@ -137,9 +147,7 @@ export function TeamPage() {
     setOpened((o) => (o.has(value) ? o : new Set([...o, value])));
   };
   const ownerCount = t.owners.length;
-  const candidates = (orgMembers.data ?? []).filter(
-    (o) => !members.data?.some((m) => m.account.id === o.account.id),
-  );
+  const onTeam = new Set((members.data ?? []).map((m) => m.account.id));
 
   const panel = (value: TabValue, content: ReactNode) => (opened.has(value) ? content : null);
 
@@ -162,13 +170,7 @@ export function TeamPage() {
         actions={
           <>
             {canManage && (
-              <AddMemberDialog
-                orgSlug={orgSlug}
-                team={t}
-                candidates={candidates}
-                loading={orgMembers.isPending || members.isPending}
-                onAdded={refresh}
-              />
+              <AddMemberDialog orgSlug={orgSlug} team={t} onTeam={onTeam} onAdded={refresh} />
             )}
             <Link
               to="/o/$orgSlug/subscriptions"
@@ -197,8 +199,10 @@ export function TeamPage() {
             {
               value: "members",
               label: "Members",
-              count: members.data?.length,
-              content: (
+              count: canSeeMembers ? members.data?.length : t.memberCount,
+              content: !canSeeMembers ? (
+                <TeamOwners team={t} />
+              ) : (
                 <>
                   <ErrorAlert error={members.error} />
                   {!members.isError && (
@@ -213,9 +217,7 @@ export function TeamPage() {
                             team={t}
                             self={m.account.id === me.data?.account.id}
                             lastOwner={m.role === "owner" && ownerCount === 1}
-                            candidates={(orgMembers.data ?? []).filter(
-                              (o) => o.account.id !== m.account.id,
-                            )}
+                            orgSlug={orgSlug}
                             busy={setRole.isPending}
                             onPromote={() => {
                               setRole.mutate({ accountId: m.account.id, role: "owner" });
@@ -316,6 +318,111 @@ export function TeamPage() {
   );
 }
 
+/**
+ * What someone outside the Team sees in place of its members: its Team
+ * owners, whom to ask about it (ADR-0012).
+ */
+function TeamOwners({ team }: { team: Team }) {
+  return (
+    <>
+      <Callout tone="info">
+        <p>
+          Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team
+          owners to add you.
+        </p>
+      </Callout>
+      <Table head={["Team owner"]} label={`Team owners of ${team.name}`} className="mt-4">
+        {team.owners.map((o) => (
+          <tr key={o.id}>
+            <Cell>
+              <div className="flex items-center gap-2.5">
+                <Avatar name={o.displayName} size="sm" />
+                <span className="font-medium">{o.displayName}</span>
+              </div>
+            </Cell>
+          </tr>
+        ))}
+      </Table>
+    </>
+  );
+}
+
+/**
+ * Finds an Organization member by name, email or username, then picks one
+ * of the results. Only Organization admins can list every member
+ * (ADR-0012), so a Team owner searches instead.
+ */
+function MemberPicker({
+  orgSlug,
+  label,
+  exclude,
+  value,
+  onChange,
+}: {
+  orgSlug: string;
+  /** The label of the list of results to pick from. */
+  label: string;
+  /** Members not to offer, such as those already on the Team. */
+  exclude: ReadonlySet<string>;
+  value: AccountSummary | undefined;
+  onChange: (account: AccountSummary | undefined) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const deferred = useDeferredValue(query);
+  const ready = deferred.trim().length >= memberSearchMinLength;
+  const search = useQuery({
+    ...memberSearchQuery(orgSlug, deferred),
+    placeholderData: keepPreviousData,
+  });
+  const found = ready ? (search.data ?? []).filter((a) => !exclude.has(a.id)) : [];
+  // The member already chosen stays listed while the search changes.
+  const options = value && !found.some((a) => a.id === value.id) ? [value, ...found] : found;
+  const prompt = !ready
+    ? "Search to list members…"
+    : search.isPending
+      ? "Searching…"
+      : found.length === 0
+        ? "No members match"
+        : "Choose a member…";
+
+  return (
+    <>
+      <Field
+        label="Search members"
+        help={`Type at least ${String(memberSearchMinLength)} characters of a name, email or username.`}
+      >
+        <Input
+          type="search"
+          value={query}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => {
+            setQuery(e.target.value);
+          }}
+        />
+      </Field>
+      <Field label={label}>
+        <Select
+          required
+          value={value?.id ?? ""}
+          disabled={options.length === 0}
+          onChange={(e) => {
+            onChange(options.find((a) => a.id === e.target.value));
+          }}
+        >
+          <option value="">{prompt}</option>
+          {options.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.email ? `${a.displayName} (${a.email})` : a.displayName}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <ErrorAlert error={search.error} />
+    </>
+  );
+}
+
 /** A count for At a glance, with a placeholder while it loads. */
 function GlanceCount({ count, failed }: { count: number | undefined; failed: boolean }) {
   if (count !== undefined) return <>{count.toLocaleString()}</>;
@@ -392,7 +499,7 @@ function MemberRow({
   team,
   self,
   lastOwner,
-  candidates,
+  orgSlug,
   busy,
   onPromote,
   onDemote,
@@ -403,8 +510,8 @@ function MemberRow({
   self: boolean;
   /** Whether they're its only Team owner, so a change needs a replacement. */
   lastOwner: boolean;
-  /** Who could replace them as Team owner. */
-  candidates: Member[];
+  /** The Organization to search for a replacement Team owner in. */
+  orgSlug: string;
   busy: boolean;
   onPromote: () => void;
   onDemote: () => void;
@@ -518,7 +625,7 @@ function MemberRow({
             self={self}
             action={changing}
             lastOwner={lastOwner}
-            candidates={candidates}
+            orgSlug={orgSlug}
             onConfirm={(replacement) => onChange(changing, replacement)}
             onClose={() => {
               setChanging(null);
@@ -549,7 +656,7 @@ function MemberChangeDialog({
   self,
   action,
   lastOwner,
-  candidates,
+  orgSlug,
   onConfirm,
   onClose,
   onCloseAutoFocus,
@@ -559,17 +666,17 @@ function MemberChangeDialog({
   self: boolean;
   action: MemberChange;
   lastOwner: boolean;
-  candidates: Member[];
+  orgSlug: string;
   onConfirm: (replacement: string | undefined) => Promise<void>;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const formId = useId();
   const [open, setOpen] = useState(true);
-  const [replacement, setReplacement] = useState("");
+  const [replacement, setReplacement] = useState<AccountSummary>();
   const name = member.account.displayName;
   const confirm = useMutation({
-    mutationFn: () => onConfirm(lastOwner ? replacement : undefined),
+    mutationFn: () => onConfirm(lastOwner ? replacement?.id : undefined),
     onSuccess: () => {
       setOpen(false);
     },
@@ -607,7 +714,7 @@ function MemberChangeDialog({
             type="submit"
             form={formId}
             variant="danger-solid"
-            disabled={lastOwner && replacement === ""}
+            disabled={lastOwner && replacement === undefined}
             loading={confirm.isPending}
           >
             {verb}
@@ -633,22 +740,13 @@ function MemberChangeDialog({
                 it.
               </p>
             </Callout>
-            <Field label="Replacement Team owner">
-              <Select
-                required
-                value={replacement}
-                onChange={(e) => {
-                  setReplacement(e.target.value);
-                }}
-              >
-                <option value="">Choose a member…</option>
-                {candidates.map((c) => (
-                  <option key={c.account.id} value={c.account.id}>
-                    {c.account.displayName}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <MemberPicker
+              orgSlug={orgSlug}
+              label="Replacement Team owner"
+              exclude={new Set([member.account.id])}
+              value={replacement}
+              onChange={setReplacement}
+            />
           </>
         )}
         <ErrorAlert error={confirm.error} />
@@ -661,33 +759,30 @@ function MemberChangeDialog({
 function AddMemberDialog({
   orgSlug,
   team,
-  candidates,
-  loading,
+  onTeam,
   onAdded,
 }: {
   orgSlug: string;
   team: Team;
-  /** The Organization's members who aren't on the Team. */
-  candidates: Member[];
-  loading: boolean;
+  /** The IDs of the Team's members, whom it doesn't offer. */
+  onTeam: ReadonlySet<string>;
   onAdded: () => Promise<unknown>;
 }) {
   const formId = useId();
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const [accountId, setAccountId] = useState("");
+  const [account, setAccount] = useState<AccountSummary>();
   const [role, setRole] = useState<TeamRole>("member");
   const add = useMutation({
-    mutationFn: () => addTeamMember(orgSlug, team.id, accountId, role),
-    onSuccess: async () => {
+    mutationFn: (a: AccountSummary) => addTeamMember(orgSlug, team.id, a.id, role),
+    onSuccess: async (_, a) => {
       await onAdded();
-      const name = candidates.find((c) => c.account.id === accountId)?.account.displayName;
       toast.show({
-        title: `Added ${name ?? "them"} to ${team.name}`,
+        title: `Added ${a.displayName} to ${team.name}`,
         description: `As ${teamRoleLabel[role]}.`,
       });
       setOpen(false);
-      setAccountId("");
+      setAccount(undefined);
       setRole("member");
     },
   });
@@ -715,7 +810,7 @@ function AddMemberDialog({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={accountId === ""}
+            disabled={account === undefined}
             loading={add.isPending}
             loadingLabel="Adding…"
           >
@@ -729,31 +824,16 @@ function AddMemberDialog({
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          add.mutate();
+          if (account) add.mutate(account);
         }}
       >
-        {!loading && candidates.length === 0 && (
-          <Callout tone="info">
-            <p>Everyone in this Organization is already on {team.name}.</p>
-          </Callout>
-        )}
-        <Field label="Organization member">
-          <Select
-            required
-            value={accountId}
-            disabled={candidates.length === 0}
-            onChange={(e) => {
-              setAccountId(e.target.value);
-            }}
-          >
-            <option value="">Choose a member…</option>
-            {candidates.map((c) => (
-              <option key={c.account.id} value={c.account.id}>
-                {c.account.displayName}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <MemberPicker
+          orgSlug={orgSlug}
+          label="Organization member"
+          exclude={onTeam}
+          value={account}
+          onChange={setAccount}
+        />
         <Field label="Team role">
           <Select
             value={role}

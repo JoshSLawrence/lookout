@@ -355,8 +355,9 @@ func TestRemovingAMemberFromTheOrganizationReplacesTheirTeamOwnership(t *testing
 	other := h.createTeam(o.dana, "contoso", "Identity").Id
 	wantStatus(t, h.addTeamMember(o.dana, "contoso", other, o.blake.accountID, api.TeamRoleMember), http.StatusCreated)
 
-	// Blake's member page marks the Team that needs a replacement.
-	detail := decode[api.MemberDetail](t, h.get(o.dana.Client, "/api/v1/orgs/contoso/members/"+o.blake.accountID.String()))
+	// Blake's member page, which the Organization admin opens, marks the
+	// Team that needs a replacement.
+	detail := decode[api.MemberDetail](t, h.get(o.avery.Client, "/api/v1/orgs/contoso/members/"+o.blake.accountID.String()))
 	last := map[string]bool{}
 	for _, mt := range detail.Teams {
 		last[mt.Team.Name] = mt.LastTeamOwner

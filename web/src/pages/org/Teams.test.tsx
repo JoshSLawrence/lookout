@@ -2,8 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import type { Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import type { AccountSummary, Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
+import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -37,6 +37,11 @@ function orgMember(a: { id: string; displayName: string }, role: Member["role"])
     joinedAt: "2026-11-01T09:00:00Z",
     lastSignInAt: "2026-11-14T08:30:00Z",
   };
+}
+
+/** An Account as member search returns it. */
+function account(a: { id: string; displayName: string }): AccountSummary {
+  return { ...a, email: null, username: null };
 }
 
 const orgMembers = {
@@ -74,7 +79,6 @@ describe("Teams", () => {
       ),
       handlers.team({ ...payments, id: "a0a0a0a0-0000-4000-8000-000000000002", name: "Billing" }),
       handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
-      handlers.members(orgMembers),
       ...teamPageExtras(),
     );
     renderApp("/o/contoso/teams");
@@ -99,7 +103,7 @@ describe("Teams", () => {
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
-      handlers.members(orgMembers),
+      handlers.searchMembers({ accounts: [account(avery), account(dana)] }),
       handlers.setTeamMemberRole(teamMember(avery, "member"), (r) => {
         void r.json().then((b: unknown) => sent.push(b));
       }),
@@ -121,10 +125,16 @@ describe("Teams", () => {
       name: "Make Avery Operator a Team member",
     });
     expect(confirm).toBeDisabled();
-    await userEvent.selectOptions(
-      within(form).getByRole("combobox", { name: "Replacement Team owner" }),
-      "Dana Invitee",
-    );
+    const replacement = within(form).getByRole("combobox", { name: "Replacement Team owner" });
+    // The replacement is found by searching, not from a list of everyone.
+    expect(replacement).toBeDisabled();
+    await userEvent.type(within(form).getByRole("searchbox", { name: "Search members" }), "a");
+    expect(replacement).toBeDisabled();
+    await userEvent.type(within(form).getByRole("searchbox", { name: "Search members" }), "v");
+    await within(replacement).findByRole("option", { name: "Dana Invitee" });
+    // Avery can't replace herself.
+    expect(within(replacement).queryByRole("option", { name: "Avery Operator" })).toBeNull();
+    await userEvent.selectOptions(replacement, "Dana Invitee");
     await userEvent.click(confirm);
     await waitFor(() => {
       expect(sent).toEqual([{ role: "member", replacementOwnerId: dana.id }]);
@@ -138,7 +148,7 @@ describe("Teams", () => {
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
-      handlers.members(orgMembers),
+      handlers.searchMembers({ accounts: [account(blake)] }),
       handlers.removeTeamMember((r, p) => {
         removed.push({ accountId: p.accountId, search: new URL(r.url).search });
       }),
@@ -154,10 +164,10 @@ describe("Teams", () => {
     const dialog = await screen.findByRole("dialog", { name: "Leave this Team?" });
     const confirm = within(dialog).getByRole("button", { name: "Leave this Team" });
     expect(confirm).toBeDisabled();
-    await userEvent.selectOptions(
-      within(dialog).getByRole("combobox", { name: "Replacement Team owner" }),
-      "Blake Member",
-    );
+    await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search members" }), "bl");
+    const replacement = within(dialog).getByRole("combobox", { name: "Replacement Team owner" });
+    await within(replacement).findByRole("option", { name: "Blake Member" });
+    await userEvent.selectOptions(replacement, "Blake Member");
     await userEvent.click(confirm);
     await waitFor(() => {
       expect(removed).toEqual([{ accountId: avery.id, search: `?replacementOwnerId=${blake.id}` }]);
@@ -175,7 +185,6 @@ describe("Teams", () => {
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
-      handlers.members(orgMembers),
       handlers.removeTeamMember((_, p) => {
         removed.push(p.accountId);
       }),
@@ -223,14 +232,17 @@ describe("Teams", () => {
     });
   });
 
-  it("adds a member from the Add a member dialog", async () => {
+  it("adds a member found by searching, from the Add a member dialog", async () => {
     const added: unknown[] = [];
+    const searches: (string | null)[] = [];
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
-      handlers.members(orgMembers),
+      handlers.searchMembers({ accounts: [account(avery), account(dana)] }, (r) => {
+        searches.push(new URL(r.url).searchParams.get("q"));
+      }),
       handlers.addTeamMember(teamMember(dana, "owner"), (r) => {
         void r.json().then((b: unknown) => added.push(b));
       }),
@@ -240,10 +252,17 @@ describe("Teams", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
     const member = within(dialog).getByRole("combobox", { name: "Organization member" });
-    // Avery is on the Team already.
-    expect(within(member).queryByRole("option", { name: "Avery Operator" })).toBeNull();
     const add = within(dialog).getByRole("button", { name: "Add to Team" });
     expect(add).toBeDisabled();
+    await userEvent.type(
+      within(dialog).getByRole("searchbox", { name: "Search members" }),
+      "  in  ",
+    );
+    await within(member).findByRole("option", { name: "Dana Invitee" });
+    // Spaces at either end don't count.
+    expect(searches.at(-1)).toBe("in");
+    // Avery is on the Team already.
+    expect(within(member).queryByRole("option", { name: "Avery Operator" })).toBeNull();
     await userEvent.selectOptions(member, "Dana Invitee");
     await userEvent.selectOptions(
       within(dialog).getByRole("combobox", { name: "Team role" }),
@@ -265,7 +284,6 @@ describe("Teams", () => {
       handlers.team(payments),
       handlers.teams({ teams: [] }),
       handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
-      handlers.members(orgMembers),
       handlers.deleteTeam((r) => {
         void r.json().then((b: unknown) => deleted.push(b));
       }),
@@ -300,7 +318,6 @@ describe("Teams", () => {
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
-      handlers.members(orgMembers),
       handlers.entraTenants({ entraTenants: [] }),
       ...teamPageExtras(),
     );
@@ -403,5 +420,60 @@ describe("Teams", () => {
         `?replacementOwner=${encodeURIComponent(`${payments.id}:${avery.id}`)}`,
       ]);
     });
+  });
+});
+
+// Only Organization admins can list every member (ADR-0012). Avery is a
+// plain member of Fabrikam, so these pages never ask for the member list,
+// and any request without a handler fails the test.
+describe("Teams for members who aren't Organization admins", () => {
+  it("lets a Team owner add a member found by searching", async () => {
+    const added: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({ accounts: [account(dana)] }),
+      handlers.addTeamMember(teamMember(dana, "member"), (r) => {
+        void r.json().then((b: unknown) => added.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to Payments" });
+    await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search members" }), "da");
+    const member = within(dialog).getByRole("combobox", { name: "Organization member" });
+    await within(member).findByRole("option", { name: "Dana Invitee" });
+    await userEvent.selectOptions(member, "Dana Invitee");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add to Team" }));
+    await waitFor(() => {
+      expect(added).toEqual([{ accountId: dana.id, role: "member" }]);
+    });
+    // Nor is the member directory in the sidebar.
+    expect(
+      screen.getByRole("navigation", { name: "Organization" }).querySelector('a[href$="/members"]'),
+    ).toBeNull();
+  });
+
+  it("shows someone outside the Team only its Team owners", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.team({ ...payments, owners: [blake], myRole: null, canManage: false }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}`);
+    const owners = await screen.findByRole("table", { name: "Team owners of Payments" });
+    expect(within(owners).getAllByRole("cell").length).toBe(1);
+    expect(within(owners).getByRole("cell", { name: "Blake Member" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Only this Team’s members and Organization admins can see who’s on it. Ask one of its Team owners to add you.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Members, ?2$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add a member" })).not.toBeInTheDocument();
   });
 });

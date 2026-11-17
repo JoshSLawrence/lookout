@@ -173,6 +173,12 @@ export const handlers = {
   members: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/members", 200, body),
 
+  /** Answers member searches. Put it before member, whose path also matches. */
+  searchMembers: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/members/search", "get", 200>,
+    onRequest?: (r: Request) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/members/search", 200, body, onRequest),
+
   setMemberRoleConflict: (message: string) =>
     json("put", "/api/v1/orgs/{orgSlug}/members/{accountId}/role", 409, {
       code: "last_organization_admin",

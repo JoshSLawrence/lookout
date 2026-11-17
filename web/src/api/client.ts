@@ -10,6 +10,7 @@ export type Role = Schemas["Role"];
 export type Organization = Schemas["Organization"];
 export type MyOrganization = Schemas["MyOrganization"];
 export type Member = Schemas["Member"];
+export type AccountSummary = Schemas["AccountSummary"];
 export type Invitation = Schemas["Invitation"];
 export type MyInvitation = Schemas["MyInvitation"];
 export type MyTeam = Schemas["MyTeam"];

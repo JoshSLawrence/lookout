@@ -53,6 +53,27 @@ func (s *Server) ListMembers(ctx context.Context, _ api.ListMembersRequestObject
 	return api.ListMembers200JSONResponse(out), nil
 }
 
+// SearchMembers implements GET /api/v1/orgs/{orgSlug}/members/search.
+func (s *Server) SearchMembers(ctx context.Context, req api.SearchMembersRequestObject) (api.SearchMembersResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	limit := tenancy.MaxMemberSearchLimit
+	if req.Params.Limit != nil {
+		limit = *req.Params.Limit
+	}
+	rows, err := s.Tenancy.SearchMembers(ctx, m, req.Params.Q, limit)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out := api.MemberSearchResults{Accounts: make([]api.AccountSummary, len(rows))}
+	for i, r := range rows {
+		out.Accounts[i] = api.AccountSummary{Id: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username}
+	}
+	return api.SearchMembers200JSONResponse(out), nil
+}
+
 // SetMemberRole implements PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role.
 func (s *Server) SetMemberRole(ctx context.Context, req api.SetMemberRoleRequestObject) (api.SetMemberRoleResponseObject, error) {
 	m, err := membershipFrom(ctx)

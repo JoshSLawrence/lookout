@@ -27,6 +27,18 @@ import (
 var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/members", nil),
+	{
+		// Searching your own Organization for another's member, by name,
+		// finds nothing of them.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/members/search",
+		attacks: func(from, to *orgFixture) []attack {
+			q := "/members/search?q=" + url.QueryEscape(to.memberName)
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + q, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + q, want: []int{http.StatusOK}},
+			}
+		},
+	},
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/members/{accountId}/role", func(*orgFixture) any {
 		return api.SetMemberRoleRequest{Role: api.RoleAdmin}
 	}),
@@ -531,7 +543,10 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 type orgFixture struct {
 	id, memberID, invitationID, teamID uuid.UUID
 	slug, name, inviteEmail, teamName  string
-	admin, member                      *browser
+	// memberName is the display name of the member memberID names, which
+	// no other Organization's member has.
+	memberName    string
+	admin, member *browser
 	// An Entra tenant, synced from the fake Graph, one of its app
 	// registrations, and one of that app registration's client secrets.
 	tenantID          uuid.UUID
@@ -586,7 +601,7 @@ func crossOrgRules(f *orgFixture) []api.SubscriptionRequest {
 // Organization may contain.
 func (f *orgFixture) secrets() []string {
 	return []string{
-		f.id.String(), f.memberID.String(), f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
+		f.id.String(), f.memberID.String(), f.memberName, f.invitationID.String(), f.inviteEmail, f.name, f.teamID.String(), f.teamName,
 		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
 		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
 		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
@@ -629,7 +644,10 @@ func TestOrganizationIsolation(t *testing.T) {
 	// member.
 	h.createOrg(avery, "Alpha Widgets", "alpha")
 	blake := h.join(avery, "alpha", "member")
-	alpha := &orgFixture{slug: "alpha", name: "Alpha Widgets", admin: avery, member: blake, memberID: blake.accountID, inviteEmail: "pending-alpha@contoso.example"}
+	alpha := &orgFixture{
+		slug: "alpha", name: "Alpha Widgets", admin: avery, member: blake, memberID: blake.accountID, memberName: fakeIdentity("member").DisplayName,
+		inviteEmail: "pending-alpha@contoso.example",
+	}
 	alpha.invitationID = h.invite(avery, "alpha", alpha.inviteEmail).Id
 
 	// Bravo: Avery creates it, hands it to Dana and leaves, so Avery is a
@@ -641,7 +659,8 @@ func TestOrganizationIsolation(t *testing.T) {
 	wantStatus(t, h.call(avery, http.MethodDelete, "/api/v1/orgs/bravo/members/"+avery.accountID.String(), nil), http.StatusNoContent)
 	bravo := &orgFixture{slug: "bravo", name: "Bravo Gadgets", admin: dana, inviteEmail: "pending-bravo@fabrikam.example"}
 	bravo.invitationID = h.invite(dana, "bravo", bravo.inviteEmail).Id
-	bravo.memberID = h.seedMember(t, "bravo", "Erin Member")
+	bravo.memberName = "Erin Member"
+	bravo.memberID = h.seedMember(t, "bravo", bravo.memberName)
 
 	// Both have saved, Locked defaults, so there's something to read and
 	// change.

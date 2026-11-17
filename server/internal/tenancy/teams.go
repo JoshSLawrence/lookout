@@ -14,9 +14,11 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
-// Teams. Any Organization member can see every Team in the Organization and
-// create one, becoming its first Team owner. Team owners manage their Team's
-// membership, and Organization admins can act as a Team owner of any Team.
+// Teams. Any Organization member can see every Team in the Organization,
+// with its Team owners, and create one, becoming its first Team owner. A
+// Team's full member list is for its own Team members and Organization
+// admins (ADR-0012). Team owners manage their Team's membership, and
+// Organization admins can act as a Team owner of any Team.
 //
 // The HTTP API's authorization layer only checks that the Account is an
 // Organization member. Every change here then locks the Organization
@@ -44,6 +46,9 @@ var (
 	ErrTeamNameTaken     = errors.New("team name already used in this Organization")
 	ErrTeamNameMismatch  = errors.New("confirmation doesn't match the Team name")
 	ErrAlreadyTeamMember = errors.New("already a Team member")
+	// ErrTeamMemberRequired means only the Team's own Team members, and
+	// Organization admins, may see this, such as the Team's member list.
+	ErrTeamMemberRequired = errors.New("only the Team's members and Organization admins")
 	// ErrLastTeamOwner means the change would leave a Team with no Team
 	// owner, and no replacement was named.
 	ErrLastTeamOwner = errors.New("last Team owner")
@@ -167,10 +172,16 @@ func (s *Service) addOwners(ctx context.Context, orgID uuid.UUID, teams []Team) 
 	return nil
 }
 
-// TeamMembers lists a Team's members, by name.
+// TeamMembers lists a Team's members, by name. Only its own Team members
+// and Organization admins may: anyone else gets ErrTeamMemberRequired, and
+// sees only the Team's owners, in the Team (ADR-0012).
 func (s *Service) TeamMembers(ctx context.Context, m Membership, teamID uuid.UUID) ([]dbq.GetTeamMemberRow, error) {
-	if _, err := s.GetTeam(ctx, m, teamID); err != nil {
+	team, err := s.GetTeam(ctx, m, teamID)
+	if err != nil {
 		return nil, err
+	}
+	if team.MyRole == "" && !m.IsAdmin() {
+		return nil, ErrTeamMemberRequired
 	}
 	rows, err := s.q.ListTeamMembers(ctx, dbq.ListTeamMembersParams{OrganizationID: m.OrgID, TeamID: teamID})
 	if err != nil {
@@ -183,8 +194,12 @@ func (s *Service) TeamMembers(ctx context.Context, m Membership, teamID uuid.UUI
 	return out, nil
 }
 
-// MemberTeams returns an Organization member and the Teams they're on.
+// MemberTeams returns an Organization member and the Teams they're on. Only
+// Organization admins may see it (ADR-0012).
 func (s *Service) MemberTeams(ctx context.Context, m Membership, accountID uuid.UUID) (dbq.GetMemberRow, []MemberTeam, error) {
+	if !m.IsAdmin() {
+		return dbq.GetMemberRow{}, nil, ErrForbidden
+	}
 	member, err := s.q.GetMember(ctx, dbq.GetMemberParams{OrganizationID: m.OrgID, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbq.GetMemberRow{}, nil, ErrNotFound

@@ -136,7 +136,11 @@ Organizations are the tenancy boundary
 operator creates each one in the operator console and becomes its first
 Organization admin; being a Platform operator gives no access to any other
 Organization. Organization admins invite people by email, promote, demote and
-remove members, and read the Organization's audit log. Invitations expire
+remove members, and read the Organization's audit log. The member directory,
+with each member's role, last sign-in and Teams, is theirs too; other members
+search members by name, email or username, at most 20 at a time
+([ADR-0012](docs/adr/0012-member-directory-for-organization-admins.md)).
+Invitations expire
 after 14 days and can be resent or revoked. Lookout emails each one, with a
 link to the Account page, where invitees accept it.
 
@@ -222,7 +226,9 @@ listed at `GET /api/v1/orgs/{orgSlug}/audit/actions`.
 
 Any Organization member can create a Team and becomes its first Team owner.
 Team owners add other Organization members as Team members or Team owners,
-and Organization admins can act as a Team owner of any Team. Every Team keeps
+and Organization admins can act as a Team owner of any Team. Every member
+sees every Team and its Team owners, but a Team's full member list is only
+for its own Team members and Organization admins. Every Team keeps
 at least one Team owner: demoting, removing or leaving as the last one, or
 removing them from the Organization, needs a replacement named in the same
 action. Organization admins can also transfer all of a member's Team

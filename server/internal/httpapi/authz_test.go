@@ -26,7 +26,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
 	blake := h.join(avery, "contoso", "member")
-	own := &orgFixture{slug: "contoso", admin: avery, memberID: avery.accountID, teamName: "Contoso Payments"}
+	own := &orgFixture{slug: "contoso", admin: avery, memberID: avery.accountID, memberName: fakeIdentity("operator").DisplayName, teamName: "Contoso Payments"}
 	own.invitationID = h.invite(avery, "contoso", "pending@contoso.example").Id
 	own.teamID = h.createTeam(avery, "contoso", own.teamName).Id
 	// An Entra tenant to name in requests, so they're valid.
@@ -39,12 +39,14 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	if httpapi.OrgMemberRoutes["PUT /api/v1/orgs/{orgSlug}/defaults"] || httpapi.TeamRoutes["PUT /api/v1/orgs/{orgSlug}/defaults"] {
 		t.Error("members may change the Organization defaults")
 	}
-	// Only Organization admins decide claim requests, and change the
-	// Organization's time zone.
+	// Only Organization admins decide claim requests, change the
+	// Organization's time zone, and browse the member directory (ADR-0012).
 	for _, route := range []string{
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
 		"PUT /api/v1/orgs/{orgSlug}/time-zone",
+		"GET /api/v1/orgs/{orgSlug}/members",
+		"GET /api/v1/orgs/{orgSlug}/members/{accountId}",
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
 			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route] {
