@@ -73,6 +73,7 @@ const payroll: AppRegistration = {
       endAt: inDays(20),
       managed: false,
       superseded: false,
+      orphaned: false,
     },
     {
       id: "a1a1a1a1-0000-4000-8000-000000000002",
@@ -83,6 +84,7 @@ const payroll: AppRegistration = {
       endAt: inDays(-3),
       managed: false,
       superseded: false,
+      orphaned: false,
     },
   ],
   certificates: [
@@ -474,6 +476,39 @@ describe("the master list", () => {
     expect(screen.getByRole("combobox", { name: "Expired client secrets" })).toHaveValue("yes");
   });
 
+  it("filters for orphaned client secrets from More filters", async () => {
+    useOrg();
+    const queries: string[] = [];
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        queries.push(new URL(r.url).search),
+      ),
+    );
+    const { unmount } = renderApp("/o/contoso/app-registrations");
+    await userEvent.click(await screen.findByRole("button", { name: "More filters" }));
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Orphaned client secrets" }),
+      "yes",
+    );
+    await waitFor(() => {
+      expect(window.location.search).toContain("hasOrphanedClientSecrets=true");
+    });
+    await waitFor(() => {
+      expect(queries.at(-1)).toContain("hasOrphanedClientSecrets=true");
+    });
+    const chips = screen.getByRole("list", { name: "Active filters" });
+    expect(within(chips).getByRole("listitem")).toHaveTextContent("Has orphaned client secrets");
+    unmount();
+
+    // A link that sets it opens More filters by itself.
+    renderApp("/o/contoso/app-registrations?hasOrphanedClientSecrets=false");
+    expect(await screen.findByRole("button", { name: "More filters" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("combobox", { name: "Orphaned client secrets" })).toHaveValue("no");
+  });
+
   it("says when there are none yet, and when none match the filters", async () => {
     useOrg();
     server.use(handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }));
@@ -506,6 +541,30 @@ describe("the master list", () => {
     expect(screen.getByRole("cell", { name: "payroll-prod" })).toBeInTheDocument();
     expect(screen.getByText(/Expired 3 days ago/)).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "CN=payroll" })).toBeInTheDocument();
+    expect(screen.queryByText("Orphaned")).toBeNull();
+  });
+
+  it("marks an orphaned client secret in an expanded row", async () => {
+    useOrg();
+    const [prod, old] = payroll.clientSecrets;
+    if (!prod || !old) throw new Error("payroll needs two client secrets");
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [{ ...payroll, clientSecrets: [prod, { ...old, orphaned: true }] }],
+        nextCursor: null,
+        total: 1,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Show the client secrets of Payroll API" }),
+    );
+    const row = screen.getByRole("cell", { name: "payroll-old" }).closest("tr");
+    if (!row) throw new Error("no row for payroll-old");
+    expect(within(row).getByText("Orphaned")).toHaveAttribute(
+      "title",
+      expect.stringMatching(/^Orphaned client secret: /),
+    );
   });
 });
 
@@ -537,6 +596,40 @@ describe("an app registration", () => {
     expect(within(list).getByText("Superseded")).toBeInTheDocument();
     // The current one, 20 days off, is still a warning.
     expect(within(list).getByText("Expires in 20 days")).toHaveClass("bg-warning-soft");
+  });
+
+  it("marks an orphaned client secret Orphaned, with the full label as its tooltip and accessible name", async () => {
+    useOrg();
+    const [prod, old] = payroll.clientSecrets;
+    if (!prod || !old) throw new Error("payroll needs two client secrets");
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: {
+            ...payroll,
+            clientSecrets: [
+              prod,
+              { ...old, displayName: "Lookout: payroll 2026-11-01", orphaned: true },
+            ],
+          },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    const secrets = await screen.findByRole("heading", { name: "Client secrets" });
+    const list = secrets.closest("section");
+    if (!list) throw new Error("no Client secrets section");
+    const rows = within(list).getAllByRole("row");
+    const orphan = rows.find((r) => r.textContent.includes("Lookout: payroll 2026-11-01"));
+    const other = rows.find((r) => r.textContent.includes("payroll-prod"));
+    if (!orphan || !other) throw new Error("missing a client secret row");
+    const word = within(orphan).getByText("Orphaned");
+    expect(word).toHaveAttribute("title", expect.stringMatching(/^Orphaned client secret: /));
+    expect(word.closest("span.shrink-0")).not.toBeNull();
+    expect(within(orphan).getByText(/^Orphaned client secret: Lookout created it/)).toHaveClass(
+      "sr-only",
+    );
+    expect(within(other).queryByText("Orphaned")).toBeNull();
   });
 
   it("says whether Lookout is an Entra owner only when the Entra tenant is Owned-only", async () => {

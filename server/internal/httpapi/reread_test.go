@@ -99,6 +99,73 @@ func TestRereadFindsBrokenBinding(t *testing.T) {
 	}
 }
 
+// TestRereadFindsBrokenBindingWhileSyncsFail covers an Entra tenant whose
+// syncs all fail, because Graph won't read one app registration that every
+// delta sync must: a successful re-read of an app registration still counts
+// for Broken detection, BrokenGrace after the binding began to manage its
+// current client secret. Graph, read live, still confirms each one first.
+func TestRereadFindsBrokenBindingWhileSyncsFail(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	hr := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	build := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{})
+	o.age(o.hr.Id)
+	o.age(o.build.Id)
+
+	flaky := h.graph.AddApplication(o.contoso, azure.FakeApp{DisplayName: "Flaky"})
+	h.graph.FailApplicationReads(o.contoso, flaky.ObjectID, true)
+	syncFails := func() {
+		t.Helper()
+		if _, err := h.syncer.Sync(t.Context(), o.contoso); err == nil {
+			t.Fatal("the sync succeeded, so this test proves nothing")
+		}
+	}
+	syncFails()
+
+	// HR Portal's current client secret is deleted in Entra. Build
+	// Pipeline's is still there, but the mirror lost it, as a lagging
+	// read could make it.
+	hrKey, buildKey := hr.CurrentClientSecret.KeyId, build.CurrentClientSecret.KeyId
+	h.graph.RemoveClientSecretUnreported(o.contoso, o.hr.ObjectId, hrKey)
+	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.build.Id, buildKey)
+
+	h.reread(o.contoso)
+	if got := o.binding(o.hr.Id, hr.Id); got.State != api.Broken || got.BrokenAt == nil {
+		t.Fatalf("HR Portal's binding, after a re-read while syncs fail: %+v", got)
+	}
+	if to := h.mailTo("Broken binding: Contoso HR Portal"); len(to) != 1 {
+		t.Errorf("Broken binding went to %v, want HR Portal's Team owner", to)
+	}
+	if got := o.binding(o.build.Id, build.Id); got.State != api.Active || !o.mirrored(o.build.Id, buildKey) {
+		t.Errorf("Build Pipeline's binding, whose client secret Graph still has: %+v, mirrored %t",
+			got, o.mirrored(o.build.Id, buildKey))
+	}
+
+	// A client secret the binding began to manage within BrokenGrace of the
+	// re-read doesn't count yet, since the read may lag its creation; once
+	// a re-read starts BrokenGrace after it, it does.
+	h.exec(`UPDATE binding_client_secrets SET added_at = now() WHERE binding_id = $1 AND key_id = $2`, build.Id, buildKey)
+	h.graph.RemoveClientSecretUnreported(o.contoso, o.build.ObjectId, buildKey)
+	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.build.Id, buildKey)
+	h.reread(o.contoso)
+	if got := o.binding(o.build.Id, build.Id); got.State != api.Active {
+		t.Errorf("Build Pipeline's binding, re-read within BrokenGrace: %+v", got)
+	}
+	h.exec(`UPDATE binding_client_secrets SET added_at = now() - make_interval(secs => $3) WHERE binding_id = $1 AND key_id = $2`,
+		build.Id, buildKey, int((bindings.BrokenGrace + time.Minute).Seconds()))
+	h.reread(o.contoso)
+	if got := o.binding(o.build.Id, build.Id); got.State != api.Broken {
+		t.Errorf("Build Pipeline's binding, re-read after BrokenGrace: %+v", got)
+	}
+
+	// Syncs still fail; more re-reads tell no one again.
+	syncFails()
+	h.reread(o.contoso)
+	if n := len(h.mailTo("Broken binding:")); n != 2 {
+		t.Errorf("%d Broken binding emails, want one for each binding", n)
+	}
+}
+
 // TestRereadIsolatesFailures covers a re-read that Graph fails for one app
 // registration: the others are still read and their bindings broken, and
 // the next re-read catches up. A client secret first mirrored within

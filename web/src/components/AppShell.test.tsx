@@ -102,7 +102,42 @@ describe("AppShell", () => {
     renderApp("/account");
     expect(await screen.findByText("Signing you in…")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/sign-in");
+    expect(window.location.search).toBe("?returnTo=%2Faccount");
+    // Sign-in returns to the page.
+    expect(browser.replace).toHaveBeenCalledExactlyOnceWith(
+      "/api/v1/auth/login?returnTo=%2Faccount",
+    );
+  });
+
+  it("returns to a deep link, query and all, once signed in", async () => {
+    server.use(handlers.getMeUnauthorized(), handlers.getMeta());
+    renderApp("/o/contoso/teams?tab=members");
+    expect(await screen.findByText("Signing you in…")).toBeInTheDocument();
+    expect(browser.replace).toHaveBeenCalledExactlyOnceWith(
+      "/api/v1/auth/login?returnTo=%2Fo%2Fcontoso%2Fteams%3Ftab%3Dmembers",
+    );
+  });
+
+  it("signs in from the home page to the Default Organization, without a return-to page", async () => {
+    server.use(handlers.getMeUnauthorized(), handlers.getMeta());
+    renderApp("/");
+    expect(await screen.findByText("Signing you in…")).toBeInTheDocument();
+    expect(window.location.search).toBe("");
     expect(browser.replace).toHaveBeenCalledExactlyOnceWith("/api/v1/auth/login");
+  });
+
+  it("returns to the page when the session ends while it's open", async () => {
+    server.use(handlers.getMe(), handlers.getMeta(), handlers.myInvitations());
+    const { queryClient } = renderApp("/account");
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+
+    server.use(handlers.getMeUnauthorized());
+    await queryClient.refetchQueries({ queryKey: meQuery.queryKey });
+    expect(await screen.findByText("Signing you in…")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/sign-in");
+    expect(browser.replace).toHaveBeenCalledExactlyOnceWith(
+      "/api/v1/auth/login?returnTo=%2Faccount",
+    );
   });
 
   it("forgets the automatic sign-in once it has worked", async () => {

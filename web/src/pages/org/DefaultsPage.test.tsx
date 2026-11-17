@@ -16,6 +16,8 @@ function useDefaults(entraTenants: EntraTenant[] = []) {
     handlers.orgDefaults(builtinDefaults()),
     handlers.entraTenants({ entraTenants }),
     handlers.orgTimeZone("UTC"),
+    handlers.orphanHandling("delete"),
+    handlers.rotationOverrides(),
   );
 }
 
@@ -284,6 +286,55 @@ describe("Organization defaults", () => {
     expect(save).toBeDisabled();
   });
 
+  it("saves the Orphan handling with the save bar, and says what each choice does", async () => {
+    const sent: unknown[] = [];
+    useDefaults();
+    server.use(
+      handlers.setOrphanHandling((body) => {
+        sent.push(body);
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const handling = await screen.findByRole("combobox", { name: "Orphan handling" });
+    expect(handling).toHaveValue("delete");
+    expect(handling).toHaveAccessibleDescription(/Delete removes each orphaned client secret/);
+
+    await userEvent.selectOptions(handling, "report_only");
+    expect(handling).toHaveAccessibleDescription(/emails its app registration’s Recipients/);
+    expect(screen.getByText("You have unsaved changes.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    expect(sent).toEqual([{ handling: "report_only" }]);
+    expect(handling).toHaveValue("report_only");
+  });
+
+  it("says which parts saved when the Orphan handling doesn’t", async () => {
+    useDefaults();
+    server.use(
+      handlers.setOrgTimeZone(),
+      http.put("*/api/v1/orgs/:orgSlug/orphan-handling", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+          { status: 503 },
+        ),
+      ),
+    );
+    renderApp("/o/contoso/defaults");
+    await userEvent.selectOptions(
+      await screen.findByRole("combobox", { name: "Organization time zone" }),
+      "Europe/London",
+    );
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Orphan handling" }),
+      "report_only",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Time zone saved; the Orphan handling didn’t save: Lookout couldn’t reach its database. Try again.",
+    );
+  });
+
   describe("when one half of a save fails", () => {
     const unavailable = () =>
       HttpResponse.json(
@@ -369,5 +420,61 @@ describe("Organization defaults", () => {
       expect(sentTimeZone).toEqual([{ timeZone: "Europe/London" }]);
       expect(sentDefaults).toHaveLength(1);
     });
+  });
+
+  it("says which overrides a Lock clears, before saving", async () => {
+    useDefaults();
+    server.use(
+      handlers.rotationOverrides({
+        overrides: [
+          {
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000001",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistration: "Contoso Payroll API",
+            keyVaultSecretName: "payroll-client-secret",
+            field: "rotationThresholdDays",
+            days: 21,
+          },
+          {
+            kind: "app_registration_default",
+            id: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistration: "Contoso Payroll API",
+            keyVaultSecretName: null,
+            field: "rotationThresholdDays",
+            days: 14,
+          },
+          {
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000001",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistration: "Contoso Payroll API",
+            keyVaultSecretName: "payroll-client-secret",
+            field: "headsUpOffsetDays",
+            days: 45,
+          },
+        ],
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    expect(screen.queryByText(/Locking clears/)).not.toBeInTheDocument();
+
+    const lock = screen.getByRole("checkbox", { name: "Lock the rotation threshold" });
+    await userEvent.click(lock);
+    expect(await screen.findByText("Locking clears 2 overrides:")).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Overrides the Lock clears" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "rotation threshold 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API",
+      "rotation threshold 14 days on the app registration default of Contoso Payroll API",
+    ]);
+
+    await userEvent.click(lock);
+    expect(screen.queryByText(/Locking clears/)).not.toBeInTheDocument();
   });
 });
