@@ -594,10 +594,11 @@ export interface paths {
          * Ask to join a Team
          * @description Submits a Membership request: the signed-in Account asks to join the
          *     Team as a Team member, with an optional message. Any Organization
-         *     member who isn't on the Team can. The Team's Team owners are
-         *     emailed, and one of them, or an Organization admin, approves or
-         *     denies it. Already on the Team, or already asking to join it,
-         *     answers 409. Claim requests and Membership requests share one
+         *     member who isn't on the Team can, except Organization admins, who
+         *     add themselves directly (409 `admin_can_join_directly`). The Team's
+         *     Team owners are emailed, and one of them, or an Organization admin,
+         *     approves or denies it. Already on the Team, or already asking to
+         *     join it, answers 409. Claim requests and Membership requests share one
          *     budget: each Account may submit 10 of them an hour in an
          *     Organization, and past that it answers 429 with `Retry-After`.
          *     Asking to join the same Team again within the hour, such as after
@@ -1610,9 +1611,11 @@ export interface paths {
         put?: never;
         /**
          * Approve a Membership request
-         * @description Team owners of the Team, and Organization admins. The requester
-         *     joins the Team as a Team member and is emailed. The reason is
-         *     optional. A request that's no longer pending answers 409.
+         * @description Team owners of the Team, and Organization admins, but never the
+         *     requester (403 `own_request`). Anyone else who can't see the
+         *     request gets 404. The requester joins the Team as a Team member and
+         *     is emailed. The reason is optional. A request that's no longer
+         *     pending answers 409.
          */
         post: operations["approveMembershipRequest"];
         delete?: never;
@@ -1632,9 +1635,10 @@ export interface paths {
         put?: never;
         /**
          * Deny a Membership request
-         * @description Team owners of the Team, and Organization admins. The requester is
-         *     emailed, with the reason if one is given. A request that's no
-         *     longer pending answers 409.
+         * @description Team owners of the Team, and Organization admins, but never the
+         *     requester (403 `own_request`). Anyone else who can't see the
+         *     request gets 404. The requester is emailed, with the reason if one
+         *     is given. A request that's no longer pending answers 409.
          */
         post: operations["denyMembershipRequest"];
         delete?: never;
@@ -1655,7 +1659,9 @@ export interface paths {
         /**
          * Cancel your Membership request
          * @description Withdraws a pending Membership request. Only the Account that asked
-         *     can. A request that's no longer pending answers 409.
+         *     can: its Team owners and Organization admins get 403, and anyone
+         *     else who can't see it 404. A request that's no longer pending
+         *     answers 409.
          */
         post: operations["cancelMembershipRequest"];
         delete?: never;

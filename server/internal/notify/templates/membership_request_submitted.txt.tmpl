@@ -1,11 +1,6 @@
 {{.RequestedBy}} asked to join the {{.TeamName}} Team in {{.OrganizationName}}
-as a Team member. {{if .ToOrganizationAdmins -}}
-The Team has no Team owner, so an Organization admin must approve or deny
-the request.
-{{- else -}}
-One of its Team owners, or an Organization admin, must approve or deny the
-request.
-{{- end}}
+as a Team member. One of its Team owners, or an Organization admin, must
+approve or deny the request.
 {{if .Message}}
 Message:
 {{.Message}}

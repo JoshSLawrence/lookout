@@ -23,26 +23,20 @@ var _ tenancy.MembershipRequestMailer = MembershipRequestMailer{}
 
 // MembershipRequestSubmitted implements tenancy.MembershipRequestMailer. It
 // goes to the Team's Team owners, each once, as they are when it's
-// delivered, or to every Organization admin if the Team had no Team owner.
+// delivered. (Every Team keeps at least one.)
 func (mm MembershipRequestMailer) MembershipRequestSubmitted(ctx context.Context, tx pgx.Tx, e tenancy.MembershipRequestSubmittedEmail) error {
-	ev := Event{
-		Kind: KindMembershipRequestSubmitted,
+	_, err := mm.Recorder.Record(ctx, tx, e.OrganizationID, Event{
+		Kind:         KindMembershipRequestSubmitted,
+		TeamOwnersOf: &e.TeamID,
 		Data: MembershipRequestSubmittedData{
-			OrganizationName:     e.OrganizationName,
-			TeamName:             e.TeamName,
-			RequestedBy:          e.RequestedBy,
-			Message:              e.Message,
-			ToOrganizationAdmins: e.ToOrganizationAdmins,
+			OrganizationName: e.OrganizationName,
+			TeamName:         e.TeamName,
+			RequestedBy:      e.RequestedBy,
+			Message:          e.Message,
 			RequestsURL: mm.PublicBaseURL + "/o/" + e.OrganizationSlug + "/requests?" +
 				url.Values{"kind": {"membership"}, "teamId": {e.TeamID.String()}}.Encode(),
 		},
-	}
-	if e.ToOrganizationAdmins {
-		ev.OrganizationAdmins = true
-	} else {
-		ev.TeamOwnersOf = &e.TeamID
-	}
-	_, err := mm.Recorder.Record(ctx, tx, e.OrganizationID, ev)
+	})
 	return err
 }
 

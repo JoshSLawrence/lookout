@@ -16,8 +16,6 @@ func TestMembershipRequestTemplates(t *testing.T) {
 		OrganizationName: "Contoso", TeamName: "Pay <ments>", RequestedBy: "Dana Invitee",
 		Message: "I run <b>payroll</b>", RequestsURL: requests,
 	}
-	noOwners := submitted
-	noOwners.ToOrganizationAdmins = true
 	noMessage := submitted
 	noMessage.Message = ""
 	decided := MembershipRequestDecidedData{
@@ -39,14 +37,13 @@ func TestMembershipRequestTemplates(t *testing.T) {
 	}{
 		{"submitted", KindMembershipRequestSubmitted, submitted, "Dana Invitee asks to join Pay <ments>",
 			[]string{"Dana Invitee asked to join", "One of its Team owners", "I run", requests}, nil},
-		{"submitted to admins", KindMembershipRequestSubmitted, noOwners, "Dana Invitee asks to join Pay <ments>",
-			[]string{"has no Team owner", "an Organization admin must approve"}, []string{"One of its Team owners"}},
 		{"submitted without a message", KindMembershipRequestSubmitted, noMessage, "Dana Invitee asks to join Pay <ments>",
 			[]string{requests}, []string{"Message"}},
 		{"approved", KindMembershipRequestDecided, decided, "You've joined Pay <ments>",
 			[]string{"Blake Member approved", "Team member", "Welcome", team}, nil},
+		// It names who added them once, not again as the reason.
 		{"approved automatically", KindMembershipRequestDecided, automatic, "You've joined Pay <ments>",
-			[]string{"Blake Member added you", "Added to the Team by Blake Member.", team}, nil},
+			[]string{"Blake Member added you", team}, []string{"Added to the Team by", "Reason"}},
 		{"denied", KindMembershipRequestDecided, denied, "Your request to join Pay <ments> was denied",
 			[]string{"Blake Member denied", "Welcome", team}, []string{"Team member now"}},
 	} {

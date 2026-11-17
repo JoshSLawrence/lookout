@@ -11,7 +11,7 @@ the Team's app registrations, and you receive its notification emails.
 {{.DecidedBy}} denied your request to join the {{.TeamName}} Team in
 {{.OrganizationName}}. You can ask one of its Team owners why, or ask again.
 {{- end}}
-{{if .Reason}}
+{{if and .Reason (not .Automatic)}}
 Reason:
 {{.Reason}}
 {{end}}

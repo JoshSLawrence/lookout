@@ -85,10 +85,6 @@ WHERE organization_id = @organization_id AND requested_by = @requested_by AND st
 SELECT team_id FROM team_members
 WHERE organization_id = @organization_id AND account_id = @account_id AND role = 'owner';
 
--- name: CountTeamOwners :one
-SELECT count(*) FROM team_members
-WHERE organization_id = @organization_id AND team_id = @team_id AND role = 'owner';
-
 -- name: GetAccountAddresses :one
 -- Where to email an Account: its email, or else its UPN, as the
 -- notification recipients' queries pick.

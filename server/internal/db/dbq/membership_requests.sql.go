@@ -12,23 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const countTeamOwners = `-- name: CountTeamOwners :one
-SELECT count(*) FROM team_members
-WHERE organization_id = $1 AND team_id = $2 AND role = 'owner'
-`
-
-type CountTeamOwnersParams struct {
-	OrganizationID uuid.UUID
-	TeamID         uuid.UUID
-}
-
-func (q *Queries) CountTeamOwners(ctx context.Context, arg CountTeamOwnersParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countTeamOwners, arg.OrganizationID, arg.TeamID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const decideMembershipRequest = `-- name: DecideMembershipRequest :one
 UPDATE membership_requests
 SET status = $1, decided_at = now(), decided_by = $2::uuid,

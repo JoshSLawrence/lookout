@@ -11,10 +11,8 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
-// A new Membership request goes to the Team's Team owners, each once and
-// not the Organization admins, unless the Team has no Team owner, when it
-// goes to the Organization admins instead. Its outcome goes to the
-// requester's address.
+// A new Membership request goes to the Team's Team owners, each once, and
+// not the Organization admins. Its outcome goes to the requester's address.
 func TestMembershipRequestMailer(t *testing.T) {
 	e := newEnv(t)
 	e.setMailConnection()
@@ -57,12 +55,7 @@ func TestMembershipRequestMailer(t *testing.T) {
 
 	if got := send(func(tx pgx.Tx) error { return mailer.MembershipRequestSubmitted(ctx, tx, submitted) }); !slices.Equal(got,
 		[]string{"blake@contoso.example", "erin@contoso.example"}) {
-		t.Errorf("a new request went to %v, want the Team's owners", got)
-	}
-	submitted.ToOrganizationAdmins = true
-	if got := send(func(tx pgx.Tx) error { return mailer.MembershipRequestSubmitted(ctx, tx, submitted) }); !slices.Equal(got,
-		[]string{"avery@contoso.example"}) {
-		t.Errorf("a new request to a Team with no owner went to %v, want the Organization admins", got)
+		t.Errorf("a new request went to %v, want the Team's owners, not the Organization admin", got)
 	}
 	decided := tenancy.MembershipRequestDecidedEmail{
 		OrganizationID: e.admin.OrgID, OrganizationSlug: "contoso", OrganizationName: "Contoso",

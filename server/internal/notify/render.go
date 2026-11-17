@@ -66,9 +66,6 @@ type MembershipRequestSubmittedData struct {
 	RequestedBy      string `json:"requestedBy"`
 	// Message is the requester's message, if they wrote one.
 	Message string `json:"message,omitempty"`
-	// ToOrganizationAdmins is whether it went to the Organization admins
-	// because the Team has no Team owner.
-	ToOrganizationAdmins bool `json:"toOrganizationAdmins,omitempty"`
 	// RequestsURL is the Requests page, showing the Team's Membership
 	// requests.
 	RequestsURL string `json:"requestsUrl"`

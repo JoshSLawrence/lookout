@@ -63,14 +63,18 @@ var (
 	// ErrMembershipRequestPending means the Account already has a pending
 	// request to join the Team.
 	ErrMembershipRequestPending = errors.New("you already asked to join this Team")
+	// ErrAdminCanJoinDirectly means an Organization admin asked to join a
+	// Team. They can add themselves instead, and mustn't decide their own
+	// request.
+	ErrAdminCanJoinDirectly = errors.New("organization admins can add themselves to a Team directly")
 	// ErrMembershipRequestNotFound means the Organization has no such
-	// Membership request.
+	// Membership request, or the Account can't see it.
 	ErrMembershipRequestNotFound = errors.New("membership request not found")
+	// ErrOwnMembershipRequest means the requester tried to approve or deny
+	// their own request.
+	ErrOwnMembershipRequest = errors.New("you can't decide your own Membership request")
 	// ErrMembershipRequestDecided means the request isn't pending any more.
 	ErrMembershipRequestDecided = errors.New("the Membership request was already decided or cancelled")
-	// ErrCannotDecide means the Account is neither a Team owner of the
-	// request's Team nor an Organization admin.
-	ErrCannotDecide = errors.New("only the Team's owners and Organization admins can decide it")
 	// ErrNotRequester means someone other than the requester tried to
 	// cancel the request.
 	ErrNotRequester = errors.New("only the requester can cancel it")
@@ -109,9 +113,8 @@ func CheckRequestBudget(ctx context.Context, q *dbq.Queries, m Membership) error
 	return nil
 }
 
-// MembershipRequestSubmittedEmail is what the email about a new Membership
-// request says, and who it goes to: the Team's Team owners, or, if it has
-// none, every Organization admin.
+// MembershipRequestSubmittedEmail is what the email to the Team's Team
+// owners about a new Membership request says.
 type MembershipRequestSubmittedEmail struct {
 	OrganizationID   uuid.UUID
 	OrganizationSlug string
@@ -121,9 +124,6 @@ type MembershipRequestSubmittedEmail struct {
 	RequestedBy      string
 	// Message is the requester's message, or "".
 	Message string
-	// ToOrganizationAdmins sends it to every Organization admin instead of
-	// the Team's owners, because it has none.
-	ToOrganizationAdmins bool
 }
 
 // MembershipRequestDecidedEmail is what the email telling the requester
@@ -193,7 +193,9 @@ type MembershipRequest struct {
 // RequestMembership asks for the acting Account to join a Team as a Team
 // member, with an optional message for its Team owners, who are emailed
 // unless the Account asked to join it within RequestWindow already. Any
-// Organization member who isn't on the Team can. The Account may have one
+// Organization member who isn't on the Team can, except Organization
+// admins, who add themselves directly (ErrAdminCanJoinDirectly), so nobody
+// decides their own request. The Account may have one
 // pending request per Team (ErrMembershipRequestPending), and its Requests
 // share a budget (*RequestRateLimitedError).
 func (s *Service) RequestMembership(ctx context.Context, m Membership, teamID uuid.UUID, message string) (MembershipRequest, error) {
@@ -209,6 +211,9 @@ func (s *Service) RequestMembership(ctx context.Context, m Membership, teamID uu
 		}
 		if a.teamRole != "" {
 			return ErrAlreadyTeamMember
+		}
+		if a.orgRole == RoleAdmin {
+			return ErrAdminCanJoinDirectly
 		}
 		if err := CheckRequestBudget(ctx, q, m); err != nil {
 			return err
@@ -235,10 +240,6 @@ func (s *Service) RequestMembership(ctx context.Context, m Membership, teamID uu
 		if err != nil {
 			return err
 		}
-		owners, err := q.CountTeamOwners(ctx, dbq.CountTeamOwnersParams{OrganizationID: m.OrgID, TeamID: teamID})
-		if err != nil {
-			return fmt.Errorf("count the Team's owners: %w", err)
-		}
 		details := requestDetails(r, requester)
 		details["emailed"] = !resubmitted
 		if err := recordRequest(ctx, q, m.OrgID, m.MemberActor(a.orgRole), audit.MembershipRequestSubmitted, r, details); err != nil {
@@ -250,7 +251,6 @@ func (s *Service) RequestMembership(ctx context.Context, m Membership, teamID uu
 		return s.requestMailer.MembershipRequestSubmitted(ctx, tx, MembershipRequestSubmittedEmail{
 			OrganizationID: m.OrgID, OrganizationSlug: m.Slug, OrganizationName: m.Name,
 			TeamID: teamID, TeamName: a.team.Name, RequestedBy: requester, Message: message,
-			ToOrganizationAdmins: owners == 0,
 		})
 	})
 	if err != nil {
@@ -290,19 +290,18 @@ func (s *Service) decideMembershipRequest(ctx context.Context, m Membership, id 
 		if err != nil {
 			return fmt.Errorf("read the Membership request: %w", err)
 		}
-		a := teamAccess{account: m.AccountID, orgRole: role}
-		if r.TeamID != nil {
-			team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *r.TeamID})
-			if err != nil {
-				return fmt.Errorf("read the Membership request's Team: %w", err)
-			}
-			a.team = team
-			if team.MyRole != nil {
-				a.teamRole = TeamRole(*team.MyRole)
-			}
+		a, err := requestAccess(ctx, q, m, role, r)
+		if err != nil {
+			return err
+		}
+		// The requester sees their request but never decides it, even as an
+		// Organization admin since asking. Anyone else who may not decide
+		// it can't see it.
+		if r.RequestedBy != nil && *r.RequestedBy == m.AccountID {
+			return ErrOwnMembershipRequest
 		}
 		if !a.canManage() {
-			return ErrCannotDecide
+			return ErrMembershipRequestNotFound
 		}
 		if r.Status != RequestPending || r.TeamID == nil || r.RequestedBy == nil {
 			return ErrMembershipRequestDecided
@@ -353,7 +352,16 @@ func (s *Service) CancelMembershipRequest(ctx context.Context, m Membership, id 
 			return fmt.Errorf("read the Membership request: %w", err)
 		}
 		if r.RequestedBy == nil || *r.RequestedBy != m.AccountID {
-			return ErrNotRequester
+			// Its Team owners and Organization admins see it, but only the
+			// requester cancels it. Anyone else can't see it.
+			a, err := requestAccess(ctx, q, m, role, r)
+			if err != nil {
+				return err
+			}
+			if a.canManage() {
+				return ErrNotRequester
+			}
+			return ErrMembershipRequestNotFound
 		}
 		if r.Status != RequestPending {
 			return ErrMembershipRequestDecided
@@ -364,6 +372,26 @@ func (s *Service) CancelMembershipRequest(ctx context.Context, m Membership, id 
 		return MembershipRequest{}, err
 	}
 	return s.getMembershipRequest(ctx, m, id, false)
+}
+
+// requestAccess is what the acting Account, whose Organization role
+// lockAsMember read as role, may do to a Membership request's Team, under
+// the caller's lock. A request whose Team is gone has none: only
+// Organization admins can manage it.
+func requestAccess(ctx context.Context, q *dbq.Queries, m Membership, role Role, r dbq.MembershipRequest) (teamAccess, error) {
+	a := teamAccess{account: m.AccountID, orgRole: role}
+	if r.TeamID == nil {
+		return a, nil
+	}
+	team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *r.TeamID})
+	if err != nil {
+		return teamAccess{}, fmt.Errorf("read the Membership request's Team: %w", err)
+	}
+	a.team = team
+	if team.MyRole != nil {
+		a.teamRole = TeamRole(*team.MyRole)
+	}
+	return a, nil
 }
 
 // decideRequest decides a pending Membership request, under the caller's

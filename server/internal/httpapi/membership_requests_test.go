@@ -188,9 +188,18 @@ func TestMembershipRequestApproved(t *testing.T) {
 		t.Errorf("Operations' requests: %+v", got)
 	}
 
-	// A Team owner of another Team, and the requester, can't approve it.
-	wantError(t, h.decideMembershipRequest(o.mallory, r.Id, "approve", ""), http.StatusForbidden, "team_owner_required")
-	wantError(t, h.decideMembershipRequest(o.dana, r.Id, "approve", ""), http.StatusForbidden, "team_owner_required")
+	// A Team owner of another Team can't see it, so can't approve, deny or
+	// cancel it; nor can a Team member of Payments who isn't a Team owner.
+	// The requester sees it, but never decides it.
+	for _, action := range []string{"approve", "deny", "cancel"} {
+		wantError(t, h.decideMembershipRequest(o.mallory, r.Id, action, ""), http.StatusNotFound, "membership_request_not_found")
+	}
+	wantStatus(t, h.addTeamMember(o.blake, "contoso", o.payments.Id, o.mallory.accountID, api.TeamRoleMember), http.StatusCreated)
+	for _, action := range []string{"approve", "deny", "cancel"} {
+		wantError(t, h.decideMembershipRequest(o.mallory, r.Id, action, ""), http.StatusNotFound, "membership_request_not_found")
+	}
+	wantError(t, h.decideMembershipRequest(o.dana, r.Id, "approve", ""), http.StatusForbidden, "own_request")
+	wantError(t, h.decideMembershipRequest(o.dana, r.Id, "deny", ""), http.StatusForbidden, "own_request")
 	wantError(t, h.decideMembershipRequest(o.blake, uuid.New(), "approve", ""), http.StatusNotFound, "membership_request_not_found")
 
 	res = h.decideMembershipRequest(o.blake, r.Id, "approve", "Welcome aboard.")
@@ -202,7 +211,7 @@ func TestMembershipRequestApproved(t *testing.T) {
 		t.Errorf("approved: %+v", approved)
 	}
 	// Dana joined as a Team member, never a Team owner.
-	wantRoles(t, h, o.payments.Id, map[uuid.UUID]string{o.blake.accountID: "owner", o.dana.accountID: "member"})
+	wantRoles(t, h, o.payments.Id, map[uuid.UUID]string{o.blake.accountID: "owner", o.mallory.accountID: "member", o.dana.accountID: "member"})
 	if team := findTeam(decode[api.TeamList](t, h.get(o.dana.Client, "/api/v1/orgs/contoso/teams")).Teams, o.payments.Id); team.MyMembershipRequest != nil ||
 		team.MyRole == nil || *team.MyRole != api.TeamMyRoleMember {
 		t.Errorf("Dana's view of Payments once approved: %+v", team)
@@ -284,9 +293,11 @@ func TestMembershipRequestDeniedAndCancelled(t *testing.T) {
 		t.Errorf("%d submissions audited as not emailed, want 1", n)
 	}
 
-	// Only Dana may cancel it, and cancelling emails nobody.
+	// Only Dana may cancel it, and cancelling emails nobody. Its Team owner
+	// and the Organization admin see it; anyone else can't.
 	wantError(t, h.decideMembershipRequest(o.blake, second.Id, "cancel", ""), http.StatusForbidden, "not_requester")
 	wantError(t, h.decideMembershipRequest(o.avery, second.Id, "cancel", ""), http.StatusForbidden, "not_requester")
+	wantError(t, h.decideMembershipRequest(o.mallory, second.Id, "cancel", ""), http.StatusNotFound, "membership_request_not_found")
 	before := len(h.mail.Sent())
 	res = h.decideMembershipRequest(o.dana, second.Id, "cancel", "")
 	wantStatus(t, res, http.StatusOK)
@@ -317,6 +328,35 @@ func TestMembershipRequestDeniedAndCancelled(t *testing.T) {
 	}
 }
 
+// Organization admins add themselves to Teams rather than asking, and
+// nobody decides their own request, even after becoming an Organization
+// admin since asking.
+func TestNoOneDecidesTheirOwnMembershipRequest(t *testing.T) {
+	o := newMembershipOrg(t)
+	h := o.h
+
+	res := h.askToJoin(o.avery, o.payments.Id, "")
+	wantError(t, res, http.StatusConflict, "admin_can_join_directly")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "add themselves to a Team directly") {
+		t.Errorf("message = %q", msg)
+	}
+	if n := h.count(`SELECT count(*) FROM membership_requests`); n != 0 {
+		t.Errorf("%d Membership requests, want none", n)
+	}
+
+	r := decode[api.MembershipRequest](t, h.askToJoin(o.dana, o.payments.Id, ""))
+	wantStatus(t, h.setRole(o.avery, "contoso", o.dana.accountID, api.RoleAdmin), http.StatusOK)
+	got := h.membershipRequests(o.dana, "status=pending")
+	if len(got) != 1 || got[0].Id != r.Id || !got[0].CanCancel {
+		t.Fatalf("Dana's view as Organization admin: %+v", got)
+	}
+	wantError(t, h.decideMembershipRequest(o.dana, r.Id, "approve", ""), http.StatusForbidden, "own_request")
+	wantError(t, h.decideMembershipRequest(o.dana, r.Id, "deny", ""), http.StatusForbidden, "own_request")
+	wantRoles(t, h, o.payments.Id, map[uuid.UUID]string{o.blake.accountID: "owner"})
+	// She may still cancel it, as any requester may.
+	wantStatus(t, h.decideMembershipRequest(o.dana, r.Id, "cancel", ""), http.StatusOK)
+}
+
 // Adding the requester to the Team directly, as a Team member or as a
 // replacement Team owner, approves their pending request automatically and
 // emails them.
@@ -332,8 +372,9 @@ func TestMembershipRequestApprovedByJoiningDirectly(t *testing.T) {
 		t.Errorf("Dana's request once she was added: %+v", got)
 	}
 	sent := h.sentTo("You've joined Payments")
-	if len(sent) != 1 || !strings.Contains(sent["dana@fabrikam.example"], "Blake Member added you") {
-		t.Errorf("being added emailed %v, want Dana told she was added", sent)
+	if text := sent["dana@fabrikam.example"]; len(sent) != 1 || !strings.Contains(text, "Blake Member added you") ||
+		strings.Count(text, "Blake Member") != 1 {
+		t.Errorf("being added emailed %v, want Dana told once who added her", sent)
 	}
 	if got := h.requestAudit(r.Id, o.payments.Id); !slices.Equal(got, []string{
 		"membership_request.submitted as organization_member",

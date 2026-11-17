@@ -15,7 +15,7 @@ import (
 // transaction: any member not on the Team may ask to join it, its Team
 // owners and Organization admins decide, and only the requester cancels.
 
-const membershipRequestNotFound = "This Organization has no Membership request with this ID. Reload the list of requests."
+const membershipRequestNotFound = "This Organization has no Membership request with this ID that you can see. Reload the list of requests."
 
 // CreateMembershipRequest implements POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests.
 func (s *Server) CreateMembershipRequest(ctx context.Context, req api.CreateMembershipRequestRequestObject) (api.CreateMembershipRequestResponseObject, error) {
@@ -131,7 +131,8 @@ func membershipRequestFailure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrAlreadyTeamMember, http.StatusConflict, "already_team_member", "You're already on this Team, so there's nothing to ask for. Reload the Team to see your role."},
 		{tenancy.ErrMembershipRequestPending, http.StatusConflict, "membership_request_pending", "You've already asked to join this Team. Wait for one of its Team owners to decide, or cancel your request and ask again."},
 		{tenancy.ErrMembershipRequestDecided, http.StatusConflict, "request_decided", "This Membership request was already approved, denied or cancelled. Reload the list of requests."},
-		{tenancy.ErrCannotDecide, http.StatusForbidden, "team_owner_required", "Only this Team's Team owners and Organization admins can approve or deny requests to join it. Ask one of its Team owners, listed on the Team."},
+		{tenancy.ErrAdminCanJoinDirectly, http.StatusConflict, "admin_can_join_directly", "Organization admins can add themselves to a Team directly. Add yourself on the Team's page instead of asking."},
+		{tenancy.ErrOwnMembershipRequest, http.StatusForbidden, "own_request", "You can't approve or deny your own request to join a Team. One of its Team owners, or another Organization admin, decides it; or cancel it."},
 		{tenancy.ErrNotRequester, http.StatusForbidden, "not_requester", "Only the person who asked to join can cancel this request. A Team owner or Organization admin can deny it instead."},
 		{tenancy.ErrMembershipRequestNotFound, http.StatusNotFound, "membership_request_not_found", membershipRequestNotFound},
 	} {

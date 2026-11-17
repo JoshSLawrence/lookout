@@ -56,8 +56,7 @@ const (
 	// Team's Team owners.
 	KindClaimRequestDecided Kind = "claim_request_decided"
 	// KindMembershipRequestSubmitted is an Organization member asking to
-	// join a Team. It goes to the Team's Team owners, or, if it has none,
-	// every Organization admin.
+	// join a Team. It goes to the Team's Team owners.
 	KindMembershipRequestSubmitted Kind = "membership_request_submitted"
 	// KindMembershipRequestDecided is a Team owner, an Organization admin
 	// or Lookout itself approving or denying a Membership request. It goes
