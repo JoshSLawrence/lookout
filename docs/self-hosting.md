@@ -904,8 +904,9 @@ don't run an older release against a database a newer one has migrated. To go
 back, restore the backup from step 2.
 
 The old `api` and `worker` keep running while `migrate` runs, unless a
-release's notes, or a section below, say to stop them first. `api` and `worker` refuse to start
-until `migrate` has run. `GET /api/v1/meta` returns the running version.
+release's notes, or a section below, say to stop them first. `api` and
+`worker` refuse to start until `migrate` has run. `GET /api/v1/meta` returns
+the running version.
 
 ### Upgrading to key check values
 

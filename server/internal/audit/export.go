@@ -55,12 +55,17 @@ func (f Filter) Params() map[string]any {
 }
 
 // Export reads every entry of orgID's audit log that f keeps, newest first,
-// for a download, through tx, which must be a REPEATABLE READ snapshot so
-// that the count and the entries agree. It counts them first, and fails
-// with ErrExportTooLarge if there are more than MaxExportEntries. Otherwise
-// it calls start with the count, then each with each entry in turn, as
-// Postgres returns them, so the download never sits in memory whole. An
-// error from start or each stops it and is returned.
+// for a download, through tx, a REPEATABLE READ transaction that hasn't run
+// a statement yet, so that the count and the entries come from one
+// snapshot. It counts them first, and fails with ErrExportTooLarge if there
+// are more than MaxExportEntries. Otherwise it calls start with the count,
+// then each with each entry in turn, as Postgres returns them, so the
+// download never sits in memory whole. An error from start or each stops it
+// and is returned.
+//
+// start may write to tx, such as the download's own audit entry: the
+// entries are read only up to the newest one in the snapshot, which leaves
+// out whatever tx writes after it.
 func Export(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, f Filter, start func(entries int) error, each func(Row) error) error {
 	if err := f.validate(); err != nil {
 		return err
@@ -68,7 +73,13 @@ func Export(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, f Filter, start fun
 	// One more than the cap tells a full download from one that's too big.
 	ids, args := f.idsSQL(orgID, 0, MaxExportEntries+1)
 	var n int
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM (\n    "+ids+"\n) ids", args).Scan(&n); err != nil {
+	// newest is the newest entry, of any Organization, in the snapshot that
+	// this first statement takes. tx's own writes come later, so they get
+	// higher IDs.
+	var newest int64
+	err := tx.QueryRow(ctx, "SELECT (SELECT count(*) FROM (\n    "+ids+"\n) ids), (SELECT coalesce(max(id), 0) FROM audit_entries)",
+		args).Scan(&n, &newest)
+	if err != nil {
 		return fmt.Errorf("count the audit entries to export: %w", err)
 	}
 	if n > MaxExportEntries {
@@ -77,7 +88,8 @@ func Export(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, f Filter, start fun
 	if err := start(n); err != nil {
 		return err
 	}
-	query, args := f.listSQL(orgID, 0, MaxExportEntries)
+	// With no entries at all, newest is 0, and the cursor 1 keeps none.
+	query, args := f.listSQL(orgID, newest+1, MaxExportEntries)
 	rows, err := tx.Query(ctx, query, args)
 	if err != nil {
 		return fmt.Errorf("read the audit entries to export: %w", err)

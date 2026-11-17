@@ -638,7 +638,7 @@ export const handlers = {
     }),
 
   /** Answers a download of the audit log as respond says, given its URL. */
-  orgAuditExport: (respond: (url: URL) => Response) =>
+  orgAuditExport: (respond: (url: URL) => Response | Promise<Response>) =>
     http.get(apiPath("/api/v1/orgs/{orgSlug}/audit/export"), ({ request }) =>
       respond(new URL(request.url)),
     ),

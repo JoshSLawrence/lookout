@@ -794,6 +794,11 @@ export interface paths {
          *     Each download is itself audited, as `audit_log.exported`, recording
          *     its format, filters and number of entries.
          *
+         *     Each API process prepares only a few downloads at once, so that
+         *     downloads can't hold every database connection. When it's busy, it
+         *     answers 429 with the code `audit_export_busy` and a `Retry-After`
+         *     header: download again after that many seconds.
+         *
          *     In CSV, a cell that starts with `=`, `+`, `-`, `@`, a tab or a
          *     carriage return gets a leading `'`, so a spreadsheet shows it as
          *     text rather than running it as a formula. `details` is the entry's
@@ -4926,6 +4931,17 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description This API process is preparing as many downloads as it runs at once. The code is `audit_export_busy`. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before downloading again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listOrganizationAuditActions: {

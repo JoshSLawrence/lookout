@@ -203,6 +203,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Subscriptions:   subscriptions.New(pool, entraTenants),
 		SignInStarts:    httpapi.NewSignInStartLimiter(nil),
 		MemberSearches:  httpapi.NewMemberSearchLimiter(nil),
+		AuditExports:    httpapi.NewAuditExportLimiter(pool.Config().MaxConns),
 		ClientIP:        clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
 	ops.Register(mux, reg, readiness(pool), log)

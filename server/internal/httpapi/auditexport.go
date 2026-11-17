@@ -39,11 +39,8 @@ func (s *Server) ExportOrganizationAudit(ctx context.Context, req api.ExportOrga
 	if !p.Format.Valid() {
 		return badRequest("format must be csv or json."), nil
 	}
-	f, bad := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action,
+	f := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action,
 		Team: p.TeamId, AppRegistration: p.AppRegistrationId, EntraTenant: p.EntraTenantId})
-	if bad != nil {
-		return *bad, nil
-	}
 	return auditExport{ctx: ctx, s: s, m: m, filter: f, format: p.Format}, nil
 }
 
@@ -61,6 +58,16 @@ type auditExport struct {
 }
 
 func (e auditExport) VisitExportOrganizationAuditResponse(w http.ResponseWriter) error {
+	limiter := e.s.AuditExports
+	if limiter == nil {
+		limiter = defaultAuditExports
+	}
+	release, ok := limiter.tryAcquire()
+	if !ok {
+		return auditExportBusy.visit(w)
+	}
+	defer release()
+
 	var out auditEntryWriter
 	err := e.s.Tenancy.ExportOrganizationAudit(e.ctx, e.m, e.filter, string(e.format), func(int) error {
 		ext, contentType := "csv", "text/csv; charset=utf-8"

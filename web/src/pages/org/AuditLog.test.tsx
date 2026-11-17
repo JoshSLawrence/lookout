@@ -256,6 +256,53 @@ describe("exporting the Organization audit log", () => {
     expect(asked[0]?.get("teamId")).toBe(payments.id);
   });
 
+  it("keeps focus on Export while a format chosen with the keyboard downloads", async () => {
+    const saved = catchSaves();
+    let respond: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    server.use(
+      handlers.orgAuditExport(async () => {
+        await answered;
+        return HttpResponse.json([claimed], {
+          headers: { "Content-Disposition": 'attachment; filename="audit.json"' },
+        });
+      }),
+    );
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+
+    const exportButton = screen.getByRole("button", { name: "Export" });
+    exportButton.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("menuitem", { name: "Download CSV" });
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "Download JSON" })).toHaveFocus();
+    });
+    await userEvent.keyboard("{Enter}");
+
+    // While it downloads, Export is busy but keeps focus.
+    await waitFor(() => {
+      expect(exportButton).toHaveAttribute("aria-busy", "true");
+    });
+    expect(exportButton).toHaveFocus();
+    expect(exportButton).not.toBeDisabled();
+    expect(exportButton).toHaveAttribute("aria-disabled", "true");
+
+    respond();
+    await waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(exportButton).not.toHaveAttribute("aria-busy");
+    });
+    expect(exportButton).toHaveFocus();
+    expect(saved[0]?.name).toBe("audit.json");
+  });
+
   it("says how to narrow a download that's over the cap", async () => {
     catchSaves();
     useAudit([{ entries: [claimed], nextCursor: null }]);

@@ -29,6 +29,9 @@ export function AuditExportMenu({
           icon={Download}
           loading={exporting}
           loadingLabel="Exporting…"
+          // Focus comes back to it as the menu closes and the download
+          // starts, so it mustn't go disabled then.
+          keepFocus
           disabled={disabled}
         >
           Export
@@ -36,6 +39,7 @@ export function AuditExportMenu({
       }
     >
       <DropdownMenuItem
+        disabled={exporting}
         icon={FileSpreadsheet}
         onSelect={() => {
           onExport("csv");
@@ -44,6 +48,7 @@ export function AuditExportMenu({
         Download CSV
       </DropdownMenuItem>
       <DropdownMenuItem
+        disabled={exporting}
         icon={Braces}
         onSelect={() => {
           onExport("json");
