@@ -1,0 +1,2 @@
+# Compose writes CR LF line endings, which these golden messages keep.
+server/internal/mail/testdata/*.eml -text
