@@ -171,6 +171,10 @@ func TestAuditExport(t *testing.T) {
 			for k := range tc.query {
 				wantFilters[k] = tc.query.Get(k)
 			}
+			// A Team that isn't the Organization's is recorded as unknown.
+			if tc.name == "nothing matches" {
+				wantFilters["teamId"] = audit.UnknownID
+			}
 			wantDetails := map[string]any{"format": "csv", "filters": wantFilters, "entries": float64(len(rows))}
 			if !reflect.DeepEqual(last.Details, wantDetails) {
 				t.Errorf("the download's record has details %v, want %v", last.Details, wantDetails)
@@ -406,61 +410,75 @@ func TestAuditExportEscaping(t *testing.T) {
 }
 
 // TestAuditExportFilteredByAnotherOrganization checks that a download
-// filtered by another Organization's Team, app registration and Entra
-// tenant holds nothing of them, and that its audit entry relates to none
-// of them: it names them only in its details, as the admin gave them, as
-// the audit log takes any ID and finds nothing for a foreign one.
+// filtered by another Organization's Team, app registration, Entra tenant
+// and member holds nothing of them, and that its audit entry names none of
+// them anywhere: it relates to nothing but its Organization, and records
+// each such filter as unknown.
 func TestAuditExportFilteredByAnotherOrganization(t *testing.T) {
 	f := newAuditFixture(t)
 	h := f.h
 	h.createOrg(f.avery, "Northwind", "northwind")
-	h.createTeam(f.avery, "northwind", "Northwind Ops")
+	ops := h.createTeam(f.avery, "northwind", "Northwind Ops").Id
+	// Blake is in Contoso alone.
+	foreignIDs := []string{f.payments.String(), f.appID.String(), f.tenantID.String(), f.blake.accountID.String()}
 
 	for _, q := range []url.Values{
 		{"format": {"csv"}, "teamId": {f.payments.String()}},
 		{
-			"format": {"json"}, "teamId": {f.payments.String()},
-			"appRegistrationId": {f.appID.String()}, "entraTenantId": {f.tenantID.String()},
+			"format": {"json"}, "teamId": {f.payments.String()}, "appRegistrationId": {f.appID.String()},
+			"entraTenantId": {f.tenantID.String()}, "actor": {f.blake.accountID.String()},
 		},
 	} {
 		res := h.get(f.avery.Client, exportPath("northwind", q))
 		wantStatus(t, res, http.StatusOK)
-		if body := string(res.Body); strings.Contains(body, f.payments.String()) || strings.Contains(body, f.appID.String()) {
-			t.Errorf("Northwind's download holds Contoso's objects:\n%s", body)
+		for _, id := range foreignIDs {
+			if strings.Contains(string(res.Body), id) {
+				t.Errorf("Northwind's download holds Contoso's %s:\n%s", id, res.Body)
+			}
 		}
 	}
+	// Its own Team, and Avery, a member of both, are Northwind's, so
+	// they're recorded as given.
+	q := url.Values{"format": {"csv"}, "teamId": {ops.String()}, "actor": {f.avery.accountID.String()}}
+	wantStatus(t, h.get(f.avery.Client, exportPath("northwind", q)), http.StatusOK)
 
-	rows, err := h.pool.Query(t.Context(), `SELECT o.slug, e.team_id, e.app_registration_id, e.entra_tenant_id, e.details
+	rows, err := h.pool.Query(t.Context(), `SELECT o.slug, row_to_json(e)::text, e.details
 		FROM audit_entries e JOIN organizations o ON o.id = e.organization_id
 		WHERE e.action = $1 ORDER BY e.id`, string(audit.AuditLogExported))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	n := 0
+	var filters []map[string]any
 	for rows.Next() {
-		var slug string
-		var team, app, tenant *uuid.UUID
+		var slug, entry string
 		var details map[string]any
-		if err := rows.Scan(&slug, &team, &app, &tenant, &details); err != nil {
+		if err := rows.Scan(&slug, &entry, &details); err != nil {
 			t.Fatal(err)
 		}
-		n++
 		if slug != "northwind" {
 			t.Errorf("a download's entry is in %s's audit log", slug)
 		}
-		if team != nil || app != nil || tenant != nil {
-			t.Errorf("a download's entry relates to Team %v, app registration %v and Entra tenant %v", team, app, tenant)
+		// Anywhere in the entry: its related objects, its details, any
+		// column.
+		for _, id := range foreignIDs {
+			if strings.Contains(entry, id) {
+				t.Errorf("a download's entry names Contoso's %s: %s", id, entry)
+			}
 		}
-		if filters, _ := details["filters"].(map[string]any); filters["teamId"] != f.payments.String() {
-			t.Errorf("the entry's details don't name the filters as given: %v", details)
-		}
+		got, _ := details["filters"].(map[string]any)
+		filters = append(filters, got)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Fatalf("%d downloads audited, want 2", n)
+	want := []map[string]any{
+		{"teamId": audit.UnknownID},
+		{"teamId": audit.UnknownID, "appRegistrationId": audit.UnknownID, "entraTenantId": audit.UnknownID, "actor": audit.UnknownID},
+		{"teamId": ops.String(), "actor": f.avery.accountID.String()},
+	}
+	if !reflect.DeepEqual(filters, want) {
+		t.Errorf("the downloads recorded the filters %v, want %v", filters, want)
 	}
 
 	// So nothing of them reaches Contoso: not its audit log, nor its

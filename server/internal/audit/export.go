@@ -12,8 +12,50 @@ import (
 // AuditLogExported is an Organization admin downloading the Organization's
 // audit log. details.format is csv or json, details.filters the filters
 // the download used, as the API names them (Filter.Params), and
-// details.entries how many entries it held. It targets the Organization.
+// details.entries how many entries it held, with any ID that isn't the
+// Organization's recorded as UnknownID (RecordedParams). It targets the
+// Organization, and relates to nothing else.
 const AuditLogExported Action = "audit_log.exported"
+
+// UnknownID stands in, in a download's recorded filters, for an ID that
+// isn't one of the Organization's objects, such as another Organization's
+// Team. The audit log takes any ID, and finds nothing for such a one.
+const UnknownID = "unknown"
+
+// ownedQueries tell, for each ID filter, whether the ID ($2) is one of the
+// Organization's ($1) objects: one it has now, or one its audit log relates
+// to, such as a Team since deleted.
+var ownedQueries = map[string]string{
+	"teamId": `SELECT EXISTS (SELECT 1 FROM teams WHERE organization_id = $1 AND id = $2)
+		OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1 AND team_id = $2)`,
+	"appRegistrationId": `SELECT EXISTS (SELECT 1 FROM app_registrations WHERE organization_id = $1 AND id = $2)
+		OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1 AND app_registration_id = $2)`,
+	"entraTenantId": `SELECT EXISTS (SELECT 1 FROM entra_tenants WHERE organization_id = $1 AND tenant_id = $2)
+		OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1 AND entra_tenant_id = $2)`,
+	"actor": `SELECT EXISTS (SELECT 1 FROM organization_members WHERE organization_id = $1 AND account_id = $2)
+		OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1 AND actor_account_id = $2)`,
+}
+
+// RecordedParams is f.Params for the audit entry of a download of orgID's
+// audit log, read through db: each ID filter that isn't one of orgID's
+// objects is UnknownID, so the entry never names another Organization's.
+func (f Filter) RecordedParams(ctx context.Context, db pgx.Tx, orgID uuid.UUID) (map[string]any, error) {
+	params := f.Params()
+	for name, query := range ownedQueries {
+		v, ok := params[name].(string)
+		if !ok || v == SystemActor {
+			continue
+		}
+		var owned bool
+		if err := db.QueryRow(ctx, query, orgID, v).Scan(&owned); err != nil {
+			return nil, fmt.Errorf("check the %s filter is the Organization's: %w", name, err)
+		}
+		if !owned {
+			params[name] = UnknownID
+		}
+	}
+	return params, nil
+}
 
 // MaxExportEntries is the most entries one download of the audit log holds.
 const MaxExportEntries = 10_000
