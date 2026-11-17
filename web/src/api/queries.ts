@@ -627,6 +627,20 @@ export const appRegistrationsQuery = (orgSlug: string, filters: AppRegistrationF
     retry: retryTransient,
   });
 
+/** How many app registrations on the master list match the filters. */
+export const appRegistrationCountQuery = (orgSlug: string, filters: AppRegistrationFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "app-registrations", "count", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting app registrations",
+        await api.GET("/api/v1/orgs/{orgSlug}/app-registrations", {
+          params: { path: { orgSlug }, query: { ...filters, limit: 1 } },
+        }),
+      ).total,
+    retry: retryTransient,
+  });
+
 export const appRegistrationQuery = (orgSlug: string, appRegistrationId: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "app-registrations", appRegistrationId],
