@@ -122,11 +122,14 @@ WHERE organization_id = @organization_id AND id = @id;
 -- Locks an Entra tenant's or an Account's refresh budget until the
 -- transaction ends, creating it full if it's new, and returns when it will
 -- be full again with Postgres's clock, so every API replica reads the
--- bucket by the same clock.
+-- bucket by the same clock. It reads the clock once it holds the lock, not
+-- as of when the transaction began (now()), so a refresh that waited on the
+-- lock isn't judged as of before the refreshes it waited for, which would
+-- make the bucket look emptier than it is.
 INSERT INTO refresh_budgets (scope, subject_id, full_at)
-VALUES (@scope, @subject_id, now())
+VALUES (@scope, @subject_id, clock_timestamp())
 ON CONFLICT (scope, subject_id) DO UPDATE SET full_at = refresh_budgets.full_at
-RETURNING full_at, now()::timestamptz AS now;
+RETURNING full_at, clock_timestamp()::timestamptz AS now;
 
 -- name: SetRefreshBudget :exec
 -- Records a refresh budget's next state, once it's locked.

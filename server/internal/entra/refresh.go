@@ -195,6 +195,13 @@ func (s *Service) claimRefresh(ctx context.Context, m tenancy.Membership, row db
 // *RefreshLimitedError for the first that's spent. The caller rolls the
 // transaction back then, so it takes from neither.
 func takeRefreshBudgets(ctx context.Context, q *dbq.Queries, tenantID, accountID uuid.UUID) error {
+	return takeRefreshBudgetsAt(ctx, q, tenantID, accountID, time.Time{})
+}
+
+// takeRefreshBudgetsAt is takeRefreshBudgets by the clock at, or by
+// Postgres's clock if at is zero. Tests fix at so that the time a test takes
+// can't give back refreshes partway through it.
+func takeRefreshBudgetsAt(ctx context.Context, q *dbq.Queries, tenantID, accountID uuid.UUID, at time.Time) error {
 	// Always the Entra tenant's, then the Account's, so concurrent
 	// refreshes lock them in the same order.
 	for _, b := range []struct {
@@ -204,7 +211,7 @@ func takeRefreshBudgets(ctx context.Context, q *dbq.Queries, tenantID, accountID
 		{LimitEntraTenant, tenantID},
 		{LimitAccount, accountID},
 	} {
-		wait, err := takeRefreshBudget(ctx, q, b.limit, b.subject)
+		wait, err := takeRefreshBudget(ctx, q, b.limit, b.subject, at)
 		if err != nil {
 			return err
 		}
@@ -218,8 +225,9 @@ func takeRefreshBudgets(ctx context.Context, q *dbq.Queries, tenantID, accountID
 // takeRefreshBudget takes one refresh from an Entra tenant's or an
 // Account's refresh budget, in q's transaction, which holds the budget's
 // row locked until it ends. If the budget is spent, it takes nothing and
-// returns how long until a refresh comes back, which is never 0.
-func takeRefreshBudget(ctx context.Context, q *dbq.Queries, limit RefreshLimit, subject uuid.UUID) (wait time.Duration, err error) {
+// returns how long until a refresh comes back, which is never 0. It goes by
+// the clock at, or by Postgres's clock if at is zero.
+func takeRefreshBudget(ctx context.Context, q *dbq.Queries, limit RefreshLimit, subject uuid.UUID, at time.Time) (wait time.Duration, err error) {
 	l, ok := refreshBudgets[limit]
 	if !ok {
 		return 0, fmt.Errorf("no refresh budget %q", limit)
@@ -228,7 +236,11 @@ func takeRefreshBudget(ctx context.Context, q *dbq.Queries, limit RefreshLimit, 
 	if err != nil {
 		return 0, fmt.Errorf("read the %s refresh budget: %w", limit, err)
 	}
-	next, ok, wait := ratelimit.Bucket{FullAt: cur.FullAt}.Take(l, cur.Now)
+	now := cur.Now
+	if !at.IsZero() {
+		now = at
+	}
+	next, ok, wait := ratelimit.Bucket{FullAt: cur.FullAt}.Take(l, now)
 	if !ok {
 		return wait, nil
 	}
