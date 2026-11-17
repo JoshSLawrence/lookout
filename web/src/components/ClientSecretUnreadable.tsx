@@ -1,5 +1,5 @@
 import type { ClientSecretUnreadable } from "../api/client";
-import { Time } from "./ui";
+import { Callout, Time } from "./ui";
 
 /**
  * Says that Lookout can't decrypt a connection's stored client secret, so
@@ -8,24 +8,23 @@ import { Time } from "./ui";
 export function ClientSecretUnreadableAlert({
   unreadable,
   label,
+  className = "mt-3",
 }: {
   unreadable: ClientSecretUnreadable | null;
   label: string;
+  className?: string;
 }) {
   if (!unreadable) {
     return null;
   }
   return (
-    <div
-      role="alert"
-      className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
-    >
+    <Callout tone="danger" className={className}>
       <p className="font-medium">
         Lookout can’t decrypt the client secret of {label}, so it doesn’t work (since{" "}
         <Time at={unreadable.since} />
         ).
       </p>
       <p className="mt-1">{unreadable.message}</p>
-    </div>
+    </Callout>
   );
 }

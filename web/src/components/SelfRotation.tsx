@@ -3,13 +3,13 @@ import type { ReactNode } from "react";
 
 import type { SelfRotation } from "../api/client";
 import { describeExpiry, selfRotationStatusLabel } from "../labels";
-import { Badge, Button, ErrorAlert, Time } from "./ui";
+import { Badge, Button, Callout, ErrorAlert, Time } from "./ui";
 
 function Item({ term, children }: { term: string; children: ReactNode }) {
   return (
     <>
-      <dt className="text-stone-500">{term}</dt>
-      <dd className="text-stone-900">{children}</dd>
+      <dt className="text-fg-3">{term}</dt>
+      <dd className="min-w-0 text-fg [overflow-wrap:anywhere]">{children}</dd>
     </>
   );
 }
@@ -38,7 +38,7 @@ export function SelfRotationSummary({
     sr.expiresAt ? `client secret ${describeExpiry(sr.expiresAt).toLowerCase()}` : null,
   ].filter(Boolean);
   return (
-    <p className="mt-1 text-xs text-stone-600">
+    <p className="mt-1 text-xs text-fg-2">
       {parts.join(" · ")}
       {sr.lastRotatedAt && (
         <>
@@ -47,7 +47,7 @@ export function SelfRotationSummary({
         </>
       )}
       {(sr.lastError ?? sr.problem) && (
-        <span className="text-red-700">
+        <span className="text-danger">
           {" "}
           · {sr.lastError ? "last rotation failed" : "needs attention"}
         </span>
@@ -75,11 +75,11 @@ export function SelfRotationStatus({
   return (
     <div role="group" aria-label={`Self-rotation of ${label}`} className="mt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="font-medium text-stone-900">Self-rotation</h4>
+        <h3 className="text-subheading">Self-rotation</h3>
         {/* The heading already says what it's the status of. */}
         <Badge>{selfRotationStatusLabel[sr.status]}</Badge>
       </div>
-      <dl className="mt-1 grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
+      <dl className="mt-2 grid gap-x-5 gap-y-1.5 text-[13.5px] sm:grid-cols-[max-content_minmax(0,1fr)]">
         <Item term="Client secret expires">
           {sr.expiresAt ? (
             <>
@@ -107,19 +107,18 @@ export function SelfRotationStatus({
         )}
       </dl>
       {sr.problem && (
-        <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
-          {sr.problem}
-        </p>
+        <Callout tone="warning" className="mt-2">
+          <p>{sr.problem}</p>
+        </Callout>
       )}
       {sr.lastError && (
-        <p
-          role="alert"
-          className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800"
-        >
-          The last self-rotation failed
-          {sr.consecutiveFailures > 1 && ` (${String(sr.consecutiveFailures)} in a row)`}:{" "}
-          {sr.lastError}
-        </p>
+        <Callout tone="danger" className="mt-2">
+          <p>
+            The last self-rotation failed
+            {sr.consecutiveFailures > 1 && ` (${String(sr.consecutiveFailures)} in a row)`}:{" "}
+            {sr.lastError}
+          </p>
+        </Callout>
       )}
       {onToggle && <SelfRotationToggle enabled={sr.enabled} label={label} onToggle={onToggle} />}
     </div>
@@ -146,10 +145,10 @@ function SelfRotationToggle({
         }}
         aria-label={`${enabled ? "Turn off" : "Turn on"} self-rotation of ${label}`}
       >
-        {enabled ? "Turn self-rotation off" : "Turn self-rotation on"}
+        {enabled ? "Turn off self-rotation" : "Turn on self-rotation"}
       </Button>
       {!enabled && (
-        <p className="mt-1 text-xs text-stone-500">
+        <p className="mt-1.5 text-xs text-fg-3">
           While it’s off, Lookout emails Organization admins Expiry warnings before the client
           secret expires instead.
         </p>

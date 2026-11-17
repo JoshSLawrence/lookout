@@ -2,6 +2,7 @@
 // /dev/components, in development, shows each of them in every variant.
 export { ActionGroup, Button, type ButtonProps } from "./Button";
 export { Callout, ErrorAlert, Notice, type CalloutTone } from "./Callout";
+export { Card } from "./Card";
 export { ConfirmDialog, Dialog, DialogClose, DialogFooter } from "./Dialog";
 export {
   DropdownMenu,

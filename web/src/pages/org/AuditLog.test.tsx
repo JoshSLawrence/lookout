@@ -1,0 +1,198 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { AuditEntry, Team } from "../../api/client";
+import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const blake = {
+  id: "99999999-0000-4000-8000-000000000009",
+  displayName: "Blake Member",
+  email: "blake@contoso.example",
+  username: "blake@contoso.example",
+};
+
+const payments: Team = {
+  id: "7e7e7e7e-0000-4000-8000-000000000001",
+  name: "Payments",
+  createdAt: "2026-11-01T00:00:00Z",
+  memberCount: 2,
+  owners: [{ id: blake.id, displayName: blake.displayName }],
+  myRole: null,
+  canManage: true,
+};
+
+function entry(overrides: Partial<AuditEntry> & Pick<AuditEntry, "id" | "action">): AuditEntry {
+  return {
+    at: "2026-11-16T09:46:00Z",
+    actor: { type: "account", account: { id: blake.id, displayName: blake.displayName } },
+    actingRole: "team_owner",
+    target: { type: "app_registration", id: "x" },
+    organizationId: contoso.id,
+    appRegistrationId: null,
+    teamId: payments.id,
+    entraTenantId: null,
+    details: { appRegistration: "Payroll API", team: "Payments", method: "entra_owner" },
+    ...overrides,
+  };
+}
+
+const claimed = entry({ id: "3", action: "app_registration.claimed" });
+const failed = entry({
+  id: "2",
+  action: "rotation_binding.rotation_failed",
+  actor: { type: "system", account: null },
+  actingRole: "system",
+  details: { appRegistration: "Payroll API", keyVaultSecretName: "payroll-api" },
+});
+const older = entry({ id: "1", action: "app_registration.released", at: "2026-11-02T08:00:00Z" });
+
+function useAudit(pages: Parameters<typeof handlers.orgAudit>[0], onRequest?: (url: URL) => void) {
+  server.use(
+    handlers.getMe(testMeWithOrgs),
+    handlers.getOrganization(contoso),
+    handlers.members({
+      members: [
+        {
+          account: blake,
+          role: "member",
+          joinedAt: "2026-11-01T00:00:00Z",
+          lastSignInAt: "2026-11-15T00:00:00Z",
+        },
+      ],
+    }),
+    handlers.teams({ teams: [payments] }),
+    handlers.entraTenants({ entraTenants: [] }),
+    handlers.auditActions({
+      groups: [
+        {
+          group: "claims",
+          actions: ["app_registration.claimed", "app_registration.released"],
+        },
+        { group: "rotation", actions: ["rotation_binding.rotation_failed"] },
+      ],
+    }),
+    handlers.orgAudit(pages, onRequest),
+  );
+}
+
+describe("the Organization audit log", () => {
+  it("lists entries newest first, with who acted, formatted dates and outcomes", async () => {
+    useAudit([{ entries: [claimed, failed], nextCursor: null }]);
+    renderApp("/o/contoso/audit");
+
+    const row = await screen.findByRole("row", { name: /Claimed Payroll API for Payments/ });
+    expect(within(row).getByText("Blake Member")).toBeInTheDocument();
+    expect(within(row).getByText("Team owner")).toBeInTheDocument();
+    const when = within(row).getByText((_, el) => el?.tagName === "TIME");
+    expect(when).toHaveAttribute("dateTime", claimed.at);
+    expect(when).toHaveTextContent(
+      new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
+        new Date(claimed.at),
+      ),
+    );
+
+    const failure = screen.getByRole("row", { name: /Rotation of Payroll API/ });
+    expect(within(failure).getByText("Lookout")).toBeInTheDocument();
+    expect(within(failure).getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("2 entries.");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("sends the filters in the URL to the API, and pages under them", async () => {
+    const asked: URLSearchParams[] = [];
+    useAudit(
+      [
+        { entries: [claimed], nextCursor: "1" },
+        { entries: [older], nextCursor: null },
+      ],
+      (url) => asked.push(url.searchParams),
+    );
+    renderApp(
+      `/o/contoso/audit?group=claims&actor=${blake.id}&teamId=${payments.id}&from=2026-11-01&to=2026-11-15&bogus=1`,
+    );
+
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The newest 1 entry that match these filters.",
+    );
+    const first = asked[0];
+    expect(first?.get("group")).toBe("claims");
+    expect(first?.get("actor")).toBe(blake.id);
+    expect(first?.get("teamId")).toBe(payments.id);
+    // The days are whole, in the browser's time zone; to is exclusive.
+    expect(first?.get("from")).toBe(new Date(2026, 10, 1).toISOString());
+    expect(first?.get("to")).toBe(new Date(2026, 10, 16).toISOString());
+    expect(first?.has("bogus")).toBe(false);
+
+    const filters = screen.getByRole("search", { name: "Filter the audit log" });
+    expect(within(filters).getByRole("combobox", { name: "Action" })).toHaveValue("group:claims");
+    expect(within(filters).getByRole("combobox", { name: "Actor" })).toHaveValue(blake.id);
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(within(chips).getByText("By Blake Member")).toBeInTheDocument();
+    expect(within(chips).getByText("Team: Payments")).toBeInTheDocument();
+    // Its date range is set, so More filters starts open.
+    expect(within(filters).getByLabelText("From")).toHaveValue("2026-11-01");
+
+    await userEvent.click(screen.getByRole("button", { name: "Load older entries" }));
+    await screen.findByRole("row", { name: /Released Payroll API/ });
+    expect(asked[1]?.get("cursor")).toBe("1");
+    expect(asked[1]?.get("group")).toBe("claims");
+    expect(asked[1]?.get("teamId")).toBe(payments.id);
+    expect(screen.getByRole("status")).toHaveTextContent("2 entries match these filters.");
+  });
+
+  it("changes the URL as filters change, and removes them one at a time", async () => {
+    const asked: URLSearchParams[] = [];
+    useAudit([{ entries: [claimed], nextCursor: null }], (url) => asked.push(url.searchParams));
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Action" }),
+      "action:app_registration.claimed",
+    );
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("action")).toBe(
+        "app_registration.claimed",
+      );
+    });
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Actor" }), "system");
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("actor")).toBe("system");
+    });
+    expect(asked.at(-1)?.get("action")).toBe("app_registration.claimed");
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove filter: Claimed" }));
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).has("action")).toBe(false);
+    });
+    expect(new URLSearchParams(window.location.search).get("actor")).toBe("system");
+  });
+
+  it("says when nothing matches, and clears the filters", async () => {
+    useAudit([{ entries: [], nextCursor: null }]);
+    renderApp(`/o/contoso/audit?teamId=${payments.id}`);
+
+    const empty = (await screen.findByText("Nothing matches these filters")).parentElement;
+    if (!empty) throw new Error("no empty state");
+    await userEvent.click(within(empty).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(await screen.findByText("Nothing has been recorded yet")).toBeInTheDocument();
+  });
+
+  it("refuses a To date before the From date", async () => {
+    const asked: URLSearchParams[] = [];
+    useAudit([{ entries: [claimed], nextCursor: null }], (url) => asked.push(url.searchParams));
+    renderApp("/o/contoso/audit?from=2026-11-10&to=2026-11-01");
+
+    const to = await screen.findByLabelText("To");
+    expect(to).toHaveAccessibleDescription("Choose a To date on or after the From date.");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
+  });
+});

@@ -9,6 +9,7 @@ import {
   type AppRegistrationFilters,
   type AppRegistrationPage,
   type AuditPage,
+  type AuditQuery,
   type CreateRotationBindingRequest,
   type Note,
   type SetAppRegistrationDefaultRequest,
@@ -520,18 +521,41 @@ export async function revokeInvitation(orgSlug: string, invitationId: string) {
   );
 }
 
-export const orgAuditQuery = (orgSlug: string) =>
+/**
+ * The Organization's audit log, newest first, a page at a time, filtered.
+ * Each next page asks with the same filters.
+ */
+export const orgAuditQuery = (orgSlug: string, filters: AuditQuery = {}) =>
   infiniteQueryOptions({
-    queryKey: ["orgs", orgSlug, "audit"],
+    queryKey: ["orgs", orgSlug, "audit", filters],
     queryFn: async ({ pageParam }): Promise<AuditPage> =>
       unwrap(
         "Loading the audit log",
         await api.GET("/api/v1/orgs/{orgSlug}/audit", {
-          params: { path: { orgSlug }, query: pageParam ? { cursor: pageParam } : {} },
+          params: {
+            path: { orgSlug },
+            query: { ...filters, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
         }),
       ),
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
+    retry: retryTransient,
+  });
+
+/** The audit log's action groups and their actions, for its filter. */
+export const auditActionsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "audit-actions"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the audit log’s actions",
+        await api.GET("/api/v1/orgs/{orgSlug}/audit/actions", {
+          params: { path: { orgSlug } },
+        }),
+      ).groups,
+    // They change only with Lookout's version.
+    staleTime: Infinity,
     retry: retryTransient,
   });
 
