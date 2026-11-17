@@ -489,7 +489,7 @@ var isolationEndpoints = []isolationEndpoint{
 var notOrgScoped = map[string]string{
 	"GET /api/v1/meta":                "deployment metadata",
 	"GET /api/v1/auth/login":          "starts sign-in; no session or Organization",
-	"GET /api/v1/auth/callback":       "finishes sign-in; lands in the Account's own Default Organization",
+	"GET /api/v1/auth/callback":       "finishes sign-in; lands on the page it started from, which the web app checks like any other, or in the Account's own Default Organization",
 	"GET /api/v1/auth/fake/authorize": "the fake identity provider's page",
 	"POST /api/v1/auth/logout":        "ends the caller's own session",
 	// The operator console is platform-level by design: it lists every

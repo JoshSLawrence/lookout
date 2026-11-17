@@ -28,6 +28,37 @@ describe("SignInPage", () => {
     expect(browser.replace).toHaveBeenCalledOnce();
   });
 
+  it("starts sign-in returning to the page it came from", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?returnTo=%2Fo%2Fcontoso%2Fteams");
+    await screen.findByText("Signing you in…");
+    expect(browser.replace).toHaveBeenCalledExactlyOnceWith(
+      "/api/v1/auth/login?returnTo=%2Fo%2Fcontoso%2Fteams",
+    );
+    cleanup();
+
+    // The button returns there too.
+    renderApp("/sign-in?returnTo=%2Fo%2Fcontoso%2Fteams");
+    const link = await screen.findByRole("link", { name: "Sign in with Microsoft" });
+    expect(link).toHaveAttribute("href", "/api/v1/auth/login?returnTo=%2Fo%2Fcontoso%2Fteams");
+  });
+
+  it.each([
+    ["an absolute URL", "https%3A%2F%2Fevil.example%2F"],
+    ["a scheme-relative URL", "%2F%2Fevil.example"],
+    ["a backslash", "%2F%5Cevil.example"],
+    ["a tab before slashes", "%2F%09%2Fevil.example"],
+    ["the API", "%2Fapi%2Fv1%2Fauth%2Flogout"],
+    ["the sign-in page", "%2Fsign-in"],
+    ["the home page", "%2F"],
+    ["a relative path", "o%2Fcontoso"],
+  ])("drops a return-to page that's %s", async (_, returnTo) => {
+    server.use(handlers.getMeta());
+    renderApp(`/sign-in?returnTo=${returnTo}`);
+    await screen.findByText("Signing you in…");
+    expect(browser.replace).toHaveBeenCalledExactlyOnceWith("/api/v1/auth/login");
+  });
+
   it("starts sign-in again after a minute", async () => {
     server.use(handlers.getMeta());
     sessionStorage.setItem("lookout.autoSignInAt", String(Date.now() - 61_000));
@@ -70,6 +101,17 @@ describe("SignInPage", () => {
     renderApp("/sign-in?error=expired");
     expect(await screen.findByRole("alert")).toHaveTextContent("Your sign-in took too long");
     expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toBeInTheDocument();
+    expect(browser.replace).not.toHaveBeenCalled();
+  });
+
+  it("keeps the return-to page after a failed sign-in, so trying again returns there", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?error=tenant_not_registered&returnTo=%2Fo%2Fcontoso%2Fteams");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toHaveAttribute(
+      "href",
+      "/api/v1/auth/login?returnTo=%2Fo%2Fcontoso%2Fteams",
+    );
     expect(browser.replace).not.toHaveBeenCalled();
   });
 

@@ -2957,6 +2957,11 @@ type ShowFakeSignInPageParamsCodeChallengeMethod string
 type StartSignInParams struct {
 	// Moved Set to `1` by the redirect to the public base URL, so that redirect happens at most once.
 	Moved *string `form:"moved,omitempty" json:"moved,omitempty"`
+
+	// ReturnTo The page of the web app to return to once signed in, such as
+	// `/o/contoso/teams`. A value that isn't a safe path of the web app
+	// is ignored, rather than refused.
+	ReturnTo *string `form:"returnTo,omitempty" json:"returnTo,omitempty"`
 }
 
 // ListAppRegistrationsParams defines parameters for ListAppRegistrations.
@@ -3800,6 +3805,19 @@ func (siw *ServerInterfaceWrapper) StartSignIn(w http.ResponseWriter, r *http.Re
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "moved"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "moved", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "returnTo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "returnTo", r.URL.Query(), &params.ReturnTo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "returnTo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "returnTo", Err: err})
 		}
 		return
 	}
