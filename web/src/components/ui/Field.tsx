@@ -1,0 +1,167 @@
+import { ChevronDown } from "lucide-react";
+import { createContext, use, useId, type ComponentProps, type ReactNode } from "react";
+
+import { cx, inputStyles } from "./styles";
+
+interface FieldControl {
+  id: string;
+  describedBy: string | undefined;
+  invalid: boolean;
+}
+
+const FieldContext = createContext<FieldControl | null>(null);
+
+/**
+ * The id, description and validity a control in a Field takes. The Field's
+ * id wins over the control's own, so the label always points at it.
+ */
+function useFieldControl(props: {
+  id?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: ComponentProps<"input">["aria-invalid"];
+}) {
+  const field = use(FieldContext);
+  return {
+    id: field?.id ?? props.id,
+    "aria-describedby": props["aria-describedby"] ?? field?.describedBy,
+    "aria-invalid": props["aria-invalid"] ?? (field?.invalid === true ? true : undefined),
+  };
+}
+
+/**
+ * A label, one control, and optional help and error text. The Input,
+ * Select or Textarea inside takes the label, and the help and error as its
+ * description, so a screen reader reads them with it.
+ */
+export function Field({
+  label,
+  help,
+  error,
+  className,
+  children,
+}: {
+  label: ReactNode;
+  help?: ReactNode;
+  /** Why the value isn't valid. It marks the control invalid. */
+  error?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const helpId = `${id}-help`;
+  const errorId = `${id}-error`;
+  const hasError = error !== undefined && error !== null && error !== false;
+  const describedBy =
+    [help === undefined ? null : helpId, hasError ? errorId : null].filter(Boolean).join(" ") ||
+    undefined;
+  return (
+    <div className={cx("flex min-w-0 flex-col gap-1", className)}>
+      <label htmlFor={id} className="text-xs font-medium text-fg-2">
+        {label}
+      </label>
+      <FieldContext value={{ id, describedBy, invalid: hasError }}>{children}</FieldContext>
+      {help !== undefined && (
+        <p id={helpId} className="text-xs text-fg-3">
+          {help}
+        </p>
+      )}
+      {hasError && (
+        <p id={errorId} className="text-xs text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const invalidStyles = "aria-invalid:border-danger";
+
+/** A 34px text input. */
+export function Input({ className, ...props }: ComponentProps<"input">) {
+  const control = useFieldControl(props);
+  return (
+    <input
+      className={cx(inputStyles, "h-[34px] w-full py-0", invalidStyles, className)}
+      {...props}
+      {...control}
+    />
+  );
+}
+
+/** A multi-line text input that grows downwards. */
+export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
+  const control = useFieldControl(props);
+  return (
+    <textarea
+      className={cx(inputStyles, "min-h-[84px] w-full resize-y py-2", invalidStyles, className)}
+      {...props}
+      {...control}
+    />
+  );
+}
+
+/**
+ * A native select, styled, with a chevron. className applies to its
+ * wrapper, which is full width unless it says otherwise.
+ */
+export function Select({
+  className,
+  selectClassName,
+  ...props
+}: ComponentProps<"select"> & { selectClassName?: string }) {
+  const control = useFieldControl(props);
+  return (
+    <span className={cx("relative inline-flex w-full min-w-0", className)}>
+      <select
+        className={cx(
+          inputStyles,
+          "h-[34px] w-full min-w-0 cursor-pointer appearance-none py-0 pr-8",
+          invalidStyles,
+          selectClassName,
+        )}
+        {...props}
+        {...control}
+      />
+      <ChevronDown
+        aria-hidden
+        size={15}
+        className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-fg-3"
+      />
+    </span>
+  );
+}
+
+/** A checkbox with its label beside it, and optional help under the label. */
+export function Checkbox({
+  label,
+  help,
+  className,
+  ...props
+}: Omit<ComponentProps<"input">, "type"> & { label: ReactNode; help?: ReactNode }) {
+  const id = useId();
+  const helpId = `${id}-help`;
+  return (
+    <div
+      className={cx(
+        "grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-[13.5px] text-fg has-disabled:opacity-60",
+        className,
+      )}
+    >
+      <input
+        type="checkbox"
+        className="peer mt-0.5 size-4 cursor-pointer accent-accent disabled:cursor-not-allowed"
+        aria-describedby={help === undefined ? undefined : helpId}
+        {...props}
+        id={id}
+      />
+      <label htmlFor={id} className="cursor-pointer peer-disabled:cursor-not-allowed">
+        {label}
+      </label>
+      {help !== undefined && (
+        <p id={helpId} className="col-start-2 text-xs text-fg-3">
+          {help}
+        </p>
+      )}
+    </div>
+  );
+}

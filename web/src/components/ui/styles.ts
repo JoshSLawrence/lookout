@@ -1,0 +1,98 @@
+// Class strings the components share, and that a page can put on an
+// element of its own, such as a TanStack Link that looks like a button.
+// Colours come only from the design tokens (docs/design/direction.md).
+
+/** Joins class names, skipping the falsy ones. */
+export function cx(...classes: (string | false | null | undefined)[]): string {
+  return classes.filter(Boolean).join(" ");
+}
+
+/** Colour changes at 120ms on the one easing curve. */
+export const controlMotion =
+  "transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[120ms] ease-out";
+
+/** A text control's focus: a --ring border with a soft 3px ring. */
+export const controlFocus =
+  "focus-visible:border-ring focus-visible:shadow-[0_0_0_3px_color-mix(in_srgb,var(--ring)_25%,transparent)] focus-visible:outline-none";
+
+/**
+ * The button variants, from direction.md §3. One primary per view; danger
+ * is a red ghost, and danger-solid is only for a dialog's confirm button.
+ */
+export const buttonVariants = {
+  primary:
+    "border-accent bg-accent text-accent-fg shadow-sm hover:border-accent-hover hover:bg-accent-hover",
+  secondary: "border-border-strong bg-surface text-fg hover:bg-surface-2",
+  ghost: "border-transparent bg-transparent text-fg-2 hover:bg-surface-2 hover:text-fg",
+  danger:
+    "border-transparent bg-transparent text-danger hover:bg-danger-soft hover:text-danger-soft-fg",
+  "danger-solid": "border-danger bg-danger text-danger-fg hover:opacity-90",
+} as const;
+
+export type ButtonVariant = keyof typeof buttonVariants;
+
+/** 34, 28 and 24px: headers, table rows, and inline in cards. */
+export const buttonSizes = {
+  md: "h-[34px] px-3 text-[13.5px]",
+  sm: "h-7 px-2.5 text-[12.5px]",
+  xs: "h-6 px-2 text-xs",
+} as const;
+
+export type ButtonSize = keyof typeof buttonSizes;
+
+/** The square of an icon-only button of each size. */
+export const iconButtonSizes = { md: "w-[34px] px-0", sm: "w-7 px-0", xs: "w-6 px-0" } as const;
+
+/** The classes of a button, for a link or a trigger that looks like one. */
+export function buttonStyles(variant: ButtonVariant = "secondary", size: ButtonSize = "md") {
+  return cx(
+    "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm border font-medium whitespace-nowrap select-none active:translate-y-[0.5px] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0",
+    controlMotion,
+    buttonVariants[variant],
+    buttonSizes[size],
+  );
+}
+
+/**
+ * A text control without a fixed height, for an input, select or textarea
+ * that isn't a Field's yet.
+ */
+export const inputStyles = cx(
+  "rounded-sm border border-border-strong bg-surface px-2.5 py-1.5 text-[13.5px] text-fg placeholder:text-fg-3 disabled:cursor-not-allowed disabled:opacity-60",
+  controlMotion,
+  controlFocus,
+);
+
+/**
+ * A link in running text. It's underlined, not only on hover, so it isn't
+ * told apart by colour alone (WCAG 1.4.1). Links in navigation and buttons
+ * don't use it.
+ */
+export const linkStyles = "text-link underline decoration-1 underline-offset-2 hover:decoration-2";
+
+/**
+ * The one column every part of the shell sits in: the header, an
+ * Organization's tabs and each page's content, so their edges line up. It's
+ * wide enough for the master list's table.
+ */
+export const pageWidth = "mx-auto w-full max-w-6xl px-6";
+
+/** One tab, routed or local. Active: --fg text with a 2px accent bar. */
+export const tabStyles = cx(
+  "relative shrink-0 cursor-pointer rounded-t-sm px-2 pt-2 pb-2.5 text-[13.5px] font-medium whitespace-nowrap text-fg-2 hover:bg-surface-2 hover:text-fg",
+  controlMotion,
+  "after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent after:opacity-0 after:transition-opacity after:duration-[180ms]",
+  "[&.active]:text-fg [&.active]:after:opacity-100 aria-selected:text-fg aria-selected:after:opacity-100",
+);
+
+/** The tones a Pill or Callout can take. */
+export const toneStyles = {
+  neutral: "bg-neutral-soft text-neutral-soft-fg",
+  accent: "bg-accent-soft text-accent-soft-fg",
+  danger: "bg-danger-soft text-danger-soft-fg",
+  warning: "bg-warning-soft text-warning-soft-fg",
+  success: "bg-success-soft text-success-soft-fg",
+  info: "bg-info-soft text-info-soft-fg",
+} as const;
+
+export type Tone = keyof typeof toneStyles;
