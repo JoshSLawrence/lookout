@@ -75,7 +75,7 @@ const (
 	// defaults, in details.from and details.to, and any overrides that
 	// locking a default cleared, in details.clearedOverrides.
 	OrganizationDefaultsChanged Action = "organization_defaults.changed"
-	// OrganizationOverridesCleared is migration 00028 clearing, as the
+	// OrganizationOverridesCleared is migration 00029 clearing, as the
 	// system, the overrides of Locked defaults that Lookout kept before
 	// locking cleared them, listed in details.clearedOverrides as
 	// OrganizationDefaultsChanged lists those a Lock clears.

@@ -135,7 +135,7 @@ func clearLockedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 
 // clearedOverride is how the audit log records an override that locking
 // a default cleared: enough to see what it was, and to set it again.
-// Migration 00028 writes the same shape.
+// Migration 00029 writes the same shape.
 type clearedOverride struct {
 	Kind               string    `json:"kind"`
 	ID                 uuid.UUID `json:"id"`

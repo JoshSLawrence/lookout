@@ -958,7 +958,7 @@ func TestLockingClearsOverrides(t *testing.T) {
 
 // TestMigrationClearsLockedOverrides plants the overrides of a Locked
 // default that Lookout kept before locking cleared them, and applies
-// migration 00028 again: it clears them, and deletes an app registration
+// migration 00029 again: it clears them, and deletes an app registration
 // default left setting nothing, but keeps the rest.
 func TestMigrationClearsLockedOverrides(t *testing.T) {
 	o := newBindingsOrg(t)
@@ -976,7 +976,7 @@ func TestMigrationClearsLockedOverrides(t *testing.T) {
 	d.RotationThreshold = api.DaysDefault{Days: 30, Locked: true}
 	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
 
-	h.migrateTo(27)
+	h.migrateTo(28)
 	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 21`)
 	h.exec(`UPDATE app_registration_rotation_defaults SET rotation_threshold_days = 21`)
 	h.exec(`INSERT INTO app_registration_rotation_defaults (app_registration_id, organization_id, rotation_threshold_days)

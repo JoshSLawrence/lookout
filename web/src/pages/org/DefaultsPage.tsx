@@ -9,6 +9,7 @@ import {
 import {
   entraTenantsQuery,
   orgDefaultsQuery,
+  orgQuery,
   orgTimeZoneQuery,
   rotationOverridesQuery,
   setOrgDefaults,
@@ -201,9 +202,13 @@ function DefaultsForm({
       await queryClient.invalidateQueries({ queryKey: rotationOverridesQuery(orgSlug).queryKey });
     },
   });
-  // What locking a default would clear. If they don't load, the page
-  // can't say, but saving still works.
-  const overrides = useQuery(rotationOverridesQuery(orgSlug));
+  // What locking a default would clear, which only Organization admins may
+  // read. If they don't load, the page can't say, but saving still works.
+  const org = useQuery(orgQuery(orgSlug));
+  const overrides = useQuery({
+    ...rotationOverridesQuery(orgSlug),
+    enabled: org.data?.role === "admin",
+  });
   const saveTimeZone = useMutation({
     mutationFn: (tz: string) => setOrgTimeZone(orgSlug, tz),
     onSuccess: async (tz) => {
