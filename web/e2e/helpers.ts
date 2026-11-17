@@ -144,7 +144,7 @@ export async function inviteMallory(
   browser: Browser,
   org: { name: string; slug: string },
 ) {
-  await orgTab(page, "Invitations").click();
+  await openInvitations(page);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByRole("textbox", { name: "Email address" }).fill("mallory@tailspin.example");
   await page.getByRole("button", { name: "Send Invitation" }).click();
