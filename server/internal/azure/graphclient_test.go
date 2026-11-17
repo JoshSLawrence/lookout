@@ -426,6 +426,38 @@ func TestPermissionsDetectWriteMode(t *testing.T) {
 	})
 }
 
+func TestHasServicePrincipal(t *testing.T) {
+	app := uuid.MustParse("66666666-ffff-4fff-8fff-666666666666")
+	key := "/servicePrincipals(appId='" + app.String() + "')?$select=id"
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		want    bool
+		problem ConnectionProblem
+	}{
+		{"exists", 200, `{"id":"` + ownSPID.String() + `"}`, true, ""},
+		{"missing", 404, `{"error":{"code":"Request_ResourceNotFound","message":"no"}}`, false, ""},
+		{"forbidden", 403, `{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges to complete the operation."}}`, false, ProblemConsentMissing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeMicrosoft(t)
+			f.json(key, tc.status, tc.body)
+			tg, _ := f.client(t, GraphOptions{})
+			got, err := tg.HasServicePrincipal(t.Context(), app)
+			if tc.problem != "" {
+				if ProblemOf(err) != tc.problem {
+					t.Errorf("problem = %q, want %q (%v)", ProblemOf(err), tc.problem, err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Errorf("HasServicePrincipal = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestPasswordLifetime(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
