@@ -322,7 +322,8 @@ func TestEntraConnectionCantUseAClaimedAppRegistration(t *testing.T) {
 }
 
 // Each Account submits at most 10 claim requests an hour in an
-// Organization, and a Team submitting again for the same app registration
+// Organization (a budget Membership requests share: see
+// TestMembershipRequestBudget), and a Team submitting again for the same app registration
 // within the hour emails the Organization admins only once.
 func TestClaimRequestBudget(t *testing.T) {
 	o := newClaimsOrg(t)

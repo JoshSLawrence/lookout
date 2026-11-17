@@ -11,11 +11,13 @@ import (
 
 // TestMembersUseOnlyMemberRoutes sends a plain Organization member to
 // every Organization-scoped endpoint of their own Organization: the routes
-// in OrgMemberRoutes, TeamRoutes, NoteRoutes, ClaimRoutes, BindingRoutes,
-// SubscriptionRoutes and DigestRoutes get past the authorization layer,
-// and every other one answers 403 organization_admin_required before its
-// handler runs. (Package tenancy then authorizes each of TeamRoutes, as
-// teams_test.go covers, package notes each of NoteRoutes, as TestNotes
+// in OrgMemberRoutes, TeamRoutes, NoteRoutes, ClaimRoutes,
+// MembershipRequestRoutes, BindingRoutes, SubscriptionRoutes and
+// DigestRoutes get past the authorization layer, and every other one
+// answers 403 organization_admin_required before its handler runs.
+// (Package tenancy then authorizes each of TeamRoutes, as teams_test.go
+// covers, and of MembershipRequestRoutes, as membership_requests_test.go
+// covers, package notes each of NoteRoutes, as TestNotes
 // covers, package claims each of ClaimRoutes, as claims_test.go covers,
 // package bindings each of BindingRoutes, as bindings_test.go covers,
 // package subscriptions each of SubscriptionRoutes, as
@@ -46,7 +48,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny",
 		"PUT /api/v1/orgs/{orgSlug}/time-zone",
 	} {
-		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
+		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] || httpapi.MembershipRequestRoutes[route] ||
 			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route] {
 			t.Errorf("members may reach %s", route)
 		}
@@ -57,7 +59,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 			continue
 		}
 		route := ep.method + " " + ep.path
-		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
+		open := httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] || httpapi.MembershipRequestRoutes[route] ||
 			httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] || httpapi.DigestRoutes[route]
 		// The second attack is the one on the attacker's own Organization.
 		a := ep.attacks(own, own)[1]

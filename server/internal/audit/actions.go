@@ -16,13 +16,16 @@ const (
 	GroupPlatformOperators Group = "platform_operators"
 	GroupMembership        Group = "membership"
 	GroupTeams             Group = "teams"
-	GroupConnections       Group = "connections"
-	GroupSettings          Group = "settings"
-	GroupNotifications     Group = "notifications"
-	GroupAppRegistrations  Group = "app_registrations"
-	GroupClaims            Group = "claims"
-	GroupRotation          Group = "rotation"
-	GroupCleanup           Group = "cleanup"
+	// GroupMembershipRequests is Membership requests: people asking to
+	// join Teams.
+	GroupMembershipRequests Group = "membership_requests"
+	GroupConnections        Group = "connections"
+	GroupSettings           Group = "settings"
+	GroupNotifications      Group = "notifications"
+	GroupAppRegistrations   Group = "app_registrations"
+	GroupClaims             Group = "claims"
+	GroupRotation           Group = "rotation"
+	GroupCleanup            Group = "cleanup"
 )
 
 // Relation is a related object that an entry for an action must name:
@@ -74,6 +77,13 @@ var specs = []spec{
 
 	{TeamCreated, GroupTeams, RelTeam},
 	{TeamDeleted, GroupTeams, RelTeam},
+
+	// A Membership request is pending only while its Team exists, so every
+	// decision names it too.
+	{MembershipRequestSubmitted, GroupMembershipRequests, RelTeam},
+	{MembershipRequestApproved, GroupMembershipRequests, RelTeam},
+	{MembershipRequestDenied, GroupMembershipRequests, RelTeam},
+	{MembershipRequestCancelled, GroupMembershipRequests, RelTeam},
 
 	{EntraTenantRegistered, GroupConnections, RelEntraTenant},
 	{EntraTenantUpdated, GroupConnections, RelEntraTenant},
@@ -138,7 +148,7 @@ var specByAction = func() map[Action]spec {
 
 // groupOrder is every group, in the order the filter lists them.
 var groupOrder = []Group{
-	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupConnections, GroupSettings,
+	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupMembershipRequests, GroupConnections, GroupSettings,
 	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup,
 }
 

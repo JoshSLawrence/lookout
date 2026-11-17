@@ -123,16 +123,24 @@ JOIN team_members ON team_members.team_id = claims.team_id AND team_members.acco
 WHERE claims.organization_id = @organization_id AND claims.app_registration_id = @app_registration_id
 FOR SHARE OF claims, team_members;
 
--- name: GetRecentClaimRequestsBy :one
--- How many claim requests an Account submitted in the Organization in the
--- last window_secs seconds, and how many whole seconds until the oldest of
--- them leaves the window.
+-- name: GetRecentRequestsBy :one
+-- How many Requests, claim requests and Membership requests together, an
+-- Account submitted in the Organization in the last window_secs seconds,
+-- and how many whole seconds until the oldest of them leaves the window.
+-- Both kinds share one budget.
+WITH recent AS (
+    SELECT c.created_at FROM claim_requests c
+    WHERE c.organization_id = sqlc.arg(organization_id)::uuid AND c.requested_by = sqlc.arg(requested_by)::uuid
+      AND c.created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
+    UNION ALL
+    SELECT m.created_at FROM membership_requests m
+    WHERE m.organization_id = sqlc.arg(organization_id)::uuid AND m.requested_by = sqlc.arg(requested_by)::uuid
+      AND m.created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
+)
 SELECT count(*)::integer AS submitted,
     greatest(ceil(extract(epoch FROM
-        coalesce(min(created_at), now()) + make_interval(secs => sqlc.arg(window_secs)::integer) - now())), 1)::integer AS retry_after_seconds
-FROM claim_requests
-WHERE organization_id = @organization_id AND requested_by = @requested_by
-  AND created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer);
+        coalesce(min(recent.created_at), now()) + make_interval(secs => sqlc.arg(window_secs)::integer) - now())), 1)::integer AS retry_after_seconds
+FROM recent;
 
 -- name: TeamRequestedRecently :one
 -- Whether the Team submitted a claim request for the app registration in

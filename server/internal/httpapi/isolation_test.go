@@ -287,6 +287,28 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.DecideClaimRequestRequest{Reason: new("Hijacked")}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", func(*orgFixture) any {
+		return api.CreateMembershipRequestRequest{Message: new("Hijacked")}
+	}),
+	{
+		// Filtering your own Membership requests by another Organization's
+		// Team finds nothing.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/membership-requests",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/membership-requests", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/membership-requests?teamId=" + to.joinTeamID.String(), want: []int{http.StatusOK}},
+				{path: "/api/v1/orgs/" + from.slug + "/membership-requests?status=decided&teamId=" + to.joinTeamID.String(), want: []int{http.StatusOK}},
+			}
+		},
+	},
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", func(*orgFixture) any {
+		return api.DecideMembershipRequestRequest{}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny", func(*orgFixture) any {
+		return api.DecideMembershipRequestRequest{Reason: new("Hijacked")}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/time-zone", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/time-zone", func(*orgFixture) any {
 		return api.OrganizationTimeZone{TimeZone: "Asia/Tokyo"}
@@ -497,6 +519,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{appRegistrationId}", to.appRegistrationID.String(),
 			"{clientSecretId}", to.clientSecretID.String(),
 			"{claimRequestId}", to.claimRequestID.String(),
+			"{membershipRequestId}", to.membershipRequestID.String(),
 			"{bindingId}", to.bindingID.String(),
 			"{keyId}", to.clientSecretKeyID.String(),
 			"{subscriptionId}", to.subscriptionID.String(),
@@ -505,7 +528,8 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
 		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}") ||
 		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
-		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
+		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{membershipRequestId}") ||
+		strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
 		strings.Contains(path, "{subscriptionId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
@@ -547,6 +571,10 @@ type orgFixture struct {
 	// request, and its justification.
 	requestedAppID, claimRequestID uuid.UUID
 	requestedAppName               string
+	// A second Team, which the member has a pending Membership request to
+	// join, and the request.
+	joinTeamID, membershipRequestID uuid.UUID
+	joinTeamName                    string
 	// The Mail connection, and the address its test email went to.
 	mail          api.SetMailConnectionRequest
 	testRecipient string
@@ -590,6 +618,7 @@ func (f *orgFixture) secrets() []string {
 		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
 		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
 		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
+		f.joinTeamID.String(), f.joinTeamName, f.membershipRequestID.String(), f.joinMessage(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
 		f.subscriptionID.String(), f.teamSubscriptionID.String(),
@@ -600,6 +629,11 @@ func (f *orgFixture) secrets() []string {
 // request.
 func (f *orgFixture) justification() string {
 	return "The " + f.teamName + " Team runs it"
+}
+
+// joinMessage is the message of each Organization's Membership request.
+func (f *orgFixture) joinMessage() string {
+	return "Let me into " + f.joinTeamName
 }
 
 // noteText is the Note each Organization keeps on its app registration.
@@ -659,6 +693,14 @@ func TestOrganizationIsolation(t *testing.T) {
 		f.teamID = h.createTeam(f.admin, f.slug, f.teamName).Id
 		wantStatus(t, h.addTeamMember(f.admin, f.slug, f.teamID, f.memberID, api.TeamRoleOwner), http.StatusCreated)
 		h.setUpMail(f)
+		// A second Team, which the member has asked to join. Bravo's member
+		// never signs in, so the request goes straight in.
+		f.joinTeamName = f.teamName + " Joiners"
+		f.joinTeamID = h.createTeam(f.admin, f.slug, f.joinTeamName).Id
+		if err := h.pool.QueryRow(t.Context(), `INSERT INTO membership_requests (organization_id, team_id, team_name, requested_by, message)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`, f.id, f.joinTeamID, f.joinTeamName, f.memberID, f.joinMessage()).Scan(&f.membershipRequestID); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Each registers one of the fake Graph's Entra tenants, which syncs.
@@ -799,7 +841,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 	// And every route open to plain members is a real route.
 	for name, routes := range map[string]map[string]bool{
 		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
-		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
+		"ClaimRoutes": httpapi.ClaimRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
 		"DigestRoutes": httpapi.DigestRoutes,
 	} {
 		for pattern := range routes {
@@ -846,6 +888,7 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'notes', (SELECT jsonb_agg(n ORDER BY n.id) FROM notes n WHERE n.organization_id = $1),
 		'claims', (SELECT jsonb_agg(c ORDER BY c.app_registration_id) FROM claims c WHERE c.organization_id = $1),
 		'claimRequests', (SELECT jsonb_agg(r ORDER BY r.id) FROM claim_requests r WHERE r.organization_id = $1),
+		'membershipRequests', (SELECT jsonb_agg(r ORDER BY r.id) FROM membership_requests r WHERE r.organization_id = $1),
 		'rotationBindings', (SELECT jsonb_agg(b ORDER BY b.id) FROM rotation_bindings b WHERE b.organization_id = $1),
 		'bindingClientSecrets', (SELECT jsonb_agg(c ORDER BY c.binding_id, c.key_id) FROM binding_client_secrets c
 			JOIN rotation_bindings b ON b.id = c.binding_id WHERE b.organization_id = $1),

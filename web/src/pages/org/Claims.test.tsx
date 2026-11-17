@@ -15,6 +15,7 @@ const payments: Team = {
   owners: [{ id: testMeWithOrgs.account.id, displayName: "Avery Operator" }],
   myRole: "owner",
   canManage: true,
+  myMembershipRequest: null,
 };
 
 const billing: Team = {
@@ -83,6 +84,8 @@ const request: ClaimRequest = {
   decidedBy: null,
   reason: null,
   automatic: false,
+  canDecide: true,
+  canCancel: true,
 };
 
 /** The toasts, once one says something. */

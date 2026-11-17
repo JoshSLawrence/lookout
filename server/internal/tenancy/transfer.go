@@ -71,7 +71,7 @@ func (s *Service) TransferOwnership(ctx context.Context, m Membership, sourceID,
 		return Transfer{}, ErrForbidden
 	}
 	var t Transfer
-	err := s.inTx(ctx, func(q *dbq.Queries) error {
+	err := s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := lockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
@@ -87,7 +87,8 @@ func (s *Service) TransferOwnership(ctx context.Context, m Membership, sourceID,
 				return err
 			}
 		}
-		return nil
+		// The target may have joined Teams to take them over.
+		return s.approveJoined(ctx, tx, q, m, m.actor())
 	})
 	if err != nil {
 		return Transfer{}, err

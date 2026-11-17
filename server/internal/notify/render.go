@@ -58,6 +58,38 @@ type ClaimRequestDecidedData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// MembershipRequestSubmittedData is what the email to a Team's owners about
+// a new Membership request says.
+type MembershipRequestSubmittedData struct {
+	OrganizationName string `json:"organizationName"`
+	TeamName         string `json:"teamName"`
+	RequestedBy      string `json:"requestedBy"`
+	// Message is the requester's message, if they wrote one.
+	Message string `json:"message,omitempty"`
+	// ToOrganizationAdmins is whether it went to the Organization admins
+	// because the Team has no Team owner.
+	ToOrganizationAdmins bool `json:"toOrganizationAdmins,omitempty"`
+	// RequestsURL is the Requests page, showing the Team's Membership
+	// requests.
+	RequestsURL string `json:"requestsUrl"`
+}
+
+// MembershipRequestDecidedData is what the email to the requester about
+// their decided Membership request says.
+type MembershipRequestDecidedData struct {
+	OrganizationName string `json:"organizationName"`
+	TeamName         string `json:"teamName"`
+	Approved         bool   `json:"approved"`
+	// Automatic is whether Lookout approved it, because someone added the
+	// requester to the Team directly.
+	Automatic bool `json:"automatic"`
+	// DecidedBy is who decided it, or added the requester.
+	DecidedBy string `json:"decidedBy"`
+	Reason    string `json:"reason,omitempty"`
+	// TeamURL is the Team's page.
+	TeamURL string `json:"teamUrl"`
+}
+
 // RotatedData is what the email about a rotated client secret says. It
 // names the client secrets by key ID; their values never reach an event.
 type RotatedData struct {
@@ -284,9 +316,13 @@ var kinds = map[Kind]kind{
 	KindMailConnectionTest:    parse("mail_connection_test", func() any { return &TestData{} }),
 	KindClaimRequestSubmitted: parse("claim_request_submitted", func() any { return &ClaimRequestSubmittedData{} }),
 	KindClaimRequestDecided:   parse("claim_request_decided", func() any { return &ClaimRequestDecidedData{} }),
-	KindRotated:               parse("rotated", func() any { return &RotatedData{} }),
-	KindRotationFailed:        parse("rotation_failed", func() any { return &RotationFailedData{} }),
-	KindConnectionRotated:     parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
+	KindMembershipRequestSubmitted: parse("membership_request_submitted", func() any {
+		return &MembershipRequestSubmittedData{}
+	}),
+	KindMembershipRequestDecided: parse("membership_request_decided", func() any { return &MembershipRequestDecidedData{} }),
+	KindRotated:                  parse("rotated", func() any { return &RotatedData{} }),
+	KindRotationFailed:           parse("rotation_failed", func() any { return &RotationFailedData{} }),
+	KindConnectionRotated:        parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
 	KindConnectionRotationFailed: parse("connection_rotation_failed", func() any {
 		return &ConnectionRotationFailedData{}
 	}),
