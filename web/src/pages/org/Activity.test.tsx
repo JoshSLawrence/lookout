@@ -89,6 +89,13 @@ const released = entry({
   details: { appRegistration: "Payroll API", team: "Billing" },
 });
 
+/** The Section that heading names. */
+function activitySection(heading: HTMLElement): HTMLElement {
+  const section = heading.closest("section");
+  if (!section) throw new Error("the Activity heading isn't in a section");
+  return section;
+}
+
 /** What every page here loads for the filters. */
 function filterOptions() {
   return [
@@ -227,7 +234,7 @@ describe("an app registration's Activity", () => {
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
 
-    const activity = await screen.findByRole("region", { name: "Activity" });
+    const activity = activitySection(await screen.findByRole("heading", { name: "Activity" }));
     const table = await within(activity).findByRole("table", { name: "Activity of Payroll API" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
     expect(within(activity).getByRole("status")).toHaveTextContent("2 entries.");
@@ -264,7 +271,7 @@ describe("an app registration's Activity", () => {
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     expect(await screen.findByRole("heading", { name: "Payroll API" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Activity" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Activity" })).not.toBeInTheDocument();
     expect(asked).toBe(false);
   });
 });

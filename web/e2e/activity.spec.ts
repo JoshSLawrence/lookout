@@ -105,12 +105,16 @@ test("a Team member reads the Team's Activity and its app registration's, until 
 
   // And the app registration's, at the end of its page.
   await dana.goto(appURL);
-  const appActivity = dana.getByRole("region", { name: "Activity" });
+  const activityHeading = dana.getByRole("heading", { name: "Activity", exact: true, level: 2 });
+  const appActivity = dana.locator("section").filter({ has: activityHeading });
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
   await appActivity.getByRole("combobox", { name: "Team" }).selectOption({ label: team });
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
-  const heading = await appActivity.getAttribute("aria-labelledby");
-  expect(await axeViolations(dana, `section[aria-labelledby="${heading ?? ""}"]`)).toEqual([]);
+  // Marked, so axe checks only the Activity Section.
+  await appActivity.evaluate((el) => {
+    el.setAttribute("data-e2e", "app-registration-activity");
+  });
+  expect(await axeViolations(dana, '[data-e2e="app-registration-activity"]')).toEqual([]);
 
   // Releasing it takes Dana's access to its Activity with it, though the
   // Team's Activity still has the claim.
@@ -125,7 +129,7 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   );
   await dana.reload();
   await expect(dana.getByRole("heading", { name: "Contoso HR Portal" })).toBeVisible();
-  await expect(dana.getByRole("region", { name: "Activity" })).toHaveCount(0);
+  await expect(activityHeading).toHaveCount(0);
   await dana.goto(teamURL);
   await dana.getByRole("tab", { name: "Activity" }).click();
   await expect(teamActivity.getByRole("row", { name: claimed })).toBeVisible();

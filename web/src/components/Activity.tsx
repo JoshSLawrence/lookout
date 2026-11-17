@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import {
   activityQuery,
@@ -24,27 +24,21 @@ interface ActivityFilterOptions {
 
 /**
  * An Activity: the part of the audit log related to one Team or one app
- * registration, newest first, in a Card, with the audit log's filters less
- * the ones it fixes. The filters live in the Card, not the URL.
+ * registration, newest first, with the audit log's filters less the ones it
+ * fixes. The filters live here, not in the URL. Its page puts it in a Card
+ * or a Section.
  */
-export function ActivityCard({
+export function ActivityLog({
   orgSlug,
-  title,
-  description,
   label,
   of,
   options,
-  className,
 }: {
   orgSlug: string;
-  /** The Card's heading. Without one, the description opens its body. */
-  title?: string;
-  description: ReactNode;
   /** The table's name, such as Activity of Payments. */
   label: string;
   of: ActivityOf;
   options: ActivityFilterOptions;
-  className?: string;
 }) {
   const [filters, setFilters] = useState<AuditFilters>({});
   // The filter's options. Each one that doesn't load just isn't offered.
@@ -61,13 +55,7 @@ export function ActivityCard({
   });
 
   return (
-    <Card
-      className={className}
-      region={title !== undefined}
-      title={title}
-      description={title !== undefined ? description : undefined}
-    >
-      {title === undefined && <p className="mb-3 max-w-[72ch] text-sm text-fg-2">{description}</p>}
+    <>
       <AuditFilterBar
         label={`Filter the ${label}`}
         orgSlug={orgSlug}
@@ -88,14 +76,14 @@ export function ActivityCard({
           }}
         />
       )}
-    </Card>
+    </>
   );
 }
 
 /**
- * A Team's Activity: its own audit entries, such as changes to its
- * membership and settings, its claims and releases, and what happened to
- * the app registrations it claimed meanwhile. For its Team members and
+ * A Team's Activity, in a Card: its own audit entries, such as changes to
+ * its membership and settings, its claims and releases, and what happened
+ * to the app registrations it claimed meanwhile. For its Team members and
  * Organization admins.
  */
 export function TeamActivity({
@@ -107,21 +95,21 @@ export function TeamActivity({
 }) {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
   return (
-    <ActivityCard
-      orgSlug={orgSlug}
-      description={
-        <>
-          What happened to {team.name}: its members and settings, its claims and releases, and its
-          app registrations while it claimed them. Entries can’t be edited or deleted.
-        </>
-      }
-      label={`Activity of ${team.name}`}
-      of={{ teamId: team.id }}
-      options={{
-        entraTenants: tenants.data?.map((t) => ({ value: t.tenantId, label: t.displayName })),
-        appRegistrations: true,
-        appRegistrationTeamId: team.id,
-      }}
-    />
+    <Card>
+      <p className="mb-3 max-w-[72ch] text-sm text-fg-2">
+        What happened to {team.name}: its members and settings, its claims and releases, and its app
+        registrations while it claimed them. Entries can’t be edited or deleted.
+      </p>
+      <ActivityLog
+        orgSlug={orgSlug}
+        label={`Activity of ${team.name}`}
+        of={{ teamId: team.id }}
+        options={{
+          entraTenants: tenants.data?.map((t) => ({ value: t.tenantId, label: t.displayName })),
+          appRegistrations: true,
+          appRegistrationTeamId: team.id,
+        }}
+      />
+    </Card>
   );
 }

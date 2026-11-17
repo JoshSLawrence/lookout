@@ -238,10 +238,10 @@ describe("self-rotation", () => {
       ),
     );
     renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
-    const own = (await screen.findByText("the connection’s own")).parentElement;
+    const own = (await screen.findByText("the connection’s own")).closest("tr");
     if (!own) throw new Error("no row for the connection's client secret");
     expect(within(own).getByText("Self-rotated")).toBeInTheDocument();
-    const other = screen.getByText("added by hand").parentElement;
+    const other = screen.getByText("added by hand").closest("tr");
     if (!other) throw new Error("no row for the other client secret");
     expect(within(other).getByText("Unmanaged")).toBeInTheDocument();
   });
