@@ -212,3 +212,70 @@ func TestMigrateRefusesAMissingOrOwnerAppRole(t *testing.T) {
 		}
 	}
 }
+
+// An app role that owns a table makes migrate's grants fail. migrate must
+// say what's wrong with the app role, not blame the role it connects as.
+func TestMigrateNamesTheAppRoleThatOwnsATable(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	if _, err := d.Admin.Exec(ctx, "CREATE TABLE app_owned (id int)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Admin.Exec(ctx, "ALTER TABLE app_owned OWNER TO "+pgx.Identifier{d.AppRole}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler))
+	if err == nil || !strings.Contains(err.Error(), "owns 1 database object, table app_owned, or is a member of its owner") ||
+		strings.Contains(err.Error(), "check that migrate connects as") {
+		t.Errorf("Migrate = %v, want it to say the app role owns 1 database object, and not blame the role migrate connects as", err)
+	}
+}
+
+// A superuser app role that also owns the database can't be fixed by
+// moving ownership alone: the advice is a new role that is no superuser.
+func TestMigrateAdvisesANewRoleForASuperuserThatOwnsTheDatabase(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	app := pgx.Identifier{d.AppRole}.Sanitize()
+	for _, stmt := range []string{
+		"ALTER ROLE " + app + " SUPERUSER",
+		"ALTER DATABASE " + pgx.Identifier{d.Name}.Sanitize() + " OWNER TO " + app,
+	} {
+		if _, err := d.Admin.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler))
+	if err == nil || !strings.Contains(err.Error(), "is a superuser") || !strings.Contains(err.Error(), "neither a superuser") {
+		t.Errorf("Migrate = %v, want it to advise a new role that is neither a superuser nor an owner", err)
+	}
+}
+
+// If worker stops mid-reindex, River leaves an invalid _ccnew index that
+// only the owner role may drop, and skips reindexing while it's there, so
+// migrate drops it.
+func TestMigrateDropsLeftoverReindexArtifacts(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	// A unique index on duplicate kinds fails to build, which leaves it
+	// invalid, as a stopped REINDEX CONCURRENTLY does.
+	if _, err := d.Owner.Exec(ctx, "INSERT INTO river_job (args, kind, max_attempts) VALUES ('{}', 'x', 1), ('{}', 'x', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Owner.Exec(ctx, "CREATE UNIQUE INDEX CONCURRENTLY river_job_kind_ccnew ON river_job (kind)"); err == nil {
+		t.Fatal("building the unique index succeeded, want it to fail and leave an invalid index")
+	}
+	if _, err := d.App.Exec(ctx, "DROP INDEX CONCURRENTLY river_job_kind_ccnew"); err == nil {
+		t.Fatal("the app role dropped the reindex artifact, want insufficient_privilege")
+	}
+	if err := db.Migrate(ctx, d.Owner, d.AppRole, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	var left bool
+	if err := d.Owner.QueryRow(ctx, "SELECT to_regclass('river_job_kind_ccnew') IS NOT NULL").Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left {
+		t.Error("Migrate left the reindex artifact river_job_kind_ccnew, want it dropped")
+	}
+}

@@ -24,10 +24,11 @@ ORDER BY accounts.id;
 
 -- name: ListTeamOwnerRecipients :many
 -- One of the Organization's Teams' Team owners, as notification
--- recipients, as for ListOrganizationAdminRecipients.
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
+-- recipients, as for ListOrganizationAdminRecipients, and the Team's name.
+SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, teams.name AS team_name
 FROM team_members
 JOIN accounts ON accounts.id = team_members.account_id
+JOIN teams ON teams.id = team_members.team_id
 WHERE team_members.organization_id = $1 AND team_members.team_id = $2 AND team_members.role = 'owner'
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
 ORDER BY accounts.id;
@@ -36,10 +37,10 @@ ORDER BY accounts.id;
 SELECT * FROM notification_events WHERE id = $1;
 
 -- name: InsertNotificationDelivery :exec
--- Records that the event goes to a person. A second path to the same person
--- changes nothing.
-INSERT INTO notification_deliveries (event_id, organization_id, recipient, recipient_key)
-VALUES ($1, $2, $3, $4)
+-- Records that the event goes to a person, and why. A second path to the
+-- same person changes nothing.
+INSERT INTO notification_deliveries (event_id, organization_id, recipient, recipient_key, reason, reason_team)
+VALUES ($1, $2, $3, $4, sqlc.narg(reason), sqlc.narg(reason_team))
 ON CONFLICT ON CONSTRAINT notification_deliveries_event_recipient_key DO NOTHING;
 
 -- name: ListPendingDeliveries :many

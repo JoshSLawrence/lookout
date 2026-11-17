@@ -1,0 +1,34 @@
+Lookout · Contoso
+
+A Rotation binding of Payroll API is failing
+============================================
+
+Lookout couldn’t rotate the client secret of the app registration
+Payroll API, claimed by the Payments Team, into the Key Vault secret
+payroll-client-secret. It has failed 5 times in a row, so the Rotation
+binding is now failing.
+
+  Writes to                      payroll-client-secret
+                                 https://contoso-payments.vault.azure.net/
+  Current client secret expires  2 Dec 2026, 09:30 UTC
+
+What went wrong, and what to do:
+Key Vault answered HTTP 403 (Forbidden): the Entra connection of Contoso
+can't set secrets in contoso-payments.
+Grant it the Key Vault Secrets Officer role on the vault, or add it to
+an access policy with Set on secrets, then force a rotation.
+
+Nothing using the current client secret breaks before it expires, but
+fix this before then. Lookout keeps trying. Once it’s fixed, you can
+force a rotation from the app registration’s page.
+
+Open the app registration:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team. Ask a Team
+owner to change the Payments Team’s Recipients.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

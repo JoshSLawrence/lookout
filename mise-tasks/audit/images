@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+#MISE description="Scan the server and web images with Trivy, failing on a HIGH or CRITICAL vulnerability that has a fix, and check they run as non-root"
+#USAGE flag "--no-build" help="Scan the images that already exist instead of building them, as CI does after building them"
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+# shellcheck source=mise-tasks/.lib/lookout.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
+require_cmd trivy "Run 'mise install trivy'."
+use_worktree_image_tag
+
+# api, worker and migrate all run the server image.
+tag="${LOOKOUT_IMAGE_TAG:-dev}"
+images=(
+  "ghcr.io/joshslawrence/lookout-server:${tag}"
+  "ghcr.io/joshslawrence/lookout-web:${tag}"
+)
+
+if [[ "${usage_no_build:-false}" != "true" ]]; then
+  log_step "Building the images"
+  run docker compose build migrate web
+fi
+
+failures=0
+for image in "${images[@]}"; do
+  docker image inspect "$image" >/dev/null 2>&1 ||
+    die "Image $image doesn't exist. Run this task without --no-build to build it."
+
+  log_step "Non-root user: $image"
+  user="$(docker image inspect --format '{{.Config.User}}' "$image")"
+  case "${user%%:*}" in
+  "" | root | 0)
+    log_error "$image runs as '${user:-root}'. Set a non-root USER in its Dockerfile's final stage."
+    failures=$((failures + 1))
+    ;;
+  *) log_ok "$image runs as $user" ;;
+  esac
+
+  # Only vulnerabilities that have a fix fail the scan: the others can't be
+  # acted on until the base image or the package publishes one. Secrets
+  # baked into a layer fail it too.
+  log_step "Trivy: $image"
+  rc=0
+  try rc run trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
+    --exit-code 1 --no-progress "$image"
+  if [[ "$rc" -ne 0 ]]; then
+    log_error "$image has a HIGH or CRITICAL finding with a fix (see above). Bump the base image digest or the package named, then rebuild."
+    failures=$((failures + 1))
+  fi
+done
+
+[[ "$failures" -eq 0 ]] || die "$failures image check(s) failed. See the errors above."
+log_ok "Images run as non-root and have no fixable HIGH or CRITICAL vulnerabilities"

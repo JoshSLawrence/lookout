@@ -1,0 +1,17 @@
+{{define "content" -}}
+{{template "deftable" (deftable "Client secret"
+  (row "Client secret" "text" "payroll-prod")
+  (row "Key ID" "mono" "5f0c0000-0000-4000-8000-000000000001")
+  (row "Hint" "mono" "Ab1")
+  (and .Absent (row "Absent" "text" .Absent))
+  (row "Expires" "text" "2 Dec 2026, 09:30 UTC")
+  (row "Writes to" "strong-with-sub" "payroll-client-secret" "https://contoso-payments.vault.azure.net/"))}}
+{{template "deftable" (deftable "Rotation binding" (row "Binding" "strong-with-sub" "payroll-reporting-client-secret-with-a-long-name" "https://contoso-reporting-and-analytics.vault.azure.net/"))}}
+{{template "deftable" (deftable "Paused Rotation bindings"
+  (bindingRows "Rotation binding" .Bindings)
+  (row "Restore by" "text" "16 Dec 2026, 09:46 UTC"))}}
+{{template "deftable" (deftable .Hostile
+  (row .Hostile "text" .Hostile)
+  (row "Key ID" "mono" .Hostile)
+  (row "Writes to" "strong-with-sub" .Hostile .Hostile))}}
+{{- end}}

@@ -89,6 +89,9 @@ type Filter struct {
 	// HasExpiredClientSecrets keeps those with (true) or without (false) a
 	// client secret that has expired, other than a superseded one.
 	HasExpiredClientSecrets *bool
+	// HasOrphanedClientSecrets keeps those with (true) or without (false)
+	// an orphaned client secret Lookout found and left in Entra.
+	HasOrphanedClientSecrets *bool
 	// WriteAccess keeps those Lookout can (true) or can't (false) rotate
 	// client secrets on. In an Owned-only Entra tenant that's whether
 	// Lookout is one of its Entra owners.
@@ -114,6 +117,11 @@ type Filter struct {
 	// ClientSecret keeps the app registration with this client secret, by
 	// app registration and key ID.
 	ClientSecret *ClientSecretRef
+	// WithoutConnectionApps leaves out connection app registrations, an
+	// Entra connection's or the Mail connection's: Lookout rotates their
+	// client secrets itself, and emails about them go to Organization
+	// admins, never to Subscriptions.
+	WithoutConnectionApps bool
 }
 
 // ClientSecretRef names one client secret: its app registration's ID in
@@ -315,6 +323,14 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 			"EXISTS (SELECT 1 FROM client_secrets x WHERE x.app_registration_id = a.id AND x.end_at <= @now AND " +
 			fmt.Sprintf(notSuperseded, "x") + ")")
 	}
+	if f.HasOrphanedClientSecrets != nil {
+		// Read through client_secret_view, which says whether each one found
+		// orphaned still is: neither managed nor superseded since.
+		q.add(either(*f.HasOrphanedClientSecrets, "", "NOT ") +
+			"EXISTS (SELECT 1 FROM orphaned_client_secrets o JOIN client_secret_view x" +
+			" ON x.app_registration_id = o.app_registration_id AND x.key_id = o.key_id" +
+			" WHERE o.app_registration_id = a.id AND x.orphaned)")
+	}
 	if f.WriteAccess != nil {
 		q.add(either(*f.WriteAccess, "a.write_access", "NOT a.write_access"))
 	}
@@ -341,6 +357,9 @@ func (f Filter) buildRule(q *listQuery) {
 	}
 	if f.NamePattern != "" {
 		q.add(`a.sort_name LIKE subscription_like_pattern(@name_pattern::text) ESCAPE '\'`, "name_pattern", f.NamePattern)
+	}
+	if f.WithoutConnectionApps {
+		q.add("NOT a.is_entra_connection AND NOT a.is_mail_connection")
 	}
 	if f.ClientSecret != nil {
 		q.add(`a.id = @client_secret_app_registration_id AND EXISTS (SELECT 1 FROM client_secrets x

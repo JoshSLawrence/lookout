@@ -1,0 +1,28 @@
+Lookout · Contoso
+
+The Payments Team wants to claim Fabrikam Connector
+===================================================
+
+Sam Rivera asked for the Payments Team to claim the app registration
+Fabrikam Connector. They aren’t one of its Entra owners, so an
+Organization admin must approve or deny the request.
+
+  Team              Payments
+  App registration  Fabrikam Connector
+  Requested by      Sam Rivera
+
+Justification:
+Payments runs the nightly Fabrikam reconciliation job that signs in with
+this app registration.
+We need its client secret rotated into our vault before the January
+audit.
+
+Open the Requests page:
+https://lookout.contoso.example/o/contoso/requests
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

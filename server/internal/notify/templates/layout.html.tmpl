@@ -1,18 +1,107 @@
+{{- /*
+The frame of every HTML email: docs/design/email.md §3.3–3.10.
+
+render executes "layout" with an emailView: .Subject, .To, .Reason,
+.OrganizationName and .BaseURL for the frame, and .Data, the kind's data,
+for its "content" (and, optionally, "preheader") templates, which call the
+partials in components.html.tmpl.
+
+Colours are inline light hex values from emailTokens (tokens.go). Every
+element with one carries the emailClasses class that sets the same property
+to the same token, so the <style> blocks can switch it to the dark value.
+Layout tables have role="presentation". A table whose cell has a border and
+a border-radius sets border-collapse:separate, or browsers square the
+corners.
+*/ -}}
 {{define "layout" -}}
 <!doctype html>
-<html lang="en">
+<html lang="en" dir="ltr" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="x-apple-disable-message-reformatting">
+    <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+    <meta name="color-scheme" content="light dark">
+    <meta name="supported-color-schemes" content="light dark">
+    <title>{{.Subject}}</title>
+    {{msoHead}}
+    <style>
+      :root { color-scheme: light dark; supported-color-schemes: light dark; }
+      body { margin: 0; padding: 0; width: 100% !important; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+      table { border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+      a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; }
+      @media (max-width: 480px) {
+        .lo-gutter { padding-left: 16px !important; padding-right: 16px !important; }
+        .lo-card { padding: 20px 16px !important; }
+        .lo-btn-table { width: 100% !important; }
+        .lo-btn-label { display: block !important; text-align: center !important; }
+        .lo-stack { display: block !important; width: auto !important; text-align: left !important; }
+        .lo-aside { padding: 2px 0 0 !important; white-space: normal !important; }
+        .lo-when { display: block !important; width: auto !important; padding: 10px 0 0 !important; border-bottom: 0 !important; }
+        .lo-event { display: block !important; padding: 2px 0 10px !important; }
+      }
+      @media (prefers-color-scheme: dark) {
+        {{- range darkRules}}
+        .{{.Class}} { {{range .Decls}}{{.Property}}: {{.Value}} !important; {{end}}}
+        {{- end}}
+      }
+    </style>
+    {{- /* Outlook's selectors, in a block of their own: a client that
+    rejects one attribute selector may drop the block it's in. */}}
+    <style>
+      {{- range outlookTextRules}}
+      [data-ogsc] .{{.Class}} { {{range .Decls}}{{.Property}}: {{.Value}} !important; {{end}}}
+      {{- end}}
+      {{- range outlookBackgroundRules}}
+      [data-ogsb] .{{.Class}} { {{range .Decls}}{{.Property}}: {{.Value}} !important; {{end}}}
+      {{- end}}
+    </style>
   </head>
-  <body style="margin:0;padding:24px;background:#f5f5f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1c1917;">
-    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e7e5e4;border-radius:8px;padding:24px;">
-      <p style="margin:0 0 16px;font-weight:600;color:#c2410c;">Lookout</p>
-      {{template "content" .}}
+  <body class="lo-bg" style="margin:0;padding:0;background-color:#f7f5f2;" bgcolor="#f7f5f2">
+    {{- if .HasPreheader}}
+    <div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">{{template "preheader" .Data}}{{preheaderFill}}</div>
+    {{- end}}
+    <div role="article" aria-roledescription="email" aria-label="{{.Subject}}" lang="en" dir="ltr">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-bg" style="width:100%;background-color:#f7f5f2;" bgcolor="#f7f5f2">
+        <tr>
+          <td align="center" class="lo-gutter" style="padding:24px;">
+            {{msoOpen}}
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;margin:0 auto;border-collapse:separate;">
+              <tr>
+                <td style="padding:0 4px 14px;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                    <tr>
+                      {{- /* The mark is an inline (CID) image render attaches
+                      to every email. Where images are blocked, the tile behind
+                      it shows instead. Its alt is empty: the wordmark beside
+                      it already says "Lookout", so a screen reader would say
+                      it twice. */}}
+                      <td width="28" height="28" valign="middle" class="lo-mark" style="width:28px;height:28px;border-radius:7px;background-color:#ea580c;" bgcolor="#ea580c"><img src="cid:lookout-mark" width="28" height="28" alt="" style="display:block;width:28px;height:28px;border:0;border-radius:7px;"></td>
+                      <td valign="middle" class="lo-fg" style="padding-left:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:20px;font-weight:600;letter-spacing:-0.01em;color:#1c1917;">Lookout</td>
+                      <td valign="middle" align="right" class="lo-fg3" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:16px;font-weight:500;color:#6f685f;">{{.OrganizationName}}</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+              <tr>
+                <td class="lo-card lo-fg" style="background-color:#ffffff;border:1px solid #e4e1dc;border-radius:14px;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:22px;color:#1c1917;text-align:left;" bgcolor="#ffffff">
+                  {{template "content" .Data}}
+                </td>
+              </tr>
+              <tr>
+                <td class="lo-fg3" style="padding:16px 4px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6f685f;text-align:left;">
+                  Lookout sent this to {{.To}} through {{.OrganizationName}}’s Mail connection{{with .Reason.Because}} {{.}}{{end}}.{{with .Reason.Advice}} {{.}}{{end}}
+                  {{- if or .FooterLink.URL .BaseURL}}<br>
+                  {{if .FooterLink.URL}}<a class="lo-link" href="{{.FooterLink.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.FooterLink.Label}}</a>{{if .BaseURL}} · {{end}}{{end}}{{if .BaseURL}}<a class="lo-link" href="{{.BaseURL}}{{manageNotificationsPath}}" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a> · <a class="lo-link" href="{{.BaseURL}}" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>{{end}}
+                  {{- end}}
+                </td>
+              </tr>
+            </table>
+            {{msoClose}}
+          </td>
+        </tr>
+      </table>
     </div>
-    <p style="max-width:560px;margin:16px auto 0;font-size:12px;color:#78716c;">
-      Lookout sent this email through your Organization’s Mail connection.
-    </p>
   </body>
 </html>
 {{- end}}

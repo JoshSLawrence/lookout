@@ -16,7 +16,8 @@ import { Card, ErrorAlert } from "./ui";
 
 /** Which of the audit log's filters an Activity offers, besides action and actor. */
 interface ActivityFilterOptions {
-  teams?: FilterOption[];
+  /** Whether to offer the Team search. */
+  teams?: boolean;
   entraTenants?: FilterOption[];
   /** Whether to offer the app registration search, and of which Team's. */
   appRegistrations?: boolean;

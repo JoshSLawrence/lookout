@@ -28,28 +28,32 @@ import { DeliveriesPage } from "./pages/org/DeliveriesPage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { validateMasterListSearch, type MasterListSearch } from "./pages/org/masterListSearch";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
-import { InvitationsPage } from "./pages/org/InvitationsPage";
 import { MailConnectionPage } from "./pages/org/MailConnectionPage";
 import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
+import { validateMembersSearch, type MembersSearch } from "./pages/org/membersSearch";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
 import { RequestsPage } from "./pages/org/RequestsPage";
 import { SubscriptionsPage } from "./pages/org/SubscriptionsPage";
 import { OrgLayout } from "./pages/org/OrgLayout";
 import { TeamPage } from "./pages/org/TeamPage";
+import { validateTeamsSearch, type TeamsSearch } from "./pages/org/teamsSearch";
+import { validateTeamSearch, type TeamSearch } from "./teamSearch";
 import { TeamsPage } from "./pages/org/TeamsPage";
 import { PlatformAuditPage } from "./pages/platform/PlatformAuditPage";
 import { PlatformLayout } from "./pages/platform/PlatformLayout";
 import { PlatformOperatorsPage } from "./pages/platform/PlatformOperatorsPage";
 import { PlatformOrganizationsPage } from "./pages/platform/PlatformOrganizationsPage";
 import { SignInPage } from "./pages/SignInPage";
+import { validateRequestsSearch, type RequestsSearch } from "./requests";
 import {
   browser,
   claimAutoSignIn,
   clearAutoSignInGuard,
+  returnToPath,
   signedOutHere,
-  signInPath,
+  signInURL,
   type SignInSearch,
 } from "./signIn";
 import { validateSubscriptionDraft, type SubscriptionDraft } from "./subscriptions";
@@ -62,10 +66,10 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: Outlet,
 });
 
-// Without a session, every page lands here. It starts sign-in straight
-// away, unless the person just signed out, there's an error to show, such
-// as too_many_attempts, or this tab already tried a moment ago (see
-// claimAutoSignIn).
+// Without a session, every page lands here, with the page in returnTo, so
+// sign-in returns there. It starts sign-in straight away, unless the person
+// just signed out, there's an error to show, such as too_many_attempts, or
+// this tab already tried a moment ago (see claimAutoSignIn).
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
@@ -77,22 +81,24 @@ const signInRoute = createRoute({
       error: typeof search.error === "string" ? search.error : undefined,
       retryAfter: Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
       signedOut: search.signedOut === true || search.signedOut === "true" ? true : undefined,
+      notice: search.notice === "sign_in_approved" ? "sign_in_approved" : undefined,
+      returnTo: returnToPath(search.returnTo),
     };
   },
   beforeLoad: ({ search }) => {
     const signingIn = claimAutoSignIn(search);
-    if (signingIn) browser.replace(signInPath);
+    if (signingIn) browser.replace(signInURL(search.returnTo));
     return { signingIn };
   },
   component: SignInPage,
 });
 
 // Every route under this one needs a signed-in Account. Without one, it
-// redirects to the sign-in page.
+// redirects to the sign-in page, which returns here once signed in.
 const signedInRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "signed-in",
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, location }) => {
     try {
       // Reuses the signed-in Account if it has already loaded.
       await context.queryClient.query({ ...meQuery, staleTime: "static" });
@@ -101,7 +107,10 @@ const signedInRoute = createRoute({
       if (error instanceof UnauthorizedError) {
         redirect({
           to: "/sign-in",
-          search: signedOutHere() ? { signedOut: true } : {},
+          search: {
+            signedOut: signedOutHere() ? true : undefined,
+            returnTo: returnToPath(location.pathname + location.searchStr),
+          },
           throw: true,
         });
       }
@@ -171,10 +180,13 @@ const appRegistrationRoute = createRoute({
   component: AppRegistrationPage,
 });
 
+// The member directory and the Invitations, for Organization admins, in
+// tabs. The open tab lives in the URL, so a link can open Invitations.
 const membersRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/members",
   staticData: { crumb: "Members" },
+  validateSearch: (search: Record<string, unknown>): MembersSearch => validateMembersSearch(search),
   component: MembersPage,
 });
 
@@ -185,10 +197,13 @@ const memberRoute = createRoute({
   component: MemberPage,
 });
 
+// The Teams page. Its search and Your Teams / All Teams toggle live in the
+// URL, so a reload keeps them.
 const teamsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/teams",
   staticData: { crumb: "Teams" },
+  validateSearch: (search: Record<string, unknown>): TeamsSearch => validateTeamsSearch(search),
   component: TeamsPage,
 });
 
@@ -196,14 +211,23 @@ const teamRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/teams/$teamId",
   staticData: { crumb: TeamCrumb, crumbParent: teamsRoute },
+  validateSearch: (search: Record<string, unknown>): TeamSearch => validateTeamSearch(search),
   component: TeamPage,
 });
 
+// Invitations were a page of their own; they're now a tab of Members.
 const invitationsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/invitations",
-  staticData: { crumb: "Invitations" },
-  component: InvitationsPage,
+  beforeLoad: ({ params }) => {
+    redirect({
+      to: "/o/$orgSlug/members",
+      params: { orgSlug: params.orgSlug },
+      search: { tab: "invitations" },
+      replace: true,
+      throw: true,
+    });
+  },
 });
 
 const entraTenantsRoute = createRoute({
@@ -245,11 +269,14 @@ const subscriptionsRoute = createRoute({
   component: SubscriptionsPage,
 });
 
-// The Requests view, for Organization admins.
+// The Requests view, for every member. Its tab and filters live in the
+// URL, so a link can open one Team's requests to join it.
 const requestsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/requests",
   staticData: { crumb: "Requests" },
+  validateSearch: (search: Record<string, unknown>): RequestsSearch =>
+    validateRequestsSearch(search),
   component: RequestsPage,
 });
 

@@ -1,16 +1,22 @@
-Rotated: {{.Connection}}
+{{define "title"}}Lookout rotated the client secret of {{.Connection}}{{end}}
 
-Lookout rotated the client secret of {{.Connection}} in
-{{.OrganizationName}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}}{{end}}.
+{{- define "body" -}}
+Lookout now uses the new client secret{{if .AppRegistrationName}} of the app registration {{.AppRegistrationName}}{{end}}, which it keeps encrypted. It expires on {{date .ExpiresAt}}.
 
-Lookout now uses the new client secret (key ID {{.NewKeyID}}), which it
-keeps encrypted. It expires {{date .ExpiresAt}}.
-{{if .SupersededKeyID}}
-The client secret it replaced (key ID {{.SupersededKeyID}}) is superseded: it
-stays valid until it expires, and then Lookout removes it from the app
-registration.
-{{end}}{{if .SettingsURL}}
-Open the connection's settings:
+{{deflist
+  (row "Connection" "text" (withoutArticle .Connection))
+  (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
+  (row "New key ID" "mono" .NewKeyID)
+  (row "Expires" "text" (date .ExpiresAt))
+  (and .SupersededKeyID (row "Superseded key ID" "mono" .SupersededKeyID))}}
+{{- if .SupersededKeyID}}
 
+{{h2 "What happens next"}}
+The client secret it replaced is superseded: it stays valid until it expires, and then Lookout removes it from the app registration.
+{{- end}}
+{{- if .SettingsURL}}
+
+Open the connection’s settings:
 {{.SettingsURL}}
-{{end}}
+{{- end}}
+{{- end}}
