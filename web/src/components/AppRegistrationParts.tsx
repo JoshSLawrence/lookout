@@ -1,4 +1,5 @@
 import { Popover } from "radix-ui";
+import type { ReactNode } from "react";
 
 import type { AppRegistration, ClientSecret } from "../api/client";
 import {
@@ -7,6 +8,7 @@ import {
   describeCleanup,
   describeExpiry,
   expiryTone,
+  selfRotationShortLabel,
   selfRotationStatusLabel,
   selfRotationTone,
 } from "../labels";
@@ -94,7 +96,7 @@ function statusPills(app: AppRegistration): StatusPill[] {
             : 5;
     pills.push({
       label: `Self-rotation: ${selfRotationStatusLabel[sr.status]}`,
-      short: selfRotationStatusLabel[sr.status],
+      short: selfRotationShortLabel[sr.status],
       tone,
       dot: true,
       rank,
@@ -139,37 +141,71 @@ export function RowPills({ app }: { app: AppRegistration }) {
         <RowPillText pill={first} />
       </Pill>
       {rest.length > 0 && (
-        <Popover.Root>
-          <Popover.Trigger asChild>
-            <button
-              type="button"
-              aria-label={`${String(rest.length)} more: ${others}`}
-              className={cx(
-                "h-[22px] shrink-0 cursor-pointer rounded-pill bg-neutral-soft px-1.5 text-[11.5px] font-medium text-neutral-soft-fg hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                controlMotion,
-              )}
-            >
-              +{rest.length}
-            </button>
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Content
-              side="bottom"
-              align="start"
-              sideOffset={6}
-              aria-label={`More about ${app.displayName}`}
-              className="z-50 flex max-w-72 flex-col items-start gap-1.5 rounded-md border border-border bg-surface p-2.5 shadow-md data-[state=open]:animate-fade-in"
-            >
-              {rest.map((p) => (
-                <Pill key={p.label} tone={p.tone} dot={p.dot}>
-                  {p.label}
-                </Pill>
-              ))}
-            </Popover.Content>
-          </Popover.Portal>
-        </Popover.Root>
+        <PopoverButton
+          label={`${String(rest.length)} more: ${others}`}
+          popoverLabel={`More about ${app.displayName}`}
+          className="h-[22px] shrink-0 rounded-pill bg-neutral-soft px-1.5 text-[11.5px] font-medium text-neutral-soft-fg hover:bg-surface-3"
+          content={rest.map((p) => (
+            <Pill key={p.label} tone={p.tone} dot={p.dot}>
+              {p.label}
+            </Pill>
+          ))}
+        >
+          +{rest.length}
+        </PopoverButton>
       )}
     </>
+  );
+}
+
+/**
+ * A short answer that, clicked, tapped or pressed, shows more in a popover,
+ * such as "+2" for the pills a row has no room for. Its accessible name
+ * says what the popover does.
+ */
+export function PopoverButton({
+  label,
+  popoverLabel,
+  className,
+  content,
+  children,
+}: {
+  /** The button's accessible name, the full answer. */
+  label: string;
+  /** The popover's accessible name. */
+  popoverLabel: string;
+  className?: string;
+  content: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className={cx(
+            "cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+            controlMotion,
+            className,
+          )}
+        >
+          {children}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          aria-label={popoverLabel}
+          className="z-50 flex max-w-72 flex-col items-start gap-1.5 rounded-md border border-border bg-surface p-2.5 text-[13px] whitespace-normal text-fg shadow-md data-[state=open]:animate-fade-in"
+        >
+          {content}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

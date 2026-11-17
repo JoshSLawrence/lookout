@@ -1,15 +1,30 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
-import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import type { AppRegistration, AppRegistrationFilters, EntraTenant, Team } from "../../api/client";
 import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamsQuery } from "../../api/queries";
-import { RowPills, Credentials, ExpiryPill } from "../../components/AppRegistrationParts";
+import {
+  Credentials,
+  ExpiryPill,
+  PopoverButton,
+  RowPills,
+} from "../../components/AppRegistrationParts";
 import { ClaimActions } from "../../components/Claims";
 import {
   Button,
   Cell,
+  DefinitionList,
   EmptyState,
   ErrorAlert,
   Expander,
@@ -26,9 +41,10 @@ import {
   pageWidth,
   stickyActions,
   stickyActionsHead,
+  type Definition,
   type Column,
 } from "../../components/ui";
-import { controlFocus, controlMotion } from "../../components/ui/styles";
+import { controlFocus, controlMotion, toneStyles } from "../../components/ui/styles";
 import { isConnection, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { isFiltered, validateMasterListSearch, type MasterListSearch } from "./masterListSearch";
@@ -133,17 +149,64 @@ export function AppRegistrationsPage() {
   );
 }
 
-const columns: Column[] = [
-  { label: "Expand", hidden: true, className: "w-9" },
-  { label: "Name", className: "w-full" },
-  "Entra tenant",
-  "Team",
-  // Two-word headings may wrap, to spare the width a one-line row needs.
-  { label: "Client secrets", kind: "num", className: "whitespace-normal!" },
-  "Next expiry",
-  { label: "Write access", className: "whitespace-normal!" },
-  { label: "Actions", hidden: true, kind: "actions", className: stickyActionsHead },
-];
+/**
+ * Which columns the list has room for. Name with its pill, and the actions,
+ * always show. The rest go, least important first, as the list narrows,
+ * and the expanded row shows them instead; on a phone the next expiry goes
+ * under the name.
+ */
+interface Layout {
+  tenant: boolean;
+  team: boolean;
+  count: boolean;
+  expiry: boolean;
+  writeAccess: boolean;
+}
+
+function layoutFor(width: number): Layout {
+  // Unmeasured, such as before the first layout, assume room for all.
+  const w = width === 0 ? Number.POSITIVE_INFINITY : width;
+  return {
+    team: w >= 940,
+    count: w >= 940,
+    tenant: w >= 800,
+    expiry: w >= 640,
+    writeAccess: w >= 640,
+  };
+}
+
+function columnsFor(layout: Layout): Column[] {
+  return [
+    { label: "Expand", hidden: true, className: "w-9" },
+    { label: "Name", className: "w-full" },
+    ...(layout.tenant ? ["Entra tenant"] : []),
+    ...(layout.team ? ["Team"] : []),
+    // Two-word headings may wrap, to spare the width a one-line row needs.
+    ...(layout.count
+      ? [{ label: "Client secrets", kind: "num" as const, className: "whitespace-normal!" }]
+      : []),
+    ...(layout.expiry ? ["Next expiry"] : []),
+    ...(layout.writeAccess ? [{ label: "Write access", className: "whitespace-normal!" }] : []),
+    { label: "Actions", hidden: true, kind: "actions", className: stickyActionsHead },
+  ];
+}
+
+/** The width of ref's element, kept up to date, or 0 until it's measured. */
+function useWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(entry.contentRect.width);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, [ref]);
+  return width;
+}
 
 /**
  * A page at a time of the master list, filtered: the master list itself,
@@ -173,8 +236,11 @@ export function AppRegistrationList({
   const tenantsById = new Map((tenants.data ?? []).map((t) => [t.tenantId, t]));
   const apps = list.data?.pages.flatMap((p) => p.appRegistrations) ?? [];
   const total = list.data?.pages[0]?.total;
+  const root = useRef<HTMLDivElement>(null);
+  const layout = layoutFor(useWidth(root));
+  const columns = columnsFor(layout);
   return (
-    <>
+    <div ref={root}>
       <ErrorAlert error={list.error} />
       <div className="mt-4 mb-2.5 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-2">
         {total !== undefined && (
@@ -189,7 +255,7 @@ export function AppRegistrationList({
       {list.isPending && (
         <>
           <p className="sr-only">Loading app registrations…</p>
-          <Table head={columns}>
+          <Table head={columns} className="relative">
             <SkeletonRows columns={columns.length} />
           </Table>
         </>
@@ -214,9 +280,15 @@ export function AppRegistrationList({
           (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
         ))}
       {apps.length > 0 && (
-        <Table head={columns}>
+        <Table head={columns} className="relative">
           {apps.map((a) => (
-            <Row key={a.id} orgSlug={orgSlug} app={a} tenant={tenantsById.get(a.entraTenantId)} />
+            <Row
+              key={a.id}
+              orgSlug={orgSlug}
+              app={a}
+              tenant={tenantsById.get(a.entraTenantId)}
+              layout={layout}
+            />
           ))}
         </Table>
       )}
@@ -235,7 +307,7 @@ export function AppRegistrationList({
           </Button>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -716,27 +788,36 @@ function Filters({
 
 /**
  * Whether Lookout can rotate its client secrets: a plain Yes when it can,
- * and a warning No pill when it can't. The full answer, such as "No:
- * Lookout isn’t an Entra owner", shows on hover and is what a screen reader
- * reads, so the column stays narrow.
+ * and a warning No pill when it can't. When there's more to say, such as
+ * "No: Lookout isn’t an Entra owner", the short answer is a button that
+ * shows it, and its accessible name says it, so the column stays narrow.
  */
 function WriteAccess({ app, tenant }: { app: AppRegistration; tenant: EntraTenant | undefined }) {
   const label = writeAccessLabel(app, tenant);
-  const text = (short: string) =>
-    short === label ? (
-      label
+  const short = app.writeAccess ? "Yes" : "No";
+  if (label === short) {
+    return app.writeAccess ? (
+      <span className="text-fg-2">{label}</span>
     ) : (
-      <>
-        <span aria-hidden title={label}>
-          {short}
-        </span>
-        <span className="sr-only">{label}</span>
-      </>
+      <Pill tone="warning">{label}</Pill>
     );
-  return app.writeAccess ? (
-    <span className="text-fg-2">{text("Yes")}</span>
-  ) : (
-    <Pill tone="warning">{text("No")}</Pill>
+  }
+  return (
+    <PopoverButton
+      label={label}
+      popoverLabel={`Write access of ${app.displayName}`}
+      className={
+        app.writeAccess
+          ? "text-fg-2 underline decoration-dotted underline-offset-2 hover:text-fg"
+          : cx(
+              "inline-flex h-[22px] items-center rounded-pill px-2 text-[11.5px] font-medium",
+              toneStyles.warning,
+            )
+      }
+      content={<p>{label}</p>}
+    >
+      {short}
+    </PopoverButton>
   );
 }
 
@@ -745,17 +826,29 @@ function Row({
   orgSlug,
   app,
   tenant,
+  layout,
 }: {
   orgSlug: string;
   app: AppRegistration;
   tenant: EntraTenant | undefined;
+  layout: Layout;
 }) {
   const [open, setOpen] = useState(false);
   const detailId = useId();
+  const phone = !layout.expiry;
+  // What the row has no column for, the expanded row shows.
+  const moved: Definition[] = [
+    ...(layout.tenant ? [] : [{ term: "Entra tenant", detail: <TenantName tenant={tenant} /> }]),
+    ...(layout.team ? [] : [{ term: "Team", detail: <TeamLink orgSlug={orgSlug} app={app} /> }]),
+    ...(layout.count ? [] : [{ term: "Client secrets", detail: app.clientSecretCount }]),
+    ...(layout.writeAccess
+      ? []
+      : [{ term: "Write access", detail: <WriteAccess app={app} tenant={tenant} /> }]),
+  ];
   return (
     <Fragment>
       <tr className="whitespace-nowrap">
-        <Cell className="w-9 pr-0">
+        <Cell className={cx("w-9 pr-0", phone && "align-top")}>
           <Expander
             expanded={open}
             onToggle={() => {
@@ -767,9 +860,9 @@ function Row({
         </Cell>
         {/* The name column takes the room the others leave. Short of it,
             the name shortens, with the whole of it on hover and in its
-            accessible name; its pill never does, so the row stays one
-            line. */}
-        <Cell className="max-w-0 min-w-52">
+            accessible name; its pill never does. On a phone, the pill and
+            the next expiry go on a second line. */}
+        <Cell className={cx("max-w-0", phone ? "min-w-40" : "min-w-52")}>
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -779,36 +872,37 @@ function Row({
             >
               {app.displayName}
             </Link>
-            <RowPills app={app} />
+            {!phone && <RowPills app={app} />}
           </div>
-        </Cell>
-        <Cell>
-          <span title={tenant?.displayName} className="block max-w-32 truncate">
-            {tenant?.displayName ?? "—"}
-          </span>
-        </Cell>
-        <Cell>
-          {app.teamId ? (
-            <Link
-              to="/o/$orgSlug/teams/$teamId"
-              params={{ orgSlug, teamId: app.teamId }}
-              title={app.teamName ?? undefined}
-              className={cx("block max-w-24 truncate", linkStyles)}
-            >
-              {app.teamName ?? "A Team"}
-            </Link>
-          ) : (
-            <span className="text-fg-3">Unclaimed</span>
+          {phone && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <ExpiryPill endAt={app.nextExpiryAt} />
+              <RowPills app={app} />
+            </div>
           )}
         </Cell>
-        <Cell num>{app.clientSecretCount}</Cell>
-        <Cell>
-          <ExpiryPill endAt={app.nextExpiryAt} />
-        </Cell>
-        <Cell>
-          <WriteAccess app={app} tenant={tenant} />
-        </Cell>
-        <Cell actions className={cx("pl-0.5", stickyActions)}>
+        {layout.tenant && (
+          <Cell>
+            <TenantName tenant={tenant} className="block max-w-32 truncate" />
+          </Cell>
+        )}
+        {layout.team && (
+          <Cell>
+            <TeamLink orgSlug={orgSlug} app={app} className="block max-w-24 truncate" />
+          </Cell>
+        )}
+        {layout.count && <Cell num>{app.clientSecretCount}</Cell>}
+        {layout.expiry && (
+          <Cell>
+            <ExpiryPill endAt={app.nextExpiryAt} />
+          </Cell>
+        )}
+        {layout.writeAccess && (
+          <Cell>
+            <WriteAccess app={app} tenant={tenant} />
+          </Cell>
+        )}
+        <Cell actions className={cx("pl-0.5", phone && "align-top", stickyActions)}>
           {isConnection(app) ? (
             <span className="text-xs text-fg-3">Can’t be claimed</span>
           ) : (
@@ -818,11 +912,51 @@ function Row({
       </tr>
       {open && (
         <tr id={detailId}>
-          <td colSpan={columns.length} className="bg-surface-2 py-3 pr-4 pl-12">
+          <td colSpan={columnsFor(layout).length} className="bg-surface-2 py-3 pr-4 pl-12">
+            {moved.length > 0 && <DefinitionList items={moved} className="mb-3" />}
             <Credentials app={app} />
           </td>
         </tr>
       )}
     </Fragment>
+  );
+}
+
+/** The Entra tenant's name, whole on hover where it's shortened. */
+function TenantName({
+  tenant,
+  className,
+}: {
+  tenant: EntraTenant | undefined;
+  className?: string;
+}) {
+  return (
+    <span title={tenant?.displayName} className={className}>
+      {tenant?.displayName ?? "—"}
+    </span>
+  );
+}
+
+/** The Team that claims the app registration, or Unclaimed. */
+function TeamLink({
+  orgSlug,
+  app,
+  className,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  className?: string;
+}) {
+  return app.teamId ? (
+    <Link
+      to="/o/$orgSlug/teams/$teamId"
+      params={{ orgSlug, teamId: app.teamId }}
+      title={app.teamName ?? undefined}
+      className={cx(className, linkStyles)}
+    >
+      {app.teamName ?? "A Team"}
+    </Link>
+  ) : (
+    <span className="text-fg-3">Unclaimed</span>
   );
 }

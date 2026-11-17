@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
@@ -162,11 +162,15 @@ describe("the master list", () => {
     expect(within(payrollRow).getByText("Deleted in Entra")).toBeInTheDocument();
     expect(within(payrollRow).getByText("Unclaimed")).toBeInTheDocument();
     expect(within(payrollRow).getByText("Contoso production")).toBeInTheDocument();
-    expect(within(payrollRow).getByText("No: deleted in Entra")).toBeInTheDocument();
+    expect(
+      within(payrollRow).getByRole("button", { name: "No: deleted in Entra" }),
+    ).toBeInTheDocument();
     const connRow = screen.getByRole("row", { name: /Lookout Entra connection/ });
     expect(within(connRow).getByText("Lookout connection")).toBeInTheDocument();
     expect(within(connRow).queryByText("Unmanaged")).toBeNull();
-    expect(within(connRow).getByText("Yes, as an Entra owner")).toBeInTheDocument();
+    expect(
+      within(connRow).getByRole("button", { name: "Yes, as an Entra owner" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Name contains" })).toHaveValue("pay");
     expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("unclaimed");
   });
@@ -257,8 +261,8 @@ describe("the master list", () => {
     // what +N says it hides.
     const expected: [string, string, string, string | null][] = [
       ["App 1", "Deleted in Entra", "Deleted in Entra", "1 more: Managed"],
-      ["App 2", "Self-rotation: Failing", "Failing", "1 more: Lookout connection"],
-      ["App 3", "Self-rotation: Can’t rotate", "Can’t rotate", "1 more: Lookout connection"],
+      ["App 2", "Self-rotation: Failing", "Self-rotation failing", "1 more: Lookout connection"],
+      ["App 3", "Self-rotation: Can’t rotate", "Can’t self-rotate", "1 more: Lookout connection"],
       ["App 4", "Unmanaged", "Unmanaged", null],
       ["App 5", "Lookout connection", "Connection", "1 more: Self-rotation: On"],
       ["App 6", "Lookout connection", "Connection", "1 more: Self-rotation: Off"],
@@ -302,6 +306,55 @@ describe("the master list", () => {
     expect(plus).toHaveFocus();
   });
 
+  it.each([
+    [1000, ["Name", "Entra tenant", "Team", "Client secrets", "Next expiry", "Write access"], []],
+    [700, ["Name", "Next expiry", "Write access"], ["Entra tenant", "Team", "Client secrets"]],
+    [358, ["Name"], ["Entra tenant", "Team", "Client secrets", "Write access"]],
+  ])(
+    "at %dpx, shows the columns that fit, and the rest when a row is expanded",
+    async (width, shown, moved) => {
+      // The list measures its width with a ResizeObserver.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+          observe() {
+            this.callback(
+              [{ contentRect: { width } } as ResizeObserverEntry],
+              this as unknown as ResizeObserver,
+            );
+          }
+          disconnect() {
+            // Nothing to stop.
+          }
+        },
+      );
+      try {
+        useOrg();
+        server.use(
+          handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }),
+        );
+        renderApp("/o/contoso/app-registrations");
+        const row = await screen.findByRole("row", { name: /Payroll API/ });
+        const headings = screen
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent)
+          .filter((t) => t !== "Expand" && t !== "Actions");
+        expect(headings).toEqual(shown);
+        // The next expiry always shows: in its column, or under the name.
+        expect(within(row).getByText("Expires in 20 days")).toBeInTheDocument();
+        await userEvent.click(
+          within(row).getByRole("button", { name: "Show the client secrets of Payroll API" }),
+        );
+        const details = row.nextElementSibling as HTMLElement;
+        const terms = [...details.querySelectorAll("dt")].map((dt) => dt.textContent);
+        expect(terms).toEqual(moved);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("says a connection's app registration can't be claimed", async () => {
     useOrg();
     server.use(
@@ -323,11 +376,20 @@ describe("the master list", () => {
     );
     renderApp("/o/contoso/app-registrations");
     const payrollRow = await screen.findByRole("row", { name: /Payroll API/ });
-    expect(within(payrollRow).getByText("No: deleted in Entra").parentElement).toHaveClass(
-      "bg-warning-soft",
-    );
+    // A short No, as a pill, that says why when pressed or tapped.
+    const no = within(payrollRow).getByRole("button", { name: "No: deleted in Entra" });
+    expect(no).toHaveTextContent(/^No$/);
+    expect(no).toHaveClass("bg-warning-soft");
+    await userEvent.click(no);
+    const why = screen.getByRole("dialog", { name: "Write access of Payroll API" });
+    expect(why).toHaveTextContent("No: deleted in Entra");
+    await userEvent.keyboard("{Escape}");
+    expect(no).toHaveFocus();
+    // A plain Yes, likewise, when there's more to it.
     const connRow = screen.getByRole("row", { name: /Lookout Entra connection/ });
-    expect(within(connRow).getByText("Yes, as an Entra owner")).not.toHaveClass("rounded-pill");
+    const yes = within(connRow).getByRole("button", { name: "Yes, as an Entra owner" });
+    expect(yes).toHaveTextContent(/^Yes$/);
+    expect(yes).not.toHaveClass("rounded-pill");
   });
 
   it("puts Claim and Request side by side in one action group", async () => {

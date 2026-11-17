@@ -87,6 +87,19 @@ export const selfRotationStatusLabel: Record<SelfRotation["status"], string> = {
   rotation_failing: "Failing",
 };
 
+/**
+ * Each self-rotation status in a few words that still say what it's about,
+ * for a master list row's pill, beside a Write access that may say Yes.
+ */
+export const selfRotationShortLabel: Record<SelfRotation["status"], string> = {
+  scheduled: "Self-rotating",
+  pending: "Self-rotation not checked",
+  disabled: "Self-rotation off",
+  blocked: "Can’t self-rotate",
+  expiry_unknown: "Self-rotation expiry unknown",
+  rotation_failing: "Self-rotation failing",
+};
+
 /** The tone of each self-rotation status's pill. */
 export const selfRotationTone: Record<
   SelfRotation["status"],

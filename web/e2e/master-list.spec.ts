@@ -198,5 +198,34 @@ test.describe("at 1280px", () => {
         .map((cell) => cell.textContent),
     );
     expect(overflowing).toEqual([]);
+
+    // Narrower, as on a tablet (the sidebar still shows) and a phone (it's a
+    // drawer), the page never scrolls sideways, even with Owned-only
+    // answers in the rows, and each row's next expiry and actions show
+    // without scrolling the table.
+    for (const width of [1024, 390]) {
+      // Tall enough for every row, so nothing needs scrolling into view.
+      await page.setViewportSize({ width, height: 1600 });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBe(width);
+      const soonest = page.getByRole("row", { name: /Contoso Build Pipeline/ });
+      await expect(soonest.getByText("Expires in 6 days")).toBeInViewport({ ratio: 1 });
+      await expect(
+        soonest.getByRole("button", { name: "Claim Contoso Build Pipeline" }),
+      ).toBeInViewport({ ratio: 1 });
+      await expect(
+        soonest.getByRole("button", { name: "Request Contoso Build Pipeline" }),
+      ).toBeInViewport({ ratio: 1 });
+      const fabrikam = page.getByRole("row", { name: /Fabrikam Website/ });
+      await expect(fabrikam.getByText(/^Expires in/)).toBeInViewport({ ratio: 1 });
+    }
+
+    // On the phone, +N shows the rest of a row's pills when tapped.
+    const connection = page.getByRole("row", { name: /Lookout Entra connection/ }).first();
+    await connection.getByRole("button", { name: /^1 more:/ }).click();
+    await expect(
+      page.getByRole("dialog", { name: /^More about Lookout Entra connection/ }),
+    ).toBeVisible();
   });
 });
