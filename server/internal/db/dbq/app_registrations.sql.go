@@ -80,6 +80,8 @@ WITH doomed AS (
     ORDER BY d.deleted_in_entra_at
     LIMIT $2::integer
     FOR UPDATE SKIP LOCKED
+), doomed_claims AS (
+    SELECT c.app_registration_id, c.team_id FROM claims c WHERE c.app_registration_id IN (SELECT id FROM doomed)
 ), doomed_bindings AS (
     SELECT b.app_registration_id,
         jsonb_agg(jsonb_build_object('id', b.id, 'vaultUri', b.vault_uri, 'keyVaultSecretName', b.key_vault_secret_name)
@@ -91,10 +93,12 @@ WITH doomed AS (
 DELETE FROM app_registrations
 USING doomed
 LEFT JOIN doomed_bindings ON doomed_bindings.app_registration_id = doomed.id
+LEFT JOIN doomed_claims ON doomed_claims.app_registration_id = doomed.id
 WHERE app_registrations.id = doomed.id
 RETURNING app_registrations.id, app_registrations.organization_id, app_registrations.entra_tenant_id,
     app_registrations.object_id, app_registrations.app_id, app_registrations.display_name,
-    app_registrations.deleted_in_entra_at, coalesce(doomed_bindings.bindings, '[]'::jsonb)::jsonb AS bindings
+    app_registrations.deleted_in_entra_at, coalesce(doomed_bindings.bindings, '[]'::jsonb)::jsonb AS bindings,
+    array_remove(ARRAY[doomed_claims.team_id], NULL)::uuid[] AS team_ids
 `
 
 type DropAppRegistrationsDeletedBeforeParams struct {
@@ -111,15 +115,18 @@ type DropAppRegistrationsDeletedBeforeRow struct {
 	DisplayName      string
 	DeletedInEntraAt *time.Time
 	Bindings         []byte
+	TeamIds          []uuid.UUID
 }
 
 // Deletes up to max_rows app registrations deleted in Entra before
 // deleted_before, with their client secrets, certificates and Notes, and
 // their Rotation bindings with everything those track, and returns what
 // the audit log records of each: bindings lists the bindings deleted, as
-// a JSON array of {id, vaultUri, keyVaultSecretName}. Entra keeps a
-// deleted app registration restorable for 30 days; after that Lookout
-// drops it too.
+// a JSON array of {id, vaultUri, keyVaultSecretName}, and team_ids the
+// Team that claimed it, if one did: an array of none or one, because sqlc
+// can't tell that a column of a CTE in RETURNING may be NULL. Entra keeps a
+// deleted app registration restorable for 30 days; after that Lookout drops
+// it too.
 func (q *Queries) DropAppRegistrationsDeletedBefore(ctx context.Context, arg DropAppRegistrationsDeletedBeforeParams) ([]DropAppRegistrationsDeletedBeforeRow, error) {
 	rows, err := q.db.Query(ctx, dropAppRegistrationsDeletedBefore, arg.DeletedBefore, arg.MaxRows)
 	if err != nil {
@@ -138,6 +145,7 @@ func (q *Queries) DropAppRegistrationsDeletedBefore(ctx context.Context, arg Dro
 			&i.DisplayName,
 			&i.DeletedInEntraAt,
 			&i.Bindings,
+			&i.TeamIds,
 		); err != nil {
 			return nil, err
 		}

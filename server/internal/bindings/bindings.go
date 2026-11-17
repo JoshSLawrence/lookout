@@ -410,6 +410,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.BindingCreated,
 			TargetType: audit.TargetRotationBinding, TargetID: created.ID.String(), Details: d,
+			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
 		}); err != nil {
 			return err
 		}
@@ -494,6 +495,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.BindingUpdated,
 			TargetType: audit.TargetRotationBinding, TargetID: old.ID.String(), Details: d,
+			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
 		}); err != nil {
 			return err
 		}
@@ -543,6 +545,7 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.RotationForced,
 			TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: bindingDetails(app, b),
+			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
 		}); err != nil {
 			return err
 		}
@@ -620,7 +623,8 @@ func (s *Service) SetDefault(ctx context.Context, m tenancy.Membership, appRegis
 		}
 		return audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.AppRegistrationDefaultChanged,
-			TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(), Details: map[string]any{
+			TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(),
+			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID), Details: map[string]any{
 				"appRegistrationId": app.ID.String(), "appRegistration": app.DisplayName,
 				"vaultUri": vault, "overrides": o, "extraRecipients": recipients, "cleared": empty,
 			},

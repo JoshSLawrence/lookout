@@ -969,6 +969,22 @@ type AppRegistrationPage struct {
 	Total int `json:"total"`
 }
 
+// AuditActionGroup defines model for AuditActionGroup.
+type AuditActionGroup struct {
+	// Actions Its actions, each to pass as `action`.
+	Actions []string `json:"actions"`
+
+	// Group The action group, to pass as `group`.
+	//
+	// Example: claims
+	Group string `json:"group"`
+}
+
+// AuditActions defines model for AuditActions.
+type AuditActions struct {
+	Groups []AuditActionGroup `json:"groups"`
+}
+
 // AuditActor defines model for AuditActor.
 type AuditActor struct {
 	// Account The Account that acted. Null when the system did.
@@ -995,15 +1011,26 @@ type AuditEntry struct {
 	// Example: invitation.sent
 	Action string     `json:"action"`
 	Actor  AuditActor `json:"actor"`
-	At     time.Time  `json:"at"`
+
+	// AppRegistrationId The app registration the entry relates to, by Lookout's ID for it,
+	// if any: the one claimed, or the one a rotation's Rotation binding
+	// is on, say. It may since have been dropped.
+	AppRegistrationId *openapi_types.UUID `json:"appRegistrationId"`
+	At                time.Time           `json:"at"`
 
 	// Details More about the action, such as an invited address. Never holds secrets.
 	Details map[string]interface{} `json:"details"`
-	Id      string                 `json:"id"`
+
+	// EntraTenantId The tenant ID of the Entra tenant the entry relates to, if any. It may since have been removed.
+	EntraTenantId *openapi_types.UUID `json:"entraTenantId"`
+	Id            string              `json:"id"`
 
 	// OrganizationId Null for platform-level actions.
 	OrganizationId *openapi_types.UUID `json:"organizationId"`
 	Target         AuditTarget         `json:"target"`
+
+	// TeamId The Team the entry relates to, if any, such as the Team that claims a rotated app registration. It may since have been deleted.
+	TeamId *openapi_types.UUID `json:"teamId"`
 }
 
 // AuditEntryActingRole The role the actor acted in.
@@ -2737,6 +2764,30 @@ type ListAppRegistrationsParamsOrder string
 
 // ListOrganizationAuditParams defines parameters for ListOrganizationAudit.
 type ListOrganizationAuditParams struct {
+	// From Only entries written at or after this time.
+	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only entries written before this time. It must be after `from`.
+	To *time.Time `form:"to,omitempty" json:"to,omitempty"`
+
+	// Actor Only entries written by this Account, given by its ID, or by the system, given as `system`.
+	Actor *string `form:"actor,omitempty" json:"actor,omitempty"`
+
+	// Group Only entries for an action in this action group. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
+	Group *string `form:"group,omitempty" json:"group,omitempty"`
+
+	// Action Only entries for this action. `GET /api/v1/orgs/{orgSlug}/audit/actions` lists them.
+	Action *string `form:"action,omitempty" json:"action,omitempty"`
+
+	// TeamId Only entries related to this Team.
+	TeamId *openapi_types.UUID `form:"teamId,omitempty" json:"teamId,omitempty"`
+
+	// AppRegistrationId Only entries related to this app registration, by Lookout's ID for it.
+	AppRegistrationId *openapi_types.UUID `form:"appRegistrationId,omitempty" json:"appRegistrationId,omitempty"`
+
+	// EntraTenantId Only entries related to this Entra tenant, by its tenant ID.
+	EntraTenantId *openapi_types.UUID `form:"entraTenantId,omitempty" json:"entraTenantId,omitempty"`
+
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
 	Cursor *AuditCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
@@ -2998,6 +3049,9 @@ type ServerInterface interface {
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListOrganizationAuditParams)
+	// ListOrganizationAuditActions List the audit log's action groups and actions
+	// (GET /api/v1/orgs/{orgSlug}/audit/actions)
+	ListOrganizationAuditActions(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListClaimRequests List claim requests
 	// (GET /api/v1/orgs/{orgSlug}/claim-requests)
 	ListClaimRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListClaimRequestsParams)
@@ -4329,6 +4383,110 @@ func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListOrganizationAuditParams
 
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "actor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "actor", r.URL.Query(), &params.Actor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "actor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "actor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "group" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "group", r.URL.Query(), &params.Group, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "group"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "action" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", r.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "action"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "action", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "teamId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "teamId", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "teamId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "appRegistrationId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "appRegistrationId", r.URL.Query(), &params.AppRegistrationId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "appRegistrationId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "entraTenantId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "entraTenantId", r.URL.Query(), &params.EntraTenantId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "entraTenantId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "entraTenantId", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "cursor" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -4357,6 +4515,32 @@ func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListOrganizationAudit(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOrganizationAuditActions operation middleware
+func (siw *ServerInterfaceWrapper) ListOrganizationAuditActions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOrganizationAuditActions(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6389,6 +6573,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", wrapper.RevokeInvitation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit", wrapper.ListOrganizationAudit)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit/actions", wrapper.ListOrganizationAuditActions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.GetOrganizationDefaults)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.SetOrganizationDefaults)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.GetOrganizationTimeZone)
@@ -8647,6 +8832,56 @@ func (response ListOrganizationAudit403JSONResponse) VisitListOrganizationAuditR
 type ListOrganizationAudit404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response ListOrganizationAudit404JSONResponse) VisitListOrganizationAuditResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAuditActionsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListOrganizationAuditActionsResponseObject interface {
+	VisitListOrganizationAuditActionsResponse(w http.ResponseWriter) error
+}
+
+type ListOrganizationAuditActions200JSONResponse AuditActions
+
+func (response ListOrganizationAuditActions200JSONResponse) VisitListOrganizationAuditActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAuditActions401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListOrganizationAuditActions401JSONResponse) VisitListOrganizationAuditActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizationAuditActions404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListOrganizationAuditActions404JSONResponse) VisitListOrganizationAuditActionsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -13312,6 +13547,9 @@ type StrictServerInterface interface {
 	// ListOrganizationAudit Read the Organization's audit log
 	// (GET /api/v1/orgs/{orgSlug}/audit)
 	ListOrganizationAudit(ctx context.Context, request ListOrganizationAuditRequestObject) (ListOrganizationAuditResponseObject, error)
+	// ListOrganizationAuditActions List the audit log's action groups and actions
+	// (GET /api/v1/orgs/{orgSlug}/audit/actions)
+	ListOrganizationAuditActions(ctx context.Context, request ListOrganizationAuditActionsRequestObject) (ListOrganizationAuditActionsResponseObject, error)
 	// ListClaimRequests List claim requests
 	// (GET /api/v1/orgs/{orgSlug}/claim-requests)
 	ListClaimRequests(ctx context.Context, request ListClaimRequestsRequestObject) (ListClaimRequestsResponseObject, error)
@@ -14333,6 +14571,32 @@ func (sh *strictHandler) ListOrganizationAudit(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListOrganizationAuditResponseObject); ok {
 		if err := validResponse.VisitListOrganizationAuditResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListOrganizationAuditActions operation middleware
+func (sh *strictHandler) ListOrganizationAuditActions(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListOrganizationAuditActionsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListOrganizationAuditActions(ctx, request.(ListOrganizationAuditActionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListOrganizationAuditActions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListOrganizationAuditActionsResponseObject); ok {
+		if err := validResponse.VisitListOrganizationAuditActionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

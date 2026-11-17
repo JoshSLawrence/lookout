@@ -341,7 +341,8 @@ func (s *Service) insertClaim(ctx context.Context, q *dbq.Queries, m tenancy.Mem
 	}
 	return audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID, Actor: actor, Action: audit.AppRegistrationClaimed,
-		TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(), Details: d,
+		TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(),
+		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, &teamID), Details: d,
 	})
 }
 
@@ -405,7 +406,8 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenan
 	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID, Actor: actor, Action: action,
-		TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(), Details: d,
+		TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(),
+		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, decided.TeamID), Details: d,
 	}); err != nil {
 		return err
 	}
@@ -501,7 +503,8 @@ func (s *Service) Request(ctx context.Context, m tenancy.Membership, appRegistra
 		details["adminsEmailed"] = !resubmitted
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.ClaimRequestSubmitted,
-			TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(), Details: details,
+			TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(),
+			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, &teamID), Details: details,
 		}); err != nil {
 			return err
 		}
@@ -718,7 +721,8 @@ func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &orgID, Actor: actor, Action: audit.AppRegistrationReleased,
-		TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(), Details: d,
+		TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(),
+		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, &teamID), Details: d,
 	}); err != nil {
 		return nil, err
 	}
@@ -764,7 +768,8 @@ func (s *Service) ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.A
 		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &orgID, Actor: actor, Action: audit.ClaimRequestCancelled,
-			TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(), Details: d,
+			TargetType: audit.TargetClaimRequest, TargetID: r.ID.String(),
+			Related: audit.ForAppRegistration(r.AppRegistrationID, r.EntraTenantID, &teamID), Details: d,
 		}); err != nil {
 			return err
 		}

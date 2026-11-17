@@ -63,7 +63,7 @@ FOR UPDATE;
 -- name: ListPendingClaimRequestsOfTeamForUpdate :many
 -- A Team's pending claim requests, locked, so deleting the Team can cancel
 -- them.
-SELECT claim_requests.*, a.display_name AS app_registration_name
+SELECT claim_requests.*, a.display_name AS app_registration_name, a.entra_tenant_id
 FROM claim_requests
 JOIN app_registrations a ON a.id = claim_requests.app_registration_id
 WHERE claim_requests.organization_id = @organization_id AND claim_requests.team_id = @team_id

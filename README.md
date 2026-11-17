@@ -205,7 +205,18 @@ The audit log is append-only: a Postgres trigger rejects every UPDATE,
 DELETE and TRUNCATE on it. The API and worker connect as a database role that
 may only insert into and read it, and owns no table, so it can't disable the
 trigger; only `lookout migrate` connects as the role that owns the schema
-(see [Database roles](docs/self-hosting.md#database-roles)).
+(see [Database roles](docs/self-hosting.md#database-roles)). One migration,
+00024, changes existing entries: inside its own transaction, as that role, it
+disables the trigger to fill in each entry's related objects, then enables it
+again before committing.
+
+Each entry records, besides its target, the app registration, Team and Entra
+tenant it relates to, so a rotation, which targets its Rotation binding, also
+shows up under its app registration and Team. Organization admins filter the
+audit log by date range, actor (an Account or the system), action or action
+group, Team, app registration and Entra tenant, in any combination; the
+action groups are defined once, in `server/internal/audit/actions.go`, and
+listed at `GET /api/v1/orgs/{orgSlug}/audit/actions`.
 
 ### Teams
 
