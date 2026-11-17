@@ -373,16 +373,22 @@ func TestOrphanReportedTemplate(t *testing.T) {
 		if msg.Subject != "Orphaned client secret: Payroll <API>" {
 			t.Errorf("subject = %q", msg.Subject)
 		}
+		// The text part is wrapped at 72 columns, and the command continued
+		// over lines with a backslash, as a shell reads it.
+		text := strings.Join(strings.Fields(strings.ReplaceAll(msg.Text, " \\\n", " ")), " ")
+		if !strings.Contains(msg.Text, "  az ad app credential delete \\\n") {
+			t.Errorf("connection %v: the text part doesn't continue the command over lines:\n%s", connection, msg.Text)
+		}
 		for _, want := range []string{
 			"Lookout: payroll 2026-11-14", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "14 Nov 2026, 08:00 UTC", url,
 			"az ad app credential delete --id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d --key-id 5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
 			"Report only", "email about this client secret again", "Payments",
 		} {
-			if !strings.Contains(msg.Text, want) || !strings.Contains(msg.HTML, want) {
+			if !strings.Contains(text, want) || !strings.Contains(msg.HTML, want) {
 				t.Errorf("connection %v: the email doesn't say %q:\n%s", connection, want, msg.Text)
 			}
 		}
-		if got := strings.Contains(msg.Text, "Lookout connection"); got != connection {
+		if got := strings.Contains(text, "Lookout connection"); got != connection {
 			t.Errorf("connection %v: mentions a Lookout connection: %v", connection, got)
 		}
 		if strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "Payroll &lt;API&gt;") {
