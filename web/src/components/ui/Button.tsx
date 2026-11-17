@@ -1,7 +1,7 @@
 import { LoaderCircle, type LucideIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
-import { buttonStyles, cx, iconButtonSizes, type ButtonSize, type ButtonVariant } from "./styles";
+import { buttonStyles, cx, type ButtonSize, type ButtonVariant } from "./styles";
 
 export type ButtonProps = ComponentProps<"button"> & {
   variant?: ButtonVariant;
@@ -43,7 +43,7 @@ export function Button({
     <button
       type="button"
       data-variant={variant}
-      className={cx(buttonStyles(variant, size), iconOnly && iconButtonSizes[size], className)}
+      className={cx(buttonStyles(variant, size, { iconOnly }), className)}
       disabled={disabled === true || loading === true}
       aria-busy={loading === true ? true : undefined}
       {...props}
