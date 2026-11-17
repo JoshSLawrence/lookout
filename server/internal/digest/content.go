@@ -33,7 +33,12 @@ var sinceKinds = []sinceKind{
 	{notify.KindExpired, "Expired", expiredCount},
 	{notify.KindBrokenBinding, "Broken binding", "Broken bindings"},
 	{notify.KindDeletedInEntra, "Deleted in Entra", "Deleted in Entra"},
+	{notify.KindOrphanReported, "Orphaned client secret", orphanedCount},
+	{notify.KindOrphanDeleted, "Orphan deleted", "Orphaned client secrets deleted"},
 }
+
+// orphanedCount counts the orphaned client secrets found and left in Entra.
+const orphanedCount = "Orphaned client secrets found"
 
 // expiredCount counts the client secrets that expired.
 const expiredCount = "Expired client secrets"
@@ -165,8 +170,10 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 // master list filtered as closely as its filters fit the section. That's
 // by Team, for a Team digest or an Organization digest whose events are
 // all about one Team's app registrations, and by kind: managed app
-// registrations when every item is about a Rotation binding, and those with
-// expired client secrets when every item is one expiring. When neither
+// registrations when every item is about a claimed app registration and
+// none is an expiry, those with expired client secrets when every item is
+// one expiring, and those with orphaned client secrets when every item is
+// one found and left in Entra. When neither
 // narrows an Organization digest at all, it links to the audit log for an
 // Organization admin, which records every one of these but expiries, and
 // otherwise to the Teams page.
@@ -174,17 +181,24 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 	if s.baseURL == "" {
 		return ""
 	}
-	expired := 0
+	expired, orphaned := 0, 0
 	for _, c := range counts {
-		if c.Label == expiredCount {
+		switch c.Label {
+		case expiredCount:
 			expired = c.Count
+		case orphanedCount:
+			orphaned = c.Count
 		}
 	}
 	filters := url.Values{}
 	switch {
 	case expired > 0 && len(counts) == 1:
 		filters.Set("hasExpiredClientSecrets", "true")
-	case expired == 0:
+	case orphaned > 0 && len(counts) == 1:
+		filters.Set("hasOrphanedClientSecrets", "true")
+	case expired == 0 && !unclaimed:
+		// An orphaned client secret on a connection's app registration,
+		// which no Team can claim, isn't managed.
 		filters.Set("managed", "true")
 	}
 	teamID := t.teamID
@@ -286,6 +300,20 @@ func sinceItem(k notify.Kind, raw []byte) (string, notify.DigestItem, error) {
 		item.Detail = fmt.Sprintf("Deleted in Entra, so its Rotation bindings are paused: %s. Unless it's restored, Lookout drops it on %s.",
 			strings.Join(d.Bindings, ", "), d.RestoreBy.UTC().Format("2 January 2006"))
 		return app(d.AppRegistrationName, d.AppRegistrationURL), item, nil
+	case notify.KindOrphanReported, notify.KindOrphanDeleted:
+		var d notify.OrphanData
+		if err := json.Unmarshal(raw, &d); err != nil {
+			return "", item, err
+		}
+		item.TeamName = d.TeamName
+		if k == notify.KindOrphanReported {
+			item.Detail = fmt.Sprintf("Found the orphaned client secret %s: Lookout created it but never received its value. "+
+				"Orphan handling is Report only, so it's still in Entra: delete it there.", clientSecretName(d.DisplayName, d.KeyID))
+		} else {
+			item.Detail = fmt.Sprintf("Deleted the orphaned client secret %s from Entra: Lookout created it but never received its value.",
+				clientSecretName(d.DisplayName, d.KeyID))
+		}
+		return app(d.AppRegistrationName, d.AppRegistrationURL) + "|" + d.KeyID, item, nil
 	}
 	return "", item, fmt.Errorf("a digest doesn't list %s events", k)
 }

@@ -131,7 +131,23 @@ const (
 	// whole Organization. It goes to the one Organization member who opted
 	// in, by address.
 	KindOrganizationDigest Kind = "organization_digest"
+	// KindOrphanReported is Lookout finding an orphaned client secret, one
+	// it created but never received the value of, while the Organization's
+	// Orphan handling is Report only, so it leaves it in Entra. It goes,
+	// once for each orphaned client secret, to the app registration's
+	// Recipients: the claiming Team's members and its Rotation bindings'
+	// extra recipients, or every Organization admin for a connection's app
+	// registration. Digests list it too.
+	KindOrphanReported Kind = "orphan_reported"
+	// KindOrphanDeleted is Lookout deleting an orphaned client secret from
+	// Entra, as Orphan handling Delete does. No one is emailed about it at
+	// the time: it's recorded for the next digests only (DigestOnly).
+	KindOrphanDeleted Kind = "orphan_deleted"
 )
+
+// digestOnlyKinds are the kinds no one is emailed about when they happen:
+// they're recorded only for digests to list (Event.DigestOnly).
+var digestOnlyKinds = map[Kind]bool{KindOrphanDeleted: true}
 
 // SubscribableKinds are the kinds a Subscription can choose: the events
 // about an app registration's client secrets and Rotation bindings. Each
@@ -196,6 +212,10 @@ type Event struct {
 	// Data is what the email says: the Kind's data type, such as
 	// InvitationData. It's stored as JSON, so it must never hold secrets.
 	Data any
+	// DigestOnly records the event for digests to list, and emails no one:
+	// Record queues no delivery. Only digest-only kinds take it, and they
+	// always do.
+	DigestOnly bool
 }
 
 // DeliverArgs are the arguments of the job that delivers an event.
@@ -229,6 +249,9 @@ func (r *Recorder) Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, e Eve
 	if err != nil {
 		return uuid.Nil, err
 	}
+	if e.DigestOnly {
+		return ev.ID, nil
+	}
 	if _, err := r.jobs.InsertTx(ctx, tx, DeliverArgs{EventID: ev.ID}, nil); err != nil {
 		return uuid.Nil, fmt.Errorf("queue the %s notification: %w", e.Kind, err)
 	}
@@ -236,7 +259,10 @@ func (r *Recorder) Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, e Eve
 }
 
 func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) (dbq.NotificationEvent, error) {
-	if _, ok := kinds[e.Kind]; !ok {
+	if digestOnlyKinds[e.Kind] != e.DigestOnly {
+		return dbq.NotificationEvent{}, fmt.Errorf("notification kind %q is digest-only if and only if Event.DigestOnly is set", e.Kind)
+	}
+	if _, ok := kinds[e.Kind]; !ok && !e.DigestOnly {
 		return dbq.NotificationEvent{}, fmt.Errorf("notification kind %q has no templates", e.Kind)
 	}
 	data, err := json.Marshal(e.Data)

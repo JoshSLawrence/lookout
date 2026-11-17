@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { HttpResponse } from "msw";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AuditEntry, Team } from "../../api/client";
 import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
@@ -195,5 +196,135 @@ describe("the Organization audit log", () => {
     expect(to).toHaveAccessibleDescription("Choose a To date on or after the From date.");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(asked).toEqual([]);
+    expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
+  });
+});
+
+describe("exporting the Organization audit log", () => {
+  /** Catches the file the page hands the browser to save. */
+  function catchSaves() {
+    const saved: { name: string; blob: Blob }[] = [];
+    const blobs = new Map<string, Blob>();
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      const url = `blob:test/${String(blobs.size)}`;
+      blobs.set(url, blob as Blob);
+      return url;
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      const blob = blobs.get(this.href);
+      if (blob) saved.push({ name: this.download, blob });
+    });
+    return saved;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("downloads what the filters keep, in the format chosen", async () => {
+    const saved = catchSaves();
+    const asked: URLSearchParams[] = [];
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    server.use(
+      handlers.orgAuditExport((url) => {
+        asked.push(url.searchParams);
+        return new HttpResponse("id,action\r\n3,app_registration.claimed\r\n", {
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition":
+              'attachment; filename="lookout-audit-contoso-20261117T093000Z.csv"',
+          },
+        });
+      }),
+    );
+    renderApp(`/o/contoso/audit?group=claims&teamId=${payments.id}`);
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+
+    await userEvent.click(screen.getByRole("button", { name: "Export" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Download CSV" }));
+
+    await waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    expect(saved[0]?.name).toBe("lookout-audit-contoso-20261117T093000Z.csv");
+    expect(await saved[0]?.blob.text()).toBe("id,action\r\n3,app_registration.claimed\r\n");
+    expect(asked[0]?.get("format")).toBe("csv");
+    expect(asked[0]?.get("group")).toBe("claims");
+    expect(asked[0]?.get("teamId")).toBe(payments.id);
+  });
+
+  it("keeps focus on Export while a format chosen with the keyboard downloads", async () => {
+    const saved = catchSaves();
+    let respond: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    server.use(
+      handlers.orgAuditExport(async () => {
+        await answered;
+        return HttpResponse.json([claimed], {
+          headers: { "Content-Disposition": 'attachment; filename="audit.json"' },
+        });
+      }),
+    );
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+
+    const exportButton = screen.getByRole("button", { name: "Export" });
+    exportButton.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("menuitem", { name: "Download CSV" });
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "Download JSON" })).toHaveFocus();
+    });
+    await userEvent.keyboard("{Enter}");
+
+    // While it downloads, Export is busy but keeps focus.
+    await waitFor(() => {
+      expect(exportButton).toHaveAttribute("aria-busy", "true");
+    });
+    expect(exportButton).toHaveFocus();
+    expect(exportButton).not.toBeDisabled();
+    expect(exportButton).toHaveAttribute("aria-disabled", "true");
+
+    respond();
+    await waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(exportButton).not.toHaveAttribute("aria-busy");
+    });
+    expect(exportButton).toHaveFocus();
+    expect(saved[0]?.name).toBe("audit.json");
+  });
+
+  it("says how to narrow a download that's over the cap", async () => {
+    catchSaves();
+    useAudit([{ entries: [claimed], nextCursor: null }]);
+    const message =
+      "These filters keep more than 10,000 audit entries, the most one download holds. Narrow the date range, or add filters, and download again.";
+    server.use(
+      handlers.orgAuditExport(() =>
+        HttpResponse.json({ code: "audit_export_too_large", message }, { status: 400 }),
+      ),
+    );
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+
+    await userEvent.click(screen.getByRole("button", { name: "Export" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Download JSON" }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+
+    // Changing the filters clears it.
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Actor" }), "system");
+    await waitFor(() => {
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    });
   });
 });

@@ -138,12 +138,15 @@ If the Key Vault write fails during a rotation, Lookout removes the client
 secret it just created from Entra, so no client secret whose value nobody
 has is left behind, and tries again with backoff.
 
-Before it asks Graph for a client secret, a rotation records the display
-name (`Lookout: <Key Vault secret name> <date>`) and expiry it asks for.
-If Graph's answer is lost (a server error, a timeout, or a broken
+Just before it asks Graph for a client secret, a rotation records the
+display name (`Lookout: <Key Vault secret name> <date> · <attempt>`, where
+`<attempt>` is 8 hex digits that name that one attempt) and expiry it asks
+for. If Graph's answer is lost (a server error, a timeout, or a broken
 connection), Graph may have created the client secret anyway: Lookout reads
-the app registration back, finds client secrets with that name and an
-expiry within an hour of that one that no binding tracks, and removes them.
+the app registration back, and if exactly one client secret has that display
+name and an expiry within an hour of that one, and no binding tracks it,
+that's an orphaned client secret, which it removes, or reports, as the
+Organization's Orphan handling says.
 If the worker stops mid-rotation, the next rotation of the binding finds
 what the interrupted one created the same way. Its value may already be in
 the vault, so it isn't removed: it's tracked as superseded, valid until it
