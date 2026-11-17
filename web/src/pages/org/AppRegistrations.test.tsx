@@ -227,6 +227,68 @@ describe("the master list", () => {
     expect(await pill(31)).toHaveClass("bg-neutral-soft");
   });
 
+  it("shows a row's most severe pill, and +N for the rest", async () => {
+    useOrg();
+    const app = (n: number, over: Partial<AppRegistration>): AppRegistration => ({
+      ...payroll,
+      id: `c1c1c1c1-0000-4000-8000-0000000002${String(n).padStart(2, "0")}`,
+      displayName: `App ${String(n)}`,
+      deletedInEntraAt: null,
+      ...over,
+    });
+    const conn = { isEntraConnection: true, writeAccess: true, lookoutIsOwner: true };
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [
+          app(1, { managed: true, deletedInEntraAt: "2026-11-14T00:00:00Z" }),
+          app(2, { ...conn, selfRotation: selfRotation({ status: "rotation_failing" }) }),
+          app(3, { ...conn, selfRotation: selfRotation({ status: "blocked" }) }),
+          app(4, { managed: false }),
+          app(5, { ...conn, selfRotation: selfRotation({ status: "scheduled" }) }),
+          app(6, { ...conn, selfRotation: selfRotation({ status: "disabled" }) }),
+          app(7, { managed: true }),
+        ],
+        nextCursor: null,
+        total: 7,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    // Each row: the pill it shows, and what +N says it hides.
+    const expected: [string, string, string | null][] = [
+      ["App 1", "Deleted in Entra", "1 more: Managed"],
+      ["App 2", "Self-rotation: Failing", "1 more: Lookout connection"],
+      ["App 3", "Self-rotation: Can’t rotate", "1 more: Lookout connection"],
+      ["App 4", "Unmanaged", null],
+      ["App 5", "Lookout connection", "1 more: Self-rotation: On"],
+      ["App 6", "Lookout connection", "1 more: Self-rotation: Off"],
+      ["App 7", "Managed", null],
+    ];
+    for (const [name, shown, more] of expected) {
+      const link = await screen.findByRole("link", { name });
+      const cell = link.parentElement as HTMLElement;
+      // One pill shows; the rest are only in +N's name, not in the tree.
+      expect(within(cell).getByText(shown)).toBeInTheDocument();
+      const plus = within(cell).queryByRole("button", { name: /more:/ });
+      if (more === null) {
+        expect(plus).toBeNull();
+      } else {
+        expect(plus).toHaveAccessibleName(more);
+        expect(plus).toHaveTextContent("+1");
+      }
+      expect(cell.querySelectorAll(".rounded-pill:not(button)")).toHaveLength(1);
+    }
+  });
+
+  it("says a connection's app registration can't be claimed", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [connection], nextCursor: null, total: 1 }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const row = await screen.findByRole("row", { name: /Lookout Entra connection/ });
+    expect(within(row).getByText("Can’t be claimed")).toBeInTheDocument();
+  });
+
   it("shows write access as a pill only when Lookout can't rotate", async () => {
     useOrg();
     server.use(

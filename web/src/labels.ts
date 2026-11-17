@@ -87,6 +87,19 @@ export const selfRotationStatusLabel: Record<SelfRotation["status"], string> = {
   rotation_failing: "Failing",
 };
 
+/** The tone of each self-rotation status's pill. */
+export const selfRotationTone: Record<
+  SelfRotation["status"],
+  "success" | "neutral" | "warning" | "danger"
+> = {
+  scheduled: "success",
+  pending: "neutral",
+  disabled: "neutral",
+  blocked: "warning",
+  expiry_unknown: "warning",
+  rotation_failing: "danger",
+};
+
 /** How the UI names each Rotation binding state. */
 export const bindingStateLabel: Record<RotationBinding["state"], string> = {
   active: "Active",

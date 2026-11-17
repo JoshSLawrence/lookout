@@ -188,8 +188,13 @@ describe("self-rotation", () => {
     );
     if (!row) throw new Error("the connection app registration has no row");
     expect(within(row).getByText("Self-rotation: Can’t rotate")).toBeInTheDocument();
-    // It's a Lookout connection, not managed or unmanaged.
-    expect(within(row).getByText("Lookout connection")).toBeInTheDocument();
+    // It's a Lookout connection, not managed or unmanaged: the less
+    // severe pill is behind "+1".
+    expect(
+      within(row).getByRole("button", { name: "1 more: Lookout connection" }),
+    ).toHaveTextContent("+1");
+    expect(within(row).queryByText("Lookout connection")).toBeNull();
+    expect(within(row).getByText("Can’t be claimed")).toBeInTheDocument();
     expect(within(row).queryByText(/^(Managed|Unmanaged)$/)).toBeNull();
     // The row stays one line: the summary is in its expanded details, and
     // doesn't repeat the self-rotation status.

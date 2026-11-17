@@ -5,9 +5,12 @@ import {
   describeCleanup,
   describeExpiry,
   expiryTone,
+  selfRotationStatusLabel,
+  selfRotationTone,
 } from "../labels";
 import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
-import { Cell, Pill, Table, type PillTone } from "./ui";
+import { Cell, Pill, Table, Tooltip, cx, type PillTone } from "./ui";
+import { controlMotion } from "./ui/styles";
 
 /** When something expires, as a pill whose tone says how soon. */
 export function ExpiryPill({ endAt }: { endAt: string | null | undefined }) {
@@ -39,6 +42,88 @@ export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
         <Pill tone="danger" dot>
           Deleted in Entra
         </Pill>
+      )}
+    </>
+  );
+}
+
+interface StatusPill {
+  label: string;
+  tone: PillTone;
+  dot: boolean;
+  /** Lower comes first. */
+  rank: number;
+}
+
+/**
+ * The app registration's pills, most severe first: Deleted in Entra,
+ * Self-rotation failing, any other danger or warning, Unmanaged, Lookout
+ * connection or Self-rotation on, the other self-rotation statuses, then
+ * Managed.
+ */
+function statusPills(app: AppRegistration): StatusPill[] {
+  const pills: StatusPill[] = [];
+  if (app.isEntraConnection || app.isMailConnection) {
+    pills.push({ label: "Lookout connection", tone: "info", dot: false, rank: 4 });
+  } else if (app.managed) {
+    pills.push({ label: "Managed", tone: "success", dot: false, rank: 6 });
+  } else {
+    pills.push({ label: "Unmanaged", tone: "neutral", dot: false, rank: 3 });
+  }
+  const sr = app.selfRotation;
+  if (sr) {
+    const tone = selfRotationTone[sr.status];
+    const rank =
+      sr.status === "rotation_failing"
+        ? 1
+        : tone === "danger" || tone === "warning"
+          ? 2
+          : sr.status === "scheduled"
+            ? 4
+            : 5;
+    pills.push({
+      label: `Self-rotation: ${selfRotationStatusLabel[sr.status]}`,
+      tone,
+      dot: true,
+      rank,
+    });
+  }
+  if (app.deletedInEntraAt) {
+    pills.push({ label: "Deleted in Entra", tone: "danger", dot: true, rank: 0 });
+  }
+  // A stable sort: a tie keeps the order above.
+  return pills.sort((a, b) => a.rank - b.rank);
+}
+
+/**
+ * The one pill a master list row has room for, the most severe, and "+N"
+ * for the rest, which a tooltip lists and its accessible name says. Short
+ * of room, the pill's text shortens before the name beside it does.
+ */
+export function RowPills({ app }: { app: AppRegistration }) {
+  const [first, ...rest] = statusPills(app);
+  if (!first) return null;
+  const others = rest.map((p) => p.label).join(", ");
+  return (
+    <>
+      <Pill tone={first.tone} dot={first.dot} className="min-w-16 shrink-[100]">
+        <span title={first.label} className="truncate">
+          {first.label}
+        </span>
+      </Pill>
+      {rest.length > 0 && (
+        <Tooltip content={others}>
+          <button
+            type="button"
+            aria-label={`${String(rest.length)} more: ${others}`}
+            className={cx(
+              "h-[22px] shrink-0 cursor-default rounded-pill bg-neutral-soft px-1.5 text-[11.5px] font-medium text-neutral-soft-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+              controlMotion,
+            )}
+          >
+            +{rest.length}
+          </button>
+        </Tooltip>
       )}
     </>
   );

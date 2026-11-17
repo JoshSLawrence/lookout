@@ -5,11 +5,7 @@ import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 
 import type { AppRegistration, AppRegistrationFilters, EntraTenant, Team } from "../../api/client";
 import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamsQuery } from "../../api/queries";
-import {
-  AppRegistrationBadges,
-  Credentials,
-  ExpiryPill,
-} from "../../components/AppRegistrationParts";
+import { RowPills, Credentials, ExpiryPill } from "../../components/AppRegistrationParts";
 import { ClaimActions } from "../../components/Claims";
 import {
   Button,
@@ -31,7 +27,7 @@ import {
   type Column,
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
-import { writeAccessLabel } from "../../labels";
+import { isConnection, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { isFiltered, validateMasterListSearch, type MasterListSearch } from "./masterListSearch";
 import { useOrgSlug } from "./useOrgSlug";
@@ -731,11 +727,11 @@ function Filters({
 function WriteAccess({ app, tenant }: { app: AppRegistration; tenant: EntraTenant | undefined }) {
   const label = writeAccessLabel(app, tenant);
   return app.writeAccess ? (
-    <span title={label} className="block max-w-28 truncate text-fg-2">
+    <span title={label} className="block max-w-24 truncate text-fg-2">
       {label}
     </span>
   ) : (
-    <Pill tone="warning" className="max-w-28">
+    <Pill tone="warning" className="max-w-24">
       <span title={label} className="truncate">
         {label}
       </span>
@@ -768,30 +764,24 @@ function Row({
             controls={open ? detailId : undefined}
           />
         </Cell>
-        {/* The name column takes the room the others leave. The name comes
-            first, whole unless it's wider than the column. The pills after it
-            wrap onto a second line, which is clipped, so each shows whole or
-            not at all; the empty first item makes even the first pill wrap
-            rather than show cut. The detail page has them all. */}
+        {/* The name column takes the room the others leave. Short of it,
+            the pill's text shortens first, then the name, never below 7rem,
+            so the row stays one line and the name stays readable. */}
         <Cell className="max-w-0 min-w-52">
-          {/* 2px here and the pills' 6px gap after the empty item: 8px. */}
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
               params={{ orgSlug, appRegistrationId: app.id }}
               title={app.displayName}
-              className="max-w-full shrink-0 truncate font-medium text-fg hover:text-link hover:underline"
+              className="mr-0.5 min-w-28 truncate font-medium text-fg hover:text-link hover:underline"
             >
               {app.displayName}
             </Link>
-            <span className="flex h-[22px] min-w-0 flex-1 flex-wrap gap-x-1.5 overflow-hidden">
-              <span aria-hidden className="h-[22px] w-0" />
-              <AppRegistrationBadges app={app} />
-            </span>
+            <RowPills app={app} />
           </div>
         </Cell>
         <Cell>
-          <span title={tenant?.displayName} className="block max-w-24 truncate">
+          <span title={tenant?.displayName} className="block max-w-20 truncate">
             {tenant?.displayName ?? "—"}
           </span>
         </Cell>
@@ -801,7 +791,7 @@ function Row({
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId: app.teamId }}
               title={app.teamName ?? undefined}
-              className={cx("block max-w-24 truncate", linkStyles)}
+              className={cx("block max-w-20 truncate", linkStyles)}
             >
               {app.teamName ?? "A Team"}
             </Link>
@@ -817,7 +807,11 @@ function Row({
           <WriteAccess app={app} tenant={tenant} />
         </Cell>
         <Cell actions className={cx("pl-0.5", stickyActions)}>
-          <ClaimActions orgSlug={orgSlug} app={app} size="sm" />
+          {isConnection(app) ? (
+            <span className="text-xs text-fg-3">Can’t be claimed</span>
+          ) : (
+            <ClaimActions orgSlug={orgSlug} app={app} size="sm" />
+          )}
         </Cell>
       </tr>
       {open && (
