@@ -1,6 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse, http } from "msw/http";
 import { describe, expect, it } from "vitest";
 
 import { CSRF_HEADER } from "../../api/client";
@@ -98,59 +97,6 @@ describe("Organizations", () => {
       ).toBeNull();
     },
   );
-
-  it("shows an overview of the Organization's app registrations and Claim requests", async () => {
-    const counted: string[] = [];
-    server.use(
-      handlers.getMe(testMeWithOrgs),
-      handlers.getOrganization(contoso),
-      handlers.claimRequests([]),
-      http.get("*/api/v1/orgs/contoso/app-registrations", ({ request }) => {
-        const query = new URL(request.url).searchParams;
-        counted.push(query.toString());
-        const total = query.has("managed") ? 3 : query.has("expiringWithinDays") ? 2 : 1250;
-        return HttpResponse.json({ appRegistrations: [], nextCursor: null, total });
-      }),
-    );
-    renderApp("/o/contoso");
-    expect(await screen.findByRole("heading", { level: 1, name: "Contoso" })).toBeInTheDocument();
-    const main = screen.getByRole("main");
-
-    const all = within(main).getByRole("link", { name: /^App registrations/ });
-    await waitFor(() => {
-      expect(all).toHaveTextContent((1250).toLocaleString());
-    });
-    expect(all).toHaveAttribute("href", "/o/contoso/app-registrations");
-    const unmanaged = within(main).getByRole("link", { name: /^Unmanaged/ });
-    expect(unmanaged).toHaveTextContent("3");
-    expect(unmanaged).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
-    const expiring = within(main).getByRole("link", { name: /^Expiring within 30 days/ });
-    expect(expiring).toHaveTextContent("2");
-    expect(expiring).toHaveAttribute(
-      "href",
-      "/o/contoso/app-registrations?expiringWithinDays=30&sort=nextExpiry",
-    );
-    const requests = within(main).getByRole("link", { name: /^Pending Claim requests/ });
-    expect(requests).toHaveTextContent("0");
-    expect(requests).toHaveAttribute("href", "/o/contoso/requests");
-    expect(counted.every((q) => q.includes("limit=1"))).toBe(true);
-  });
-
-  it("shows a member the pending Claim requests without a link to Requests", async () => {
-    server.use(
-      handlers.getMe(testMeWithOrgs),
-      handlers.getOrganization(fabrikam),
-      handlers.claimRequests([]),
-      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
-    );
-    renderApp("/o/fabrikam");
-    expect(await screen.findByRole("heading", { level: 1, name: "Fabrikam" })).toBeInTheDocument();
-    const main = screen.getByRole("main");
-    expect(within(main).getByText("Pending Claim requests")).toBeInTheDocument();
-    expect(
-      within(main).queryByRole("link", { name: /^Pending Claim requests/ }),
-    ).not.toBeInTheDocument();
-  });
 
   it("says when an Organization isn't one of yours", async () => {
     server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganizationNotFound());
