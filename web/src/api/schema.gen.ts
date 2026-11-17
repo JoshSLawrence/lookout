@@ -63,7 +63,9 @@ export interface paths {
          *     backslash, control character or look-alike of a slash even once
          *     percent-decoded, and nothing under `/api` or `/sign-in`. Any other
          *     value is ignored, and sign-in lands in the Default Organization, as
-         *     it does without one. The redirect to the public base URL keeps it.
+         *     it does without one. The redirect to the public base URL keeps it,
+         *     and so does every redirect to the sign-in page with an error, as
+         *     `returnTo`, so signing in again from there returns to it.
          *
          *     If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
          *
@@ -101,7 +103,8 @@ export interface paths {
          *     page that GET /api/v1/auth/login stored with the attempt, if it
          *     still passes the same checks, or else to `/o/<slug>` for the
          *     Account's Default Organization, or to `/` if it has none; or to
-         *     `/sign-in?error=<code>`, where the code says why sign-in failed:
+         *     `/sign-in?error=<code>`, plus the attempt's `returnTo` page if it
+         *     had one that still passes, where the code says why sign-in failed:
          *
          *     - `tenant_not_registered`: the person isn't a Platform operator or an
          *       Organization member, no pending Invitation is addressed to their

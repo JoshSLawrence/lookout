@@ -104,6 +104,17 @@ describe("SignInPage", () => {
     expect(browser.replace).not.toHaveBeenCalled();
   });
 
+  it("keeps the return-to page after a failed sign-in, so trying again returns there", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?error=tenant_not_registered&returnTo=%2Fo%2Fcontoso%2Fteams");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toHaveAttribute(
+      "href",
+      "/api/v1/auth/login?returnTo=%2Fo%2Fcontoso%2Fteams",
+    );
+    expect(browser.replace).not.toHaveBeenCalled();
+  });
+
   it("names the public URL when the sign-in cookie went missing", async () => {
     server.use(
       handlers.getMeta({ version: "1.2.3", publicBaseUrl: "https://lookout.contoso.example" }),

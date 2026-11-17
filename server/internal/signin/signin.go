@@ -58,6 +58,9 @@ const (
 type Error struct {
 	Reason Reason
 	Err    error
+	// ReturnTo is the page the failed attempt would have returned to,
+	// checked with ReturnTo, or "".
+	ReturnTo string
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("sign-in failed (%s): %v", e.Reason, e.Err) }
@@ -211,6 +214,23 @@ func (s *Service) Begin(ctx context.Context, returnTo string) (Attempt, error) {
 	return a, nil
 }
 
+// Abandon ends the sign-in attempt that attemptToken refers to, as when the
+// identity provider returns an error instead of a code, and returns the
+// page it would have returned to, checked with ReturnTo, or "".
+func (s *Service) Abandon(ctx context.Context, attemptToken string) string {
+	if attemptToken == "" {
+		return ""
+	}
+	attempt, err := s.q.TakeSignInAttempt(ctx, session.Hash(attemptToken))
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			s.log.WarnContext(ctx, "end the abandoned sign-in attempt", "error", err)
+		}
+		return ""
+	}
+	return ReturnTo(deref(attempt.ReturnTo))
+}
+
 // Completed is a successful sign-in.
 type Completed struct {
 	Account dbq.Account
@@ -234,6 +254,18 @@ func (s *Service) Complete(ctx context.Context, attemptToken, state, code string
 	if err != nil {
 		return Completed{}, &Error{Reason: ReasonFailed, Err: fmt.Errorf("read sign-in attempt: %w", err)}
 	}
+	done, err := s.finish(ctx, attempt, state, code)
+	// A failure keeps the page to return to, so signing in again from the
+	// sign-in page still returns there.
+	var se *Error
+	if errors.As(err, &se) {
+		se.ReturnTo = ReturnTo(deref(attempt.ReturnTo))
+	}
+	return done, err
+}
+
+// finish is Complete once it has taken the sign-in attempt.
+func (s *Service) finish(ctx context.Context, attempt dbq.TakeSignInAttemptRow, state, code string) (Completed, error) {
 	// The state must come back to the browser that started the attempt.
 	// Without this check an attacker could sign a victim in as the attacker.
 	if state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(attempt.State)) != 1 {
