@@ -19,6 +19,12 @@ import (
 // isolationEndpoints lists every endpoint that reaches into an
 // Organization, or names one or its objects, for TestOrganizationIsolation.
 // Every operation in openapi.yaml must be here or in notOrgScoped, or
+// throughSlug reports whether path is under the Organization slug.
+func throughSlug(path, slug string) bool {
+	rest, ok := strings.CutPrefix(path, httpapi.OrgPrefix+slug)
+	return ok && (rest == "" || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "?"))
+}
+
 // TestIsolationCoversEveryEndpoint fails.
 //
 // Most endpoints need only orgScoped. Give an endpoint its own attacks
@@ -724,19 +730,39 @@ func TestOrganizationIsolation(t *testing.T) {
 	}
 	h.deliverAll()
 
+	// Morgan is in both: an Organization admin of bravo, and a plain member
+	// of alpha who is a Team owner of its Team. She signs in as any
+	// Account does; her session reads both roles afresh for each request.
+	morganID := h.seedMember(t, "alpha", "Morgan Both")
+	h.exec(`INSERT INTO organization_members (organization_id, account_id, role) VALUES ($1, $2, 'admin')`, bravo.id, morganID)
+	wantStatus(t, h.addTeamMember(avery, "alpha", alpha.teamID, morganID, api.TeamRoleOwner), http.StatusCreated)
+	morgan := h.sessionFor(morganID)
+
 	for _, tc := range []struct {
 		name     string
 		attacker *browser
 		from, to *orgFixture
+		// inBoth says the attacker is a member of to too, so only the
+		// attacks through from's slug apply: through to's own, the
+		// attacker acts as the member they are.
+		inBoth bool
 	}{
-		{"Organization admin and Platform operator", avery, alpha, bravo},
-		{"member", blake, alpha, bravo},
-		{"Organization admin the other way", dana, bravo, alpha},
+		{"Organization admin and Platform operator", avery, alpha, bravo, false},
+		{"member", blake, alpha, bravo, false},
+		{"Organization admin the other way", dana, bravo, alpha, false},
+		// Slug confusion: authorization follows the slug, and every object
+		// a request names must belong to the slug's Organization, whatever
+		// the Account may do in the object's own.
+		{"admin of one and member of the other, through the admin's slug", morgan, bravo, alpha, true},
+		{"Team owner in both, through the member's slug", morgan, alpha, bravo, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := h.orgState(t, tc.to.id)
 			for _, ep := range isolationEndpoints {
 				for _, a := range ep.attacks(tc.from, tc.to) {
+					if tc.inBoth && !throughSlug(a.path, tc.from.slug) {
+						continue
+					}
 					res := h.call(tc.attacker, ep.method, a.path, a.body)
 					if res.StatusCode == http.StatusBadRequest {
 						t.Errorf("%s %s: 400, so the handler never ran: give the attack a valid request\n%s", ep.method, a.path, res.Body)
