@@ -339,7 +339,17 @@ var funcs = map[string]any{
 	// section pairs a digest section with the digest's time zone, for the
 	// section template.
 	"section": digestSection,
+	// failingAfter is FailingAfter, so that Rotation failed can say which
+	// rule made the binding failing.
+	"failingAfter": func() int { return FailingAfter },
 }
+
+// FailingAfter is how many rotations of a Rotation binding may fail in a
+// row before it's failing, as bindings.MaxFailures is. A binding is also
+// failing at its first failure once its current client secret expires
+// within three days (bindings.FailingWithin), so Rotation failed with
+// fewer failures is that rule's.
+const FailingAfter = 5
 
 func parse(name string, data func() any) kind {
 	return kind{

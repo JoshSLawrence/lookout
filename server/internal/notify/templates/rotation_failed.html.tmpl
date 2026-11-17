@@ -3,7 +3,7 @@
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "danger" (printf "Failing · %s" (plural .Failures "attempt"))) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "A Rotation binding of %s is failing" .AppRegistrationName)}}
-{{template "lede" (rich "Lookout couldn’t rotate the client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, into the Key Vault secret " .TeamName) (strong .KeyVaultSecretName) (printf ". It has failed %s, so the Rotation binding is now failing." (or (and (eq .Failures 1) "once") (printf "%d times in a row" .Failures))))}}
+{{template "lede" (rich "Lookout couldn’t rotate the client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, into the Key Vault secret " .TeamName) (strong .KeyVaultSecretName) (printf ". It has failed %s%s, so the Rotation binding is now failing." (or (and (eq .Failures 1) "once") (printf "%d times in a row" .Failures)) (or (and (lt .Failures failingAfter) .CurrentExpiresAt ", and its current client secret expires within three days") "")))}}
 {{template "deftable" (deftable "Failing Rotation binding"
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
   (and .CurrentExpiresAt (row "Current client secret expires" "text" (date .CurrentExpiresAt))))}}
