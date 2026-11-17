@@ -1,7 +1,15 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-import { createOrganization, inviteDana, openAccountPage, orgTab, signIn, unique } from "./helpers";
+import {
+  createOrganization,
+  inviteDana,
+  openAccountPage,
+  openInvitations,
+  orgTab,
+  signIn,
+  unique,
+} from "./helpers";
 
 // Three people in one Organization: Avery, its Organization admin; Dana,
 // who creates a Team and so is its Team owner; and Mallory, a plain member.
@@ -48,7 +56,7 @@ function notifications(page: Page) {
  * a browser context of her own, whose page it returns.
  */
 async function inviteMallory(page: Page, browser: Browser, org: { name: string; slug: string }) {
-  await orgTab(page, "Invitations").click();
+  await openInvitations(page);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByRole("textbox", { name: "Email address" }).fill("mallory@tailspin.example");
   await page.getByRole("button", { name: "Send Invitation" }).click();
