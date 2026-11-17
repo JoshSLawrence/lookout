@@ -1,5 +1,6 @@
 // The UI components, on the design tokens of docs/design/direction.md.
 // /dev/components, in development, shows each of them in every variant.
+export { Avatar } from "./Avatar";
 export { ActionGroup, Button, type ButtonProps } from "./Button";
 export { Callout, ErrorAlert, Notice, type CalloutTone } from "./Callout";
 export { Card } from "./Card";
@@ -23,6 +24,8 @@ export {
   inputStyles,
   linkStyles,
   pageWidth,
+  stickyActions,
+  stickyActionsHead,
   tabStyles,
   type ButtonSize,
   type ButtonVariant,

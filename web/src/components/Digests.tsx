@@ -1,7 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import type { DigestCadence, DigestWeekday, Me, OrganizationDigest } from "../api/client";
+import type {
+  DigestCadence,
+  DigestWeekday,
+  Me,
+  OrganizationDigest,
+  TeamDigest,
+} from "../api/client";
 import {
   organizationDigestQuery,
   setOrganizationDigest,
@@ -9,7 +15,18 @@ import {
   teamDigestQuery,
 } from "../api/queries";
 import { timeZoneOptions } from "../timeZones";
-import { Button, Card, ErrorAlert, Field, Loading, Section, Select, Time, inputStyles } from "./ui";
+import {
+  Button,
+  Card,
+  ErrorAlert,
+  Field,
+  Input,
+  Loading,
+  Pill,
+  Select,
+  Skeleton,
+  Time,
+} from "./ui";
 
 const cadences: [DigestCadence, string][] = [
   ["off", "Off"],
@@ -46,27 +63,24 @@ function ScheduleFields({
 }) {
   return (
     <>
-      <label className="flex flex-col gap-1 text-sm text-stone-700">
-        How often
-        <select
+      <Field label="How often" className="w-32">
+        <Select
           value={value.cadence}
           disabled={disabled}
           onChange={(e) => {
             onChange({ ...value, cadence: e.target.value as DigestCadence });
           }}
-          className={inputStyles}
         >
           {cadences.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
             </option>
           ))}
-        </select>
-      </label>
+        </Select>
+      </Field>
       {value.cadence !== "off" && (
-        <label className="flex flex-col gap-1 text-sm text-stone-700">
-          Time of day
-          <input
+        <Field label="Time of day" className="w-32">
+          <Input
             type="time"
             required
             value={value.time}
@@ -74,28 +88,25 @@ function ScheduleFields({
             onChange={(e) => {
               onChange({ ...value, time: e.target.value });
             }}
-            className={inputStyles}
           />
-        </label>
+        </Field>
       )}
       {value.cadence === "weekly" && (
-        <label className="flex flex-col gap-1 text-sm text-stone-700">
-          Day
-          <select
+        <Field label="Day" className="w-36">
+          <Select
             value={value.weekday}
             disabled={disabled}
             onChange={(e) => {
               onChange({ ...value, weekday: e.target.value as DigestWeekday });
             }}
-            className={inputStyles}
           >
             {weekdays.map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
       )}
     </>
   );
@@ -113,30 +124,28 @@ function TimeZoneSelect({
   disabled: boolean;
 }) {
   return (
-    <label className="flex flex-col gap-1 text-sm text-stone-700">
-      {label}
-      <select
+    <Field label={label} className="w-64 max-w-full">
+      <Select
         value={value}
         disabled={disabled}
         onChange={(e) => {
           onChange(e.target.value);
         }}
-        className={inputStyles}
       >
         {timeZoneOptions(value).map((tz) => (
           <option key={tz} value={tz}>
             {tz}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </Field>
   );
 }
 
 /** Says when a digest next goes out, if it's on. */
 function NextDigest({ at }: { at: string | null }) {
   return (
-    <p className="mt-3 text-sm text-stone-600">
+    <p className="mt-3 text-sm text-fg-2">
       {at === null ? (
         "It’s off."
       ) : (
@@ -155,7 +164,8 @@ function NextDigest({ at }: { at: string | null }) {
 export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: string }) {
   const digest = useQuery(teamDigestQuery(orgSlug, teamId));
   return (
-    <Section
+    <Card
+      region
       title="Team digest"
       description="A summary email to every Team member: what happened to this Team’s claimed app registrations since the last one, and what’s due before the next. It lists everything, even what people were already emailed about. An empty digest isn’t sent."
     >
@@ -169,7 +179,74 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
           saved={digest.data}
         />
       )}
-    </Section>
+    </Card>
+  );
+}
+
+/** When a digest goes out, in a sentence: "Mondays at 08:00, Europe/London." */
+function describeSchedule(d: TeamDigest): string {
+  if (d.cadence === "off") return "It’s off.";
+  const day = weekdays.find(([v]) => v === d.weekday)?.[1] ?? d.weekday;
+  const when = d.cadence === "daily" ? "Every day" : `${day}s`;
+  return `${when} at ${d.time}, ${d.timeZone}.`;
+}
+
+/**
+ * The Team digest in brief, for the Team page's rail: how often it goes out
+ * and when it's next due. onEdit opens the Digest tab.
+ */
+export function TeamDigestCard({
+  orgSlug,
+  teamId,
+  onEdit,
+}: {
+  orgSlug: string;
+  teamId: string;
+  onEdit: () => void;
+}) {
+  const digest = useQuery(teamDigestQuery(orgSlug, teamId));
+  const d = digest.data;
+  return (
+    <Card
+      region
+      title="Team digest"
+      pills={
+        d && (
+          <Pill tone={d.cadence === "off" ? "neutral" : "success"} dot={d.cadence !== "off"}>
+            {cadences.find(([v]) => v === d.cadence)?.[1]}
+          </Pill>
+        )
+      }
+      footer={
+        d?.canManage ? (
+          <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
+            Edit
+          </Button>
+        ) : undefined
+      }
+    >
+      {digest.isError ? (
+        <p className="text-sm text-fg-2">Couldn’t load the Team digest.</p>
+      ) : d === undefined ? (
+        <>
+          <span className="sr-only">Loading…</span>
+          <Skeleton className="h-4 w-4/5" />
+          <Skeleton className="mt-2 h-3 w-2/5" />
+        </>
+      ) : (
+        <div className="text-sm">
+          <p className="text-fg-2">
+            {describeSchedule(d)}
+            {d.cadence !== "off" && " It goes to every Team member."}
+          </p>
+          {d.nextDigestAt !== null && (
+            <p className="mt-1.5 text-xs text-fg-3">
+              Next: <Time at={d.nextDigestAt} />
+            </p>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -185,14 +262,7 @@ function TeamDigestForm({
 }: {
   orgSlug: string;
   teamId: string;
-  saved: {
-    cadence: DigestCadence;
-    time: string;
-    weekday: DigestWeekday;
-    timeZone: string;
-    nextDigestAt: string | null;
-    canManage: boolean;
-  };
+  saved: TeamDigest;
 }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Schedule>({
@@ -214,8 +284,9 @@ function TeamDigestForm({
         save.mutate(draft);
       }}
     >
-      <p className="text-sm text-stone-600">
-        Times are in the Organization’s time zone, <strong>{saved.timeZone}</strong>.
+      <p className="text-sm text-fg-2">
+        Times are in the Organization’s time zone,{" "}
+        <strong className="font-semibold text-fg">{saved.timeZone}</strong>.
         {saved.canManage ? "" : " Only Team owners and Organization admins can change it."}
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
@@ -228,7 +299,9 @@ function TeamDigestForm({
           <Button
             type="submit"
             variant="primary"
-            disabled={save.isPending || sameSchedule(draft, saved)}
+            disabled={sameSchedule(draft, saved)}
+            loading={save.isPending}
+            loadingLabel="Saving…"
           >
             Save
           </Button>
@@ -344,9 +417,9 @@ function OrganizationDigestForm({
         <Button
           type="submit"
           variant="primary"
-          disabled={
-            save.isPending || (sameSchedule(draft, saved) && draft.timeZone === saved.timeZone)
-          }
+          disabled={sameSchedule(draft, saved) && draft.timeZone === saved.timeZone}
+          loading={save.isPending}
+          loadingLabel="Saving…"
         >
           Save
         </Button>

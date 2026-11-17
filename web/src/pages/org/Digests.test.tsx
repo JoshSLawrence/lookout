@@ -36,6 +36,8 @@ function useTeam(digest: TeamDigest, team: Team = payments) {
     handlers.teamMembers({ members: [] }),
     handlers.members({ members: [] }),
     handlers.teamDigest(digest),
+    handlers.teamSubscriptions({ subscriptions: [] }),
+    handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
   );
 }
 

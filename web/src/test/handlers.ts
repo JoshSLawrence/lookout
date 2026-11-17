@@ -243,6 +243,17 @@ export const handlers = {
       onRequest,
     ),
 
+  addTeamMember: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/members", 201, body, onRequest),
+
+  removeTeamMember: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("delete", "/api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", onRequest),
+
+  deleteTeam: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", onRequest),
+
   invitations: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/invitations", 200, body),
 

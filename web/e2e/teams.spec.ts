@@ -19,17 +19,31 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
 
   // Avery creates a Team and becomes its Team owner.
   await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
   await page.getByRole("textbox", { name: "Team name" }).fill(team);
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
   await expect(teamRole(page, /Avery Operator/)).toHaveText("Team owner");
 
   // She adds Dana as a Team member.
+  await page.getByRole("button", { name: "Add a member" }).click();
   await page.getByRole("combobox", { name: "Organization member" }).selectOption({
     label: "Dana Invitee",
   });
   await page.getByRole("button", { name: "Add to Team" }).click();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
+
+  // Beside the sidebar and the rail the members table scrolls sideways, but
+  // each row's menu, the way to Remove or Leave, stays in view.
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const who of ["Avery Operator", "Dana Invitee"]) {
+      await expect(page.getByRole("button", { name: `More actions for ${who}` })).toBeInViewport({
+        ratio: 1,
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // On her own member page, she previews handing her Teams to Dana.
   await orgTab(page, "Members").click();

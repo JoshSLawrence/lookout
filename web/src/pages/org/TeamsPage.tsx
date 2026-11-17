@@ -1,54 +1,146 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { Plus, Users } from "lucide-react";
+import { useId, useState } from "react";
 
 import { createTeam, teamsQuery } from "../../api/queries";
 import {
   Button,
   Cell,
+  Dialog,
+  DialogClose,
+  EmptyState,
   ErrorAlert,
-  Loading,
+  Field,
+  Input,
+  PageHeader,
+  Pill,
+  SkeletonRows,
   Table,
-  inputStyles,
   pageWidth,
+  type Column,
 } from "../../components/ui";
 import { teamRoleLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
-/** The Organization's Teams, and a form any member can use to create one. */
+const head: Column[] = ["Team", "Team owners", { label: "Members", kind: "num" }, "Your role"];
+
+/** The Organization's Teams. Any member can create one. */
 export function TeamsPage() {
   const orgSlug = useOrgSlug();
   const teams = useQuery(teamsQuery(orgSlug));
+
+  return (
+    <main className={`${pageWidth} py-8`}>
+      <PageHeader
+        title="Teams"
+        description="A Team claims app registrations, gets their expiry emails and rotates their client secrets."
+        actions={<CreateTeamDialog orgSlug={orgSlug} />}
+      />
+      <ErrorAlert error={teams.error} />
+      {teams.data?.length === 0 ? (
+        <EmptyState icon={Users} title="No Teams yet">
+          Create a Team to claim app registrations. You become its first Team owner.
+        </EmptyState>
+      ) : (
+        !teams.isError && (
+          <Table head={head} label="Teams">
+            {teams.data === undefined ? (
+              <SkeletonRows columns={head.length} />
+            ) : (
+              teams.data.map((team) => (
+                <tr key={team.id}>
+                  <Cell>
+                    <Link
+                      to="/o/$orgSlug/teams/$teamId"
+                      params={{ orgSlug, teamId: team.id }}
+                      className="font-medium text-fg hover:text-link hover:underline"
+                    >
+                      {team.name}
+                    </Link>
+                  </Cell>
+                  <Cell className="text-fg-2">
+                    {team.owners.map((o) => o.displayName).join(", ")}
+                  </Cell>
+                  <Cell num>{team.memberCount}</Cell>
+                  <Cell>
+                    {team.myRole ? (
+                      <Pill tone={team.myRole === "owner" ? "accent" : "neutral"}>
+                        {teamRoleLabel[team.myRole]}
+                      </Pill>
+                    ) : (
+                      <span className="text-fg-3">—</span>
+                    )}
+                  </Cell>
+                </tr>
+              ))
+            )}
+          </Table>
+        )
+      )}
+    </main>
+  );
+}
+
+/** Create a Team: a header button that opens a dialog asking for its name. */
+function CreateTeamDialog({ orgSlug }: { orgSlug: string }) {
+  const formId = useId();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
 
   const create = useMutation({
     mutationFn: () => createTeam(orgSlug, name),
     onSuccess: async (team) => {
-      setName("");
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
+      setOpen(false);
+      setName("");
       await navigate({ to: "/o/$orgSlug/teams/$teamId", params: { orgSlug, teamId: team.id } });
     },
   });
 
   return (
-    <main className={`${pageWidth} py-8`}>
-      <h1 className="text-title">Teams</h1>
-      <h2 className="mt-6 text-lg font-semibold text-stone-900">Create a Team</h2>
-      <p className="mt-1 text-sm text-stone-600">
-        You become its first Team owner, and can then add other members of this Organization.
-      </p>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) create.reset();
+        setOpen(o);
+      }}
+      trigger={
+        <Button variant="primary" icon={Plus}>
+          Create a Team
+        </Button>
+      }
+      title="Create a Team"
+      description="You become its first Team owner, and can then add other members of this Organization."
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            disabled={name.trim() === ""}
+            loading={create.isPending}
+            loadingLabel="Creating…"
+          >
+            Create Team
+          </Button>
+        </>
+      }
+    >
       <form
-        className="mt-3 flex flex-wrap items-end gap-3"
+        id={formId}
         onSubmit={(e) => {
           e.preventDefault();
           create.mutate();
         }}
       >
-        <label className="flex flex-col gap-1 text-sm text-stone-700">
-          Team name
-          <input
+        <Field label="Team name" help="Unique in this Organization, ignoring case.">
+          <Input
             required
             maxLength={100}
             value={name}
@@ -56,43 +148,11 @@ export function TeamsPage() {
               setName(e.target.value);
             }}
             placeholder="Payments"
-            className={`${inputStyles} w-64`}
+            autoComplete="off"
           />
-        </label>
-        <Button type="submit" variant="primary" disabled={create.isPending}>
-          Create Team
-        </Button>
+        </Field>
+        <ErrorAlert error={create.error} />
       </form>
-      <ErrorAlert error={create.error} />
-
-      <h2 className="mt-8 text-lg font-semibold text-stone-900">All Teams</h2>
-      {teams.isPending && <Loading />}
-      <ErrorAlert error={teams.error} />
-      {teams.data?.length === 0 && <p className="mt-2 text-sm text-stone-500">No Teams yet.</p>}
-      {teams.data && teams.data.length > 0 && (
-        <div className="mt-4">
-          <Table head={["Team", "Team owners", "Members", "Your role"]}>
-            {teams.data.map((team) => (
-              <tr key={team.id}>
-                <Cell>
-                  <Link
-                    to="/o/$orgSlug/teams/$teamId"
-                    params={{ orgSlug, teamId: team.id }}
-                    className="font-medium text-orange-700 hover:underline"
-                  >
-                    {team.name}
-                  </Link>
-                </Cell>
-                <Cell>{team.owners.map((o) => o.displayName).join(", ")}</Cell>
-                <Cell>{team.memberCount}</Cell>
-                <Cell className="text-stone-600">
-                  {team.myRole ? teamRoleLabel[team.myRole] : "—"}
-                </Cell>
-              </tr>
-            ))}
-          </Table>
-        </div>
-      )}
-    </main>
+    </Dialog>
   );
 }

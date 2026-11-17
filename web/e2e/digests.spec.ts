@@ -23,6 +23,7 @@ test("set the Organization's time zone, a Team digest and your Organization dige
 
   // A new Team's digest is weekly, on Monday at 08:00, in that time zone.
   await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
   await page.getByRole("textbox", { name: "Team name" }).fill(team);
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();

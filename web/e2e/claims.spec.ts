@@ -89,6 +89,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
     await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
     await orgTab(dana, "Teams").click();
+    await dana.getByRole("button", { name: "Create a Team" }).click();
     await dana.getByRole("textbox", { name: "Team name" }).fill(team);
     await dana.getByRole("button", { name: "Create Team" }).click();
     await expect(dana.getByRole("heading", { name: team })).toBeVisible();
