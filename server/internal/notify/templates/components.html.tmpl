@@ -46,6 +46,13 @@ after layout.html.tmpl and before its own template.
     strong-with-sub (bold, over a mono line in fg-2, such as a vault URI,
     which breaks at a hyphen or a dot where it can). An optional row is
     (and .Hint (row "Hint" "mono" .Hint)): left out when .Hint is empty.
+    (bindingRows "Rotation binding" .Bindings) is a row per Rotation
+    binding, each "<Key Vault secret name> in <vault URI>", as
+    strong-with-sub.
+
+  (plural .Failures "attempt"), (withoutArticle .Connection)
+    "3 attempts"; "Mail connection" for "the Mail connection", for an
+    eyebrow's context or a table.
 
   {{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
     A note in a tone's soft fill. The title may be ""; the body keeps its

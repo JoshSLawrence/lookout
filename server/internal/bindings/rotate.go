@@ -32,8 +32,9 @@ import (
 const (
 	// MaxFailures is how many rotations of a binding may fail in a row
 	// before it becomes failing. Each rotation job tries this many times,
-	// with River's backoff between them.
-	MaxFailures = 5
+	// with River's backoff between them. Rotation failed's email says
+	// which rule made a binding failing by it.
+	MaxFailures = notify.FailingAfter
 	// FailingWithin makes a binding failing at its first failed rotation
 	// once its current client secret expires within it.
 	FailingWithin = 3 * 24 * time.Hour

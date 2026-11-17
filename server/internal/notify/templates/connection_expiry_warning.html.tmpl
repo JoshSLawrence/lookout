@@ -1,10 +1,20 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">{{if .Expired}}Expired{{else}}Expiry warning{{end}}: {{.Connection}}</h1>
-<p>The client secret of {{.Connection}} in {{.OrganizationName}}{{if .AppRegistrationName}}, on the app registration <strong>{{.AppRegistrationName}}</strong>,{{end}} {{if .Expired}}expired{{else}}expires{{end}} <strong>{{date .ExpiresAt}}</strong>.
-{{if .Expired}}Lookout can’t use the connection until an Organization admin enters a new client secret.{{else}}Once it expires, Lookout can’t use the connection until an Organization admin enters a new client secret.{{end}}</p>
-<p style="margin:16px 0 4px;font-weight:600;">Why Lookout isn’t rotating it</p>
-<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">{{.Reason}}</p>
-{{if .SettingsURL -}}
+{{define "preheader"}}The client secret of {{.Connection}} {{if .Expired}}expired{{else}}expires{{end}} on {{date .ExpiresAt}}, and Lookout isn’t rotating it.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (expiryPill .ExpiresAt) (withoutArticle .Connection))}}
+{{- if .Expired}}
+{{template "title" (printf "The client secret of %s has expired" .Connection)}}
+{{template "lede" (rich (printf "The client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName) ",")) "") " expired on " (strong (date .ExpiresAt)) ". Lookout can’t use the connection until an Organization admin enters a new client secret.")}}
+{{- else}}
+{{template "title" (printf "The client secret of %s expires soon" .Connection)}}
+{{template "lede" (rich (printf "The client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName) ",")) "") " expires on " (strong (date .ExpiresAt)) ". Once it expires, Lookout can’t use the connection until an Organization admin enters a new client secret.")}}
+{{- end}}
+{{template "deftable" (deftable "Client secret"
+  (row "Connection" "text" (withoutArticle .Connection))
+  (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
+  (row (or (and .Expired "Expired") "Expires") "text" (date .ExpiresAt)))}}
+{{template "callout" (callout "warning" "Why Lookout isn’t rotating it" .Reason)}}
+{{- if .SettingsURL}}
 {{template "button" (button "Open the connection’s settings" .SettingsURL)}}
 {{- end}}
 {{- end}}

@@ -1,0 +1,11 @@
+Rotated: the Mail connection
+
+Lookout rotated the client secret of the Mail connection in
+Contoso, on the app registration Lookout Mail.
+
+Lookout now uses the new client secret (key ID 5f0c0000-0000-4000-8000-000000000001), which it
+keeps encrypted. It expires 31 May 2027, 09:30 UTC.
+
+Open the connection's settings:
+
+https://lookout.contoso.example/o/contoso/mail

@@ -1,11 +1,16 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">Rotation failed: {{.Connection}}</h1>
-<p>Lookout couldn’t rotate the client secret of {{.Connection}} in {{.OrganizationName}}{{if .AppRegistrationName}}, on the app registration <strong>{{.AppRegistrationName}}</strong>{{end}}. It has failed {{.Failures}} time{{if ne .Failures 1}}s{{end}} in a row.</p>
-<p>Lookout still uses the client secret it has, which keeps working until it expires.{{if .CurrentExpiresAt}} It expires <strong>{{date .CurrentExpiresAt}}</strong>: fix this before then.{{end}}</p>
-<p style="margin:16px 0 4px;font-weight:600;">What went wrong, and what to do</p>
-<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">{{.Error}}</p>
-<p>Lookout keeps trying.</p>
-{{if .SettingsURL -}}
+{{define "preheader"}}Lookout couldn’t rotate the client secret of {{.Connection}}. It still uses the one it has, which keeps working until it expires.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "danger" (printf "Failing · %s" (plural .Failures "attempt"))) (withoutArticle .Connection))}}
+{{template "title" (printf "Self-rotation of %s is failing" .Connection)}}
+{{template "lede" (rich (printf "Lookout couldn’t rotate the client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName))) "") (printf ". It has failed %s. Lookout still uses the client secret it has, which keeps working until it expires." (or (and (eq .Failures 1) "once") (printf "%d times in a row" .Failures))))}}
+{{template "deftable" (deftable "Connection"
+  (row "Connection" "text" (withoutArticle .Connection))
+  (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
+  (and .CurrentExpiresAt (row "Current client secret expires" "text" (date .CurrentExpiresAt))))}}
+{{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
+{{template "lede" (rich (or (and .CurrentExpiresAt (rich "Fix this before " (strong (date .CurrentExpiresAt)) ", when the client secret Lookout uses expires. ")) "") "Lookout keeps trying.")}}
+{{- if .SettingsURL}}
 {{template "button" (button "Open the connection’s settings" .SettingsURL)}}
 {{- end}}
 {{- end}}

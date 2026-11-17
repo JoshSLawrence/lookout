@@ -109,6 +109,27 @@ func samples() []sample {
 	mailConnUnnamed := mailConn
 	mailConnUnnamed.AppRegistrationName = ""
 
+	// A Rotation binding is failing after five failed rotations in a row,
+	// or one once its current client secret is within three days of
+	// expiry; so is a self-rotation.
+	failingSoon, failingNow := at(2, 0), at(1, 0)
+	rotationFailed := RotationFailedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, Failures: 3,
+		Error: "Key Vault answered HTTP 403 (Forbidden): " + sampleEntraConn + " can't set secrets in contoso-payments.\n" +
+			"Grant it the Key Vault Secrets Officer role on the vault, or add it to an access policy with Set on secrets, then force a rotation.",
+		CurrentExpiresAt: &failingSoon, AppRegistrationURL: sampleAppRegURL,
+	}
+	rotationFailedOnce := rotationFailed
+	rotationFailedOnce.Failures, rotationFailedOnce.CurrentExpiresAt = 1, &failingNow
+	rotationFailedOnce.Error = "Key Vault couldn't be reached at " + sampleVaultURI + ": the connection timed out.\n\n" +
+		"Check that the vault exists and that its firewall lets Lookout's worker in.\n" +
+		"Then force a rotation from the app registration's page."
+	// Failing by the count, with its expiry weeks away.
+	rotationFailedFive := rotationFailed
+	rotationFailedFive.Failures, rotationFailedFive.CurrentExpiresAt = FailingAfter, &expiry
+	connRotatedMail := ConnectionRotatedData{ConnectionData: mailConn, NewKeyID: sampleKeyID, ExpiresAt: renewed}
+
 	claimDecided := ClaimRequestDecidedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam Connector",
 		Approved: true, DecidedBy: "Alex Morgan", AppRegistrationURL: sampleAppRegURL,
@@ -135,13 +156,9 @@ func samples() []sample {
 		{"deletion_warning", KindDeletionWarning, managed},
 		{"rotated", KindRotated, rotated},
 		{"rotated_forced", KindRotated, rotatedForced},
-		{"rotation_failed", KindRotationFailed, RotationFailedData{
-			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
-			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, Failures: 3,
-			Error: "Key Vault answered HTTP 403 (Forbidden): " + sampleEntraConn + " can't set secrets in contoso-payments.\n" +
-				"Grant it the Key Vault Secrets Officer role on the vault, or add it to an access policy with Set on secrets, then force a rotation.",
-			CurrentExpiresAt: &expiry, AppRegistrationURL: sampleAppRegURL,
-		}},
+		{"rotation_failed", KindRotationFailed, rotationFailed},
+		{"rotation_failed_once", KindRotationFailed, rotationFailedOnce},
+		{"rotation_failed_five_times", KindRotationFailed, rotationFailedFive},
 		{"broken_binding", KindBrokenBinding, BrokenBindingData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, MissingKeyID: sampleKeyID,
@@ -177,11 +194,17 @@ func samples() []sample {
 		{"connection_rotated", KindConnectionRotated, ConnectionRotatedData{
 			ConnectionData: entraConn, NewKeyID: sampleKeyID, ExpiresAt: renewed, SupersededKeyID: sampleOldKeyID,
 		}},
+		{"connection_rotated_mail", KindConnectionRotated, connRotatedMail},
 		{"connection_rotation_failed", KindConnectionRotationFailed, ConnectionRotationFailedData{
 			ConnectionData: mailConn, Failures: 2,
 			Error: "Graph answered HTTP 403 (Forbidden) to addPassword: " + sampleEntraConn + " isn't an owner of the Mail connection's app registration.\n" +
 				"Add it as an owner in Entra, then force a rotation.",
-			CurrentExpiresAt: &expiry,
+			CurrentExpiresAt: &failingSoon,
+		}},
+		{"connection_rotation_failed_once", KindConnectionRotationFailed, ConnectionRotationFailedData{
+			ConnectionData: entraConn, Failures: 1,
+			Error:            "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs.",
+			CurrentExpiresAt: &failingNow,
 		}},
 		{"connection_expiry_warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
 			ConnectionData: entraConn, ExpiresAt: expiry,

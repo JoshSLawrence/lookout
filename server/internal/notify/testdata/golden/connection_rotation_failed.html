@@ -88,6 +88,7 @@
     </style>
   </head>
   <body class="lo-bg" style="margin:0;padding:0;background-color:#f7f5f2;" bgcolor="#f7f5f2">
+    <div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">Lookout couldn’t rotate the client secret of the Mail connection. It still uses the one it has, which keeps working until it expires.&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>
     <div role="article" aria-roledescription="email" aria-label="Rotation failed: the Mail connection" lang="en" dir="ltr">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-bg" style="width:100%;background-color:#f7f5f2;" bgcolor="#f7f5f2">
         <tr>
@@ -107,13 +108,44 @@
               </tr>
               <tr>
                 <td class="lo-card lo-fg" style="background-color:#ffffff;border:1px solid #e4e1dc;border-radius:14px;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:22px;color:#1c1917;text-align:left;" bgcolor="#ffffff">
-                  <h1 style="margin:0 0 16px;font-size:20px;">Rotation failed: the Mail connection</h1>
-<p>Lookout couldn’t rotate the client secret of the Mail connection in Contoso, on the app registration <strong>Lookout Mail</strong>. It has failed 2 times in a row.</p>
-<p>Lookout still uses the client secret it has, which keeps working until it expires. It expires <strong>2 Dec 2026, 09:30 UTC</strong>: fix this before then.</p>
-<p style="margin:16px 0 4px;font-weight:600;">What went wrong, and what to do</p>
-<p class="lo-rule" style="margin:0;white-space:pre-wrap;border-left:3px solid #e4e1dc;padding-left:12px;">Graph answered HTTP 403 (Forbidden) to addPassword: the Entra connection of Contoso isn&#39;t an owner of the Mail connection&#39;s app registration.
-Add it as an owner in Entra, then force a rotation.</p>
-<p>Lookout keeps trying.</p>
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 10px;border-collapse:separate;">
+  <tr>
+    <td valign="top">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
+        <tr>
+          <td class="lo-pill-danger" style="background-color:#fdecec;color:#991b1b;border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="#fdecec">Failing · 2 attempts</td>
+        </tr>
+      </table>
+    </td>
+    <td valign="top" class="lo-fg3" style="padding:3px 0 0 10px;font-size:12px;line-height:16px;font-weight:500;color:#6f685f;">Mail connection</td>
+  </tr>
+</table>
+<h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#1c1917;">Self-rotation of the Mail connection is failing</h1>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout couldn’t rotate the client secret of the Mail connection, on the app registration <strong>Lookout Mail</strong>. It has failed 2 times in a row. Lookout still uses the client secret it has, which keeps working until it expires.</p>
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#f4f2ee;border:1px solid #e4e1dc;border-radius:10px;border-collapse:separate;" bgcolor="#f4f2ee">
+  <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">Connection</caption>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:10px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Connection</th>
+    <td valign="top" class="lo-fg" style="padding:10px 14px 4px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">Mail connection</td>
+  </tr>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:4px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">App registration</th>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 4px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">Lookout Mail</td>
+  </tr>
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:4px 8px 10px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Current client secret expires</th>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 10px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">18 Nov 2026, 09:46 UTC</td>
+  </tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
+  <tr>
+    <td class="lo-callout-danger" style="background-color:#fdecec;color:#991b1b;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#fdecec">
+      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">What went wrong, and what to do</p>
+      <p style="margin:0;white-space:pre-wrap;">Graph answered HTTP 403 (Forbidden) to addPassword: the Entra connection of Contoso isn&#39;t an owner of the Mail connection&#39;s app registration.<br>Add it as an owner in Entra, then force a rotation.</p>
+    </td>
+  </tr>
+</table>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Fix this before <strong>18 Nov 2026, 09:46 UTC</strong>, when the client secret Lookout uses expires. Lookout keeps trying.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 12px;border-collapse:separate;">
   <tr>
     <td align="center" class="lo-btn" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#c2410c"><a class="lo-btn-label" href="https://lookout.contoso.example/o/contoso/mail" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the connection’s settings</a></td>

@@ -3,7 +3,9 @@ Rotation failed: {{.AppRegistrationName}}
 Lookout couldn't rotate the client secret of the app registration
 {{.AppRegistrationName}} in {{.OrganizationName}} into the Key Vault secret
 {{.KeyVaultSecretName}} in {{.VaultURI}}, for the {{.TeamName}} Team. It has
-failed {{.Failures}} time{{if ne .Failures 1}}s{{end}} in a row, so the Rotation binding is now failing.
+failed {{if eq .Failures 1}}once{{else}}{{.Failures}} times in a row{{end}}
+{{- if and (lt .Failures failingAfter) .CurrentExpiresAt}}, and its current client secret expires within
+three days{{end}}, so the Rotation binding is now failing.
 {{if .CurrentExpiresAt}}
 The current client secret expires {{date .CurrentExpiresAt}}. Nothing using it
 breaks before then, but fix this before it does.
@@ -12,6 +14,9 @@ What went wrong, and what to do:
 {{.Error}}
 
 Lookout keeps trying. Once it's fixed, you can force a rotation from the
-app registration's page.{{if .AppRegistrationURL}}
+app registration's page.
+{{if .AppRegistrationURL}}
+Open the app registration:
 
-{{.AppRegistrationURL}}{{end}}
+{{.AppRegistrationURL}}
+{{end}}
