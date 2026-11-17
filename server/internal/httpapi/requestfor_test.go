@@ -704,13 +704,19 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPost, "/invitations/"+tg.o.freshInvitation().Id.String()+"/revoke", nil)
 	},
 
-	"GET /api/v1/orgs/{orgSlug}/audit":         orgStatic(http.MethodGet, "/audit", nil),
-	"GET /api/v1/orgs/{orgSlug}/audit/actions": orgStatic(http.MethodGet, "/audit/actions", nil),
-	"GET /api/v1/orgs/{orgSlug}/defaults":      orgStatic(http.MethodGet, "/defaults", nil),
-	"PUT /api/v1/orgs/{orgSlug}/defaults":      orgStatic(http.MethodPut, "/defaults", func(*matrixOrg) any { return matrixDefaults() }),
-	"GET /api/v1/orgs/{orgSlug}/time-zone":     orgStatic(http.MethodGet, "/time-zone", nil),
+	"GET /api/v1/orgs/{orgSlug}/audit":              orgStatic(http.MethodGet, "/audit", nil),
+	"GET /api/v1/orgs/{orgSlug}/audit/export":       orgStatic(http.MethodGet, "/audit/export?format=csv", nil),
+	"GET /api/v1/orgs/{orgSlug}/audit/actions":      orgStatic(http.MethodGet, "/audit/actions", nil),
+	"GET /api/v1/orgs/{orgSlug}/defaults":           orgStatic(http.MethodGet, "/defaults", nil),
+	"PUT /api/v1/orgs/{orgSlug}/defaults":           orgStatic(http.MethodPut, "/defaults", func(*matrixOrg) any { return matrixDefaults() }),
+	"GET /api/v1/orgs/{orgSlug}/defaults/overrides": orgStatic(http.MethodGet, "/defaults/overrides", nil),
+	"GET /api/v1/orgs/{orgSlug}/time-zone":          orgStatic(http.MethodGet, "/time-zone", nil),
 	"PUT /api/v1/orgs/{orgSlug}/time-zone": orgStatic(http.MethodPut, "/time-zone", func(*matrixOrg) any {
 		return api.OrganizationTimeZone{TimeZone: "Asia/Tokyo"}
+	}),
+	"GET /api/v1/orgs/{orgSlug}/orphan-handling": orgStatic(http.MethodGet, "/orphan-handling", nil),
+	"PUT /api/v1/orgs/{orgSlug}/orphan-handling": orgStatic(http.MethodPut, "/orphan-handling", func(*matrixOrg) any {
+		return api.OrphanHandling{Handling: api.ReportOnly}
 	}),
 	"GET /api/v1/orgs/{orgSlug}/organization-digest": orgStatic(http.MethodGet, "/organization-digest", nil),
 	"PUT /api/v1/orgs/{orgSlug}/organization-digest": orgStatic(http.MethodPut, "/organization-digest", func(*matrixOrg) any {
