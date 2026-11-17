@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { Dialog as RadixDialog } from "radix-ui";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Button } from "./Button";
 import { cx, type ButtonSize, type ButtonVariant } from "./styles";
@@ -14,6 +14,7 @@ import { cx, type ButtonSize, type ButtonVariant } from "./styles";
 export function Dialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
   trigger,
   title,
   description,
@@ -23,6 +24,8 @@ export function Dialog({
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Runs as focus is about to go back to the trigger; preventDefault to send it elsewhere. */
+  onCloseAutoFocus?: (event: Event) => void;
   /** The button that opens it, when it isn't opened from state alone. */
   trigger?: ReactNode;
   title: ReactNode;
@@ -40,6 +43,7 @@ export function Dialog({
         <RadixDialog.Content
           // Without a description, there's nothing to point aria-describedby at.
           {...(description === undefined ? { "aria-describedby": undefined } : {})}
+          onCloseAutoFocus={onCloseAutoFocus}
           className={cx(
             "fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-surface text-fg shadow-lg data-[state=open]:animate-pop-in",
             className,
@@ -72,8 +76,23 @@ export function DialogClose({ children }: { children: ReactNode }) {
 }
 
 /**
+ * The heading of the part of the page around el: its section, tab panel or
+ * main, or that container itself when it has no heading. It's made
+ * focusable from script only.
+ */
+function stableFocusTarget(el: HTMLElement | null): HTMLElement | null {
+  const container = el?.closest<HTMLElement>("section, [role=tabpanel], main");
+  if (!container) return null;
+  const target = container.querySelector<HTMLElement>("h1, h2, h3") ?? container;
+  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+  return target;
+}
+
+/**
  * A button for something hard to undo. It opens a dialog that says what
- * will happen, with Cancel, which has focus, and the verb.
+ * will happen, with Cancel, which has focus, and the verb. Once confirmed,
+ * focus moves to the heading of the trigger's section, which outlasts the
+ * trigger: the action usually disables or removes it.
  */
 export function ConfirmDialog({
   label,
@@ -104,12 +123,25 @@ export function ConfirmDialog({
   triggerLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // Where focus goes once a confirmed dialog closes, as the action usually
+  // disables or removes its trigger. Cancel returns focus to the trigger.
+  const afterConfirm = useRef<HTMLElement | null>(null);
   return (
     <Dialog
       open={open}
       onOpenChange={setOpen}
+      onCloseAutoFocus={(event) => {
+        const target = afterConfirm.current;
+        afterConfirm.current = null;
+        if (target?.isConnected) {
+          event.preventDefault();
+          target.focus({ preventScroll: true });
+        }
+      }}
       trigger={
         <Button
+          ref={trigger}
           variant={triggerVariant}
           size={size}
           icon={icon}
@@ -130,6 +162,7 @@ export function ConfirmDialog({
             variant="danger-solid"
             disabled={disabled}
             onClick={() => {
+              afterConfirm.current = stableFocusTarget(trigger.current);
               setOpen(false);
               onConfirm();
             }}

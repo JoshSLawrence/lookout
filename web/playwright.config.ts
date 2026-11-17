@@ -6,19 +6,31 @@ import { defineConfig, devices } from "@playwright/test";
 const baseURL = process.env.LOOKOUT_E2E_BASE_URL ?? "http://localhost:8080";
 
 // The component gallery, /dev/components, exists only in development, so
-// its tests run against a Vite dev server of their own on this port. It
-// needs no API: the proxy points at a closed port, so start-up renders at
-// once.
-const galleryPort = Number(process.env.LOOKOUT_E2E_GALLERY_PORT ?? "8095");
+// the components project runs against a Vite dev server of its own. Its
+// port follows the stack's web port, so parallel worktrees, which each have
+// their own, don't collide.
+const galleryPort = Number(
+  process.env.LOOKOUT_E2E_GALLERY_PORT ?? Number(process.env.LOOKOUT_WEB_PORT ?? "8080") + 15,
+);
+
+/**
+ * Whether this run includes the components project: with no --project, or
+ * with one naming it.
+ */
+function runsComponents(argv: string[]) {
+  const projects = argv.flatMap((arg, i) => {
+    if (arg.startsWith("--project=")) return [arg.slice("--project=".length)];
+    if (arg === "--project") return argv[i + 1] === undefined ? [] : [argv[i + 1]];
+    return [];
+  });
+  return projects.length === 0 || projects.includes("components");
+}
 
 export default defineConfig({
   testDir: "e2e",
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  // Screenshots are per platform, and only macOS ones are committed so far
-  // (#71 adds Linux ones for CI). A missing one is written, not failed on.
-  updateSnapshots: "missing",
   snapshotPathTemplate: "{testDir}/__screenshots__/{testFilePath}/{arg}-{platform}{ext}",
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.01 } },
   use: {
@@ -37,13 +49,18 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${String(galleryPort)}` },
     },
   ],
-  webServer: {
-    command: `pnpm exec vite --port ${String(galleryPort)} --strictPort`,
-    url: `http://localhost:${String(galleryPort)}/dev/components`,
-    env: { LOOKOUT_DEV_API_URL: "http://127.0.0.1:9" },
-    reuseExistingServer: false,
-    // Its only output is the proxy failing to reach that closed port.
-    stdout: "ignore",
-    stderr: "ignore",
-  },
+  webServer: runsComponents(process.argv)
+    ? {
+        command: `pnpm exec vite --port ${String(galleryPort)} --strictPort`,
+        url: `http://localhost:${String(galleryPort)}/dev/components`,
+        // The gallery needs no API: the proxy points at a closed port, so
+        // start-up renders at once.
+        env: { LOOKOUT_DEV_API_URL: "http://127.0.0.1:9" },
+        // Never another worktree's server: a taken port fails the run.
+        reuseExistingServer: false,
+        // Its only output is the proxy failing to reach that closed port.
+        stdout: "ignore",
+        stderr: "ignore",
+      }
+    : undefined,
 });

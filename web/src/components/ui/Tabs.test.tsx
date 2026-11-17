@@ -46,6 +46,25 @@ describe("Tabs", () => {
     expect(screen.getByRole("tabpanel")).toHaveTextContent("No Subscriptions.");
   });
 
+  it("keeps every panel mounted, hiding all but the selected one", async () => {
+    render(<Tabs label="Team" tabs={tabs} />);
+    for (const tab of screen.getAllByRole("tab")) {
+      const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
+      expect(panel).toHaveAttribute("role", "tabpanel");
+      if (tab.getAttribute("aria-selected") === "true") {
+        expect(panel).toBeVisible();
+      } else {
+        expect(panel).not.toBeVisible();
+      }
+    }
+
+    await userEvent.click(screen.getByRole("tab", { name: "Subscriptions" }));
+    const members = screen.getByRole("tab", { name: /^Members/ });
+    const membersPanel = document.getElementById(members.getAttribute("aria-controls") ?? "");
+    expect(membersPanel).toHaveTextContent("Four Team members.");
+    expect(membersPanel).not.toBeVisible();
+  });
+
   it("selects a tab on click", async () => {
     render(<Tabs label="Team" tabs={tabs} />);
     await userEvent.click(screen.getByRole("tab", { name: "Subscriptions" }));

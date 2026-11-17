@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { Button } from "./Button";
@@ -93,6 +94,68 @@ describe("ConfirmDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: "Remove Blake Member" }));
     expect(onConfirm).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("once confirmed, moves focus to its section's heading, as the trigger goes", async () => {
+    function Members() {
+      const [members, setMembers] = useState(["Blake Member", "Dana Invitee"]);
+      return (
+        <main>
+          <h1>Contoso</h1>
+          <section>
+            <h2>Members</h2>
+            <ul>
+              {members.map((m) => (
+                <li key={m}>
+                  {m}
+                  <ConfirmDialog
+                    label="Remove"
+                    triggerLabel={`Remove ${m}…`}
+                    confirmLabel={`Remove ${m}`}
+                    description={`${m} leaves every Team.`}
+                    onConfirm={() => {
+                      setMembers((ms) => ms.filter((x) => x !== m));
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        </main>
+      );
+    }
+    render(<Members />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Blake Member…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove Blake Member" }));
+
+    expect(screen.queryByText("Blake Member")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Members" })).toHaveFocus();
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("once confirmed, moves focus off a trigger the action disables", async () => {
+    function Revoke() {
+      const [busy, setBusy] = useState(false);
+      return (
+        <section>
+          <h2>Platform operators</h2>
+          <ConfirmDialog
+            label="Revoke"
+            confirmLabel="Revoke Dana Invitee"
+            description="Dana stops being a Platform operator."
+            disabled={busy}
+            onConfirm={() => {
+              setBusy(true);
+            }}
+          />
+        </section>
+      );
+    }
+    render(<Revoke />);
+    await userEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    await userEvent.click(screen.getByRole("button", { name: "Revoke Dana Invitee" }));
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeDisabled();
+    expect(screen.getByRole("heading", { name: "Platform operators" })).toHaveFocus();
   });
 
   it("does nothing when cancelled", async () => {

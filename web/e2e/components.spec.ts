@@ -30,6 +30,10 @@ for (const theme of ["light", "dark"] as const) {
     test.use({ colorScheme: theme });
 
     test("looks as it did", async ({ page }) => {
+      // Screenshots differ by platform, and only macOS baselines are
+      // committed so far; #71 adds Linux ones, rendered in a pinned
+      // container, for CI. Elsewhere a missing baseline would fail.
+      test.skip(process.platform !== "darwin", "Linux baselines come with #71");
       await page.setViewportSize({ width: 1280, height: 900 });
       await openGallery(page);
       await expect(page).toHaveScreenshot(`gallery-${theme}.png`, { fullPage: true });

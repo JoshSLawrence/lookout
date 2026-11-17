@@ -1,5 +1,5 @@
 import { Tabs as RadixTabs } from "radix-ui";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { cx, tabStyles } from "./styles";
 
@@ -51,7 +51,9 @@ export interface Tab {
 
 /**
  * Local tabs, for views within one page. The arrow keys move between them,
- * and selecting one shows its panel.
+ * and selecting one shows its panel. Every panel stays mounted, hidden
+ * unless selected, so each tab's aria-controls points at a real element and
+ * a panel keeps its state, such as a half-filled form, between visits.
  */
 export function Tabs({
   label,
@@ -68,11 +70,15 @@ export function Tabs({
   onValueChange?: (value: string) => void;
   className?: string;
 }) {
+  const [uncontrolled, setUncontrolled] = useState(defaultValue ?? tabs[0]?.value ?? "");
+  const selected = value ?? uncontrolled;
   return (
     <RadixTabs.Root
-      value={value}
-      defaultValue={defaultValue ?? tabs[0]?.value}
-      onValueChange={onValueChange}
+      value={selected}
+      onValueChange={(v) => {
+        setUncontrolled(v);
+        onValueChange?.(v);
+      }}
       className={className}
     >
       <RadixTabs.List aria-label={label} className={cx(listStyles, "border-b border-border")}>
@@ -84,7 +90,13 @@ export function Tabs({
         ))}
       </RadixTabs.List>
       {tabs.map((t) => (
-        <RadixTabs.Content key={t.value} value={t.value} className="pt-5">
+        <RadixTabs.Content
+          key={t.value}
+          value={t.value}
+          forceMount
+          hidden={t.value !== selected}
+          className="pt-5"
+        >
           {t.content}
         </RadixTabs.Content>
       ))}
