@@ -32,6 +32,7 @@ import {
   pageWidth,
 } from "../../components/ui";
 import { describeTransferTeam, roleLabel, teamRoleLabel } from "../../labels";
+import { AdminsOnly } from "./MembersPage";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -46,10 +47,12 @@ export function MemberPage() {
     throw new Error("MemberPage is only for /o/$orgSlug/members/$accountId");
   }
   const org = useQuery(orgQuery(orgSlug));
-  const detail = useQuery(memberQuery(orgSlug, accountId));
   const isAdmin = org.data?.role === "admin";
+  // A member's page is for Organization admins (ADR-0012).
+  const detail = useQuery({ ...memberQuery(orgSlug, accountId), enabled: isAdmin });
   const others = useQuery({ ...membersQuery(orgSlug), enabled: isAdmin });
 
+  if (org.data && !isAdmin) return <AdminsOnly title="Member" />;
   if (detail.isPending) {
     return (
       <main className={`${pageWidth} py-8`}>

@@ -35,12 +35,18 @@ tags:
   - name: accounts
     description: The signed-in Account, its Organizations and its Invitations.
   - name: organizations
-    description: An Organization and its members. Only its members can see it.
+    description: |
+      An Organization and its members. Only its members can see it. The
+      member directory, every member with their role, sign-ins and Teams,
+      is for Organization admins; other members search it by name
+      (ADR-0012).
   - name: teams
     description: |
       Teams in an Organization, their Team members and Team owners. Any
-      member can see them and create one. Team owners manage their Team, and
-      Organization admins can act as a Team owner of any Team.
+      member can see every Team, with its Team owners, and create one. A
+      Team's full member list is for its own Team members and Organization
+      admins (ADR-0012). Team owners manage their Team, and Organization
+      admins can act as a Team owner of any Team.
   - name: invitations
     description: Invitations to join an Organization, which Organization admins send.
   - name: defaults
@@ -480,6 +486,9 @@ paths:
     get:
       operationId: listMembers
       summary: List Organization members
+      description: |
+        Organization admins only (ADR-0012). Other members find people with
+        GET /api/v1/orgs/{orgSlug}/member-search instead.
       tags:
         - organizations
       parameters:
@@ -495,16 +504,85 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/member-search:
+    get:
+      operationId: searchMembers
+      summary: Search Organization members
+      description: |
+        Any member. Finds Organization members whose display name, email or
+        username contains `q`, ignoring case, such as to pick someone to add
+        to a Team. It returns only who they are: no role, sign-in times or
+        Teams (ADR-0012). Members whose display name starts with `q` come
+        first, then by display name. Only this Organization's members are
+        ever returned.
+
+        Each Account that isn't an Organization admin may search about 30
+        times a minute, in bursts of up to 10, so the search can't rebuild
+        the member directory; past that it answers 429
+        `member_search_rate_limited` with `Retry-After`. Organization admins
+        aren't limited.
+      tags:
+        - organizations
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: q
+          in: query
+          required: true
+          description: |
+            What to look for: 2 to 100 characters, not counting spaces at
+            either end. It's matched as typed, so `%` and `_` match
+            themselves.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 100
+        - name: limit
+          in: query
+          description: The most members to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 20
+      responses:
+        "200":
+          description: The matching members, at most `limit` of them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberSearchResults"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          description: This Account searched members too often. The message says when to try again.
+          headers:
+            Retry-After:
+              description: Seconds until this Account can search again.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/orgs/{orgSlug}/members/{accountId}:
     get:
       operationId: getMember
       summary: Get an Organization member and their Teams
       description: |
-        Any member. The member, and each Team they're on with their role
-        there. `lastTeamOwner` marks the Teams where removing them from the
-        Organization needs a replacement Team owner.
+        Organization admins only (ADR-0012). The member, and each Team
+        they're on with their role there. `lastTeamOwner` marks the Teams
+        where removing them from the Organization needs a replacement Team
+        owner.
       tags:
         - organizations
       parameters:
@@ -521,6 +599,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
@@ -862,7 +942,11 @@ paths:
     get:
       operationId: listTeamMembers
       summary: List a Team's members
-      description: Any member. Every Team member and Team owner, with their last sign-in.
+      description: |
+        The Team's own Team members and Team owners, and Organization
+        admins. Every Team member and Team owner, with their last sign-in
+        for Organization admins only. Anyone else in the Organization gets 403 `team_member_required`:
+        they see only the Team's owners, in the Team's `owners` (ADR-0012).
       tags:
         - teams
       parameters:
@@ -879,6 +963,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     post:
@@ -4096,6 +4182,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Member"
+    MemberSearchResults:
+      type: object
+      additionalProperties: false
+      required:
+        - accounts
+      properties:
+        accounts:
+          type: array
+          maxItems: 20
+          description: The matching Organization members' Accounts.
+          items:
+            $ref: "#/components/schemas/AccountSummary"
     SetMemberRoleRequest:
       type: object
       additionalProperties: false
@@ -4182,7 +4280,11 @@ components:
           description: How many Team members and Team owners it has.
         owners:
           type: array
-          description: The Team owners, by name. There's always at least one.
+          description: |
+            The Team owners, by name. There's always at least one. Every
+            Organization member sees them, so they know whom to ask about
+            the Team; its other members are listed only to its own Team
+            members and Organization admins (ADR-0012).
           minItems: 1
           items:
             $ref: "#/components/schemas/AccountName"
@@ -4252,7 +4354,6 @@ components:
         - account
         - role
         - addedAt
-        - lastSignInAt
       properties:
         account:
           $ref: "#/components/schemas/AccountSummary"
@@ -4264,6 +4365,9 @@ components:
         lastSignInAt:
           type: string
           format: date-time
+          description: |
+            When they last signed in. Only Organization admins see it
+            (ADR-0012); for anyone else it's left out.
     TeamMemberList:
       type: object
       additionalProperties: false
