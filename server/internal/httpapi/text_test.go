@@ -47,6 +47,18 @@ func TestInvalidTextIsABadRequest(t *testing.T) {
 		t.Errorf("%d Teams created from invalid text", n)
 	}
 
+	// Asking to join a Team, with a message.
+	payments := o.h.createTeam(o.avery, "contoso", "Payments")
+	join := "/api/v1/orgs/contoso/teams/" + payments.Id.String() + "/membership-requests"
+	for _, body := range []string{`{"message": "Let me in\u0000"}`, "{\"message\": \"Let me in\xc3\"}"} {
+		wantError(t, post(join, body), http.StatusBadRequest, "bad_request")
+	}
+	wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/membership-requests?status=%00"), http.StatusBadRequest, "bad_request")
+	if n := h.count(`SELECT count(*) FROM membership_requests`); n != 0 {
+		t.Errorf("%d Membership requests created from invalid text", n)
+	}
+	wantStatus(t, post(join, `{"message": "Let me in"}`), http.StatusCreated)
+
 	// An escaped backslash before u0000 is plain text, and a NUL escape
 	// that isn't valid JSON is left to the handler.
 	wantStatus(t, post("/api/v1/orgs/contoso/teams", `{"name": "Pay\\u0000ments"}`), http.StatusCreated)

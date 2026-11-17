@@ -241,6 +241,9 @@ func teamJSON(t tenancy.Team) api.Team {
 		role := api.TeamMyRole(t.MyRole)
 		out.MyRole = &role
 	}
+	if r := t.MyMembershipRequest; r != nil {
+		out.MyMembershipRequest = &api.PendingMembershipRequest{Id: r.ID, CreatedAt: r.CreatedAt}
+	}
 	return out
 }
 

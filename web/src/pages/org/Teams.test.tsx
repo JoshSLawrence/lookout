@@ -19,6 +19,7 @@ const payments: Team = {
   owners: [avery],
   myRole: "owner",
   canManage: true,
+  myMembershipRequest: null,
 };
 
 function teamMember(a: { id: string; displayName: string }, role: TeamMember["role"]): TeamMember {
