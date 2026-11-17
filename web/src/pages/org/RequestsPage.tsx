@@ -1,23 +1,42 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { Check, Inbox, X } from "lucide-react";
 import { useState } from "react";
 
 import type { ClaimRequest } from "../../api/client";
 import { claimRequestsQuery, decideClaimRequest } from "../../api/queries";
 import { JUSTIFICATION_MAX_LENGTH } from "../../components/Claims";
 import {
+  ActionGroup,
   Button,
   Cell,
+  EmptyState,
   ErrorAlert,
-  Loading,
+  Field,
+  Input,
+  PageHeader,
+  Pill,
   Section,
+  Skeleton,
+  SkeletonRows,
   Table,
   Time,
-  inputStyles,
+  cx,
+  linkStyles,
   pageWidth,
+  type PillTone,
 } from "../../components/ui";
 import { claimRequestStatusLabel } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
+
+const outcomeTones: Record<ClaimRequest["status"], PillTone> = {
+  pending: "warning",
+  approved: "success",
+  denied: "danger",
+  cancelled: "neutral",
+};
+
+const decidedHead = ["App registration", "Team", "Outcome", "Decided", "Reason"];
 
 /**
  * The Requests view, for Organization admins: pending claim requests to
@@ -31,20 +50,34 @@ export function RequestsPage() {
 
   return (
     <main className={`${pageWidth} py-8`}>
-      <h1 className="text-title">Claim requests</h1>
-      <p className="mt-1 text-sm text-stone-600">
-        Teams ask here to claim app registrations they aren’t Entra owners of. Approving one lets
-        the Team claim it and denies every other Team’s request for it. Each requesting Team’s
-        owners are emailed the outcome.
-      </p>
+      <PageHeader
+        title="Claim requests"
+        pills={
+          pending.data !== undefined &&
+          pending.data.length > 0 && (
+            <Pill tone="warning" dot>
+              {pending.data.length} pending
+            </Pill>
+          )
+        }
+        description="Teams ask here to claim app registrations they aren’t Entra owners of. Approving one lets the Team claim it and denies every other Team’s request for it. Each requesting Team’s owners are emailed the outcome."
+      />
       <Section title="Pending">
-        {pending.isPending && <Loading />}
         <ErrorAlert error={pending.error} />
+        {pending.isPending && (
+          <div aria-hidden className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+            <Skeleton className="h-4 w-1/2" />
+            <Skeleton className="mt-3 h-4 w-3/4" />
+          </div>
+        )}
         {pending.data?.length === 0 && (
-          <p className="text-sm text-stone-500">No claim requests are waiting.</p>
+          <EmptyState icon={Inbox} title="No claim requests are waiting.">
+            When a Team asks to claim an app registration it isn’t an Entra owner of, its request
+            waits here for your decision.
+          </EmptyState>
         )}
         {pending.data && pending.data.length > 0 && (
-          <ul className="space-y-3">
+          <ul className="flex flex-col gap-3">
             {pending.data.map((r) => (
               <PendingRequest key={r.id} orgSlug={orgSlug} request={r} />
             ))}
@@ -52,13 +85,17 @@ export function RequestsPage() {
         )}
       </Section>
       <Section title="Decided">
-        {decided.isPending && <Loading />}
         <ErrorAlert error={decided.error} />
+        {decided.isPending && (
+          <Table head={decidedHead} label="Decided claim requests">
+            <SkeletonRows columns={decidedHead.length} />
+          </Table>
+        )}
         {decided.data?.length === 0 && (
-          <p className="text-sm text-stone-500">No claim requests have been decided yet.</p>
+          <EmptyState title="No claim requests have been decided yet." />
         )}
         {decided.data && decided.data.length > 0 && (
-          <Table head={["App registration", "Team", "Outcome", "Decided", "Reason"]}>
+          <Table head={decidedHead} label="Decided claim requests">
             {decided.data.map((r) => (
               <tr key={r.id}>
                 <Cell>
@@ -66,16 +103,20 @@ export function RequestsPage() {
                 </Cell>
                 <Cell>{r.team.name}</Cell>
                 <Cell>
-                  {claimRequestStatusLabel[r.status]}
-                  {r.automatic && <span className="block text-xs text-stone-500">Automatic</span>}
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <Pill tone={outcomeTones[r.status]} dot>
+                      {claimRequestStatusLabel[r.status]}
+                    </Pill>
+                    {r.automatic && <Pill tone="outline">Automatic</Pill>}
+                  </span>
                 </Cell>
-                <Cell className="whitespace-nowrap text-stone-600">
+                <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
                   {r.decidedAt && <Time at={r.decidedAt} />}
                   {r.decidedBy && (
                     <span className="block text-xs">by {r.decidedBy.displayName}</span>
                   )}
                 </Cell>
-                <Cell className="text-stone-700">{r.reason ?? "—"}</Cell>
+                <Cell className="min-w-48 text-fg-2">{r.reason ?? "—"}</Cell>
               </tr>
             ))}
           </Table>
@@ -90,7 +131,7 @@ function AppLink({ orgSlug, request }: { orgSlug: string; request: ClaimRequest 
     <Link
       to="/o/$orgSlug/app-registrations/$appRegistrationId"
       params={{ orgSlug, appRegistrationId: request.appRegistration.id }}
-      className="font-medium text-orange-700 hover:underline"
+      className={cx("font-medium", linkStyles)}
     >
       {request.appRegistration.displayName}
     </Link>
@@ -112,49 +153,59 @@ function PendingRequest({ orgSlug, request }: { orgSlug: string; request: ClaimR
   });
   const label = `${request.team.name}’s request for ${request.appRegistration.displayName}`;
   return (
-    <li aria-label={label} className="rounded-md border border-stone-200 p-4 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <AppLink orgSlug={orgSlug} request={request} />
-        <span className="text-stone-600">
-          for <span className="font-medium text-stone-900">{request.team.name}</span>, requested by{" "}
+    <li
+      aria-label={label}
+      className="overflow-hidden rounded-lg border border-border bg-surface shadow-sm"
+    >
+      <div className="px-[18px] py-4">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <AppLink orgSlug={orgSlug} request={request} />
+          <Pill tone="warning" dot>
+            {claimRequestStatusLabel[request.status]}
+          </Pill>
+        </div>
+        <p className="mt-1 text-sm text-fg-2">
+          For <span className="font-medium text-fg">{request.team.name}</span>, requested by{" "}
           {request.requestedBy?.displayName ?? "a former member"} on <Time at={request.createdAt} />
-        </span>
+        </p>
+        <p className="mt-3 max-w-[70ch] whitespace-pre-wrap">{request.justification}</p>
+        <ErrorAlert error={decide.error} />
       </div>
-      <p className="mt-2 whitespace-pre-wrap text-stone-800">{request.justification}</p>
-      <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-1 text-xs font-medium text-stone-600">
-          Reason (optional)
-          <input
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-2 border-t border-border bg-surface-2 px-[18px] py-3">
+        <Field label="Reason (optional)" className="flex-[1_1_240px] min-[860px]:max-w-sm">
+          <Input
             value={reason}
             maxLength={JUSTIFICATION_MAX_LENGTH}
             onChange={(e) => {
               setReason(e.target.value);
             }}
-            className={`${inputStyles} w-72`}
           />
-        </label>
-        <Button
-          variant="primary"
-          disabled={decide.isPending}
-          aria-label={`Approve ${label}`}
-          onClick={() => {
-            decide.mutate("approve");
-          }}
-        >
-          Approve
-        </Button>
-        <Button
-          variant="danger"
-          disabled={decide.isPending}
-          aria-label={`Deny ${label}`}
-          onClick={() => {
-            decide.mutate("deny");
-          }}
-        >
-          Deny
-        </Button>
+        </Field>
+        <ActionGroup>
+          <Button
+            variant="primary"
+            icon={Check}
+            disabled={decide.isPending}
+            aria-label={`Approve ${label}`}
+            onClick={() => {
+              decide.mutate("approve");
+            }}
+          >
+            Approve
+          </Button>
+          <Button
+            variant="danger"
+            icon={X}
+            disabled={decide.isPending}
+            aria-label={`Deny ${label}`}
+            onClick={() => {
+              decide.mutate("deny");
+            }}
+          >
+            Deny
+          </Button>
+        </ActionGroup>
       </div>
-      <ErrorAlert error={decide.error} />
     </li>
   );
 }

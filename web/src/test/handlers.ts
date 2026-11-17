@@ -604,6 +604,24 @@ export const handlers = {
       onRequest,
     ),
 
+  /**
+   * Answers the Organization audit log a page at a time: pages[0] for no
+   * cursor, and pages[n] for cursor n. onRequest sees each request's URL.
+   */
+  orgAudit: (
+    pages: ResponseBody<"/api/v1/orgs/{orgSlug}/audit", "get", 200>[],
+    onRequest: (url: URL) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/audit"), ({ request }) => {
+      const url = new URL(request.url);
+      onRequest(url);
+      const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
+      return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
+    }),
+
+  auditActions: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/audit/actions", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/audit/actions", 200, body),
+
   /** Answers each PUT of the app registration's Note with it saved, or 409 if conflict. */
   setAppRegistrationNote: (
     onRequest: (body: unknown, request: Request) => void = () => undefined,

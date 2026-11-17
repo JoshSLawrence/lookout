@@ -105,6 +105,111 @@ export const actingRoleLabel: Record<AuditEntry["actingRole"], string> = {
   system: "System",
 };
 
+/**
+ * How the audit log's filter names each action group the API lists. A
+ * group it doesn't know yet shows as the API names it.
+ */
+const auditGroupLabels: Record<string, string> = {
+  organization: "Organization",
+  platform_operators: "Platform operators",
+  membership: "Membership",
+  teams: "Teams",
+  connections: "Connections",
+  settings: "Settings",
+  notifications: "Notifications",
+  app_registrations: "App registrations",
+  claims: "Claims",
+  rotation: "Rotation",
+  cleanup: "Cleanup",
+};
+
+export function auditGroupLabel(group: string): string {
+  return auditGroupLabels[group] ?? group;
+}
+
+/**
+ * How the audit log's filter names each action the API lists. An action it
+ * doesn't know yet shows as the API names it.
+ */
+const auditActionLabels: Record<string, string> = {
+  "organization.created": "Organization created",
+  "platform_operator.granted": "Platform operator role granted",
+  "platform_operator.revoked": "Platform operator role revoked",
+  "platform_operator.config_revoked": "Platform operator role revoked by config",
+  "member.role_changed": "Member’s role changed",
+  "member.removed": "Member removed",
+  "invitation.sent": "Invitation sent",
+  "invitation.resent": "Invitation resent",
+  "invitation.revoked": "Invitation revoked",
+  "invitation.accepted": "Invitation accepted",
+  "invitation.declined": "Invitation declined",
+  "team.member_added": "Team member added",
+  "team.member_role_changed": "Team member’s role changed",
+  "team.member_removed": "Team member removed",
+  "team.ownership_transferred": "Team ownership transferred",
+  "team.created": "Team created",
+  "team.deleted": "Team deleted",
+  "entra_tenant.registered": "Entra tenant registered",
+  "entra_tenant.updated": "Entra tenant changed",
+  "entra_tenant.removed": "Entra tenant removed",
+  "mail_connection.created": "Mail connection set up",
+  "mail_connection.updated": "Mail connection changed",
+  "connection.self_rotation_changed": "Self-rotation turned on or off",
+  "connection.rotated": "Connection’s client secret rotated",
+  "connection.rotation_failed": "Self-rotation failed",
+  "connection.cleaned_up": "Connection’s superseded client secret removed",
+  "organization_defaults.changed": "Organization defaults changed",
+  "organization.time_zone_changed": "Time zone changed",
+  "subscription.created": "Subscription created",
+  "subscription.updated": "Subscription changed",
+  "subscription.deleted": "Subscription deleted",
+  "team.digest_changed": "Team digest changed",
+  "organization_digest.changed": "Organization digest changed",
+  "app_registration.dropped": "App registration dropped",
+  "note.edited": "Note edited",
+  "app_registration.claimed": "Claimed",
+  "app_registration.released": "Released",
+  "claim_request.submitted": "Claim request submitted",
+  "claim_request.approved": "Claim request approved",
+  "claim_request.denied": "Claim request denied",
+  "claim_request.cancelled": "Claim request cancelled",
+  "rotation_binding.created": "Rotation binding created",
+  "rotation_binding.updated": "Rotation binding changed",
+  "rotation_binding.rotation_forced": "Rotation forced",
+  "rotation_binding.rotated": "Rotated",
+  "rotation_binding.rotation_failed": "Rotation failed",
+  "rotation_binding.broken": "Rotation binding broken",
+  "rotation_binding.recovered": "Rotation binding recovered",
+  "rotation_binding.repaired": "Rotation binding repaired",
+  "rotation_binding.paused": "Rotation binding paused",
+  "rotation_binding.resumed": "Rotation binding resumed",
+  "app_registration.rotation_default_changed": "App registration default changed",
+  "rotation_binding.cleanup_forced": "Cleanup forced",
+  "rotation_binding.cleaned_up": "Cleaned up",
+  "rotation_binding.cleanup_failed": "Cleanup failed",
+};
+
+export function auditActionLabel(action: string): string {
+  return auditActionLabels[action] ?? action;
+}
+
+/**
+ * The status pill an audit entry's action gets, for the outcomes worth
+ * spotting in a long log: a failure, a Broken binding, a pause. Most
+ * actions get none.
+ */
+export function auditOutcome(action: string): { label: string; tone: "danger" | "warning" } | null {
+  if (action.endsWith("_failed")) return { label: "Failed", tone: "danger" };
+  switch (action) {
+    case "rotation_binding.broken":
+      return { label: "Broken", tone: "danger" };
+    case "rotation_binding.paused":
+      return { label: "Paused", tone: "warning" };
+    default:
+      return null;
+  }
+}
+
 function text(details: Record<string, unknown>, key: string): string {
   const v = details[key];
   return typeof v === "string" ? v : "";

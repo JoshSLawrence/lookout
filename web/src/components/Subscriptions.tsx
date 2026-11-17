@@ -1,4 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BellOff, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import type {
@@ -29,7 +30,21 @@ import {
   unmappedFilterReason,
   type UnmappedFilter,
 } from "../subscriptions";
-import { Badge, Button, ConfirmDialog, ErrorAlert, Loading, Notice, inputStyles } from "./ui";
+import {
+  ActionGroup,
+  Button,
+  Callout,
+  ConfirmDialog,
+  EmptyState,
+  ErrorAlert,
+  Field,
+  Input,
+  Loading,
+  Notice,
+  Pill,
+  Select,
+} from "./ui";
+import { controlMotion, cx } from "./ui/styles";
 
 /** How long the match count waits for typing to pause. */
 const PREVIEW_DEBOUNCE_MS = 300;
@@ -105,20 +120,20 @@ export function SubscriptionsPanel({
   return (
     <div>
       {saved && (
-        <p role="status" className="mt-2 text-sm text-green-800">
+        <Callout tone="success" role="status" className="mt-4">
           {saved}
-        </p>
+        </Callout>
       )}
       <ErrorAlert error={list.error ?? remove.error} />
       {list.isPending && <Loading />}
       {list.data?.length === 0 && editing !== "new" && (
-        <p className="mt-2 text-sm text-stone-500">
+        <EmptyState icon={BellOff} title="No Subscriptions yet" className="mt-4">
           {teamId === undefined
             ? "You have no Subscriptions here yet."
             : "This Team has no Subscriptions yet."}
-        </p>
+        </EmptyState>
       )}
-      <ul className="mt-2 space-y-3" aria-label="Subscriptions">
+      <ul className="mt-4 flex flex-col gap-3 empty:hidden" aria-label="Subscriptions">
         {list.data?.map((sub, i) =>
           editing === sub.id ? (
             <li key={sub.id}>
@@ -214,29 +229,46 @@ function SubscriptionCard({
   onDelete: () => void;
 }) {
   return (
-    <li aria-label={label} className="rounded-md border border-stone-200 p-4 text-sm">
-      <div className="flex flex-wrap gap-1">
-        {sub.eventKinds.map((k) => (
-          <Badge key={k}>{eventKindName[k]}</Badge>
-        ))}
-      </div>
-      <ul className="mt-2 space-y-0.5 text-stone-800">
-        {describeRule(sub.rule, sub.names).map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
-      <p className="mt-2 text-stone-600">{describeMatches(sub.matchCount, sub.matches)}.</p>
-      <div className="mt-3 flex gap-2">
-        <Button disabled={busy} onClick={onEdit} aria-label={`Edit ${label}`}>
-          Edit
-        </Button>
-        <ConfirmDialog
-          label="Delete"
-          confirmLabel={`Delete ${label}`}
-          description="No one gets emails from it any more. You can’t undo this."
-          disabled={busy}
-          onConfirm={onDelete}
-        />
+    <li
+      aria-label={label}
+      className="rounded-lg border border-border bg-surface px-[18px] py-4 shadow-sm"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-[1_1_320px]">
+          <ul aria-label="Events" className="flex flex-wrap gap-1.5">
+            {sub.eventKinds.map((k) => (
+              <li key={k}>
+                <Pill tone="accent">{eventKindName[k]}</Pill>
+              </li>
+            ))}
+          </ul>
+          <ul className="mt-3 flex flex-col gap-0.5 text-[13.5px]">
+            {describeRule(sub.rule, sub.names).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <p className="mt-2 text-sm text-fg-2">{describeMatches(sub.matchCount, sub.matches)}.</p>
+        </div>
+        <ActionGroup>
+          <Button
+            size="sm"
+            icon={Pencil}
+            disabled={busy}
+            onClick={onEdit}
+            aria-label={`Edit ${label}`}
+          >
+            Edit
+          </Button>
+          <ConfirmDialog
+            label="Delete"
+            size="sm"
+            icon={Trash2}
+            confirmLabel={`Delete ${label}`}
+            description="No one gets emails from it any more. You can’t undo this."
+            disabled={busy}
+            onConfirm={onDelete}
+          />
+        </ActionGroup>
       </div>
     </li>
   );
@@ -252,10 +284,44 @@ function initialMode(ids: string[] | undefined, pattern: string | undefined): Mo
 
 function Fieldset({ legend, children }: { legend: string; children: ReactNode }) {
   return (
-    <fieldset className="rounded-md border border-stone-200 p-3">
-      <legend className="px-1 text-xs font-medium text-stone-600">{legend}</legend>
+    <fieldset className="min-w-0 rounded-md border border-border px-3.5 pt-1.5 pb-3.5">
+      <legend className="px-1 text-xs font-medium text-fg-2">{legend}</legend>
       {children}
     </fieldset>
+  );
+}
+
+/**
+ * A checkbox as a chip, for one of several choices. Only the checked ones
+ * are highlighted, and each keeps its checkbox, so it isn't told by colour alone.
+ */
+function ToggleChip({
+  checked,
+  onChange,
+  children,
+}: {
+  checked: boolean;
+  onChange: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <label
+      className={cx(
+        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-pill border pr-2.5 pl-2 text-[12.5px] font-medium select-none",
+        controlMotion,
+        checked
+          ? "border-accent-soft bg-accent-soft text-accent-soft-fg"
+          : "border-border-strong bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg",
+      )}
+    >
+      <input
+        type="checkbox"
+        className="size-3.5 shrink-0 cursor-pointer accent-accent"
+        checked={checked}
+        onChange={onChange}
+      />
+      {children}
+    </label>
   );
 }
 
@@ -271,8 +337,14 @@ function Choice({
   children: ReactNode;
 }) {
   return (
-    <label className="mr-4 inline-flex items-center gap-1.5 text-sm text-stone-800">
-      <input type="radio" name={name} checked={checked} onChange={onChange} />
+    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[13.5px] text-fg">
+      <input
+        type="radio"
+        className="size-4 cursor-pointer accent-accent"
+        name={name}
+        checked={checked}
+        onChange={onChange}
+      />
       {children}
     </label>
   );
@@ -384,271 +456,282 @@ export function SubscriptionForm({
   return (
     <form
       aria-label={label}
-      className="space-y-4 rounded-md border border-stone-300 p-4"
+      className="overflow-hidden rounded-lg border border-border bg-surface shadow-sm"
       onSubmit={(e) => {
         e.preventDefault();
         // In the order the API keeps them.
         onSubmit({ eventKinds: allEventKinds.filter((k) => kinds.includes(k)), rule });
       }}
     >
-      <h3 className="text-base font-semibold text-stone-900">{label}</h3>
-      <Fieldset legend="Events">
-        {[true, false].map((m) => (
-          <div key={String(m)} className="mt-1">
-            <p className="text-xs text-stone-500">
-              {m ? "About managed client secrets" : "About unmanaged client secrets"}
-            </p>
-            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-              {subscriptionEventKinds
-                .filter((k) => k.managed === m)
-                .map((k) => (
-                  <label key={k.kind} className="inline-flex items-center gap-1.5 text-sm">
-                    <input
-                      type="checkbox"
+      <div className="flex flex-col gap-4 px-[18px] py-4">
+        <div>
+          <h2 className="text-subheading">{label}</h2>
+          <p className="mt-1 max-w-[70ch] text-sm text-fg-2">
+            Every criterion you set must match. In a pattern, * matches anything, and case doesn’t
+            matter.
+          </p>
+        </div>
+        <Fieldset legend="Events">
+          {[true, false].map((m) => (
+            <div key={String(m)} className="mt-2 first:mt-1">
+              <p className="text-xs text-fg-3">
+                {m ? "About managed client secrets" : "About unmanaged client secrets"}
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {subscriptionEventKinds
+                  .filter((k) => k.managed === m)
+                  .map((k) => (
+                    <ToggleChip
+                      key={k.kind}
                       checked={kinds.includes(k.kind)}
                       onChange={() => {
                         setKinds(toggle(kinds, k.kind));
                       }}
-                    />
-                    {k.label}
-                  </label>
-                ))}
+                    >
+                      {k.label}
+                    </ToggleChip>
+                  ))}
+              </div>
             </div>
-          </div>
-        ))}
-        {noKinds && <p className="mt-2 text-xs text-red-700">Choose at least one event.</p>}
-      </Fieldset>
+          ))}
+          {noKinds && <p className="mt-2 text-xs text-danger">Choose at least one event.</p>}
+        </Fieldset>
 
-      <p className="text-sm text-stone-600">
-        Every criterion you set must match. In a pattern, * matches anything, and case doesn’t
-        matter.
-      </p>
-
-      <Fieldset legend="Entra tenants">
-        {tenants.data?.length === 0 && <p className="text-sm text-stone-500">None registered.</p>}
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
-          {tenants.data?.map((t) => (
-            <label key={t.tenantId} className="inline-flex items-center gap-1.5 text-sm">
-              <input
-                type="checkbox"
+        <Fieldset legend="Entra tenants">
+          {tenants.data?.length === 0 && <p className="mt-1 text-sm text-fg-3">None registered.</p>}
+          <div className="mt-1 flex flex-wrap gap-1.5 empty:hidden">
+            {tenants.data?.map((t) => (
+              <ToggleChip
+                key={t.tenantId}
                 checked={tenantIds.includes(t.tenantId)}
                 onChange={() => {
                   setTenantIds(toggle(tenantIds, t.tenantId));
                 }}
-              />
-              {t.displayName}
-            </label>
-          ))}
-        </div>
-        <p className="mt-1 text-xs text-stone-500">None checked means any Entra tenant.</p>
-      </Fieldset>
+              >
+                {t.displayName}
+              </ToggleChip>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-fg-3">None checked means any Entra tenant.</p>
+        </Fieldset>
 
-      <Fieldset legend="Team">
-        <Choice
-          name={`${id}-team`}
-          checked={teamMode === "any"}
-          onChange={() => {
-            setTeamMode("any");
-          }}
-        >
-          Any
-        </Choice>
-        <Choice
-          name={`${id}-team`}
-          checked={teamMode === "chosen"}
-          onChange={() => {
-            setTeamMode("chosen");
-          }}
-        >
-          These Teams
-        </Choice>
-        <Choice
-          name={`${id}-team`}
-          checked={teamMode === "pattern"}
-          onChange={() => {
-            setTeamMode("pattern");
-          }}
-        >
-          Name pattern
-        </Choice>
-        {teamMode === "chosen" && (
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-            {teams.data?.map((t) => (
-              <label key={t.id} className="inline-flex items-center gap-1.5 text-sm">
-                <input
-                  type="checkbox"
+        <Fieldset legend="Team">
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1.5">
+            <Choice
+              name={`${id}-team`}
+              checked={teamMode === "any"}
+              onChange={() => {
+                setTeamMode("any");
+              }}
+            >
+              Any
+            </Choice>
+            <Choice
+              name={`${id}-team`}
+              checked={teamMode === "chosen"}
+              onChange={() => {
+                setTeamMode("chosen");
+              }}
+            >
+              These Teams
+            </Choice>
+            <Choice
+              name={`${id}-team`}
+              checked={teamMode === "pattern"}
+              onChange={() => {
+                setTeamMode("pattern");
+              }}
+            >
+              Name pattern
+            </Choice>
+          </div>
+          {teamMode === "chosen" && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {teams.data?.map((t) => (
+                <ToggleChip
+                  key={t.id}
                   checked={teamIds.includes(t.id)}
                   onChange={() => {
                     setTeamIds(toggle(teamIds, t.id));
                   }}
-                />
-                {t.name}
-              </label>
-            ))}
-          </div>
-        )}
-        {teamMode === "pattern" && (
-          <label className="mt-2 flex flex-col gap-1 text-xs font-medium text-stone-600">
-            Team name pattern
-            <input
-              value={teamPattern}
-              maxLength={MAX_TEAM_NAME_PATTERN}
-              placeholder="payments-*"
-              onChange={(e) => {
-                setTeamPattern(e.target.value);
-              }}
-              className={`${inputStyles} w-64`}
-            />
-          </label>
-        )}
-      </Fieldset>
-
-      <Fieldset legend="App registration">
-        <Choice
-          name={`${id}-app`}
-          checked={appMode === "any"}
-          onChange={() => {
-            setAppMode("any");
-          }}
-        >
-          Any
-        </Choice>
-        <Choice
-          name={`${id}-app`}
-          checked={appMode === "chosen"}
-          onChange={() => {
-            setAppMode("chosen");
-          }}
-        >
-          These app registrations
-        </Choice>
-        <Choice
-          name={`${id}-app`}
-          checked={appMode === "pattern"}
-          onChange={() => {
-            setAppMode("pattern");
-          }}
-        >
-          Name pattern
-        </Choice>
-        {appMode === "chosen" && (
-          <div className="mt-2 space-y-2">
-            <ul className="space-y-1" aria-label="Chosen app registrations">
-              {appIds.map((a) => (
-                <li key={a} className="flex items-center gap-2 text-sm">
-                  {allNames[a] ?? a}
-                  <Button
-                    aria-label={`Remove ${allNames[a] ?? a}`}
-                    onClick={() => {
-                      setAppIds(appIds.filter((x) => x !== a));
-                    }}
-                  >
-                    Remove
-                  </Button>
-                </li>
+                >
+                  {t.name}
+                </ToggleChip>
               ))}
-            </ul>
-            <label className="flex flex-col gap-1 text-xs font-medium text-stone-600">
-              Find an app registration
-              <input
-                type="search"
-                value={appSearch}
-                maxLength={200}
+            </div>
+          )}
+          {teamMode === "pattern" && (
+            <Field label="Team name pattern" className="mt-3 max-w-xs">
+              <Input
+                value={teamPattern}
+                maxLength={MAX_TEAM_NAME_PATTERN}
+                placeholder="payments-*"
                 onChange={(e) => {
-                  setAppSearch(e.target.value);
+                  setTeamPattern(e.target.value);
                 }}
-                className={`${inputStyles} w-64`}
               />
-            </label>
-            {appSearch.trim() !== "" && (
-              <ul className="space-y-1">
-                {found.data
-                  ?.filter((a) => !appIds.includes(a.id))
-                  .map((a) => (
-                    <li key={a.id}>
-                      <Button
-                        onClick={() => {
-                          setAppIds([...appIds, a.id]);
-                        }}
-                      >
-                        Add {a.displayName}
-                      </Button>
-                    </li>
-                  ))}
-              </ul>
-            )}
-          </div>
-        )}
-        {appMode === "pattern" && (
-          <label className="mt-2 flex flex-col gap-1 text-xs font-medium text-stone-600">
-            App registration name pattern
-            <input
-              value={appPattern}
-              maxLength={MAX_APP_REGISTRATION_NAME_PATTERN}
-              placeholder="*-prod"
-              onChange={(e) => {
-                setAppPattern(e.target.value);
+            </Field>
+          )}
+        </Fieldset>
+
+        <Fieldset legend="App registration">
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1.5">
+            <Choice
+              name={`${id}-app`}
+              checked={appMode === "any"}
+              onChange={() => {
+                setAppMode("any");
               }}
-              className={`${inputStyles} w-64`}
-            />
-          </label>
-        )}
-      </Fieldset>
+            >
+              Any
+            </Choice>
+            <Choice
+              name={`${id}-app`}
+              checked={appMode === "chosen"}
+              onChange={() => {
+                setAppMode("chosen");
+              }}
+            >
+              These app registrations
+            </Choice>
+            <Choice
+              name={`${id}-app`}
+              checked={appMode === "pattern"}
+              onChange={() => {
+                setAppMode("pattern");
+              }}
+            >
+              Name pattern
+            </Choice>
+          </div>
+          {appMode === "chosen" && (
+            <div className="mt-3 flex flex-col gap-3">
+              <ul
+                className="flex flex-col gap-1.5 empty:hidden"
+                aria-label="Chosen app registrations"
+              >
+                {appIds.map((a) => (
+                  <li key={a} className="flex items-center gap-2 text-[13.5px]">
+                    {allNames[a] ?? a}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon={X}
+                      aria-label={`Remove ${allNames[a] ?? a}`}
+                      onClick={() => {
+                        setAppIds(appIds.filter((x) => x !== a));
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+              <Field label="Find an app registration" className="max-w-xs">
+                <Input
+                  type="search"
+                  value={appSearch}
+                  maxLength={200}
+                  onChange={(e) => {
+                    setAppSearch(e.target.value);
+                  }}
+                />
+              </Field>
+              {appSearch.trim() !== "" && (
+                <ul className="flex flex-wrap gap-1.5 empty:hidden">
+                  {found.data
+                    ?.filter((a) => !appIds.includes(a.id))
+                    .map((a) => (
+                      <li key={a.id}>
+                        <Button
+                          size="sm"
+                          icon={Plus}
+                          onClick={() => {
+                            setAppIds([...appIds, a.id]);
+                          }}
+                        >
+                          Add {a.displayName}
+                        </Button>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {appMode === "pattern" && (
+            <Field label="App registration name pattern" className="mt-3 max-w-xs">
+              <Input
+                value={appPattern}
+                maxLength={MAX_APP_REGISTRATION_NAME_PATTERN}
+                placeholder="*-prod"
+                onChange={(e) => {
+                  setAppPattern(e.target.value);
+                }}
+              />
+            </Field>
+          )}
+        </Fieldset>
 
-      <label className="flex flex-col gap-1 text-xs font-medium text-stone-600">
-        Managed or unmanaged
-        <select
-          value={managed === undefined ? "any" : managed ? "yes" : "no"}
-          onChange={(e) => {
-            const v = e.target.value;
-            setManaged(v === "yes" ? true : v === "no" ? false : undefined);
-          }}
-          className={`${inputStyles} w-64`}
-        >
-          <option value="any">Either</option>
-          <option value="yes">Managed: a Team claims it</option>
-          <option value="no">Unmanaged: no Team claims it</option>
-        </select>
-      </label>
-
-      {clientSecret && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>
-            Only the client secret {allNames[clientSecret.keyId] || clientSecret.keyId} of{" "}
-            {allNames[clientSecret.appRegistrationId] ?? clientSecret.appRegistrationId}
-          </span>
-          <Button
-            onClick={() => {
-              setClientSecret(undefined);
+        <Field label="Managed or unmanaged" className="max-w-xs">
+          <Select
+            value={managed === undefined ? "any" : managed ? "yes" : "no"}
+            onChange={(e) => {
+              const v = e.target.value;
+              setManaged(v === "yes" ? true : v === "no" ? false : undefined);
             }}
           >
-            Any client secret
-          </Button>
-        </div>
-      )}
+            <option value="any">Either</option>
+            <option value="yes">Managed: a Team claims it</option>
+            <option value="no">Unmanaged: no Team claims it</option>
+          </Select>
+        </Field>
 
-      <p role="status" className="text-sm text-stone-700">
-        {preview.data
-          ? `${describeMatches(preview.data.matchCount, preview.data.matches)}.`
-          : preview.isError
-            ? ""
-            : "Counting…"}
-      </p>
-      <ErrorAlert error={preview.error} />
-      <p className="text-xs text-stone-500">
-        Lookout checks the rule each time an event happens, so app registrations that match later
-        are covered too.
-      </p>
-      <ErrorAlert error={error} />
-      <div className="flex gap-2">
-        <button
-          type="submit"
-          disabled={pending || noKinds}
-          className="rounded-md bg-orange-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-orange-700 disabled:opacity-50"
-        >
-          {submitLabel}
-        </button>
-        <Button onClick={onCancel}>Cancel</Button>
+        {clientSecret && (
+          <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
+            <span>
+              Only the client secret {allNames[clientSecret.keyId] || clientSecret.keyId} of{" "}
+              {allNames[clientSecret.appRegistrationId] ?? clientSecret.appRegistrationId}
+            </span>
+            <Button
+              size="sm"
+              onClick={() => {
+                setClientSecret(undefined);
+              }}
+            >
+              Any client secret
+            </Button>
+          </div>
+        )}
+
+        <ErrorAlert error={preview.error} />
+        <ErrorAlert error={error} />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border bg-surface-2 px-[18px] py-3">
+        <div className="min-w-0 flex-[1_1_280px]">
+          <p role="status" className="text-[13.5px] font-medium">
+            {preview.data
+              ? `${describeMatches(preview.data.matchCount, preview.data.matches)}.`
+              : preview.isError
+                ? ""
+                : "Counting…"}
+          </p>
+          <p className="text-xs text-fg-3">
+            Lookout checks the rule each time an event happens, so app registrations that match
+            later are covered too.
+          </p>
+        </div>
+        <ActionGroup>
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={noKinds}
+            loading={pending}
+            loadingLabel={submitLabel === "Save" ? "Saving…" : "Subscribing…"}
+          >
+            {submitLabel}
+          </Button>
+        </ActionGroup>
       </div>
     </form>
   );

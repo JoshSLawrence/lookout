@@ -113,7 +113,7 @@ func (s *Server) RefreshAppRegistration(ctx context.Context, req api.RefreshAppR
 	}
 	err = s.Entra.Refresh(ctx, m, req.AppRegistrationId)
 	if limited, ok := errors.AsType[*entra.RefreshLimitedError](err); ok {
-		wait := max(int(limited.RetryAfter.Seconds()), 1)
+		wait := limited.RetryAfterSeconds()
 		why := fmt.Sprintf("Lookout refreshes an app registration at most once every %d seconds", int(entra.RefreshInterval.Seconds()))
 		switch limited.Limit {
 		case entra.LimitEntraTenant:

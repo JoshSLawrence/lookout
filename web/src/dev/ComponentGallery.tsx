@@ -489,7 +489,7 @@ function Cards() {
       <div className="grid items-start gap-4 sm:grid-cols-3">
         <Card
           title="Team digest"
-          actions={
+          pills={
             <Pill tone="success" dot>
               Weekly
             </Pill>

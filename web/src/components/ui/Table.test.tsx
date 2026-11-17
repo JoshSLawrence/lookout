@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Cell, Expander, Table } from "./Table";
 
@@ -61,5 +61,57 @@ describe("Expander", () => {
     await userEvent.click(expander);
     expect(expander).toHaveAttribute("aria-expanded", "false");
     expect(expander).toHaveAccessibleName("Show the client secrets of Payroll API");
+  });
+});
+
+describe("a Table wider than its container", () => {
+  beforeEach(() => {
+    // jsdom lays nothing out: every table overflows, and the observer
+    // reports at once.
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe() {
+          this.callback();
+        }
+        disconnect() {
+          // Nothing to stop.
+        }
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(390);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("is a tab stop named by its label", async () => {
+    render(
+      <Table label="Email deliveries" head={["When"]}>
+        <tr>
+          <Cell>Today</Cell>
+        </tr>
+      </Table>,
+    );
+    const region = await screen.findByRole("region", { name: "Email deliveries" });
+    expect(region).toHaveAttribute("tabindex", "0");
+  });
+
+  it("without a label, takes the name of the heading it sits under", async () => {
+    render(
+      <section>
+        <h2>Platform audit log</h2>
+        <Table head={["When"]}>
+          <tr>
+            <Cell>Today</Cell>
+          </tr>
+        </Table>
+      </section>,
+    );
+    const region = await screen.findByRole("region", { name: "Platform audit log" });
+    expect(region).toHaveAttribute("tabindex", "0");
   });
 });

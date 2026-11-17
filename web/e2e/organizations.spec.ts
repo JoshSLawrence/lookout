@@ -27,6 +27,7 @@ test("an invitee signs in, accepts the Invitation and sees the Organization", as
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
   await orgTab(page, "Invitations").click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
   await page.getByRole("button", { name: "Send Invitation" }).click();
   await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText("Pending");
@@ -55,14 +56,18 @@ test("the Organization switcher moves between Organizations", async ({ page }) =
   await createOrganization(page, first);
   await createOrganization(page, second);
 
-  const switcher = page.getByRole("button", { name: /^Organization: / });
+  const switcher = page.getByRole("button", { name: /\. Switch Organization$/ });
   const organizations = page.getByRole("menu", { name: "Organizations" });
-  await expect(switcher).toHaveAccessibleName(`Organization: ${second.name}, Organization admin`);
+  await expect(switcher).toHaveAccessibleName(
+    `${second.name}, Organization admin. Switch Organization`,
+  );
   await switcher.click();
   await organizations.getByRole("menuitem", { name: first.name }).click();
   await expect(page).toHaveURL(new RegExp(`/o/${first.slug}$`));
   await expect(page.getByRole("heading", { name: first.name })).toBeVisible();
-  await expect(switcher).toHaveAccessibleName(`Organization: ${first.name}, Organization admin`);
+  await expect(switcher).toHaveAccessibleName(
+    `${first.name}, Organization admin. Switch Organization`,
+  );
 
   await orgTab(page, "Members").click();
   await switcher.click();

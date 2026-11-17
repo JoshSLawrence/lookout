@@ -9,13 +9,12 @@ import type {
   TeamDigest,
 } from "../api/client";
 import {
-  orgTimeZoneQuery,
   organizationDigestQuery,
-  setOrgTimeZone,
   setOrganizationDigest,
   setTeamDigest,
   teamDigestQuery,
 } from "../api/queries";
+import { timeZoneOptions } from "../timeZones";
 import {
   Button,
   Card,
@@ -24,7 +23,6 @@ import {
   Input,
   Loading,
   Pill,
-  Section,
   Select,
   Skeleton,
   Time,
@@ -45,14 +43,6 @@ const weekdays: [DigestWeekday, string][] = [
   ["saturday", "Saturday"],
   ["sunday", "Sunday"],
 ];
-
-/** Every IANA time zone the browser knows, with UTC, and `current` if it doesn't know it. */
-function timeZoneOptions(current: string): string[] {
-  const zones = new Set(Intl.supportedValuesOf("timeZone"));
-  zones.add("UTC");
-  zones.add(current);
-  return [...zones].sort();
-}
 
 /** When a digest goes out, as the person edits it. */
 interface Schedule {
@@ -175,6 +165,7 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
   const digest = useQuery(teamDigestQuery(orgSlug, teamId));
   return (
     <Card
+      region
       title="Team digest"
       description="A summary email to every Team member: what happened to this Team’s claimed app registrations since the last one, and what’s due before the next. It lists everything, even what people were already emailed about. An empty digest isn’t sent."
     >
@@ -217,8 +208,9 @@ export function TeamDigestCard({
   const d = digest.data;
   return (
     <Card
+      region
       title="Team digest"
-      actions={
+      pills={
         d && (
           <Pill tone={d.cadence === "off" ? "neutral" : "success"} dot={d.cadence !== "off"}>
             {cadences.find(([v]) => v === d.cadence)?.[1]}
@@ -333,11 +325,13 @@ export function OrganizationDigestSection({ me }: { me: Me }) {
   // Without an Organization there's no digest; the page says how to join one.
   if (slug === undefined) return null;
   return (
-    <Section
+    <Card
+      region
+      className="mt-4"
       title="Organization digest"
       description="A summary email of a whole Organization, sent only to you: what happened since the last one, and what’s due before the next. It’s off until you opt in. An empty digest isn’t sent."
     >
-      <Field label="Digest of" className="w-64 max-w-full">
+      <Field label="Digest of" className="max-w-xs">
         <Select
           value={slug}
           onChange={(e) => {
@@ -352,7 +346,7 @@ export function OrganizationDigestSection({ me }: { me: Me }) {
         </Select>
       </Field>
       <OrganizationDigestSettings key={slug} orgSlug={slug} />
-    </Section>
+    </Card>
   );
 }
 
@@ -431,67 +425,6 @@ function OrganizationDigestForm({
         </Button>
       </div>
       <NextDigest at={saved.nextDigestAt} />
-      <ErrorAlert error={save.error} />
-    </form>
-  );
-}
-
-/**
- * The Organization's time zone, which Team digests are scheduled in. Only
- * Organization admins change it.
- */
-export function OrganizationTimeZoneSection({ orgSlug }: { orgSlug: string }) {
-  const timeZone = useQuery(orgTimeZoneQuery(orgSlug));
-  return (
-    <Section
-      title="Time zone"
-      description="Team digests go out at their time of day in this time zone. Each member chooses their own for their Organization digest."
-    >
-      {timeZone.isPending && <Loading />}
-      <ErrorAlert error={timeZone.error} />
-      {timeZone.data !== undefined && (
-        <TimeZoneForm key={timeZone.data} orgSlug={orgSlug} saved={timeZone.data} />
-      )}
-    </Section>
-  );
-}
-
-function TimeZoneForm({ orgSlug, saved }: { orgSlug: string; saved: string }) {
-  const queryClient = useQueryClient();
-  const [draft, setDraft] = useState(saved);
-  const save = useMutation({
-    mutationFn: (tz: string) => setOrgTimeZone(orgSlug, tz),
-    onSuccess: async (tz) => {
-      queryClient.setQueryData(orgTimeZoneQuery(orgSlug).queryKey, tz);
-      // Team digests' next send times move with it.
-      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
-    },
-  });
-  return (
-    <form
-      aria-label="Time zone"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate(draft);
-      }}
-    >
-      <div className="flex flex-wrap items-end gap-3">
-        <TimeZoneSelect
-          label="Organization time zone"
-          value={draft}
-          onChange={setDraft}
-          disabled={save.isPending}
-        />
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={draft === saved}
-          loading={save.isPending}
-          loadingLabel="Saving…"
-        >
-          Save
-        </Button>
-      </div>
       <ErrorAlert error={save.error} />
     </form>
   );

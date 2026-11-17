@@ -12,12 +12,14 @@ test("set the Organization's time zone, a Team digest and your Organization dige
 
   // Avery sets the Organization's time zone on the Defaults tab.
   await orgTab(page, "Defaults").click();
-  const timeZone = page.getByRole("form", { name: "Time zone" });
-  await timeZone
+  // It saves with the defaults, from the page's one save bar.
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
+  await defaults
     .getByRole("combobox", { name: "Organization time zone" })
     .selectOption("Europe/London");
-  await timeZone.getByRole("button", { name: "Save" }).click();
-  await expect(timeZone.getByRole("button", { name: "Save" })).toBeDisabled();
+  await defaults.getByRole("button", { name: "Save defaults" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await expect(defaults.getByRole("button", { name: "Save defaults" })).toBeDisabled();
 
   // A new Team's digest is weekly, on Monday at 08:00, in that time zone.
   await orgTab(page, "Teams").click();

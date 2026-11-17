@@ -360,7 +360,7 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
     { term: "Created", detail: <Time at={team.createdAt} /> },
   ];
   return (
-    <Card title="At a glance">
+    <Card region title="At a glance">
       <dl className="flex flex-col gap-2 text-sm">
         {rows.map((r) => (
           <div key={r.term} className="flex items-center justify-between gap-3">
@@ -779,7 +779,7 @@ function DeleteTeamCard({ orgSlug, team }: { orgSlug: string; team: Team }) {
     "This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can’t be undone.";
 
   return (
-    <Card title="Delete this Team" tone="danger" className="mt-7">
+    <Card region title="Delete this Team" tone="danger" className="mt-7">
       <p className="text-sm text-fg-2">{consequence}</p>
       <Dialog
         onOpenChange={(o) => {

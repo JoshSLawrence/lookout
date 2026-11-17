@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -134,6 +135,142 @@ func TestMailSelfRotationWithoutReaderRemindsWeekly(t *testing.T) {
 	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
 	if got := h.mailTo("Expiry unknown: the Mail connection"); len(got) != 2 {
 		t.Fatalf("%d reminders a week later, want 2", len(got))
+	}
+}
+
+// appReadHookGraph is a Graph whose reads of an app registration by its
+// client ID a test can fail: fail runs before each one, and its error, if
+// any, is Graph's answer.
+type appReadHookGraph struct {
+	azure.Graph
+	fail func() error
+}
+
+func (g *appReadHookGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return &appReadHookTenant{TenantGraph: g.Graph.Tenant(c), g: g}
+}
+
+type appReadHookTenant struct {
+	azure.TenantGraph
+	g *appReadHookGraph
+}
+
+func (t *appReadHookTenant) ApplicationByAppID(ctx context.Context, appID uuid.UUID) (azure.Application, error) {
+	if t.g.fail != nil {
+		if err := t.g.fail(); err != nil {
+			return azure.Application{}, err
+		}
+	}
+	return t.TenantGraph.ApplicationByAppID(ctx, appID)
+}
+
+// TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures covers a
+// Mail connection whose app registration Lookout reads live: a timeout,
+// throttling or a server error keeps the expiry status Lookout had and
+// emails nobody. A definite answer, such as a 403, makes it unseen, and so
+// do a day of such failures in a row.
+func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) {
+	o := newSelfRotationOrg(t)
+	h := o.h
+	_, created := o.mailApp(20, false)
+	id := h.mailSelfRotationID(o.orgID)
+	var fail error
+	r := h.selfRotatorWith(&appReadHookGraph{Graph: h.graph, fail: func() error { return fail }})
+	check := func(want string) {
+		t.Helper()
+		if out, err := r.Check(t.Context(), id, false); out != selfrotation.OutcomeChecked || err != nil {
+			t.Fatalf("look: %s, %v; want checked", out, err)
+		}
+		if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND expiry_status = $2`, id, want); n != 1 {
+			t.Fatalf("after Graph answered %v, the expiry status isn't %s", fail, want)
+		}
+	}
+	temporary := []error{
+		&azure.ConnectionError{Problem: azure.ProblemUnreachable, Err: &azure.GraphError{Status: http.StatusServiceUnavailable, Code: "serviceUnavailable"}},
+		&azure.GraphError{Status: http.StatusTooManyRequests, Code: "TooManyRequests"},
+		fmt.Errorf("read the app registration: %w", context.DeadlineExceeded),
+	}
+
+	unknownMail := func() []string {
+		t.Helper()
+		h.deliverAll()
+		var texts []string
+		for _, s := range h.mail.Sent() {
+			if strings.Contains(s.Message.Subject, "Expiry unknown: the Mail connection") {
+				texts = append(texts, s.Message.Text)
+			}
+		}
+		return texts
+	}
+
+	// Never yet seen: it stays unchecked.
+	for _, fail = range temporary {
+		check(selfrotation.ExpiryUnchecked)
+	}
+	if got := unknownMail(); len(got) != 0 {
+		t.Fatalf("%d Expiry unknown emails after temporary Graph failures, want none", len(got))
+	}
+
+	// After a day of them in a row, Lookout can't see it, and says why.
+	h.exec(`UPDATE connection_self_rotations SET expiry_unsure_since = now() - interval '25 hours' WHERE id = $1`, id)
+	fail = temporary[1] // Graph throttled the last read.
+	check(selfrotation.ExpiryUnseen)
+	texts := unknownMail()
+	if len(texts) != 1 {
+		t.Fatalf("%d Expiry unknown emails after a day of temporary Graph failures, want 1", len(texts))
+	}
+	if !strings.Contains(texts[0], "kept failing for more than 24 hours") || !strings.Contains(texts[0], "throttling Lookout") {
+		t.Errorf("the Expiry unknown email doesn't say why or what to do:\n%s", texts[0])
+	}
+	if sr := h.mailSelfRotation(o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "kept failing for more than 24 hours") {
+		t.Errorf("self-rotation after a day of temporary Graph failures = %+v", sr)
+	}
+
+	// A 403 is definite: Lookout can't see the credential, and the run of
+	// failures is over.
+	fail = &azure.ConnectionError{Problem: azure.ProblemConsentMissing, Err: &azure.GraphError{Status: http.StatusForbidden, Code: "Authorization_RequestDenied"}}
+	check(selfrotation.ExpiryUnseen)
+	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND expiry_unsure_since IS NULL`, id); n != 1 {
+		t.Error("a definite answer didn't end the run of temporary failures")
+	}
+	if sr := h.mailSelfRotation(o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "no Entra connection of this Organization can read") {
+		t.Errorf("self-rotation after a 403 = %+v", sr)
+	}
+	if got := unknownMail(); len(got) != 1 {
+		t.Fatalf("%d Expiry unknown emails after a 403 a moment later, want still 1", len(got))
+	}
+
+	// A week on, a reminder is due, but a temporary failure keeps it
+	// unseen and reminds nobody.
+	h.exec(`UPDATE connection_self_rotations SET expiry_unknown_notified_at = now() - interval '8 days' WHERE id = $1`, id)
+	for _, fail = range temporary {
+		check(selfrotation.ExpiryUnseen)
+	}
+	if got := unknownMail(); len(got) != 1 {
+		t.Fatalf("%d Expiry unknown emails after temporary Graph failures, want still 1", len(got))
+	}
+
+	// The outage ends with a definite answer that it's still unseen: the
+	// overdue reminder goes out.
+	fail = &azure.ConnectionError{Problem: azure.ProblemConsentMissing, Err: &azure.GraphError{Status: http.StatusForbidden, Code: "Authorization_RequestDenied"}}
+	check(selfrotation.ExpiryUnseen)
+	if got := unknownMail(); len(got) != 2 {
+		t.Fatalf("%d Expiry unknown emails once the outage ended with a 403, want 2", len(got))
+	}
+
+	// Once Graph answers, Lookout knows it.
+	fail = nil
+	check(selfrotation.ExpiryKnown)
+	if sr := h.mailSelfRotation(o.avery); sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != created.KeyID {
+		t.Fatalf("self-rotation once Graph answers = %+v", sr)
+	}
+
+	// A look that knows the expiry without reading the app registration
+	// ends any run of failures left over.
+	h.exec(`UPDATE connection_self_rotations SET expiry_unsure_since = now() - interval '1 hour' WHERE id = $1`, id)
+	check(selfrotation.ExpiryKnown)
+	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND expiry_unsure_since IS NULL AND NOT expiry_unseen_by_outage`, id); n != 1 {
+		t.Error("a look that knew the expiry left a run of failures in place")
 	}
 }
 

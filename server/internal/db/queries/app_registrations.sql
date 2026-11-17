@@ -118,24 +118,19 @@ SELECT greatest(ceil(extract(epoch FROM
 FROM app_registrations
 WHERE organization_id = @organization_id AND id = @id;
 
--- name: TakeRefreshBudget :execrows
--- Takes one refresh from an Entra tenant's or an Account's budget of
--- max_used a minute. It changes no row when the budget is spent; a window
--- that started a minute or more ago starts again.
-INSERT INTO refresh_budgets (scope, subject_id, window_started_at, used)
-VALUES (@scope, @subject_id, now(), 1)
-ON CONFLICT (scope, subject_id) DO UPDATE
-SET window_started_at = CASE WHEN refresh_budgets.window_started_at <= now() - interval '1 minute'
-        THEN now() ELSE refresh_budgets.window_started_at END,
-    used = CASE WHEN refresh_budgets.window_started_at <= now() - interval '1 minute'
-        THEN 1 ELSE refresh_budgets.used + 1 END
-WHERE refresh_budgets.window_started_at <= now() - interval '1 minute'
-   OR refresh_budgets.used < sqlc.arg(max_used)::integer;
+-- name: LockRefreshBudget :one
+-- Locks an Entra tenant's or an Account's refresh budget until the
+-- transaction ends, creating it full if it's new, and returns when it will
+-- be full again with Postgres's clock, so every API replica reads the
+-- bucket by the same clock.
+INSERT INTO refresh_budgets (scope, subject_id, full_at)
+VALUES (@scope, @subject_id, now())
+ON CONFLICT (scope, subject_id) DO UPDATE SET full_at = refresh_budgets.full_at
+RETURNING full_at, now()::timestamptz AS now;
 
--- name: GetRefreshBudgetWait :one
--- How many whole seconds until a spent refresh budget's window starts again.
-SELECT greatest(ceil(extract(epoch FROM window_started_at + interval '1 minute' - now())), 1)::integer AS retry_after_seconds
-FROM refresh_budgets
+-- name: SetRefreshBudget :exec
+-- Records a refresh budget's next state, once it's locked.
+UPDATE refresh_budgets SET full_at = @full_at
 WHERE scope = @scope AND subject_id = @subject_id;
 
 -- name: DropAppRegistrationsDeletedBefore :many

@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw/http";
 import { describe, expect, it } from "vitest";
 
 import { CSRF_HEADER, type EntraTenant } from "../../api/client";
@@ -248,6 +249,125 @@ describe("Organization defaults", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
     await waitFor(() => {
       expect(sent).toEqual([{ ...builtinDefaults(), syncIntervalSeconds: 120 }]);
+    });
+  });
+
+  it("saves the defaults and the time zone together, from one save bar", async () => {
+    const sent: { defaults: unknown[]; timeZone: unknown[] } = { defaults: [], timeZone: [] };
+    useDefaults();
+    server.use(
+      handlers.setOrgDefaults((body) => {
+        sent.defaults.push(body);
+      }),
+      handlers.setOrgTimeZone((body) => {
+        sent.timeZone.push(body);
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const threshold = await field("Rotation threshold (days)");
+    expect(screen.getAllByRole("button", { name: /^Save/ })).toHaveLength(1);
+    const save = screen.getByRole("button", { name: "Save defaults" });
+
+    await userEvent.clear(threshold);
+    await userEvent.type(threshold, "25");
+    await userEvent.selectOptions(
+      await screen.findByRole("combobox", { name: "Organization time zone" }),
+      "Europe/London",
+    );
+    await userEvent.click(save);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    expect(sent).toEqual({
+      defaults: [{ ...builtinDefaults(), rotationThreshold: { days: 25, locked: false } }],
+      timeZone: [{ timeZone: "Europe/London" }],
+    });
+    expect(save).toBeDisabled();
+  });
+
+  describe("when one half of a save fails", () => {
+    const unavailable = () =>
+      HttpResponse.json(
+        { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+        { status: 503 },
+      );
+
+    /** Changes the rotation threshold to 25 and the time zone to Europe/London, and saves. */
+    async function changeBothAndSave() {
+      renderApp("/o/contoso/defaults");
+      const threshold = await field("Rotation threshold (days)");
+      await userEvent.clear(threshold);
+      await userEvent.type(threshold, "25");
+      const timeZone = await screen.findByRole("combobox", { name: "Organization time zone" });
+      await userEvent.selectOptions(timeZone, "Europe/London");
+      await userEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+      return { threshold, timeZone };
+    }
+
+    it("says the time zone saved, and keeps only the defaults unsaved", async () => {
+      const sentTimeZone: unknown[] = [];
+      useDefaults();
+      server.use(
+        http.put("*/api/v1/orgs/:orgSlug/defaults", unavailable),
+        handlers.setOrgTimeZone((body) => {
+          sentTimeZone.push(body);
+        }),
+      );
+      const { threshold, timeZone } = await changeBothAndSave();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Time zone saved; the defaults didn’t save: Lookout couldn’t reach its database. Try again.",
+      );
+      expect(sentTimeZone).toEqual([{ timeZone: "Europe/London" }]);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(threshold).toHaveValue("25");
+      expect(timeZone).toHaveValue("Europe/London");
+      expect(screen.getByText("You have unsaved changes.")).toBeInTheDocument();
+
+      // Saving again sends only the defaults.
+      const sentDefaults: unknown[] = [];
+      server.use(
+        handlers.setOrgDefaults((body) => {
+          sentDefaults.push(body);
+        }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+      expect(sentDefaults).toHaveLength(1);
+      expect(sentTimeZone).toHaveLength(1);
+    });
+
+    it("says the defaults saved, and keeps only the time zone unsaved", async () => {
+      const sentDefaults: unknown[] = [];
+      useDefaults();
+      server.use(
+        handlers.setOrgDefaults((body) => {
+          sentDefaults.push(body);
+        }),
+        http.put("*/api/v1/orgs/:orgSlug/time-zone", unavailable),
+      );
+      const { threshold, timeZone } = await changeBothAndSave();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Defaults saved; the time zone didn’t save: Lookout couldn’t reach its database. Try again.",
+      );
+      expect(sentDefaults).toEqual([
+        { ...builtinDefaults(), rotationThreshold: { days: 25, locked: false } },
+      ]);
+      expect(threshold).toHaveValue("25");
+      expect(timeZone).toHaveValue("Europe/London");
+      expect(screen.getByText("You have unsaved changes.")).toBeInTheDocument();
+
+      // Saving again sends only the time zone.
+      const sentTimeZone: unknown[] = [];
+      server.use(
+        handlers.setOrgTimeZone((body) => {
+          sentTimeZone.push(body);
+        }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+      expect(sentTimeZone).toEqual([{ timeZone: "Europe/London" }]);
+      expect(sentDefaults).toHaveLength(1);
     });
   });
 });

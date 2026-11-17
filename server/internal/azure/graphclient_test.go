@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"golang.org/x/oauth2"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
@@ -39,10 +40,12 @@ type fakeMicrosoft struct {
 	srv    *httptest.Server
 	mu     sync.Mutex
 	routes map[string]func(w http.ResponseWriter, r *http.Request)
-	// tokenError, if set, is the token endpoint's error response.
-	tokenError string
-	tokens     int
-	graphCalls []string
+	// tokenError, if set, is the token endpoint's error response, with
+	// tokenStatus, or else 400.
+	tokenError  string
+	tokenStatus int
+	tokens      int
+	graphCalls  []string
 }
 
 func newFakeMicrosoft(t *testing.T) *fakeMicrosoft {
@@ -64,7 +67,11 @@ func (f *fakeMicrosoft) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if f.tokenError != "" {
-			w.WriteHeader(http.StatusBadRequest)
+			status := f.tokenStatus
+			if status == 0 {
+				status = http.StatusBadRequest
+			}
+			w.WriteHeader(status)
 			_, _ = w.Write([]byte(f.tokenError))
 			return
 		}
@@ -474,5 +481,108 @@ func TestDetectWriteMode(t *testing.T) {
 		if got := DetectWriteMode(tc.granted); got != tc.want {
 			t.Errorf("DetectWriteMode(%v) = %s, want %s", tc.granted, got, tc.want)
 		}
+	}
+}
+
+// TestTemporary covers telling a failure that may pass on its own from a
+// definite answer, as Graph's answers become errors.
+func TestTemporary(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"not found", fmt.Errorf("read: %w", ErrNotFound), false},
+		{"400", graphError(http.StatusBadRequest, nil), false},
+		{"401", graphError(http.StatusUnauthorized, nil), false},
+		{"403", graphError(http.StatusForbidden, nil), false},
+		{"expired client secret", &ConnectionError{Problem: ProblemSecretExpired, Err: errors.New("AADSTS7000222")}, false},
+		{"408", graphError(http.StatusRequestTimeout, nil), true},
+		{"429", graphError(http.StatusTooManyRequests, nil), true},
+		{"500", graphError(http.StatusInternalServerError, nil), true},
+		{"503", graphError(http.StatusServiceUnavailable, nil), true},
+		{"unreachable", &ConnectionError{Problem: ProblemUnreachable, Err: errors.New("dial tcp: i/o timeout")}, true},
+		{"unknown token refusal, 400", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS53003"), Status: http.StatusBadRequest}, false},
+		{"unknown token refusal, 401", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS7000229"), Status: http.StatusUnauthorized}, false},
+		{"unknown token refusal, 429", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS50196"), Status: http.StatusTooManyRequests}, true},
+		{"unknown token failure, no answer", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS9999999")}, true},
+		{"timeout", fmt.Errorf("read: %w", context.DeadlineExceeded), true},
+		{"canceled", context.Canceled, true},
+	} {
+		if got := Temporary(tc.err); got != tc.want {
+			t.Errorf("%s: Temporary(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+		}
+	}
+	// Token failures Microsoft documents as transient, answered with a 400.
+	refusal := func(errorCode, description string) error {
+		return tokenError(&oauth2.RetrieveError{
+			Response: &http.Response{StatusCode: http.StatusBadRequest}, ErrorCode: errorCode, ErrorDescription: description,
+		})
+	}
+	for _, code := range []string{"50033", "50196", "90006", "90024", "90033", "90055", "90090"} {
+		if _, ok := retryableTokenCodes[code]; !ok {
+			t.Errorf("AADSTS%s isn't in retryableTokenCodes", code)
+		}
+		err := refusal("invalid_request", "AADSTS"+code+": try again later.")
+		if !Temporary(err) {
+			t.Errorf("AADSTS%s with a 400: Temporary(%v) = false, want true", code, err)
+		}
+		if got := Advice(err); got != throttledAdvice {
+			t.Errorf("AADSTS%s: Advice = %q, want the throttling advice", code, got)
+		}
+	}
+	if err := refusal("temporarily_unavailable", "The server is temporarily unavailable."); !Temporary(err) {
+		t.Errorf("temporarily_unavailable with a 400: Temporary(%v) = false, want true", err)
+	}
+	if err := refusal("invalid_grant", "AADSTS53003: Access has been blocked by Conditional Access policies."); Temporary(err) {
+		t.Errorf("AADSTS53003 with a 400: Temporary(%v) = true, want false", err)
+	}
+}
+
+// TestAdvice covers what Lookout says to do about a failure: throttling
+// gets advice of its own.
+func TestAdvice(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"Graph throttled", fmt.Errorf("read: %w", graphError(http.StatusTooManyRequests, nil)), throttledAdvice},
+		{"token throttled", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS50196"), Status: http.StatusTooManyRequests}, throttledAdvice},
+		{"unreachable", graphError(http.StatusServiceUnavailable, nil), ProblemUnreachable.Advice()},
+		{"consent missing", graphError(http.StatusForbidden, nil), ProblemConsentMissing.Advice()},
+		{"timeout", context.DeadlineExceeded, ProblemFailed.Advice()},
+	} {
+		if got := Advice(tc.err); got != tc.want {
+			t.Errorf("%s: Advice = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestTokenRefusalsAreDefiniteUnlessTheyMayPass covers token requests
+// Entra refuses for a reason Lookout doesn't know, such as Conditional
+// Access blocking the connection: a 400 or 401 is definite, while a 429 or
+// a server error may pass.
+func TestTokenRefusalsAreDefiniteUnlessTheyMayPass(t *testing.T) {
+	for status, want := range map[int]bool{
+		http.StatusBadRequest:          false,
+		http.StatusUnauthorized:        false,
+		http.StatusTooManyRequests:     true,
+		http.StatusServiceUnavailable:  true,
+		http.StatusInternalServerError: true,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newFakeMicrosoft(t)
+			f.tokenError = `{"error":"invalid_grant","error_description":"AADSTS53003: Access has been blocked by Conditional Access policies.","error_codes":[53003]}`
+			f.tokenStatus = status
+			tg, _ := f.client(t, GraphOptions{})
+			err := tg.CheckToken(t.Context())
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if got := Temporary(err); got != want {
+				t.Errorf("Temporary = %v, want %v (%v)", got, want, err)
+			}
+		})
 	}
 }

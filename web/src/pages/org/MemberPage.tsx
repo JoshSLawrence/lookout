@@ -234,6 +234,7 @@ function TransferSection({
 
   return (
     <Card
+      region
       title="Transfer Team ownership"
       description={`Make another member Team owner of every Team ${name} is a Team owner of. ${name} then becomes a Team member there, or leaves those Teams.`}
     >
@@ -352,6 +353,7 @@ function RemoveSection({
 
   return (
     <Card
+      region
       title="Remove from the Organization"
       tone="danger"
       description={`${name} also leaves every Team they’re on.`}

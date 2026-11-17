@@ -37,7 +37,7 @@ func (s *Server) ClaimAppRegistration(ctx context.Context, req api.ClaimAppRegis
 			return apiError{status: http.StatusBadGateway, code: "graph_failed", message: message}, nil
 		}
 		if limited, ok := errors.AsType[*entra.RefreshLimitedError](err); ok {
-			wait := max(int(limited.RetryAfter.Seconds()), 1)
+			wait := limited.RetryAfterSeconds()
 			why := fmt.Sprintf("you've checked or refreshed %d app registrations from Entra this minute", entra.RefreshesPerAccount)
 			if limited.Limit == entra.LimitEntraTenant {
 				why = fmt.Sprintf("this Entra tenant has had its %d checks and refreshes from Entra this minute", entra.RefreshesPerTenant)
