@@ -4,6 +4,29 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How many days the master list, its clock fixed at now, says Contoso
+ * Build Pipeline's client secret expires in. The fake Graph seeds it 6
+ * days after the start of the UTC day it first sees the tenant
+ * (fakegraph.go), which may be an earlier day, and the list rounds to
+ * whole days (labels.ts), so the count comes from the expiry the API
+ * returns.
+ */
+async function buildPipelineDays(page: Page, slug: string, now: number) {
+  const res = await page.request.get(
+    `/api/v1/orgs/${slug}/app-registrations?q=${encodeURIComponent("Contoso Build Pipeline")}`,
+  );
+  expect(res.status()).toBe(200);
+  const { appRegistrations } = (await res.json()) as {
+    appRegistrations: { displayName: string; nextExpiryAt: string | null }[];
+  };
+  const app = appRegistrations.find((a) => a.displayName === "Contoso Build Pipeline");
+  if (!app?.nextExpiryAt) throw new Error("Contoso Build Pipeline has no next expiry");
+  return Math.round((Date.parse(app.nextExpiryAt) - now) / DAY_MS);
+}
+
 // The fake Graph's connections. In fake mode any tenant ID works with one,
 // as a copy of that fake tenant, so each run registers Entra tenants of its
 // own. Contoso is Tenant-wide, with six app registrations; Fabrikam is
@@ -109,6 +132,10 @@ test.describe("at 1280px", () => {
   test("every master list row stays one line, claimed or not", async ({ page }) => {
     const org = unique("E2E Rows");
     const team = `Payments ${org.suffix.slice(-6)}`;
+    // The browser's clock stays at now, so each "Expires in" counts from
+    // the same moment as the expected one (buildPipelineDays).
+    const now = Date.now();
+    await page.clock.setFixedTime(now);
     await signIn(page, /Avery Operator/);
     await createOrganization(page, org);
     await orgTab(page, "Teams").click();
@@ -203,6 +230,7 @@ test.describe("at 1280px", () => {
     // drawer), the page never scrolls sideways, even with Owned-only
     // answers in the rows, and each row's next expiry and actions show
     // without scrolling the table.
+    const days = await buildPipelineDays(page, org.slug, now);
     for (const width of [1024, 390]) {
       // Tall enough for every row, so nothing needs scrolling into view.
       await page.setViewportSize({ width, height: 1600 });
@@ -210,7 +238,9 @@ test.describe("at 1280px", () => {
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
         .toBe(width);
       const soonest = page.getByRole("row", { name: /Contoso Build Pipeline/ });
-      await expect(soonest.getByText("Expires in 6 days")).toBeInViewport({ ratio: 1 });
+      await expect(soonest.getByText(`Expires in ${String(days)} days`)).toBeInViewport({
+        ratio: 1,
+      });
       await expect(
         soonest.getByRole("button", { name: "Claim Contoso Build Pipeline" }),
       ).toBeInViewport({ ratio: 1 });

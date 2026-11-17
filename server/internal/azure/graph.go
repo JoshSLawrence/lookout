@@ -66,6 +66,14 @@ type TenantGraph interface {
 	// PasswordLifetime reads the passwordLifetime restriction of the
 	// tenant's default app management policy.
 	PasswordLifetime(ctx context.Context) (PasswordLifetime, error)
+	// HasServicePrincipal reports whether the tenant has a service
+	// principal for the app registration with the application (client) ID
+	// appID, such as the deployment's sign-in app registration. Entra
+	// creates one when an admin approves the app for the tenant, or someone
+	// consents to it for themselves. Reading it needs Application.Read.All;
+	// without it, it fails with a *ConnectionError of
+	// ProblemConsentMissing.
+	HasServicePrincipal(ctx context.Context, appID uuid.UUID) (bool, error)
 	// AddPassword creates a client secret on an app registration, named
 	// displayName and expiring at end, and returns it with its value. The
 	// value exists only in the result: hold it in memory, never store or
@@ -251,6 +259,10 @@ const (
 	ProblemConsentMissing ConnectionProblem = "consent_missing"
 	ProblemUnreachable    ConnectionProblem = "unreachable"
 	ProblemFailed         ConnectionProblem = "failed"
+	// ProblemClientSecretUnreadable is found by Lookout, not Entra: it
+	// can't decrypt the connection's stored client secret, so it never
+	// reached Entra.
+	ProblemClientSecretUnreadable ConnectionProblem = "client_secret_unreadable"
 )
 
 // Advice says what to do about the problem.
@@ -268,6 +280,8 @@ func (p ConnectionProblem) Advice() string {
 		return "The connection signed in, but it hasn't been granted the Microsoft Graph permissions Lookout needs. Grant Application.ReadWrite.All (Tenant-wide), or Application.Read.All and Application.ReadWrite.OwnedBy (Owned-only), as application permissions with admin consent."
 	case ProblemUnreachable:
 		return "Lookout couldn't reach Entra or Microsoft Graph. Check the network path and DNS from Lookout to login.microsoftonline.com and graph.microsoft.com, then try again."
+	case ProblemClientSecretUnreadable:
+		return "Lookout can't decrypt the connection's stored client secret, so it can't reach the Entra tenant. Enter the connection's client secret again."
 	default:
 		return "Something unexpected went wrong talking to Entra. Try again; if it keeps failing, check Lookout's logs."
 	}

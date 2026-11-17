@@ -1,22 +1,20 @@
-Heads-up: a client secret of {{.AppRegistrationName}} rotates soon
+{{define "title"}}A client secret of {{.AppRegistrationName}} rotates soon{{end}}
 
-Lookout will rotate the current client secret of the app registration
-{{.AppRegistrationName}} in {{.OrganizationName}}, for the {{.TeamName}} Team,
-{{if .RotatesAt}}on {{date .RotatesAt}}{{else}}soon{{end}}.
+{{- define "body" -}}
+Lookout will rotate the current client secret of the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, {{if .RotatesAt}}on {{date .RotatesAt}}{{else}}soon{{end}}.
 
-Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
-Key ID: {{.KeyID}}
-{{if .Hint}}Hint: {{.Hint}}
-{{end}}Expiry: {{date .ExpiresAt}}
+{{deflist
+  (row "Client secret" "text" (or .DisplayName "(no display name)"))
+  (row "Key ID" "mono" .KeyID)
+  (and .Hint (row "Hint" "mono" .Hint))
+  (row "Expires" "text" (date .ExpiresAt))
+  (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)}}
 
-What happens next: Lookout creates a new client secret, writes its value to
-the Key Vault secret {{.KeyVaultSecretName}} in {{.VaultURI}}, and marks this
-one superseded. This one stays valid until it expires, and Lookout then
-deletes it. Anything that reads the value from that Key Vault secret gets
-the new one; anything given this value directly should read it from the Key
-Vault secret instead before then.
-{{if .AppRegistrationURL}}
+{{h2 "What happens next"}}
+Lookout creates a new client secret, writes its value to the Key Vault secret, and marks this one superseded. This one stays valid until it expires, and Lookout then deletes it. Anything that reads the value from the Key Vault secret gets the new one; anything given this value directly should read it from the Key Vault secret instead before then.
+{{- if .AppRegistrationURL}}
+
 Open the app registration:
-
 {{.AppRegistrationURL}}
-{{end}}
+{{- end}}
+{{- end}}

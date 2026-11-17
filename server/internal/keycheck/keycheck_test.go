@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -112,6 +113,59 @@ func TestWrongKeyForANewVersion(t *testing.T) {
 		t.Fatalf("api: %v", err)
 	}
 	wantMismatch(t, verify(t, pool, keyring(t, "2:"+newKey(t)+",1:"+m)), "2")
+}
+
+// A start refused while recording records nothing. Process B holds new
+// keys for versions 4 and 3 and finds neither recorded. Before B records
+// them, process A records its own version 3 key check value. B records
+// version 4, then finds A's version 3 and refuses, and must leave version 4
+// free, not tied to B's key.
+func TestRefusedWhileRecordingRecordsNothing(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := t.Context()
+
+	// A's version 3 key check value, recorded in a scratch deployment.
+	scratch := dbtest.Pool(t)
+	if err := verify(t, scratch, keyring(t, "3:"+newKey(t))); err != nil {
+		t.Fatalf("A in the scratch deployment: %v", err)
+	}
+	var aCheck []byte
+	if err := scratch.QueryRow(ctx, `SELECT check_value FROM master_key_checks WHERE version = 3`).Scan(&aCheck); err != nil {
+		t.Fatal(err)
+	}
+
+	// A is recording version 3 but hasn't committed, so B finds neither
+	// version recorded, and waits for A when it records version 3.
+	a, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Rollback(ctx) }()
+	if _, err := a.Exec(ctx, `INSERT INTO master_key_checks (version, check_value) VALUES (3, $1)`, aCheck); err != nil {
+		t.Fatal(err)
+	}
+	bKeys := keyring(t, "4:"+newKey(t)+",3:"+newKey(t))
+	done := make(chan error, 1)
+	go func() { done <- keycheck.Verify(ctx, pool, bKeys, slog.New(slog.DiscardHandler)) }()
+	for waiting := false; !waiting; {
+		select {
+		case err := <-done:
+			t.Fatalf("B finished before A recorded version 3: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	wantMismatch(t, <-done, "3")
+	if n := countChecks(t, pool); n != 1 {
+		t.Errorf("B's refused start left %d key check values, want only A's 1", n)
+	}
 }
 
 // api and worker starting together with a version neither has recorded

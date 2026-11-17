@@ -122,11 +122,14 @@ WHERE organization_id = @organization_id AND id = @id;
 -- Locks an Entra tenant's or an Account's refresh budget until the
 -- transaction ends, creating it full if it's new, and returns when it will
 -- be full again with Postgres's clock, so every API replica reads the
--- bucket by the same clock.
+-- bucket by the same clock. It reads the clock once it holds the lock, not
+-- as of when the transaction began (now()), so a refresh that waited on the
+-- lock isn't judged as of before the refreshes it waited for, which would
+-- make the bucket look emptier than it is.
 INSERT INTO refresh_budgets (scope, subject_id, full_at)
-VALUES (@scope, @subject_id, now())
+VALUES (@scope, @subject_id, clock_timestamp())
 ON CONFLICT (scope, subject_id) DO UPDATE SET full_at = refresh_budgets.full_at
-RETURNING full_at, now()::timestamptz AS now;
+RETURNING full_at, clock_timestamp()::timestamptz AS now;
 
 -- name: SetRefreshBudget :exec
 -- Records a refresh budget's next state, once it's locked.
@@ -169,14 +172,16 @@ RETURNING app_registrations.id, app_registrations.organization_id, app_registrat
     app_registrations.deleted_in_entra_at, coalesce(doomed_bindings.bindings, '[]'::jsonb)::jsonb AS bindings,
     array_remove(ARRAY[doomed_claims.team_id], NULL)::uuid[] AS team_ids;
 
--- name: ListEntraTenantsWithBindings :many
--- The Entra tenants with at least one Rotation binding on an app
--- registration that isn't deleted in Entra: those a cleanup run re-reads
--- the client secrets of.
+-- name: ListEntraTenantsToReread :many
+-- The Entra tenants with at least one app registration, not deleted in
+-- Entra, that has a Rotation binding or an addPassword attempt that never
+-- resolved: those a cleanup run re-reads the client secrets of, and sweeps
+-- for orphaned client secrets.
 SELECT DISTINCT a.entra_tenant_id
-FROM rotation_bindings b
-JOIN app_registrations a ON a.id = b.app_registration_id
+FROM app_registrations a
 WHERE a.deleted_in_entra_at IS NULL
+  AND (EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id)
+    OR EXISTS (SELECT 1 FROM client_secret_attempts x WHERE x.app_registration_id = a.id AND x.resolved_at IS NULL))
 ORDER BY a.entra_tenant_id;
 
 -- name: ListAppRegistrationsWithBindings :many
@@ -217,3 +222,10 @@ WHERE app_registration_id = @app_registration_id
   AND NOT (key_id = ANY (@keep::uuid[]))
   AND first_synced_at < @mirrored_before
 RETURNING key_id;
+
+-- name: RecordClientSecretsReread :exec
+-- Records that a re-read that started at read_started_at read the app
+-- registration's client secrets, unless a later one already has.
+UPDATE app_registrations
+SET client_secrets_reread_at = greatest(client_secrets_reread_at, sqlc.arg(read_started_at)::timestamptz)
+WHERE id = @id;

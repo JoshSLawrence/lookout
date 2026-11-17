@@ -1,0 +1,6 @@
+{{define "content" -}}
+{{template "lede" "A quiet line: what isn't there, or an aside about a section."}}
+{{template "muted" "Nothing to report."}}
+{{template "muted" (rich "Lookout couldn’t read 2 more events, so they’re left out. " (link "Check the audit log" .URL) ".")}}
+{{template "muted" .Hostile}}
+{{- end}}

@@ -99,24 +99,36 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, lo
 		}
 	}
 
-	// Then record what's missing.
+	// Then record what's missing, in one transaction, so that a start
+	// refused here, because another process recorded a version first with
+	// another key, records nothing. Versions are in the same order in every
+	// process, so two starting together don't deadlock.
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		qtx := q.WithTx(tx)
+		for _, v := range missing {
+			sealed, err := keys.SealVersion(int(v), checkValue, aad(int(v)))
+			if err != nil {
+				return fmt.Errorf("seal the key check value of master key version %d: %w", v, err)
+			}
+			// Another process may record one first: then that's the one
+			// to match.
+			if err := qtx.InsertMasterKeyCheck(ctx, dbq.InsertMasterKeyCheckParams{Version: v, CheckValue: sealed.Ciphertext}); err != nil {
+				return fmt.Errorf("record the key check value of master key version %d: %w", v, err)
+			}
+			found, err := check(ctx, qtx, keys, v)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("the key check value of master key version %d went missing as it was recorded: check that nothing else deletes from master_key_checks", v)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 	for _, v := range missing {
-		sealed, err := keys.SealVersion(int(v), checkValue, aad(int(v)))
-		if err != nil {
-			return fmt.Errorf("seal the key check value of master key version %d: %w", v, err)
-		}
-		// Another process may record one first: then that's the one to
-		// match.
-		if err := q.InsertMasterKeyCheck(ctx, dbq.InsertMasterKeyCheckParams{Version: v, CheckValue: sealed.Ciphertext}); err != nil {
-			return fmt.Errorf("record the key check value of master key version %d: %w", v, err)
-		}
-		found, err := check(ctx, q, keys, v)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return fmt.Errorf("the key check value of master key version %d went missing as it was recorded: check that nothing else deletes from master_key_checks", v)
-		}
 		log.InfoContext(ctx, "recorded the key check value of a master key version", "key_version", v)
 	}
 	return nil

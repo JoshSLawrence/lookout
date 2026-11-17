@@ -35,8 +35,8 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const createSignInAttempt = `-- name: CreateSignInAttempt :exec
-INSERT INTO sign_in_attempts (token_hash, state, nonce, code_verifier, expires_at)
-VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5::integer))
+INSERT INTO sign_in_attempts (token_hash, state, nonce, code_verifier, return_to, expires_at)
+VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::integer))
 `
 
 type CreateSignInAttemptParams struct {
@@ -44,6 +44,7 @@ type CreateSignInAttemptParams struct {
 	State           string
 	Nonce           string
 	CodeVerifier    string
+	ReturnTo        *string
 	LifetimeSeconds int32
 }
 
@@ -53,6 +54,7 @@ func (q *Queries) CreateSignInAttempt(ctx context.Context, arg CreateSignInAttem
 		arg.State,
 		arg.Nonce,
 		arg.CodeVerifier,
+		arg.ReturnTo,
 		arg.LifetimeSeconds,
 	)
 	return err
@@ -152,20 +154,26 @@ func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionPara
 const takeSignInAttempt = `-- name: TakeSignInAttempt :one
 DELETE FROM sign_in_attempts
 WHERE token_hash = $1 AND expires_at > now()
-RETURNING state, nonce, code_verifier
+RETURNING state, nonce, code_verifier, return_to
 `
 
 type TakeSignInAttemptRow struct {
 	State        string
 	Nonce        string
 	CodeVerifier string
+	ReturnTo     *string
 }
 
 // Removes and returns an unexpired sign-in attempt, so each is used once.
 func (q *Queries) TakeSignInAttempt(ctx context.Context, tokenHash []byte) (TakeSignInAttemptRow, error) {
 	row := q.db.QueryRow(ctx, takeSignInAttempt, tokenHash)
 	var i TakeSignInAttemptRow
-	err := row.Scan(&i.State, &i.Nonce, &i.CodeVerifier)
+	err := row.Scan(
+		&i.State,
+		&i.Nonce,
+		&i.CodeVerifier,
+		&i.ReturnTo,
+	)
 	return i, err
 }
 
