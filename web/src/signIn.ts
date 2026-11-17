@@ -96,6 +96,11 @@ export interface SignInSearch {
   signedOut?: true;
   /** The page to return to once signed in (returnToPath). */
   returnTo?: string;
+  /**
+   * Something to tell the person: sign_in_approved after Entra returns from
+   * an Entra tenant's admin-consent link.
+   */
+  notice?: "sign_in_approved";
 }
 
 // sessionStorage, so the guard is per tab and ends with it.
@@ -140,13 +145,14 @@ export function clearSignedOut() {
 
 /**
  * Decides whether to start sign-in automatically, and if so records the
- * attempt. It won't after Sign out, when there's an error to show, or when
- * this tab already tried within autoSignInGuardMs, which stops redirect
- * loops. Without sessionStorage there's no loop guard, so it doesn't
- * either.
+ * attempt. It won't after Sign out, when there's an error or a notice to
+ * show, or when this tab already tried within autoSignInGuardMs, which
+ * stops redirect loops. Without sessionStorage there's no loop guard, so it
+ * doesn't either.
  */
 export function claimAutoSignIn(search: SignInSearch, now = Date.now()): boolean {
-  if (search.error !== undefined || search.signedOut || signedOutHere()) return false;
+  const hasMessage = search.error !== undefined || search.notice !== undefined;
+  if (hasMessage || search.signedOut || signedOutHere()) return false;
   try {
     const last = Number(window.sessionStorage.getItem(guardKey) ?? Number.NaN);
     // A timestamp in the future means the clock moved: ignore it.

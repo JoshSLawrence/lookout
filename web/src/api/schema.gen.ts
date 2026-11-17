@@ -123,6 +123,13 @@ export interface paths {
          *     - `cancelled`: the person cancelled at the identity provider.
          *     - `unavailable`: Lookout couldn't reach Entra.
          *     - `failed`: anything else.
+         *
+         *     It's also where Entra returns after a tenant admin approves the
+         *     sign-in app registration through an Entra tenant's admin-consent
+         *     link (`signInApproval.adminConsentUrl`): with `admin_consent=True`
+         *     (in any case) and no code, it signs nobody in and redirects to
+         *     `/sign-in?notice=sign_in_approved`. Any other `admin_consent` value
+         *     takes the sign-in path above.
          */
         get: operations["completeSignIn"];
         put?: never;
@@ -2944,10 +2951,47 @@ export interface components {
             passwordLifetime: components["schemas"]["PasswordLifetime"];
             sync: components["schemas"]["EntraTenantSync"];
             selfRotation: components["schemas"]["SelfRotation"];
+            signInApproval?: components["schemas"]["SignInApproval"];
             /** @description How many app registrations Lookout mirrors for it, not counting those deleted in Entra. */
             appRegistrationCount: number;
             /** Format: date-time */
             createdAt: string;
+        };
+        /**
+         * @description Organization admins only; left out for other members. Whether the
+         *     Entra tenant has approved the deployment's sign-in app registration,
+         *     so that its people can sign in without an admin's approval, and the
+         *     link one of its admins opens to approve it.
+         */
+        SignInApproval: {
+            /**
+             * @description `approved` if the Entra tenant has a service principal for the
+             *     sign-in app registration, `not_approved` if it has none, and
+             *     `unknown` until the worker checks, or when the Entra connection
+             *     can't read service principals, or the worker doesn't know the
+             *     sign-in client ID. The worker checks every few minutes, through
+             *     the Entra connection.
+             * @enum {string}
+             */
+            status: "approved" | "not_approved" | "unknown";
+            /**
+             * Format: date-time
+             * @description When the worker last checked, or null if it hasn't.
+             */
+            checkedAt: string | null;
+            /**
+             * Format: uuid
+             * @description The client ID of the deployment's sign-in app registration (`LOOKOUT_SIGNIN_CLIENT_ID`). It isn't secret.
+             */
+            signInClientId: string;
+            /**
+             * Format: uri
+             * @description Entra's admin-consent endpoint for this Entra tenant and the
+             *     sign-in app registration. An admin of the tenant opens it to
+             *     approve Lookout's sign-in for everyone there; Entra then returns
+             *     to GET /api/v1/auth/callback, the sign-in redirect URI.
+             */
+            adminConsentUrl: string;
         };
         EntraTenantList: {
             entraTenants: components["schemas"]["EntraTenant"][];
@@ -3954,6 +3998,8 @@ export interface operations {
     completeSignIn: {
         parameters: {
             query?: {
+                /** @description Set by Entra, as `True`, when it returns from its admin-consent endpoint rather than from a sign-in. */
+                admin_consent?: string;
                 /** @description The authorization code from the identity provider. */
                 code?: string;
                 /** @description The state value sent with the authorization request. */

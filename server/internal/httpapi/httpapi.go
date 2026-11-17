@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
@@ -40,6 +42,11 @@ type Server struct {
 	Log *slog.Logger
 	// PublicBaseURL is where redirects back into the web app point.
 	PublicBaseURL string
+	// SignInClientID is the client ID of the deployment's sign-in app
+	// registration, which each Entra tenant's admin-consent link names.
+	// Without it, Entra tenants show Organization admins no sign-in
+	// approval.
+	SignInClientID uuid.UUID
 	// Identity is the identity provider. The fake sign-in page is served
 	// only when it's an *auth.FakeIdentityProvider.
 	Identity auth.IdentityProvider

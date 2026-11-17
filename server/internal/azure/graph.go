@@ -66,6 +66,14 @@ type TenantGraph interface {
 	// PasswordLifetime reads the passwordLifetime restriction of the
 	// tenant's default app management policy.
 	PasswordLifetime(ctx context.Context) (PasswordLifetime, error)
+	// HasServicePrincipal reports whether the tenant has a service
+	// principal for the app registration with the application (client) ID
+	// appID, such as the deployment's sign-in app registration. Entra
+	// creates one when an admin approves the app for the tenant, or someone
+	// consents to it for themselves. Reading it needs Application.Read.All;
+	// without it, it fails with a *ConnectionError of
+	// ProblemConsentMissing.
+	HasServicePrincipal(ctx context.Context, appID uuid.UUID) (bool, error)
 	// AddPassword creates a client secret on an app registration, named
 	// displayName and expiring at end, and returns it with its value. The
 	// value exists only in the result: hold it in memory, never store or

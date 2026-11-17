@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -183,14 +184,19 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	recorder := notify.NewRecorder(jobs)
 	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
 	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
+	signInClientID, err := uuid.Parse(cfg.SignInClientID)
+	if err != nil {
+		return fmt.Errorf("%s isn't a GUID: set it to the client ID of the sign-in app registration: %w", config.EnvSignInClientID, err)
+	}
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
-		Version:       version.Version,
-		Log:           log,
-		PublicBaseURL: cfg.PublicBaseURL,
-		Identity:      set.Identity,
-		Sessions:      sessions,
-		SignIn:        signIn,
+		Version:        version.Version,
+		Log:            log,
+		PublicBaseURL:  cfg.PublicBaseURL,
+		SignInClientID: signInClientID,
+		Identity:       set.Identity,
+		Sessions:       sessions,
+		SignIn:         signIn,
 		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
 			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL})),
 		Entra:           entraTenants,
@@ -244,6 +250,12 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	syncer := entra.NewSyncer(pool, cfg.MasterKey, set.Azure.Graph, syncMetrics, log)
+	if id, err := uuid.Parse(cfg.SignInClientID); err == nil {
+		syncer.SignInClientID = id
+	} else {
+		log.WarnContext(ctx, "the worker doesn't know the sign-in app registration, so every Entra tenant's sign-in approval shows as unknown: set "+
+			config.EnvSignInClientID+" for the worker, as for the api")
+	}
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, cfg.MasterKey), set.Mail, log, notify.Resolvers(pool)...)
 	// Rotations and scheduled notification events record notification
 	// events through an insert-only client, in their own transactions.

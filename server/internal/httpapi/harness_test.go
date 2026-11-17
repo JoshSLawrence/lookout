@@ -236,6 +236,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	syncer := entra.NewSyncer(pool, keys, reach, nil, log)
 	syncer.OnSynced = rotator.Reconcile
+	syncer.SignInClientID = uuid.MustParse(cfg.SignInClientID)
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
 		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, Recorder: recorder, PublicBaseURL: base, Log: log,
@@ -247,11 +248,12 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 
 	digestSettings := digest.New(pool, log)
 	h := httpapi.NewHandler(&httpapi.Server{
-		Version:       "1.2.3",
-		Log:           log,
-		PublicBaseURL: base,
-		Identity:      idp,
-		Sessions:      sessions,
+		Version:        "1.2.3",
+		Log:            log,
+		PublicBaseURL:  base,
+		SignInClientID: uuid.MustParse(cfg.SignInClientID),
+		Identity:       idp,
+		Sessions:       sessions,
 		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
 			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: base})),
 		Entra:           entraTenants,
