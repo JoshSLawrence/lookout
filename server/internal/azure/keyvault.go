@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +153,10 @@ const (
 	// KeyVaultDeletedSecret is a deleted Key Vault secret of the same name
 	// waiting to be recovered or purged.
 	KeyVaultDeletedSecret KeyVaultProblem = "deleted_secret"
+	// KeyVaultTooManyVersions is a Key Vault secret with more versions than
+	// Check reads, so Lookout can't tell which is the latest, or who wrote
+	// it.
+	KeyVaultTooManyVersions KeyVaultProblem = "too_many_versions"
 	// KeyVaultFailed is anything else.
 	KeyVaultFailed KeyVaultProblem = "failed"
 )
@@ -190,6 +195,8 @@ func (e *KeyVaultError) Advice() string {
 		return advice + " Ask an Organization admin to test the Entra connection."
 	case KeyVaultDeletedSecret:
 		return "A deleted Key Vault secret with this name is waiting in the vault's soft-delete: recover it or purge it in the vault, or choose another Key Vault secret name."
+	case KeyVaultTooManyVersions:
+		return fmt.Sprintf("This Key Vault secret has more than %d versions, too many for Lookout to find the latest one and check who wrote it, so Lookout won't write to it. Key Vault can't delete single versions: delete and purge the Key Vault secret, or choose another Key Vault secret name.", maxVersions)
 	default:
 		return "Key Vault answered with an unexpected error. Try again; if it keeps failing, check Lookout's logs."
 	}
@@ -302,7 +309,7 @@ func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (Se
 	if !ValidKeyVaultSecretName(name) {
 		return SecretState{}, fmt.Errorf("%q isn't a Key Vault secret name", name)
 	}
-	path, query := "/secrets/"+name+"/versions", url.Values{"maxresults": {"25"}}
+	path, query := "/secrets/"+name+"/versions", url.Values{"maxresults": {strconv.Itoa(versionPageSize)}}
 	var state SecretState
 	var latest int64
 	for page := 0; ; page++ {
@@ -334,8 +341,15 @@ func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (Se
 				state.Exists, latest, state.Tags = true, item.Attributes.Created, item.Tags
 			}
 		}
-		if list.NextLink == nil || *list.NextLink == "" || page >= maxVersionPages {
+		if list.NextLink == nil || *list.NextLink == "" {
 			return state, nil
+		}
+		if page+1 >= maxVersionPages {
+			// The listing has no order Key Vault promises, so the latest
+			// version may be on a page Lookout hasn't read: fail closed,
+			// rather than check the tags of one that isn't.
+			return SecretState{}, &KeyVaultError{Problem: KeyVaultTooManyVersions,
+				Err: fmt.Errorf("the version listing goes on past %d pages", maxVersionPages)}
 		}
 		// Follow the next page only on the same vault and secret.
 		next, err := url.Parse(*list.NextLink)
@@ -347,8 +361,14 @@ func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (Se
 	}
 }
 
-// maxVersionPages bounds how many pages of a secret's versions Check reads.
-const maxVersionPages = 20
+// maxVersionPages bounds how many pages of a secret's versions Check reads,
+// versionPageSize each: maxVersions in all. A secret with more fails
+// Check with KeyVaultTooManyVersions.
+const (
+	maxVersionPages = 20
+	versionPageSize = 25
+	maxVersions     = maxVersionPages * versionPageSize
+)
 
 // SetSecret implements TenantKeyVault.
 func (t *keyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name string, value logging.Secret, expires time.Time, tags map[string]string) error {

@@ -81,6 +81,9 @@ func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now tim
 	if data.Since, err = s.since(ctx, q, t); err != nil {
 		return notify.DigestData{}, err
 	}
+	if data.Since.Skipped > 0 {
+		data.Since.SkippedURL = s.skippedURL(t)
+	}
 	if data.Upcoming, err = s.upcoming(ctx, q, t, loc, now); err != nil {
 		return notify.DigestData{}, err
 	}
@@ -161,7 +164,7 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 	sec.More = sec.Total - len(sec.Items)
 	sec.Skipped = skipped
 	if sec.Total > 0 {
-		sec.ListURL = s.sinceListURL(t, sec.Counts, teams, unclaimed)
+		sec.ListURL, sec.ListLabel = s.sinceListURL(t, sec.Counts, teams, unclaimed)
 	}
 	return sec, nil
 }
@@ -176,10 +179,10 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 // one found and left in Entra. When neither
 // narrows an Organization digest at all, it links to the audit log for an
 // Organization admin, which records every one of these but expiries, and
-// otherwise to the Teams page.
-func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool) string {
+// otherwise to the Teams page. The label names where it links.
+func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool) (link, label string) {
 	if s.baseURL == "" {
-		return ""
+		return "", ""
 	}
 	expired, orphaned := 0, 0
 	for _, c := range counts {
@@ -209,12 +212,31 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 	}
 	if teamID == nil && len(filters) == 0 {
 		if t.admin {
-			return s.baseURL + "/o/" + t.orgSlug + "/audit"
+			return s.baseURL + "/o/" + t.orgSlug + "/audit", "Open the audit log"
 		}
-		return s.baseURL + "/o/" + t.orgSlug + "/teams"
+		return s.baseURL + "/o/" + t.orgSlug + "/teams", "Open the Teams page"
 	}
 	filters.Set("sort", "nextExpiry")
-	return s.masterListURL(t.orgSlug, teamID, filters)
+	return s.masterListURL(t.orgSlug, teamID, filters), masterListLabel
+}
+
+// masterListLabel is the link to the master list.
+const masterListLabel = "Open the master list"
+
+// skippedURL is where the people t goes to can see the events it couldn't
+// read: a Team digest's Team members, the Team's Activity; an Organization
+// admin, the audit log. Anyone else can open neither, so it's empty for
+// them, as it is without a base URL.
+func (s *Scheduler) skippedURL(t target) string {
+	switch {
+	case s.baseURL == "":
+		return ""
+	case t.teamID != nil:
+		return s.baseURL + "/o/" + t.orgSlug + "/teams/" + t.teamID.String() + "?tab=activity"
+	case t.admin:
+		return s.baseURL + "/o/" + t.orgSlug + "/audit"
+	}
+	return ""
 }
 
 // sinceItem is the digest item an event of kind k, with data raw, makes,
@@ -298,7 +320,7 @@ func sinceItem(k notify.Kind, raw []byte) (string, notify.DigestItem, error) {
 		}
 		item.TeamName = d.TeamName
 		item.Detail = fmt.Sprintf("Deleted in Entra, so its Rotation bindings are paused: %s. Unless it's restored, Lookout drops it on %s.",
-			strings.Join(d.Bindings, ", "), d.RestoreBy.UTC().Format("2 January 2006"))
+			strings.Join(d.Bindings, ", "), d.RestoreBy.UTC().Format("2 Jan 2006"))
 		return app(d.AppRegistrationName, d.AppRegistrationURL), item, nil
 	case notify.KindOrphanReported, notify.KindOrphanDeleted:
 		var d notify.OrphanData
@@ -325,7 +347,7 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, loc 
 	if err != nil {
 		return notify.DigestSection{}, err
 	}
-	day := func(at time.Time) string { return at.In(loc).Format("2 January 2006") }
+	day := func(at time.Time) string { return at.In(loc).Format("2 Jan 2006") }
 	team := func(name *string) string {
 		if t.teamID != nil || name == nil {
 			return ""
@@ -401,6 +423,7 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, loc 
 		days := int(math.Ceil(latest.Sub(now).Hours() / 24))
 		days = max(1, min(days, 3650))
 		sec.ListURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"expiringWithinDays": {strconv.Itoa(days)}, "sort": {"nextExpiry"}})
+		sec.ListLabel = masterListLabel
 	}
 	return sec, nil
 }
