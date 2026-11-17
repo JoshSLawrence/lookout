@@ -18,6 +18,15 @@ const (
 	// RotationFailed is a rotation failing. details.failing says whether
 	// the binding is now failing.
 	RotationFailed Action = "rotation_binding.rotation_failed"
+	// RotationRefused is the system refusing to rotate a binding because
+	// something else wrote its Key Vault secret's latest version, which
+	// makes the binding failing at once. Either that version is tagged as
+	// another app registration's client secret, and
+	// details.keyVaultSecretAppId is that app registration's application
+	// ID if the tag is one; or details.untagged, it has no lookout-app-id
+	// tag though the binding has written to it before. Nothing was written
+	// to Key Vault.
+	RotationRefused Action = "rotation_binding.rotation_refused"
 	// CleanupForced is someone asking for a superseded client secret to be
 	// deleted from Entra now, before it expires.
 	CleanupForced Action = "rotation_binding.cleanup_forced"
@@ -47,6 +56,11 @@ const (
 	// AppRegistrationDefaultChanged is someone changing an app
 	// registration default.
 	AppRegistrationDefaultChanged Action = "app_registration.rotation_default_changed"
+	// AppRegistrationOverridesCleared is locking an Organization default
+	// clearing the overrides of it that an app registration's Rotation
+	// bindings and app registration default kept. details.cleared lists
+	// each, with its old value.
+	AppRegistrationOverridesCleared Action = "app_registration.overrides_cleared"
 )
 
 // TargetRotationBinding is a Rotation binding, identified by Lookout's ID

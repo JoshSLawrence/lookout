@@ -369,16 +369,23 @@ func (q *Queries) ListTeamOwners(ctx context.Context, arg ListTeamOwnersParams) 
 const listTeams = `-- name: ListTeams :many
 SELECT teams.id, teams.name, teams.created_at,
     (SELECT count(*) FROM team_members tm WHERE tm.team_id = teams.id)::bigint AS member_count,
-    mine.role AS my_role
+    mine.role AS my_role,
+    count(*) OVER ()::bigint AS total
 FROM teams
-LEFT JOIN team_members mine ON mine.team_id = teams.id AND mine.account_id = $2::uuid
-WHERE teams.organization_id = $1
+LEFT JOIN team_members mine ON mine.team_id = teams.id AND mine.account_id = $1::uuid
+WHERE teams.organization_id = $2::uuid
+    AND strpos(lower(teams.name), lower($3::text)) > 0
+    AND (NOT $4::boolean OR mine.account_id IS NOT NULL)
 ORDER BY lower(teams.name), teams.id
+LIMIT $5::integer
 `
 
 type ListTeamsParams struct {
-	OrganizationID uuid.UUID
 	AccountID      uuid.UUID
+	OrganizationID uuid.UUID
+	NameContains   string
+	OnlyMine       bool
+	RowLimit       int32
 }
 
 type ListTeamsRow struct {
@@ -387,12 +394,22 @@ type ListTeamsRow struct {
 	CreatedAt   time.Time
 	MemberCount int64
 	MyRole      *string
+	Total       int64
 }
 
 // The Organization's Teams, each with its member count and the given
-// Account's role in it, if any.
+// Account's role in it, if any. name_contains keeps those whose name
+// contains it, ignoring case (strpos, not LIKE, so % and _ match
+// themselves); only_mine keeps those the Account is on. total counts every
+// Team that matches, before the limit.
 func (q *Queries) ListTeams(ctx context.Context, arg ListTeamsParams) ([]ListTeamsRow, error) {
-	rows, err := q.db.Query(ctx, listTeams, arg.OrganizationID, arg.AccountID)
+	rows, err := q.db.Query(ctx, listTeams,
+		arg.AccountID,
+		arg.OrganizationID,
+		arg.NameContains,
+		arg.OnlyMine,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -406,6 +423,7 @@ func (q *Queries) ListTeams(ctx context.Context, arg ListTeamsParams) ([]ListTea
 			&i.CreatedAt,
 			&i.MemberCount,
 			&i.MyRole,
+			&i.Total,
 		); err != nil {
 			return nil, err
 		}

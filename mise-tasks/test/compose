@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+#MISE description="Check the Compose stack's hardening: dropped capabilities, no-new-privileges, read-only root filesystems, non-root users, no Docker socket and only the intended ports, on loopback"
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
+require_cmd jq "Run 'mise install jq'."
+
+# Every service must pass every rule, except where this table says why not.
+# A "gap" is hardening still to do: the check reports it while it
+# reproduces, and fails once it doesn't, so the line comes out with the
+# fix. "accepted" is a deliberate exception. Fields are tab-free: service,
+# rule, kind, then the reason.
+exceptions='
+postgres cap_drop_all gap the entrypoint needs CHOWN, SETUID, SETGID, FOWNER and DAC_OVERRIDE to set up its data directory and drop to the postgres user; drop the rest
+postgres no_new_privileges gap gosu drops privileges without a setuid binary, so no-new-privileges should be safe to add
+postgres read_only gap needs tmpfs for /var/run/postgresql and /tmp, with the data directory on its volume
+postgres non_root accepted the entrypoint starts as root only to set up the data directory, then runs Postgres as the postgres user
+mailpit cap_drop_all gap a development mail catcher; it needs no capabilities
+mailpit no_new_privileges gap a development mail catcher; nothing in it needs to gain privileges
+mailpit read_only gap needs a tmpfs for /tmp, where it keeps its database
+mailpit non_root gap the image runs as root; set a user such as 65534:65534
+'
+
+# The ports Compose may publish, as service:container-port. compose.test.yaml
+# adds the api's, for the contract tests.
+intended_ports='web:8080 postgres:5432 mailpit:8025 mailpit:1025 api:8081'
+
+# Services built from this repository set a non-root USER in their images;
+# `mise run audit:images` checks the built images.
+built_here='migrate api worker web'
+
+failures=0
+gaps=0
+
+# exception SERVICE RULE -> print "KIND REASON" if the table has one.
+exception() {
+  awk -v s="$1" -v r="$2" '$1 == s && $2 == r { $1 = ""; $2 = ""; sub(/^  /, ""); print; exit }' <<<"$exceptions"
+}
+
+# verdict SERVICE RULE PASSED MESSAGE -> record the rule's outcome.
+verdict() {
+  local service="$1" rule="$2" passed="$3" message="$4" ex kind
+  ex="$(exception "$service" "$rule")"
+  kind="${ex%% *}"
+  if [[ "$passed" == "true" ]]; then
+    if [[ "$kind" == "gap" ]]; then
+      log_error "$service passes $rule now: remove its gap from the exceptions table in mise-tasks/test/compose."
+      failures=$((failures + 1))
+    fi
+    return 0
+  fi
+  case "$kind" in
+  gap)
+    log_warn "known gap: $service: $message (${ex#gap })"
+    gaps=$((gaps + 1))
+    ;;
+  accepted) log_info "accepted: $service: $message (${ex#accepted })" ;;
+  *)
+    log_error "$service: $message. Fix it in compose.yaml, or, if it can't be, add an exception with the reason to mise-tasks/test/compose."
+    failures=$((failures + 1))
+    ;;
+  esac
+}
+
+for files in "compose.yaml" "compose.yaml compose.test.yaml"; do
+  args=()
+  for f in $files; do args+=(-f "$f"); done
+  log_step "docker compose ${args[*]} config"
+  config="$(docker compose "${args[@]}" config --format json)" ||
+    die "Couldn't resolve the Compose configuration (see the error above). Check that 'docker compose version' is v2 or later."
+
+  while IFS= read -r service; do
+    svc="$(jq -c --arg s "$service" '.services[$s]' <<<"$config")"
+    q() { jq -r "$1" <<<"$svc"; }
+
+    verdict "$service" cap_drop_all "$(q '(.cap_drop // []) | index("ALL") != null')" "doesn't drop every capability (cap_drop: [ALL])"
+    verdict "$service" no_new_privileges "$(q '(.security_opt // []) | any(. == "no-new-privileges:true" or . == "no-new-privileges")')" \
+      "doesn't set security_opt no-new-privileges:true"
+    verdict "$service" read_only "$(q '.read_only == true')" "doesn't have a read-only root filesystem (read_only: true)"
+    if [[ " $built_here " != *" $service "* ]]; then
+      verdict "$service" non_root "$(q '(.user // "") | (split(":")[0] // "") | . != "" and . != "root" and . != "0"')" \
+        "runs as its image's default user, root, with no non-root user set"
+    fi
+
+    # No exceptions for these.
+    verdict "$service" docker_socket "$(q '[.volumes[]? | .source // "" | test("docker\\.sock")] | any | not')" "mounts the Docker socket"
+    verdict "$service" privileged "$(q '.privileged != true')" "is privileged"
+    verdict "$service" host_namespaces "$(q '[.network_mode, .pid, .ipc, .userns_mode] | any(. == "host") | not')" "shares a host namespace"
+    # "-" stands for no host IP, which publishes on every address.
+    while read -r host_ip target; do
+      [[ -n "$target" ]] || continue
+      verdict "$service" loopback_ports "$([[ "$host_ip" == "127.0.0.1" ]] && echo true || echo false)" \
+        "publishes port $target on $([[ "$host_ip" == "-" ]] && echo "every address" || echo "$host_ip"), not 127.0.0.1"
+      verdict "$service" intended_ports "$([[ " $intended_ports " == *" $service:$target "* ]] && echo true || echo false)" \
+        "publishes port $target, which isn't one of the intended ports ($intended_ports)"
+    done < <(q '.ports[]? | "\(.host_ip // "-" | if . == "" then "-" else . end) \(.target)"')
+    # Only migrate connects as the owner role.
+    owner_url="$(q '.environment // {} | has("LOOKOUT_MIGRATE_DATABASE_URL") or has("LOOKOUT_MIGRATE_DATABASE_URL_FILE")')"
+    verdict "$service" migrate_url "$([[ "$service" == "migrate" || "$owner_url" == "false" ]] && echo true || echo false)" \
+      "has the owner role's LOOKOUT_MIGRATE_DATABASE_URL, which only migrate may"
+  done < <(jq -r '.services | keys[]' <<<"$config")
+done
+
+[[ "$failures" -eq 0 ]] || die "$failures Compose hardening check(s) failed. See the errors above."
+log_ok "Compose hardening checks passed, with $gaps known gap(s) reported above"

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -23,17 +24,31 @@ const (
 )
 
 // ListTeams implements GET /api/v1/orgs/{orgSlug}/teams.
-func (s *Server) ListTeams(ctx context.Context, _ api.ListTeamsRequestObject) (api.ListTeamsResponseObject, error) {
+func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) (api.ListTeamsResponseObject, error) {
 	m, err := membershipFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
-	teams, err := s.Tenancy.ListTeams(ctx, m)
+	p := req.Params
+	f := tenancy.TeamFilter{Limit: tenancy.DefaultTeamLimit}
+	if p.Q != nil {
+		f.Query = *p.Q
+	}
+	if p.Mine != nil {
+		f.Mine = *p.Mine
+	}
+	if p.Limit != nil {
+		f.Limit = *p.Limit
+	}
+	list, err := s.Tenancy.ListTeams(ctx, m, f)
+	if errors.Is(err, tenancy.ErrInvalidTeamFilter) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, teamNotFound)
 	}
-	out := api.TeamList{Teams: make([]api.Team, len(teams))}
-	for i, t := range teams {
+	out := api.TeamList{Teams: make([]api.Team, len(list.Teams)), Total: list.Total}
+	for i, t := range list.Teams {
 		out.Teams[i] = teamJSON(t)
 	}
 	return api.ListTeams200JSONResponse(out), nil

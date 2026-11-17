@@ -1,0 +1,1 @@
+Expiry warning: a client secret of Fabrikam Connector expires on 21 Nov 2026

@@ -27,5 +27,9 @@ wait_for_url "$api_url/readyz"
 
 log_step "Schemathesis"
 require_cmd schemathesis "Run 'mise install' first."
-run schemathesis run openapi.yaml --url "$api_url" --checks all
+# The API refuses a NUL character in any path, query string or JSON string
+# with a 400, as openapi.yaml's shared BadRequest response says, since
+# Postgres can't store one. The schemas can't say that of every string, so
+# Schemathesis would count those 400s as schema-valid requests rejected.
+run schemathesis run openapi.yaml --url "$api_url" --checks all --generation-allow-x00 false
 log_ok "Contract tests passed. The stack is still running; stop it with 'docker compose down'."

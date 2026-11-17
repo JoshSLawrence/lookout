@@ -1,0 +1,20 @@
+Lookout · Contoso
+
+Your request to join the Payments Team was denied
+=================================================
+
+Alex Morgan denied your request to join the Payments Team. You can ask
+one of its Team owners why, or ask again.
+
+Reason:
+The Payments Team is full for this quarter; ask again in January.
+
+Open the Team:
+https://lookout.contoso.example/o/contoso/teams/1
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you asked to join the Payments Team.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

@@ -17,6 +17,7 @@ import {
   ClientSecretBadge,
   ClientSecretExpiry,
   ExpiryPill,
+  OrphanedPill,
 } from "../../components/AppRegistrationParts";
 import { AppRegistrationActivity } from "../../components/AppRegistrationActivity";
 import { RotationBindings } from "../../components/Bindings";
@@ -321,6 +322,7 @@ function SecretPills({ secret, app }: { secret: ClientSecret; app: AppRegistrati
   return (
     <div className="flex flex-wrap gap-1.5">
       <ClientSecretBadge secret={secret} app={app} />
+      <OrphanedPill secret={secret} />
     </div>
   );
 }
@@ -425,7 +427,7 @@ function ClientSecretsSection({
                             }}
                             aria-label={`Subscribe to the client secret ${name}`}
                             title="Subscribe"
-                            className={cx(buttonStyles("ghost", "xs"), "w-6 px-0!")}
+                            className={buttonStyles("ghost", "xs", { iconOnly: true })}
                           >
                             <Bell aria-hidden size={14} className="shrink-0" />
                           </Link>

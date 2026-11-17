@@ -1,0 +1,260 @@
+{{- /*
+The components of the email design system, docs/design/email.md §3.5–3.7:
+partials a kind's "content" calls. Every kind's HTML is parsed with them,
+after layout.html.tmpl and before its own template.
+
+  {{template "eyebrow" (eyebrow (pill "info" "Rotates on 2 Nov 2026") "Payments Team · Payroll API")}}
+    The line above the title: a pill, then what the email is about in
+    fg-3. The context may be "".
+
+  {{template "title" "A client secret of Payroll API rotates soon"}}
+    The email's one <h1>, 22/28.
+
+  {{template "lede" "Lookout will rotate …"}}
+  {{template "lede" (rich "Lookout will rotate … " (strong .AppRegistrationName) " on " (strong (date .RotatesAt)) ".")}}
+    A paragraph, 15/22: the first, and any after an h2. Its argument is
+    text, or a (rich …) of text and (strong …) parts, which are bold. A
+    rich argument may itself be a (rich …), so an optional part can be
+    (or (and .RotatesAt (rich "on " (strong (date .RotatesAt)))) "soon").
+
+  {{template "lede" (rich "Read it on " (link "your Account page" .AccountURL) ".")}}
+    A (link …) part is a link in a paragraph, or plain text without a URL.
+
+  {{template "h2" "What happens next"}}
+    A section heading, 15/22.
+
+  {{template "section-heading" (sectionHeading "Since the last digest" "Mon 9 Nov – Mon 16 Nov, 09:46 GMT")}}
+    An h2 with an aside on its right in fg-3, such as a period. On a phone,
+    the aside drops under the heading. The aside may be "".
+
+  {{template "pill-row" (pills (pill "success" "Rotations 3") (pill "neutral" "Cleanups 1"))}}
+    Pills as cells, side by side, wrapping onto another line when they
+    don't fit, as in a digest section's counts.
+
+  {{template "item-table" (itemTable "Events since the last digest"
+      (item "Tue 10 Nov, 09:46" "Rotated" "Payroll API" .URL "Payments Team" "Rotated into …")
+      (danger (item "Sun 15 Nov, 07:46" "Rotation failed" "Ledger Export" .URL "" "Key Vault returned …")))}}
+    A digest's list: a data table with a When column (12/18, fg-3) and an
+    Event column (What in bold, in danger for a failure; the app
+    registration, a link where it has a URL; its context in fg-2; then the
+    detail, 13/18 in fg-2), rules between rows, and column headers and a
+    caption that only screen readers read. On a phone, When stacks above
+    the event. An argument may also be a list of rows.
+
+  {{template "detail" (rich "26 more aren’t listed here. " (link "Open the master list" .ListURL) ".")}}
+    A detail line, 13/18 in fg-2, such as the link under a table. Text or
+    (rich …).
+
+  {{template "muted" "Nothing to report."}}
+    A quiet line, 13/18 in fg-3: what isn't there, or an aside about a
+    section. Text or (rich …).
+
+  {{template "note" "If you weren’t expecting it, you can ignore this email."}}
+    A detail line, 13/18 in fg-2, with space above it: an aside, such as
+    the card's last line under the button.
+
+  (pill "danger" "Broken")
+    A pill's argument. The tone is info, success, warning, danger,
+    neutral or accent, and the text says what the colour does.
+    (expiryPill .ExpiresAt) is an expiry's, from render's clock: "Expires
+    in 12 days" in warning, danger under 7 days, or "Expired" in danger.
+    (daysUntil .ExpiresAt) is the whole days to a time, from the clock.
+
+  {{template "pill-td" (pill "success" "Rotations 3")}}
+    A pill as a <td>, inside the <tr> of a role="presentation" table, as
+    in the eyebrow and a digest's count row. Outlook for Windows keeps its
+    padding, but squares its corners.
+
+  {{template "pill" (pill "warning" "Expires in 12 days")}}
+    A pill as a <span>, inside running text. Outlook for Windows ignores
+    its padding and radius, so there it's a tight rectangle of colour.
+
+  {{template "deftable" (deftable "Client secret"
+      (row "Client secret" "text" .DisplayName)
+      (row "Key ID" "mono" .KeyID)
+      (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
+    A definition table: a data table on surface-2, a caption only screen
+    readers read, and a <th scope="row"> label per row. A row's kind is
+    text (body text), mono (an ID, broken anywhere to fit) or
+    strong-with-sub (bold, over a mono line in fg-2, such as a vault URI,
+    which breaks at a hyphen or a dot where it can). An optional row is
+    (and .Hint (row "Hint" "mono" .Hint)): left out when .Hint is empty.
+    (bindingRows "Rotation binding" .Bindings) is a row per Rotation
+    binding, each "<Key Vault secret name> in <vault URI>", as
+    strong-with-sub.
+
+  (plural .Failures "attempt"), (withoutArticle .Connection)
+    "3 attempts"; "Mail connection" for "the Mail connection", for an
+    eyebrow's context or a table.
+
+  {{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
+    A note in a tone's soft fill. The title may be ""; the body keeps its
+    line breaks. A neutral callout's body, which quotes a person, is in fg.
+
+  {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
+    The email's one primary button, and the "If the button doesn't open,
+    copy this link:" line under it.
+
+  {{define "preheader"}}Lookout rotates payroll-prod on 2 Nov 2026.{{end}}
+    Defined by a kind, not called: the inbox preview line. The layout
+    hides it at the top of the body, padded so that the preview stops
+    after it. Without one, the preview is the email's first lines.
+
+Every argument is printed as text or, in an href, through html/template's
+URL filter, so names people or Entra chose are escaped. Colours are as in
+layout.html.tmpl: the light hex inline, from emailTokens through the funcs
+above, on an element with the class whose dark rule switches it.
+*/ -}}
+
+{{define "preheader"}}{{end}}
+
+{{- define "eyebrow" -}}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 10px;border-collapse:separate;">
+  <tr>
+    <td valign="top">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
+        <tr>
+          {{template "pill-td" .Pill}}
+        </tr>
+      </table>
+    </td>
+    {{- if .Context}}
+    <td valign="top" class="lo-fg3" style="padding:3px 0 0 10px;font-size:12px;line-height:16px;font-weight:500;color:#6f685f;">{{.Context}}</td>
+    {{- end}}
+  </tr>
+</table>
+{{- end}}
+
+{{- define "pill-td" -}}
+<td class="{{.Class}}" style="background-color:{{.Bg}};color:{{.Fg}};border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="{{.Bg}}">{{.Text}}</td>
+{{- end}}
+
+{{- define "pill" -}}
+<span class="{{.Class}}" style="display:inline-block;background-color:{{.Bg}};color:{{.Fg}};border-radius:999px;padding:3px 9px;font-size:11.5px;line-height:16px;font-weight:500;white-space:nowrap;">{{.Text}}</span>
+{{- end}}
+
+{{- define "title" -}}
+<h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#1c1917;">{{.}}</h1>
+{{- end}}
+
+{{- define "lede" -}}
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+{{- end}}
+
+{{- define "h2" -}}
+<h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">{{.}}</h2>
+{{- end}}
+
+{{- /* Under 480px the heading's cell and the aside's stack (lo-stack and
+lo-aside, in the layout's mobile block). */}}
+{{- define "section-heading" -}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:24px 0 8px;">
+  <tr>
+    <td valign="bottom" class="lo-stack"><h2 class="lo-fg" style="margin:0;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">{{.Text}}</h2></td>
+    {{- if .Aside}}
+    <td valign="bottom" align="right" class="lo-stack lo-aside lo-fg3" style="padding:0 0 3px 12px;font-size:12px;line-height:16px;color:#6f685f;text-align:right;white-space:nowrap;">{{.Aside}}</td>
+    {{- end}}
+  </tr>
+</table>
+{{- end}}
+
+{{- /* Each pill is a table of its own, aligned left, so the pills wrap
+onto another line when they don't fit; the cell around them contains
+them. */}}
+{{- define "pill-row" -}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 6px;">
+  <tr>
+    <td>
+      {{- range .}}
+      <table role="presentation" align="left" cellpadding="0" cellspacing="0" border="0" style="margin:0 6px 6px 0;border-collapse:separate;">
+        <tr>
+          {{template "pill-td" .}}
+        </tr>
+      </table>
+      {{- end}}
+    </td>
+  </tr>
+</table>
+{{- end}}
+
+{{- /* The column headers are hidden by size, like the caption: the rows
+say what they are at a glance, and screen readers still read them. Under
+480px the When cell stacks above the event and drops its rule, so a row
+keeps one (lo-when and lo-event, in the layout's mobile block). */}}
+{{- define "item-table" -}}
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-rule" style="width:100%;margin:0 0 12px;border-collapse:collapse;border-top:1px solid #e4e1dc;">
+  <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">{{.Caption}}</caption>
+  <tr>
+    <th scope="col" align="left" class="lo-stack" style="width:112px;padding:0;font-size:0;line-height:0;mso-hide:all;">When</th>
+    <th scope="col" align="left" class="lo-stack" style="padding:0;font-size:0;line-height:0;mso-hide:all;">Event</th>
+  </tr>
+  {{- range .Rows}}
+  <tr>
+    <td valign="top" class="lo-when lo-fg3 lo-rule" style="width:112px;padding:11px 10px 10px 0;border-bottom:1px solid #e4e1dc;font-size:12px;line-height:18px;color:#6f685f;white-space:nowrap;">{{.When}}</td>
+    <td valign="top" class="lo-event lo-fg lo-rule" style="padding:10px 0;border-bottom:1px solid #e4e1dc;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">
+      {{- if .Danger}}<strong class="lo-danger" style="color:#b91c1c;">{{.What}}</strong>{{else}}<strong>{{.What}}</strong>{{end}} · {{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.Name}}</a>{{else}}{{.Name}}{{end}}
+      {{- if .Context}} · <span class="lo-fg2" style="color:#5c554e;">{{.Context}}</span>{{end}}
+      {{- if .Detail}}<br><span class="lo-fg2" style="font-size:13px;line-height:18px;color:#5c554e;">{{.Detail}}</span>{{end -}}
+    </td>
+  </tr>
+  {{- end}}
+</table>
+{{- end}}
+
+{{- define "detail" -}}
+<p class="lo-fg2" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#5c554e;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+{{- end}}
+
+{{- define "muted" -}}
+<p class="lo-fg3" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#6f685f;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+{{- end}}
+
+{{- define "note" -}}
+<p class="lo-fg2" style="margin:16px 0 0;font-size:13px;line-height:18px;color:#5c554e;">{{.}}</p>
+{{- end}}
+
+{{- /* The caption is hidden by size rather than display:none, which
+screen readers skip too. */}}
+{{- define "deftable" -}}
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#f4f2ee;border:1px solid #e4e1dc;border-radius:10px;border-collapse:separate;" bgcolor="#f4f2ee">
+  <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">{{.Caption}}</caption>
+  {{- range .Rows}}
+  <tr>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:{{if .First}}10px{{else}}4px{{end}} 8px {{if .Last}}10px{{else}}4px{{end}} 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">{{.Label}}</th>
+    {{- if eq .Kind "mono"}}
+    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#1c1917;word-break:break-all;">{{.Value}}</td>
+    {{- else if eq .Kind "strong-with-sub"}}
+    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;"><strong>{{.Value}}</strong><br><span class="lo-fg2" style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:18px;color:#5c554e;word-break:break-word;overflow-wrap:anywhere;">{{.Sub}}</span></td>
+    {{- else}}
+    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">{{.Value}}</td>
+    {{- end}}
+  </tr>
+  {{- end}}
+</table>
+{{- end}}
+
+{{- /* Each line of the body ends in a <br>, as well as the body being
+pre-wrapped, because Outlook for Windows ignores white-space. */}}
+{{- define "callout" -}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
+  <tr>
+    <td class="{{.Class}}" style="background-color:{{.Bg}};color:{{.Fg}};border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="{{.Bg}}">
+      {{- if .Title}}
+      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">{{.Title}}</p>
+      {{- end}}
+      <p{{if .BodyClass}} class="{{.BodyClass}}"{{end}} style="margin:0;white-space:pre-wrap;{{if .BodyText}}color:{{.BodyText}};{{end}}">{{range $i, $line := .Lines}}{{if $i}}<br>{{end}}{{$line}}{{end}}</p>
+    </td>
+  </tr>
+</table>
+{{- end}}
+
+{{- /* The <td> carries the colour, and the padding for Outlook for
+Windows, which ignores padding on <a>. */}}
+{{- define "button" -}}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 12px;border-collapse:separate;">
+  <tr>
+    <td align="center" class="lo-btn" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#c2410c"><a class="lo-btn-label" href="{{.URL}}" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">{{.Label}}</a></td>
+  </tr>
+</table>
+<p class="lo-fg3" style="margin:0;font-size:12px;line-height:18px;color:#6f685f;">If the button doesn’t open, copy this link: <a class="lo-link" href="{{.URL}}" style="color:#b43b0a;text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">{{.URL}}</a></p>
+{{- end}}

@@ -1,0 +1,27 @@
+Lookout · Contoso
+
+You’re invited to join Contoso
+==============================
+
+Alex Morgan invited you to join Contoso on Lookout.
+
+  Organization  Contoso
+  Invited by    Alex Morgan
+  Expires       23 Nov 2026, 09:46 UTC
+
+To accept, sign in with the Microsoft Entra account whose user principal
+name (UPN) is the address this email was sent to, then accept the
+Invitation on your Account page.
+
+Open your Account page:
+https://lookout.contoso.example/account
+
+If you weren’t expecting it, you can ignore this email or decline the
+Invitation on your Account page.
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because this address was invited to join Contoso.
+Manage your notifications:
+https://lookout.contoso.example/account#subscriptions
+Open Lookout: https://lookout.contoso.example

@@ -559,3 +559,169 @@ func TestSignInStartsAreRateLimitedOnEveryHost(t *testing.T) {
 		}
 	}
 }
+
+// spoofedProxyHeaders are what a client, or a proxy that passes them
+// through, may say about the request's host and scheme. None may steer a
+// redirect.
+var spoofedProxyHeaders = []struct {
+	name   string
+	host   string // empty: the request's real host
+	header http.Header
+}{
+	{name: "no proxy headers"},
+	{name: "spoofed Host", host: "evil.example"},
+	{name: "spoofed X-Forwarded-Host and X-Forwarded-Proto", header: http.Header{
+		"X-Forwarded-Host": {"evil.example"}, "X-Forwarded-Proto": {"http"}, "X-Forwarded-Port": {"8443"},
+	}},
+	{name: "spoofed Forwarded", header: http.Header{"Forwarded": {`host=evil.example;proto=http`}}},
+	{name: "all of them", host: "evil.example", header: http.Header{
+		"X-Forwarded-Host": {"evil.example"}, "X-Forwarded-Proto": {"http"}, "Forwarded": {`host=evil.example;proto=http`},
+		"X-Original-Url": {"https://evil.example/"}, "X-Rewrite-Url": {"https://evil.example/"},
+	}},
+}
+
+// viaProxy sends GET target to the harness's API as c, with c's cookies,
+// the given Host and extra headers, as a proxy in front of it would, and
+// returns the response.
+func viaProxy(t *testing.T, h *harness, c *http.Client, host string, header http.Header, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	target = strings.TrimPrefix(target, h.base)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	req.Host = mustURL(t, h.base).Host
+	if host != "" {
+		req.Host = host
+	}
+	maps.Copy(req.Header, header)
+	for _, ck := range c.Jar.Cookies(mustURL(t, h.base)) {
+		req.AddCookie(ck)
+	}
+	rec := httptest.NewRecorder()
+	h.srv.Config.Handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// wantOnPublicOrigin checks a redirect points at the public base URL, and
+// carries no absolute URL to anywhere else in its query.
+func wantOnPublicOrigin(t *testing.T, h *harness, loc string) {
+	t.Helper()
+	public := mustURL(t, h.base)
+	u, err := url.Parse(loc)
+	if err != nil || u.Scheme != public.Scheme || u.Host != public.Host || u.User != nil || u.Opaque != "" {
+		t.Errorf("Location = %q, want a URL on the public base URL %s", loc, h.base)
+		return
+	}
+	for name, values := range u.Query() {
+		for _, v := range values {
+			if q, err := url.Parse(v); err == nil && q.Host != "" && q.Host != public.Host {
+				t.Errorf("Location = %q: its %s names another host, %s", loc, name, q.Host)
+			}
+		}
+	}
+}
+
+// TestRedirectsStayOnAllowedOrigins: every redirect the sign-in flow sends,
+// starting sign-in and each outcome of the callback, goes only to the
+// public base URL, built from config, whatever the request says about its
+// host or scheme: the fake identity provider's page under it, the app's
+// home page, the Default Organization, or the sign-in page with a reason.
+// TestSignInMovesToThePublicHost and TestSignInMarkerNeverRedirectsToTheRequestHost
+// cover the move to the public host.
+func TestRedirectsStayOnAllowedOrigins(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	signInPage := func(reason signin.Reason) string {
+		return h.base + "/sign-in?" + url.Values{"error": {string(reason)}}.Encode()
+	}
+	// callbackOf starts sign-in in a new browser and returns it with the
+	// callback URL for key.
+	callbackOf := func(key string) (*http.Client, *url.URL) {
+		c := newBrowser(t, h.srv)
+		return c, mustURL(t, h.startSignIn(c, key))
+	}
+	with := func(u *url.URL, change func(url.Values)) string {
+		q := u.Query()
+		change(q)
+		v := *u
+		v.RawQuery = q.Encode()
+		return v.String()
+	}
+	type flow struct {
+		name string
+		// send returns the response and the Location it must have, or ""
+		// for any on the public origin.
+		send func(host string, header http.Header) (*httptest.ResponseRecorder, string)
+	}
+	flows := []flow{
+		{"start sign-in on the public host", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			if host != "" {
+				return viaProxy(t, h, newBrowser(t, h.srv), host, header, "/api/v1/auth/login?moved=1"), ""
+			}
+			return viaProxy(t, h, newBrowser(t, h.srv), host, header, "/api/v1/auth/login"), ""
+		}},
+		{"callback cancelled at the identity provider", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			c, _ := callbackOf("operator")
+			return viaProxy(t, h, c, host, header, "/api/v1/auth/callback?"+url.Values{
+				"error": {"access_denied"}, "error_description": {"https://evil.example/"},
+			}.Encode()), signInPage(signin.ReasonCancelled)
+		}},
+		{"callback with an identity provider error", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			c, _ := callbackOf("operator")
+			return viaProxy(t, h, c, host, header, "/api/v1/auth/callback?"+url.Values{
+				"error": {"server_error"}, "error_description": {"Go to https://evil.example/ to continue"},
+			}.Encode()), signInPage(signin.ReasonFailed)
+		}},
+		{"callback with a forged state", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			c, cb := callbackOf("operator")
+			return viaProxy(t, h, c, host, header, with(cb, func(q url.Values) { q.Set("state", "https://evil.example/") })),
+				signInPage(signin.ReasonExpired)
+		}},
+		{"callback without the attempt cookie", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			_, cb := callbackOf("operator")
+			return viaProxy(t, h, newBrowser(t, h.srv), host, header, cb.String()), signInPage(signin.ReasonAttemptCookieMissing)
+		}},
+		{"callback without a code", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			c, cb := callbackOf("operator")
+			return viaProxy(t, h, c, host, header, with(cb, func(q url.Values) { q.Del("code") })), signInPage(signin.ReasonFailed)
+		}},
+		{"callback for an unregistered tenant", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			c, cb := callbackOf("member")
+			return viaProxy(t, h, c, host, header, cb.String()), signInPage(signin.ReasonTenantNotRegistered)
+		}},
+		{"callback for a personal account", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			c, cb := callbackOf("personal")
+			return viaProxy(t, h, c, host, header, cb.String()), signInPage(signin.ReasonPersonalAccount)
+		}},
+		{"callback signing in, with no Organization", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+			c, cb := callbackOf("operator")
+			return viaProxy(t, h, c, host, header, cb.String()), h.base + "/"
+		}},
+	}
+	run := func(t *testing.T, flows []flow) {
+		for _, f := range flows {
+			for _, spoof := range spoofedProxyHeaders {
+				t.Run(f.name+"/"+spoof.name, func(t *testing.T) {
+					res, want := f.send(spoof.host, spoof.header)
+					if res.Code != http.StatusFound {
+						t.Fatalf("status %d, want 302\n%s", res.Code, res.Body)
+					}
+					loc := res.Header().Get("Location")
+					wantOnPublicOrigin(t, h, loc)
+					if want != "" && loc != want {
+						t.Errorf("Location = %q, want %q", loc, want)
+					}
+					if strings.Contains(loc, "evil") {
+						t.Errorf("Location = %q names what the request said", loc)
+					}
+				})
+			}
+		}
+	}
+	run(t, flows)
+
+	// Once the operator has a Default Organization, sign-in lands there.
+	avery := h.signedIn("operator")
+	org := h.createOrg(avery, "Contoso", "contoso")
+	run(t, []flow{{"callback signing in to the Default Organization", func(host string, header http.Header) (*httptest.ResponseRecorder, string) {
+		c, cb := callbackOf("operator")
+		return viaProxy(t, h, c, host, header, cb.String()), h.base + "/o/" + org.Slug
+	}}})
+}
