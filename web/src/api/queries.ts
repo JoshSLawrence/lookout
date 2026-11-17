@@ -621,6 +621,38 @@ export const orgAuditQuery = (orgSlug: string, filters: AuditQuery = {}) =>
     retry: retryTransient,
   });
 
+/** A file the API gave to download, and the name it suggested. */
+export interface Download {
+  blob: Blob;
+  fileName: string;
+}
+
+/** The file name in a Content-Disposition header, if it names one. */
+export function attachmentName(header: string | null): string | undefined {
+  return header ? /filename="([^"]+)"/.exec(header)?.[1] : undefined;
+}
+
+/**
+ * Downloads the Organization's audit log that the filters keep, as CSV or
+ * JSON. Over the API's cap, it throws an ApiError that says how to narrow
+ * it.
+ */
+export async function exportOrgAudit(
+  orgSlug: string,
+  filters: AuditQuery,
+  format: "csv" | "json",
+): Promise<Download> {
+  const result = await api.GET("/api/v1/orgs/{orgSlug}/audit/export", {
+    params: { path: { orgSlug }, query: { ...filters, format } },
+    parseAs: "blob",
+  });
+  const blob = unwrap("Downloading the audit log", result);
+  const fileName =
+    attachmentName(result.response.headers.get("Content-Disposition")) ??
+    `lookout-audit-${orgSlug}.${format}`;
+  return { blob, fileName };
+}
+
 /** Whose Activity: a Team's, or an app registration's. */
 export type ActivityOf = { teamId: string } | { appRegistrationId: string };
 

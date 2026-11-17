@@ -1446,6 +1446,94 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/audit/export:
+    get:
+      operationId: exportOrganizationAudit
+      summary: Download the Organization's audit log
+      description: |
+        Organization admins only. Every entry the filters keep, newest
+        first, in one file to download: CSV or JSON, as `format` says. The
+        filters are the audit log's, and combine the same way.
+
+        One download holds at most 10,000 entries. When the filters keep
+        more, it answers 400 with the code `audit_export_too_large` and
+        nothing else: narrow the date range, or add filters, and download
+        again.
+
+        Each download is itself audited, as `audit_log.exported`, recording
+        its format, filters and number of entries.
+
+        Each API process prepares only a few downloads at once, so that
+        downloads can't hold every database connection. When it's busy, it
+        answers 429 with the code `audit_export_busy` and a `Retry-After`
+        header: download again after that many seconds.
+
+        In CSV, a cell that starts with `=`, `+`, `-`, `@`, a tab or a
+        carriage return gets a leading `'`, so a spreadsheet shows it as
+        text rather than running it as a formula. `details` is the entry's
+        details as a JSON object. JSON is an array of audit entries, as the
+        audit log returns them.
+      tags:
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: format
+          in: query
+          required: true
+          description: The file's format.
+          schema:
+            type: string
+            enum:
+              - csv
+              - json
+        - $ref: "#/components/parameters/AuditFilterFrom"
+        - $ref: "#/components/parameters/AuditFilterTo"
+        - $ref: "#/components/parameters/AuditFilterActor"
+        - $ref: "#/components/parameters/AuditFilterGroup"
+        - $ref: "#/components/parameters/AuditFilterAction"
+        - $ref: "#/components/parameters/AuditFilterTeam"
+        - $ref: "#/components/parameters/AuditFilterAppRegistration"
+        - $ref: "#/components/parameters/AuditFilterEntraTenant"
+      responses:
+        "200":
+          description: The audit entries, as a file to download.
+          headers:
+            Content-Disposition:
+              description: "`attachment`, with a file name such as `lookout-audit-contoso-20261117T093000Z.csv`."
+              required: true
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+            application/json:
+              schema:
+                type: array
+                maxItems: 10000
+                items:
+                  $ref: "#/components/schemas/AuditEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          description: This API process is preparing as many downloads as it runs at once. The code is `audit_export_busy`.
+          headers:
+            Retry-After:
+              description: Seconds to wait before downloading again.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/orgs/{orgSlug}/audit/actions:
     get:
       operationId: listOrganizationAuditActions
