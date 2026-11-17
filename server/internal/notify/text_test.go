@@ -2,6 +2,7 @@ package notify
 
 import (
 	"bytes"
+	"encoding/json"
 	"html"
 	"io"
 	"mime"
@@ -227,6 +228,12 @@ func TestTextDefList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, line := range strings.Split(got, "\n") {
+		if !strings.HasPrefix(line, preformatted) {
+			t.Errorf("the line %q isn't marked preformatted, so the layout would wrap it again", line)
+		}
+	}
+	got = strings.ReplaceAll(got, preformatted, "")
 	want := "  Key ID        5f0c0000-0000-4000-8000-000000000001\n" +
 		"  Writes to     payroll-client-secret\n" +
 		"                https://contoso-payments.vault.azure.net/\n" +
@@ -250,5 +257,36 @@ func TestUnderline(t *testing.T) {
 	// It counts characters, not bytes.
 	if got := underline("You’re in", "="); got != "You’re in\n=========" {
 		t.Errorf("underline = %q", got)
+	}
+}
+
+// TestLongDefinitionValueStaysBesideItsLabel: a value wider than its
+// column, such as a 60-character Key Vault secret name, stays on its
+// label's line rather than being wrapped again onto one of its own, and no
+// preformatted mark reaches the email.
+func TestLongDefinitionValueStaysBesideItsLabel(t *testing.T) {
+	name := strings.Repeat("payroll-", 7) + "secr"
+	if len(name) != 60 {
+		t.Fatalf("the name is %d characters, want 60", len(name))
+	}
+	raw, err := json.Marshal(ManagedClientSecretData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+		VaultURI: sampleVaultURI, KeyVaultSecretName: name, KeyID: sampleKeyID, DisplayName: "payroll-prod",
+		ExpiresAt: expiry, AppRegistrationURL: sampleAppRegURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := render(KindHeadsUp, raw, sampleTo, sampleBaseURL, sampleNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The labels' column is "Client secret" wide, plus four spaces.
+	pad := strings.Repeat(" ", 17)
+	if want := "\n  Writes to      " + name + "\n" + pad + sampleVaultURI + "\n"; !strings.Contains(msg.Text, want) {
+		t.Errorf("the text doesn't have %q:\n%s", want, msg.Text)
+	}
+	if strings.Contains(msg.Text, preformatted) {
+		t.Errorf("a preformatted mark reached the text:\n%q", msg.Text)
 	}
 }
