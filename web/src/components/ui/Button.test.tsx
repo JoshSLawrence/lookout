@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { describe, expect, it } from "vitest";
 
 import { Button } from "./Button";
+import { buttonStyles } from "./styles";
 
 describe("Button", () => {
   it("is a plain button by default", () => {
@@ -84,5 +85,28 @@ describe("Button", () => {
   it("is a square icon button when it has only an icon", () => {
     render(<Button icon={Plus} aria-label="Add" size="sm" />);
     expect(screen.getByRole("button", { name: "Add" })).toHaveClass("w-7");
+  });
+
+  // A later class can't reset the size's padding (#96): px-0 comes before
+  // px-3 in the built CSS, so the padding would win.
+  it.each(["md", "sm", "xs"] as const)(
+    "has no side padding as an icon button of size %s",
+    (size) => {
+      render(<Button icon={Plus} aria-label="Add" size={size} />);
+      expect(screen.getByRole("button", { name: "Add" }).className).not.toMatch(/(^|\s)px-/);
+    },
+  );
+
+  it("keeps its side padding with a label", () => {
+    render(<Button icon={Plus}>Add</Button>);
+    expect(screen.getByRole("button", { name: "Add" })).toHaveClass("px-3");
+  });
+});
+
+describe("buttonStyles", () => {
+  it("gives a link styled as an icon button the square and no side padding", () => {
+    const classes = buttonStyles("ghost", "xs", { iconOnly: true }).split(" ");
+    expect(classes).toContain("w-6");
+    expect(classes.filter((c) => c.startsWith("px-"))).toEqual([]);
   });
 });

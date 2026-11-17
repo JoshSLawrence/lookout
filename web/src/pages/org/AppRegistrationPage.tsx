@@ -427,7 +427,7 @@ function ClientSecretsSection({
                             }}
                             aria-label={`Subscribe to the client secret ${name}`}
                             title="Subscribe"
-                            className={cx(buttonStyles("ghost", "xs"), "w-6 px-0!")}
+                            className={buttonStyles("ghost", "xs", { iconOnly: true })}
                           >
                             <Bell aria-hidden size={14} className="shrink-0" />
                           </Link>
