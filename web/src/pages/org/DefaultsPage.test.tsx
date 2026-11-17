@@ -16,6 +16,7 @@ function useDefaults(entraTenants: EntraTenant[] = []) {
     handlers.orgDefaults(builtinDefaults()),
     handlers.entraTenants({ entraTenants }),
     handlers.orgTimeZone("UTC"),
+    handlers.rotationOverrides(),
   );
 }
 
@@ -369,5 +370,61 @@ describe("Organization defaults", () => {
       expect(sentTimeZone).toEqual([{ timeZone: "Europe/London" }]);
       expect(sentDefaults).toHaveLength(1);
     });
+  });
+
+  it("says which overrides a Lock clears, before saving", async () => {
+    useDefaults();
+    server.use(
+      handlers.rotationOverrides({
+        overrides: [
+          {
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000001",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistration: "Contoso Payroll API",
+            keyVaultSecretName: "payroll-client-secret",
+            field: "rotationThresholdDays",
+            days: 21,
+          },
+          {
+            kind: "app_registration_default",
+            id: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistration: "Contoso Payroll API",
+            keyVaultSecretName: null,
+            field: "rotationThresholdDays",
+            days: 14,
+          },
+          {
+            kind: "rotation_binding",
+            id: "b1b1b1b1-0000-4000-8000-000000000001",
+            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+            appRegistration: "Contoso Payroll API",
+            keyVaultSecretName: "payroll-client-secret",
+            field: "headsUpOffsetDays",
+            days: 45,
+          },
+        ],
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    await field("Rotation threshold (days)");
+    expect(screen.queryByText(/Locking clears/)).not.toBeInTheDocument();
+
+    const lock = screen.getByRole("checkbox", { name: "Lock the rotation threshold" });
+    await userEvent.click(lock);
+    expect(await screen.findByText("Locking clears 2 overrides:")).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Overrides the Lock clears" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "rotation threshold 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API",
+      "rotation threshold 14 days on the app registration default of Contoso Payroll API",
+    ]);
+
+    await userEvent.click(lock);
+    expect(screen.queryByText(/Locking clears/)).not.toBeInTheDocument();
   });
 });

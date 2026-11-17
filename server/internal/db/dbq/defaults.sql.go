@@ -179,6 +179,77 @@ func (q *Queries) ListEntraTenantPasswordLifetimes(ctx context.Context, organiza
 	return items, nil
 }
 
+const listRotationOverrides = `-- name: ListRotationOverrides :many
+SELECT o.kind::text AS kind, o.id, o.app_registration_id, a.display_name AS app_registration_name,
+    a.team_id, a.entra_tenant_id, o.key_vault_secret_name, f.field::text AS field, f.days::integer AS days
+FROM (
+    SELECT 'rotation_binding' AS kind, b.id, b.app_registration_id, b.organization_id, b.key_vault_secret_name::text AS key_vault_secret_name,
+        b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days
+    FROM rotation_bindings b
+    WHERE b.organization_id = $1
+    UNION ALL
+    SELECT 'app_registration_default', d.app_registration_id, d.app_registration_id, d.organization_id, '',
+        d.lifetime_days, d.rotation_threshold_days, d.heads_up_offset_days, d.deletion_warning_offset_days
+    FROM app_registration_rotation_defaults d
+    WHERE d.organization_id = $1
+) o
+JOIN app_registration_view a ON a.id = o.app_registration_id AND a.organization_id = o.organization_id
+CROSS JOIN LATERAL (VALUES
+    (1, 'lifetimeDays', o.lifetime_days),
+    (2, 'rotationThresholdDays', o.rotation_threshold_days),
+    (3, 'headsUpOffsetDays', o.heads_up_offset_days),
+    (4, 'deletionWarningOffsetDays', o.deletion_warning_offset_days)
+) f (n, field, days)
+WHERE f.days IS NOT NULL
+ORDER BY lower(a.display_name), a.id, kind DESC, key_vault_secret_name, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field)
+`
+
+type ListRotationOverridesRow struct {
+	Kind                string
+	ID                  uuid.UUID
+	AppRegistrationID   uuid.UUID
+	AppRegistrationName string
+	TeamID              *uuid.UUID
+	EntraTenantID       uuid.UUID
+	KeyVaultSecretName  string
+	Field               string
+	Days                int32
+}
+
+// Every override the Organization's Rotation bindings and app registration
+// defaults keep, one row per value: what locking a default would clear.
+// An app registration default's id is its app registration's, and it has
+// no Key Vault secret name.
+func (q *Queries) ListRotationOverrides(ctx context.Context, organizationID uuid.UUID) ([]ListRotationOverridesRow, error) {
+	rows, err := q.db.Query(ctx, listRotationOverrides, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRotationOverridesRow
+	for rows.Next() {
+		var i ListRotationOverridesRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ID,
+			&i.AppRegistrationID,
+			&i.AppRegistrationName,
+			&i.TeamID,
+			&i.EntraTenantID,
+			&i.KeyVaultSecretName,
+			&i.Field,
+			&i.Days,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setOrganizationSyncInterval = `-- name: SetOrganizationSyncInterval :exec
 UPDATE organizations SET sync_interval_seconds = $1
 WHERE id = $2

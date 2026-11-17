@@ -71,7 +71,9 @@ func (s *Service) Defaults(ctx context.Context, m Membership) (OrganizationDefau
 // rotationpolicy.Violations. Either way nothing changes. A change is
 // audited with the old and new values; saving the same ones again changes
 // and records nothing. Locking a default clears the Rotation bindings'
-// and app registration defaults' overrides of it.
+// and app registration defaults' overrides of it; the audit entry lists
+// each with its old value, and each app registration whose overrides it
+// cleared gets an entry of its own, for its Activity and its Team's.
 func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationDefaults) (OrganizationDefaults, error) {
 	if !m.IsAdmin() {
 		return OrganizationDefaults{}, ErrForbidden
@@ -105,7 +107,7 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 		if old.Equal(d) {
 			return nil
 		}
-		var cleared clearedOverrides
+		var cleared []RotationOverride
 		if !old.Defaults.Equal(d.Defaults) {
 			row, err := defaultsRow(m.OrgID, d.Defaults)
 			if err != nil {
@@ -130,62 +132,25 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 			}
 		}
 		details := map[string]any{"from": old, "to": d}
-		if cleared != (clearedOverrides{}) {
-			details["clearedOverrides"] = cleared
+		if len(cleared) > 0 {
+			details["clearedOverrides"] = clearedJSON(cleared)
 		}
-		return audit.Record(ctx, q, audit.Entry{
+		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
 			Actor:        m.actor(),
 			Action:       audit.OrganizationDefaultsChanged,
 			TargetType:   audit.TargetOrganization,
 			TargetID:     m.OrgID.String(),
 			Details:      details,
-		})
+		}); err != nil {
+			return err
+		}
+		return auditClearedOverrides(ctx, q, m.OrgID, m.actor(), cleared)
 	})
 	if err != nil {
 		return OrganizationDefaults{}, err
 	}
 	return d, nil
-}
-
-// clearedOverrides counts the overrides of Locked defaults that
-// saving the Organization defaults cleared, for the audit log.
-type clearedOverrides struct {
-	RotationBindings        int64 `json:"rotationBindings"`
-	AppRegistrationDefaults int64 `json:"appRegistrationDefaults"`
-}
-
-// clearLockedOverrides clears every override of a default d Locks, from
-// the Organization's Rotation bindings and app registration defaults,
-// and deletes the app registration defaults left setting nothing. A
-// Locked default is what every binding uses, so Lookout keeps no override
-// of one, and rotationpolicy.Resolve never meets a stale one. The caller
-// holds the Organization's lock, which saving a binding or app
-// registration default takes too.
-func clearLockedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, d rotationpolicy.Defaults) (clearedOverrides, error) {
-	var out clearedOverrides
-	if !d.Lifetime.Locked && !d.RotationThreshold.Locked && !d.HeadsUpOffset.Locked && !d.DeletionWarningOffset.Locked {
-		return out, nil
-	}
-	n, err := q.ClearLockedBindingOverrides(ctx, dbq.ClearLockedBindingOverridesParams{
-		OrganizationID: orgID, LifetimeLocked: d.Lifetime.Locked, RotationThresholdLocked: d.RotationThreshold.Locked,
-		HeadsUpOffsetLocked: d.HeadsUpOffset.Locked, DeletionWarningOffsetLocked: d.DeletionWarningOffset.Locked,
-	})
-	if err != nil {
-		return out, fmt.Errorf("clear the Rotation bindings' overrides of Locked defaults: %w", err)
-	}
-	out.RotationBindings = n
-	if n, err = q.ClearLockedAppRegistrationDefaultOverrides(ctx, dbq.ClearLockedAppRegistrationDefaultOverridesParams{
-		OrganizationID: orgID, LifetimeLocked: d.Lifetime.Locked, RotationThresholdLocked: d.RotationThreshold.Locked,
-		HeadsUpOffsetLocked: d.HeadsUpOffset.Locked, DeletionWarningOffsetLocked: d.DeletionWarningOffset.Locked,
-	}); err != nil {
-		return out, fmt.Errorf("clear the app registration defaults' overrides of Locked defaults: %w", err)
-	}
-	out.AppRegistrationDefaults = n
-	if _, err := q.DeleteEmptyAppRegistrationRotationDefaults(ctx, orgID); err != nil {
-		return out, fmt.Errorf("delete the app registration defaults left empty: %w", err)
-	}
-	return out, nil
 }
 
 // tenantPolicies are the passwordLifetime limits Lookout knows of the

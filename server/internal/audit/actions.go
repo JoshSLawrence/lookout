@@ -98,6 +98,7 @@ var specs = []spec{
 	{ConnectionCleanedUp, GroupConnections, RelEntraTenant},
 
 	{OrganizationDefaultsChanged, GroupSettings, 0},
+	{OrganizationOverridesCleared, GroupSettings, 0},
 	{OrganizationTimeZoneChanged, GroupSettings, 0},
 
 	// A Team's Subscription names its Team.
@@ -129,6 +130,7 @@ var specs = []spec{
 	{BindingPaused, GroupRotation, relApp},
 	{BindingResumed, GroupRotation, relApp},
 	{AppRegistrationDefaultChanged, GroupRotation, relApp},
+	{AppRegistrationOverridesCleared, GroupRotation, relApp},
 
 	{CleanupForced, GroupCleanup, relApp},
 	{ClientSecretCleanedUp, GroupCleanup, relApp},

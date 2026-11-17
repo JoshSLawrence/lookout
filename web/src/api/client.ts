@@ -45,6 +45,7 @@ export type TeamRole = Schemas["TeamRole"];
 export type TeamMember = Schemas["TeamMember"];
 export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
+export type RotationOverride = Schemas["RotationOverride"];
 export type Violation = Schemas["Violation"];
 export type MailConnection = Schemas["MailConnection"];
 export type ClientSecretUnreadable = Schemas["ClientSecretUnreadable"];

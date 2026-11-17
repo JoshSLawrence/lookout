@@ -478,6 +478,48 @@ func (e Role) Valid() bool {
 	}
 }
 
+// Defines values for RotationOverrideField.
+const (
+	OverrideFieldDeletionWarningOffset RotationOverrideField = "deletionWarningOffsetDays"
+	OverrideFieldHeadsUpOffset         RotationOverrideField = "headsUpOffsetDays"
+	OverrideFieldLifetime              RotationOverrideField = "lifetimeDays"
+	OverrideFieldRotationThreshold     RotationOverrideField = "rotationThresholdDays"
+)
+
+// Valid indicates whether the value is a known member of the RotationOverrideField enum.
+func (e RotationOverrideField) Valid() bool {
+	switch e {
+	case OverrideFieldDeletionWarningOffset:
+		return true
+	case OverrideFieldHeadsUpOffset:
+		return true
+	case OverrideFieldLifetime:
+		return true
+	case OverrideFieldRotationThreshold:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RotationOverrideKind.
+const (
+	OverrideOfAppRegistrationDefault RotationOverrideKind = "app_registration_default"
+	OverrideOfRotationBinding        RotationOverrideKind = "rotation_binding"
+)
+
+// Valid indicates whether the value is a known member of the RotationOverrideKind enum.
+func (e RotationOverrideKind) Valid() bool {
+	switch e {
+	case OverrideOfAppRegistrationDefault:
+		return true
+	case OverrideOfRotationBinding:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SelfRotationExpiryStatus.
 const (
 	SelfRotationExpiryStatusAmbiguous SelfRotationExpiryStatus = "ambiguous"
@@ -2159,6 +2201,35 @@ type RotationBinding struct {
 	Warning *string `json:"warning"`
 }
 
+// RotationOverride One value a Rotation binding or an app registration default sets for itself.
+type RotationOverride struct {
+	// AppRegistration The app registration's display name.
+	AppRegistration   string             `json:"appRegistration"`
+	AppRegistrationId openapi_types.UUID `json:"appRegistrationId"`
+	Days              int                `json:"days"`
+
+	// Field The value's field in `BindingOverrides`.
+	Field RotationOverrideField `json:"field"`
+
+	// Id The Rotation binding's ID, or for an app registration default, its app registration's.
+	Id openapi_types.UUID `json:"id"`
+
+	// KeyVaultSecretName A Rotation binding's Key Vault secret name. Null for an app registration default.
+	KeyVaultSecretName *string              `json:"keyVaultSecretName"`
+	Kind               RotationOverrideKind `json:"kind"`
+}
+
+// RotationOverrideField The value's field in `BindingOverrides`.
+type RotationOverrideField string
+
+// RotationOverrideKind defines model for RotationOverride.Kind.
+type RotationOverrideKind string
+
+// RotationOverrides defines model for RotationOverrides.
+type RotationOverrides struct {
+	Overrides []RotationOverride `json:"overrides"`
+}
+
 // SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
 // an Entra connection's through the connection itself, and the Mail
 // connection's through the Entra connection of the same Entra tenant.
@@ -3286,6 +3357,9 @@ type ServerInterface interface {
 	// SetOrganizationDefaults Change the Organization defaults
 	// (PUT /api/v1/orgs/{orgSlug}/defaults)
 	SetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ListRotationOverrides List the overrides of the Organization defaults
+	// (GET /api/v1/orgs/{orgSlug}/defaults/overrides)
+	ListRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListEntraTenants List the Organization's Entra tenants
 	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
 	ListEntraTenants(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -5142,6 +5216,32 @@ func (siw *ServerInterfaceWrapper) SetOrganizationDefaults(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetOrganizationDefaults(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRotationOverrides operation middleware
+func (siw *ServerInterfaceWrapper) ListRotationOverrides(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRotationOverrides(w, r, orgSlug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7317,6 +7417,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit/actions", wrapper.ListOrganizationAuditActions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.GetOrganizationDefaults)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults", wrapper.SetOrganizationDefaults)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/defaults/overrides", wrapper.ListRotationOverrides)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.GetOrganizationTimeZone)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/time-zone", wrapper.SetOrganizationTimeZone)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.GetOrganizationDigest)
@@ -10204,6 +10305,84 @@ func (response SetOrganizationDefaults422JSONResponse) VisitSetOrganizationDefau
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverridesRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListRotationOverridesResponseObject interface {
+	VisitListRotationOverridesResponse(w http.ResponseWriter) error
+}
+
+type ListRotationOverrides200JSONResponse RotationOverrides
+
+func (response ListRotationOverrides200JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverrides400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListRotationOverrides400JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverrides401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListRotationOverrides401JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverrides403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListRotationOverrides403JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRotationOverrides404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListRotationOverrides404JSONResponse) VisitListRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -14906,6 +15085,9 @@ type StrictServerInterface interface {
 	// SetOrganizationDefaults Change the Organization defaults
 	// (PUT /api/v1/orgs/{orgSlug}/defaults)
 	SetOrganizationDefaults(ctx context.Context, request SetOrganizationDefaultsRequestObject) (SetOrganizationDefaultsResponseObject, error)
+	// ListRotationOverrides List the overrides of the Organization defaults
+	// (GET /api/v1/orgs/{orgSlug}/defaults/overrides)
+	ListRotationOverrides(ctx context.Context, request ListRotationOverridesRequestObject) (ListRotationOverridesResponseObject, error)
 	// ListEntraTenants List the Organization's Entra tenants
 	// (GET /api/v1/orgs/{orgSlug}/entra-tenants)
 	ListEntraTenants(ctx context.Context, request ListEntraTenantsRequestObject) (ListEntraTenantsResponseObject, error)
@@ -16162,6 +16344,32 @@ func (sh *strictHandler) SetOrganizationDefaults(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrganizationDefaultsResponseObject); ok {
 		if err := validResponse.VisitSetOrganizationDefaultsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRotationOverrides operation middleware
+func (sh *strictHandler) ListRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListRotationOverridesRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRotationOverrides(ctx, request.(ListRotationOverridesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRotationOverrides")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRotationOverridesResponseObject); ok {
+		if err := validResponse.VisitListRotationOverridesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

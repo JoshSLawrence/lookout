@@ -72,8 +72,14 @@ const (
 	// history is complete on its own.
 	TeamOwnershipTransferred Action = "team.ownership_transferred"
 	// OrganizationDefaultsChanged records the old and new Organization
-	// defaults, in details.from and details.to.
+	// defaults, in details.from and details.to, and any overrides that
+	// locking a default cleared, in details.clearedOverrides.
 	OrganizationDefaultsChanged Action = "organization_defaults.changed"
+	// OrganizationOverridesCleared is migration 00028 clearing, as the
+	// system, the overrides of Locked defaults that Lookout kept before
+	// locking cleared them, listed in details.clearedOverrides as
+	// OrganizationDefaultsChanged lists those a Lock clears.
+	OrganizationOverridesCleared Action = "organization_defaults.overrides_cleared"
 )
 
 // PlatformActions are the actions the platform audit view shows Platform

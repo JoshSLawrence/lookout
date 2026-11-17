@@ -913,9 +913,35 @@ func TestLockingClearsOverrides(t *testing.T) {
 	if ad := o.detail(o.build.Id).AppRegistrationDefault; ad.UpdatedAt != nil || ad.Overrides.RotationThresholdDays != nil {
 		t.Errorf("Build Pipeline's app registration default, which set only the threshold, = %+v", ad)
 	}
+	// The audit entry lists each one cleared, with its old value...
+	want := fmt.Sprintf(`[
+		{"kind": "app_registration_default", "id": %[1]q, "appRegistrationId": %[1]q, "appRegistration": "Contoso Build Pipeline", "field": "rotationThresholdDays", "old": 21},
+		{"kind": "rotation_binding", "id": %[2]q, "appRegistrationId": %[3]q, "appRegistration": "Contoso HR Portal", "keyVaultSecretName": "contoso-hr-portal-client-secret", "field": "rotationThresholdDays", "old": 21},
+		{"kind": "app_registration_default", "id": %[3]q, "appRegistrationId": %[3]q, "appRegistration": "Contoso HR Portal", "field": "rotationThresholdDays", "old": 21}
+	]`, o.build.Id, b.Id, o.hr.Id)
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.changed'
-		AND details->'clearedOverrides' = '{"rotationBindings": 1, "appRegistrationDefaults": 2}'::jsonb`); n != 1 {
-		t.Errorf("%d audit entries record the cleared overrides", n)
+		AND details->'clearedOverrides' = $1::jsonb`, want); n != 1 {
+		var got string
+		_ = h.pool.QueryRow(t.Context(), `SELECT details->>'clearedOverrides' FROM audit_entries WHERE action = 'organization_defaults.changed'`).Scan(&got)
+		t.Errorf("%d audit entries list the cleared overrides: %s", n, got)
+	}
+	// ...and each app registration gets an entry of its own, which its
+	// Team's Activity shows.
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'app_registration.overrides_cleared'
+		AND acting_role = 'organization_admin' AND team_id = $1 AND app_registration_id = $2
+		AND jsonb_array_length(details->'cleared') = 2`, o.payments.Id, o.hr.Id); n != 1 {
+		t.Errorf("%d entries for HR Portal's cleared overrides", n)
+	}
+	res = h.get(o.blake.Client, teamPath("contoso", o.payments.Id)+"/activity")
+	wantStatus(t, res, http.StatusOK)
+	var cleared []uuid.UUID
+	for _, e := range decode[api.AuditPage](t, res).Entries {
+		if e.Action == "app_registration.overrides_cleared" && e.AppRegistrationId != nil {
+			cleared = append(cleared, *e.AppRegistrationId)
+		}
+	}
+	if len(cleared) != 2 || !slices.Contains(cleared, o.hr.Id) || !slices.Contains(cleared, o.build.Id) {
+		t.Errorf("the Team's Activity shows cleared overrides on %v", cleared)
 	}
 
 	// Unlocking it again restores nothing: they take the default.
@@ -957,6 +983,22 @@ func TestMigrationClearsLockedOverrides(t *testing.T) {
 		SELECT id, organization_id, 21 FROM app_registrations WHERE id = $1`, o.export.Id)
 	h.migrateToLatest()
 
+	// It audits them, as the system: one entry for the Organization, and
+	// one for each app registration, in its Team's Activity.
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.overrides_cleared'
+		AND acting_role = 'system' AND actor_account_id IS NULL AND jsonb_array_length(details->'clearedOverrides') = 4
+		AND details->'clearedOverrides' @> '[{"kind": "rotation_binding", "keyVaultSecretName": "contoso-hr-portal-client-secret", "field": "rotationThresholdDays", "old": 21}]'`); n != 1 {
+		t.Errorf("%d Organization entries for the cleared overrides", n)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'app_registration.overrides_cleared'
+		AND acting_role = 'system' AND team_id = $1 AND app_registration_id = $2 AND jsonb_array_length(details->'cleared') = 2`,
+		o.payments.Id, o.hr.Id); n != 1 {
+		t.Errorf("%d entries for HR Portal", n)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'app_registration.overrides_cleared'`); n != 3 {
+		t.Errorf("%d app registration entries, want one for each of HR Portal, Build Pipeline and the unclaimed one", n)
+	}
+
 	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_threshold_days IS NULL AND heads_up_offset_days = 45`); n != 1 {
 		t.Errorf("%d bindings had only the Locked override cleared", n)
 	}
@@ -969,6 +1011,41 @@ func TestMigrationClearsLockedOverrides(t *testing.T) {
 	}
 	if n := h.count(`SELECT count(*) FROM app_registration_rotation_defaults WHERE app_registration_id = $1`, o.export.Id); n != 0 {
 		t.Error("the app registration default that set only the Locked value is left")
+	}
+}
+
+// TestListRotationOverrides covers the list the Defaults page shows of
+// what a Lock would clear: Organization admins only.
+func TestListRotationOverrides(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	wantStatus(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21), HeadsUpOffsetDays: new(45)}, AdoptCurrentValue: new(true),
+	}), http.StatusCreated)
+	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/rotation-default", api.SetAppRegistrationDefaultRequest{
+		VaultUri: new(testVault), Overrides: &api.BindingOverrides{LifetimeDays: new(90)},
+	}), http.StatusOK)
+
+	path := "/api/v1/orgs/contoso/defaults/overrides"
+	wantError(t, h.get(o.blake.Client, path), http.StatusForbidden, "organization_admin_required")
+	res := h.get(o.avery.Client, path)
+	wantStatus(t, res, http.StatusOK)
+	got := decode[api.RotationOverrides](t, res).Overrides
+	var lines []string
+	for _, x := range got {
+		name := ""
+		if x.KeyVaultSecretName != nil {
+			name = *x.KeyVaultSecretName
+		}
+		lines = append(lines, fmt.Sprintf("%s %s %s %s %d", x.AppRegistration, x.Kind, name, x.Field, x.Days))
+	}
+	want := []string{
+		"Contoso HR Portal rotation_binding contoso-hr-portal-client-secret rotationThresholdDays 21",
+		"Contoso HR Portal rotation_binding contoso-hr-portal-client-secret headsUpOffsetDays 45",
+		"Contoso HR Portal app_registration_default  lifetimeDays 90",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("overrides = %q, want %q", lines, want)
 	}
 }
 
