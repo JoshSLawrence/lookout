@@ -16,6 +16,8 @@ const migratedToTokens = [
   "src/App.tsx",
   "src/components/ui/**",
   "src/dev/**",
+  "src/components/Activity.tsx",
+  "src/components/AppRegistrationActivity.tsx",
   "src/components/AppRegistrationParts.tsx",
   "src/auditFilters.ts",
   "src/components/AppShell.tsx",

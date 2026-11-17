@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { ApiError } from "../../api/client";
 import { appRegistrationQuery, entraTenantsQuery, refreshAppRegistration } from "../../api/queries";
+import { AppRegistrationActivity } from "../../components/AppRegistrationActivity";
 import { RotationBindings } from "../../components/Bindings";
 import { SelfRotationStatus } from "../../components/SelfRotation";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
@@ -348,6 +349,10 @@ export function AppRegistrationPage() {
           </div>
         )}
       </section>
+
+      {detail.data.canSeeActivity && (
+        <AppRegistrationActivity orgSlug={orgSlug} app={app} className="mt-8" />
+      )}
     </main>
   );
 }

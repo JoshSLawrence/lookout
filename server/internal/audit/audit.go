@@ -228,6 +228,22 @@ type Filter struct {
 	Team, AppRegistration, EntraTenant *uuid.UUID
 }
 
+// ForTeamActivity is f for a Team's Activity, which keeps only the entries
+// related to the Team, whatever Team f names.
+func (f Filter) ForTeamActivity(team uuid.UUID) Filter {
+	f.Team = &team
+	return f
+}
+
+// ForAppRegistrationActivity is f for an app registration's Activity,
+// which keeps only the entries related to the app registration, whatever
+// app registration f names. It leaves out f's Entra tenant, which the app
+// registration fixes.
+func (f Filter) ForAppRegistrationActivity(app uuid.UUID) Filter {
+	f.AppRegistration, f.EntraTenant = &app, nil
+	return f
+}
+
 func (f Filter) validate() error {
 	switch {
 	case f.From != nil && f.To != nil && !f.From.Before(*f.To):

@@ -149,6 +149,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     bindings: [],
     appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     canManageBindings: true,
+    canSeeActivity: false,
     ...over,
   };
 }
@@ -348,6 +349,7 @@ describe("a Rotation binding", () => {
       handlers.appRegistration(
         detail({
           canManageBindings: false,
+          canSeeActivity: false,
           bindings: [
             {
               ...binding,
