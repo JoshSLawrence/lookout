@@ -274,6 +274,7 @@ func samples() []sample {
 		{"team_digest", KindTeamDigest, sampleDigest()},
 		{"team_digest_more", KindTeamDigest, moreDigest()},
 		{"team_digest_empty", KindTeamDigest, emptyDigest()},
+		{"team_digest_unreadable", KindTeamDigest, unreadableDigest()},
 		{"organization_digest", KindOrganizationDigest, organizationDigest()},
 	}
 }
@@ -321,19 +322,32 @@ func sampleDigest() DigestData {
 	return d
 }
 
+// sampleTeamActivityURL is the Payments Team's Activity, where a Team
+// digest points for the events it couldn't read.
+const sampleTeamActivityURL = sampleBaseURL + "/o/contoso/teams/1?tab=activity"
+
+// unreadableDigest is a Team digest whose only news is an event it
+// couldn't read: it's sent, so the count isn't lost.
+func unreadableDigest() DigestData {
+	d := emptyDigest()
+	d.Since.Skipped, d.Since.SkippedURL = 1, sampleTeamActivityURL
+	return d
+}
+
 // moreDigest is a Team digest with more in each section than it lists,
 // and events it couldn't read.
 func moreDigest() DigestData {
 	d := sampleDigest()
-	d.Since.Total, d.Since.More, d.Since.Skipped = 31, 26, 2
+	d.Since.Total, d.Since.More, d.Since.Skipped, d.Since.SkippedURL = 31, 26, 2, sampleTeamActivityURL
 	d.Since.Counts = []DigestCount{{Label: "Rotations", Count: 29}, {Label: "Cleanups", Count: 1}, {Label: "Rotation failures", Count: 1}}
 	d.Upcoming.Total, d.Upcoming.More = 28, 26
 	d.Upcoming.Counts = []DigestCount{{Label: "Scheduled rotations", Count: 2}, {Label: "Unmanaged client secrets expiring", Count: 26}}
 	return d
 }
 
-// organizationDigest is a daily Organization digest, whose items name
-// their Teams, in a time zone other than UTC.
+// organizationDigest is a daily Organization digest for an Organization
+// admin, whose items name their Teams, in a time zone other than UTC, and
+// which points to the audit log for an event it couldn't read.
 func organizationDigest() DigestData {
 	d := emptyDigest()
 	d.TeamName, d.Cadence, d.TimeZone = "", "daily", "America/New_York"
@@ -354,6 +368,8 @@ func organizationDigest() DigestData {
 				"Deleted in Entra, so its Rotation bindings are paused: fabrikam-sync in "+sampleVaultURI+". Unless it's restored, Lookout drops it on 16 Dec 2026."),
 		},
 		ListURL: sampleBaseURL + "/o/contoso/audit", ListLabel: "Open the audit log",
+		Skipped:    1,
+		SkippedURL: sampleBaseURL + "/o/contoso/audit",
 	}
 	d.Upcoming = DigestSection{
 		Total:  1,
