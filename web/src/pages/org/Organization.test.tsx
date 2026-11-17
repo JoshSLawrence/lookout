@@ -51,7 +51,7 @@ describe("Organizations", () => {
     );
     renderApp("/o/contoso/members");
     const switcher = await screen.findByRole("button", {
-      name: "Organization: Contoso, Organization admin",
+      name: "Contoso, Organization admin. Switch Organization",
     });
     await userEvent.click(switcher);
     const menu = await screen.findByRole("menu", { name: "Organizations" });
@@ -69,7 +69,9 @@ describe("Organizations", () => {
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Fabrikam" }));
     expect(await screen.findByRole("heading", { name: "Fabrikam" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/o/fabrikam");
-    expect(screen.getByRole("button", { name: "Organization: Fabrikam, Member" })).toHaveFocus();
+    expect(
+      screen.getByRole("button", { name: "Fabrikam, Member. Switch Organization" }),
+    ).toHaveFocus();
     // Fabrikam's members don't get the admin pages.
     expect(screen.queryByRole("link", { name: "Invitations" })).not.toBeInTheDocument();
   });
