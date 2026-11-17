@@ -12,6 +12,37 @@ import (
 	"github.com/google/uuid"
 )
 
+const findAttempt = `-- name: FindAttempt :one
+SELECT id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at FROM client_secret_attempts
+WHERE app_registration_id = $1 AND display_name = $2 AND end_at = $3
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type FindAttemptParams struct {
+	AppRegistrationID uuid.UUID
+	DisplayName       string
+	EndAt             time.Time
+}
+
+// The latest attempt on the app registration with this display name and
+// expiry, as a rotation's lease recorded them.
+func (q *Queries) FindAttempt(ctx context.Context, arg FindAttemptParams) (ClientSecretAttempt, error) {
+	row := q.db.QueryRow(ctx, findAttempt, arg.AppRegistrationID, arg.DisplayName, arg.EndAt)
+	var i ClientSecretAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AppRegistrationID,
+		&i.OrganizationID,
+		&i.DisplayName,
+		&i.EndAt,
+		&i.CreatedAt,
+		&i.KeyID,
+		&i.ResolvedAt,
+	)
+	return i, err
+}
+
 const forgetOrphan = `-- name: ForgetOrphan :exec
 DELETE FROM orphaned_client_secrets WHERE app_registration_id = $1 AND key_id = $2
 `
@@ -21,7 +52,8 @@ type ForgetOrphanParams struct {
 	KeyID             uuid.UUID
 }
 
-// Forgets an orphaned client secret Lookout deleted from Entra.
+// Forgets an orphaned client secret Lookout deleted from Entra, or found
+// gone.
 func (q *Queries) ForgetOrphan(ctx context.Context, arg ForgetOrphanParams) error {
 	_, err := q.db.Exec(ctx, forgetOrphan, arg.AppRegistrationID, arg.KeyID)
 	return err
@@ -53,7 +85,8 @@ const getOrphanHandling = `-- name: GetOrphanHandling :one
 SELECT orphan_handling FROM organizations WHERE id = $1
 `
 
-// Orphaned client secrets and the Organization's Orphan handling.
+// Orphaned client secrets, the addPassword attempts that tell Lookout which
+// client secrets it created, and the Organization's Orphan handling.
 func (q *Queries) GetOrphanHandling(ctx context.Context, organizationID uuid.UUID) (string, error) {
 	row := q.db.QueryRow(ctx, getOrphanHandling, organizationID)
 	var orphan_handling string
@@ -61,25 +94,31 @@ func (q *Queries) GetOrphanHandling(ctx context.Context, organizationID uuid.UUI
 	return orphan_handling, err
 }
 
-const listOrphanKeyIDs = `-- name: ListOrphanKeyIDs :many
-SELECT key_id FROM orphaned_client_secrets WHERE app_registration_id = $1
+const listAttemptKeys = `-- name: ListAttemptKeys :many
+SELECT id, key_id::uuid AS key_id FROM client_secret_attempts
+WHERE app_registration_id = $1 AND key_id IS NOT NULL
 `
 
-// The key IDs of the app registration's client secrets Lookout has found
-// orphaned and left in Entra.
-func (q *Queries) ListOrphanKeyIDs(ctx context.Context, appRegistrationID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listOrphanKeyIDs, appRegistrationID)
+type ListAttemptKeysRow struct {
+	ID    uuid.UUID
+	KeyID uuid.UUID
+}
+
+// The client secrets the app registration's attempts created, as far as
+// Lookout knows: those it tracked or deleted, and the orphans it found.
+func (q *Queries) ListAttemptKeys(ctx context.Context, appRegistrationID uuid.UUID) ([]ListAttemptKeysRow, error) {
+	rows, err := q.db.Query(ctx, listAttemptKeys, appRegistrationID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []ListAttemptKeysRow
 	for rows.Next() {
-		var key_id uuid.UUID
-		if err := rows.Scan(&key_id); err != nil {
+		var i ListAttemptKeysRow
+		if err := rows.Scan(&i.ID, &i.KeyID); err != nil {
 			return nil, err
 		}
-		items = append(items, key_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -107,11 +146,6 @@ SELECT apps.id, apps.organization_id, apps.entra_tenant_id, apps.object_id, apps
     apps.team_id, apps.team_name, apps.write_access,
     o.name AS organization_name, o.slug AS organization_slug, o.orphan_handling,
     (apps.is_entra_connection OR apps.mail_app)::boolean AS connection,
-    ((apps.is_entra_connection::integer + apps.mail_app::integer) = (
-        SELECT count(*) FROM self_rotations r
-        WHERE r.app_registration_id = apps.id AND r.expiry_status = 'known' AND r.key_id IS NOT NULL
-    ))::boolean AS self_rotation_settled,
-    coalesce((SELECT min(b.created_at) FROM rotation_bindings b WHERE b.app_registration_id = apps.id), 'epoch')::timestamptz AS bound_since,
     ARRAY(
         SELECT DISTINCT r FROM rotation_bindings b, unnest(b.extra_recipients) r
         WHERE b.app_registration_id = apps.id ORDER BY r
@@ -130,37 +164,28 @@ ORDER BY apps.id
 `
 
 type ListOrphanSweepTargetsRow struct {
-	ID                  uuid.UUID
-	OrganizationID      uuid.UUID
-	EntraTenantID       uuid.UUID
-	ObjectID            uuid.UUID
-	AppID               uuid.UUID
-	DisplayName         string
-	TeamID              *uuid.UUID
-	TeamName            *string
-	WriteAccess         bool
-	OrganizationName    string
-	OrganizationSlug    string
-	OrphanHandling      string
-	Connection          bool
-	SelfRotationSettled bool
-	BoundSince          time.Time
-	ExtraRecipients     []string
-	Tracked             []uuid.UUID
+	ID               uuid.UUID
+	OrganizationID   uuid.UUID
+	EntraTenantID    uuid.UUID
+	ObjectID         uuid.UUID
+	AppID            uuid.UUID
+	DisplayName      string
+	TeamID           *uuid.UUID
+	TeamName         *string
+	WriteAccess      bool
+	OrganizationName string
+	OrganizationSlug string
+	OrphanHandling   string
+	Connection       bool
+	ExtraRecipients  []string
+	Tracked          []uuid.UUID
 }
 
 // What an orphan sweep needs to know of each of these app registrations:
 // its Organization, and that Organization's Orphan handling; who hears of
-// an orphan on it; whether Lookout may write to it; the key IDs Lookout
-// tracks on it; and, for a connection's app registration, whether each of
-// its connections' self-rotations knows which client secret is the stored
-// one. A connection's whose self-rotation doesn't know isn't swept: its
-// stored client secret would look untracked. A rotation's new client
-// secret is tracked as pending within moments, long before the sweep
-// counts it old enough.
-// bound_since is when its first Rotation binding still there was created,
-// or the epoch if it has none: a client secret that started before it
-// can't be one of their rotations'.
+// an orphan on it; whether Lookout may write to it; and the key IDs Lookout
+// tracks on it, as a Rotation binding's current, superseded or pending
+// client secret, or a connection's stored, pending or superseded one.
 func (q *Queries) ListOrphanSweepTargets(ctx context.Context, appRegistrationIds []uuid.UUID) ([]ListOrphanSweepTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listOrphanSweepTargets, appRegistrationIds)
 	if err != nil {
@@ -184,8 +209,6 @@ func (q *Queries) ListOrphanSweepTargets(ctx context.Context, appRegistrationIds
 			&i.OrganizationSlug,
 			&i.OrphanHandling,
 			&i.Connection,
-			&i.SelfRotationSettled,
-			&i.BoundSince,
 			&i.ExtraRecipients,
 			&i.Tracked,
 		); err != nil {
@@ -197,6 +220,101 @@ func (q *Queries) ListOrphanSweepTargets(ctx context.Context, appRegistrationIds
 		return nil, err
 	}
 	return items, nil
+}
+
+const listUnresolvedAttempts = `-- name: ListUnresolvedAttempts :many
+SELECT x.id, x.app_registration_id, x.organization_id, x.display_name, x.end_at, x.created_at, x.key_id, x.resolved_at, a.object_id
+FROM client_secret_attempts x
+JOIN app_registrations a ON a.id = x.app_registration_id
+WHERE a.entra_tenant_id = $1 AND a.deleted_in_entra_at IS NULL
+  AND x.resolved_at IS NULL AND x.created_at < $2
+ORDER BY x.app_registration_id, x.created_at, x.id
+`
+
+type ListUnresolvedAttemptsParams struct {
+	EntraTenantID uuid.UUID
+	MadeBefore    time.Time
+}
+
+type ListUnresolvedAttemptsRow struct {
+	ID                uuid.UUID
+	AppRegistrationID uuid.UUID
+	OrganizationID    uuid.UUID
+	DisplayName       string
+	EndAt             time.Time
+	CreatedAt         time.Time
+	KeyID             *uuid.UUID
+	ResolvedAt        *time.Time
+	ObjectID          uuid.UUID
+}
+
+// The attempts on the Entra tenant's app registrations, not deleted in
+// Entra, that never resolved and were made before made_before: those an
+// orphan sweep looks for the client secret of. Oldest first.
+func (q *Queries) ListUnresolvedAttempts(ctx context.Context, arg ListUnresolvedAttemptsParams) ([]ListUnresolvedAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, listUnresolvedAttempts, arg.EntraTenantID, arg.MadeBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnresolvedAttemptsRow
+	for rows.Next() {
+		var i ListUnresolvedAttemptsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppRegistrationID,
+			&i.OrganizationID,
+			&i.DisplayName,
+			&i.EndAt,
+			&i.CreatedAt,
+			&i.KeyID,
+			&i.ResolvedAt,
+			&i.ObjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAttempt = `-- name: LockAttempt :one
+SELECT id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at FROM client_secret_attempts WHERE id = $1 FOR UPDATE
+`
+
+// Locks an attempt while a sweep decides about the orphan it left.
+func (q *Queries) LockAttempt(ctx context.Context, id uuid.UUID) (ClientSecretAttempt, error) {
+	row := q.db.QueryRow(ctx, lockAttempt, id)
+	var i ClientSecretAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AppRegistrationID,
+		&i.OrganizationID,
+		&i.DisplayName,
+		&i.EndAt,
+		&i.CreatedAt,
+		&i.KeyID,
+		&i.ResolvedAt,
+	)
+	return i, err
+}
+
+const markAttemptOrphan = `-- name: MarkAttemptOrphan :exec
+UPDATE client_secret_attempts SET key_id = $1 WHERE id = $2 AND resolved_at IS NULL
+`
+
+type MarkAttemptOrphanParams struct {
+	KeyID *uuid.UUID
+	ID    uuid.UUID
+}
+
+// Records which client secret is the orphan an unresolved attempt left.
+func (q *Queries) MarkAttemptOrphan(ctx context.Context, arg MarkAttemptOrphanParams) error {
+	_, err := q.db.Exec(ctx, markAttemptOrphan, arg.KeyID, arg.ID)
+	return err
 }
 
 const markOrphanReported = `-- name: MarkOrphanReported :execrows
@@ -218,6 +336,66 @@ func (q *Queries) MarkOrphanReported(ctx context.Context, arg MarkOrphanReported
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const purgeAttempts = `-- name: PurgeAttempts :execrows
+DELETE FROM client_secret_attempts x
+WHERE x.created_at < $1
+  AND NOT EXISTS (
+      SELECT 1 FROM client_secret_attempts y
+      WHERE y.app_registration_id = x.app_registration_id AND y.display_name = x.display_name
+        AND (y.created_at >= $1
+            OR (y.resolved_at IS NULL AND EXISTS (
+                SELECT 1 FROM orphaned_client_secrets o
+                WHERE o.app_registration_id = y.app_registration_id AND o.key_id = y.key_id))))
+`
+
+// Deletes attempts once every attempt of the same app registration and
+// display name is older than made_before, so an unresolved one never
+// outlives a resolved one that would tell its client secret apart. One
+// whose orphan is still recorded is kept, with the rest of its kind.
+func (q *Queries) PurgeAttempts(ctx context.Context, madeBefore time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeAttempts, madeBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordAttempt = `-- name: RecordAttempt :one
+INSERT INTO client_secret_attempts (app_registration_id, organization_id, display_name, end_at)
+VALUES ($1, $2, $3, $4)
+RETURNING id, app_registration_id, organization_id, display_name, end_at, created_at, key_id, resolved_at
+`
+
+type RecordAttemptParams struct {
+	AppRegistrationID uuid.UUID
+	OrganizationID    uuid.UUID
+	DisplayName       string
+	EndAt             time.Time
+}
+
+// Records an addPassword this deployment is about to make, before it calls
+// Graph.
+func (q *Queries) RecordAttempt(ctx context.Context, arg RecordAttemptParams) (ClientSecretAttempt, error) {
+	row := q.db.QueryRow(ctx, recordAttempt,
+		arg.AppRegistrationID,
+		arg.OrganizationID,
+		arg.DisplayName,
+		arg.EndAt,
+	)
+	var i ClientSecretAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AppRegistrationID,
+		&i.OrganizationID,
+		&i.DisplayName,
+		&i.EndAt,
+		&i.CreatedAt,
+		&i.KeyID,
+		&i.ResolvedAt,
+	)
+	return i, err
 }
 
 const recordOrphan = `-- name: RecordOrphan :exec
@@ -244,6 +422,58 @@ func (q *Queries) RecordOrphan(ctx context.Context, arg RecordOrphanParams) erro
 		arg.DisplayName,
 		arg.EndAt,
 	)
+	return err
+}
+
+const reopenAttempt = `-- name: ReopenAttempt :exec
+UPDATE client_secret_attempts SET resolved_at = NULL, key_id = $1 WHERE id = $2
+`
+
+type ReopenAttemptParams struct {
+	KeyID *uuid.UUID
+	ID    uuid.UUID
+}
+
+// Undoes a sweep's claim on an attempt, keeping the orphan it found, when
+// Entra didn't delete it: the next cleanup run tries again.
+func (q *Queries) ReopenAttempt(ctx context.Context, arg ReopenAttemptParams) error {
+	_, err := q.db.Exec(ctx, reopenAttempt, arg.KeyID, arg.ID)
+	return err
+}
+
+const resolveAttempt = `-- name: ResolveAttempt :exec
+UPDATE client_secret_attempts SET resolved_at = now(), key_id = coalesce($1::uuid, key_id)
+WHERE id = $2 AND resolved_at IS NULL
+`
+
+type ResolveAttemptParams struct {
+	KeyID *uuid.UUID
+	ID    uuid.UUID
+}
+
+// Resolves an attempt: the client secret it created, key_id, is tracked, or
+// deleted, or it surely created none (key_id NULL). Call it in the
+// transaction that tracks the client secret.
+func (q *Queries) ResolveAttempt(ctx context.Context, arg ResolveAttemptParams) error {
+	_, err := q.db.Exec(ctx, resolveAttempt, arg.KeyID, arg.ID)
+	return err
+}
+
+const resolveAttemptsGoneFromEntra = `-- name: ResolveAttemptsGoneFromEntra :exec
+UPDATE client_secret_attempts SET resolved_at = now()
+WHERE app_registration_id = $1 AND resolved_at IS NULL
+  AND key_id IS NOT NULL AND NOT (key_id = ANY ($2::uuid[]))
+`
+
+type ResolveAttemptsGoneFromEntraParams struct {
+	AppRegistrationID uuid.UUID
+	Keep              []uuid.UUID
+}
+
+// Resolves the app registration's unresolved attempts whose orphan a live
+// read no longer lists (keep): it's gone from Entra.
+func (q *Queries) ResolveAttemptsGoneFromEntra(ctx context.Context, arg ResolveAttemptsGoneFromEntraParams) error {
+	_, err := q.db.Exec(ctx, resolveAttemptsGoneFromEntra, arg.AppRegistrationID, arg.Keep)
 	return err
 }
 

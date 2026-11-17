@@ -1,4 +1,5 @@
--- Orphaned client secrets and the Organization's Orphan handling.
+-- Orphaned client secrets, the addPassword attempts that tell Lookout which
+-- client secrets it created, and the Organization's Orphan handling.
 
 -- name: GetOrphanHandling :one
 SELECT orphan_handling FROM organizations WHERE id = @organization_id;
@@ -21,13 +22,9 @@ UPDATE orphaned_client_secrets SET reported_at = now()
 WHERE app_registration_id = @app_registration_id AND key_id = @key_id AND reported_at IS NULL;
 
 -- name: ForgetOrphan :exec
--- Forgets an orphaned client secret Lookout deleted from Entra.
+-- Forgets an orphaned client secret Lookout deleted from Entra, or found
+-- gone.
 DELETE FROM orphaned_client_secrets WHERE app_registration_id = @app_registration_id AND key_id = @key_id;
-
--- name: ListOrphanKeyIDs :many
--- The key IDs of the app registration's client secrets Lookout has found
--- orphaned and left in Entra.
-SELECT key_id FROM orphaned_client_secrets WHERE app_registration_id = @app_registration_id;
 
 -- name: ForgetOrphansGoneFromEntra :exec
 -- Forgets the app registration's orphaned client secrets that a live read
@@ -38,19 +35,86 @@ WHERE app_registration_id = @app_registration_id
   AND NOT (key_id = ANY (@keep::uuid[]))
   AND found_at < @found_before;
 
+-- name: RecordAttempt :one
+-- Records an addPassword this deployment is about to make, before it calls
+-- Graph.
+INSERT INTO client_secret_attempts (app_registration_id, organization_id, display_name, end_at)
+VALUES (@app_registration_id, @organization_id, @display_name, @end_at)
+RETURNING *;
+
+-- name: FindAttempt :one
+-- The latest attempt on the app registration with this display name and
+-- expiry, as a rotation's lease recorded them.
+SELECT * FROM client_secret_attempts
+WHERE app_registration_id = @app_registration_id AND display_name = @display_name AND end_at = @end_at
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: ResolveAttempt :exec
+-- Resolves an attempt: the client secret it created, key_id, is tracked, or
+-- deleted, or it surely created none (key_id NULL). Call it in the
+-- transaction that tracks the client secret.
+UPDATE client_secret_attempts SET resolved_at = now(), key_id = coalesce(sqlc.narg(key_id)::uuid, key_id)
+WHERE id = @id AND resolved_at IS NULL;
+
+-- name: LockAttempt :one
+-- Locks an attempt while a sweep decides about the orphan it left.
+SELECT * FROM client_secret_attempts WHERE id = @id FOR UPDATE;
+
+-- name: MarkAttemptOrphan :exec
+-- Records which client secret is the orphan an unresolved attempt left.
+UPDATE client_secret_attempts SET key_id = @key_id WHERE id = @id AND resolved_at IS NULL;
+
+-- name: ReopenAttempt :exec
+-- Undoes a sweep's claim on an attempt, keeping the orphan it found, when
+-- Entra didn't delete it: the next cleanup run tries again.
+UPDATE client_secret_attempts SET resolved_at = NULL, key_id = @key_id WHERE id = @id;
+
+-- name: ListAttemptKeys :many
+-- The client secrets the app registration's attempts created, as far as
+-- Lookout knows: those it tracked or deleted, and the orphans it found.
+SELECT id, key_id::uuid AS key_id FROM client_secret_attempts
+WHERE app_registration_id = @app_registration_id AND key_id IS NOT NULL;
+
+-- name: ListUnresolvedAttempts :many
+-- The attempts on the Entra tenant's app registrations, not deleted in
+-- Entra, that never resolved and were made before made_before: those an
+-- orphan sweep looks for the client secret of. Oldest first.
+SELECT x.*, a.object_id
+FROM client_secret_attempts x
+JOIN app_registrations a ON a.id = x.app_registration_id
+WHERE a.entra_tenant_id = @entra_tenant_id AND a.deleted_in_entra_at IS NULL
+  AND x.resolved_at IS NULL AND x.created_at < @made_before
+ORDER BY x.app_registration_id, x.created_at, x.id;
+
+-- name: ResolveAttemptsGoneFromEntra :exec
+-- Resolves the app registration's unresolved attempts whose orphan a live
+-- read no longer lists (keep): it's gone from Entra.
+UPDATE client_secret_attempts SET resolved_at = now()
+WHERE app_registration_id = @app_registration_id AND resolved_at IS NULL
+  AND key_id IS NOT NULL AND NOT (key_id = ANY (@keep::uuid[]));
+
+-- name: PurgeAttempts :execrows
+-- Deletes attempts once every attempt of the same app registration and
+-- display name is older than made_before, so an unresolved one never
+-- outlives a resolved one that would tell its client secret apart. One
+-- whose orphan is still recorded is kept, with the rest of its kind.
+DELETE FROM client_secret_attempts x
+WHERE x.created_at < @made_before
+  AND NOT EXISTS (
+      SELECT 1 FROM client_secret_attempts y
+      WHERE y.app_registration_id = x.app_registration_id AND y.display_name = x.display_name
+        AND (y.created_at >= @made_before
+            OR (y.resolved_at IS NULL AND EXISTS (
+                SELECT 1 FROM orphaned_client_secrets o
+                WHERE o.app_registration_id = y.app_registration_id AND o.key_id = y.key_id))));
+
 -- name: ListOrphanSweepTargets :many
 -- What an orphan sweep needs to know of each of these app registrations:
 -- its Organization, and that Organization's Orphan handling; who hears of
--- an orphan on it; whether Lookout may write to it; the key IDs Lookout
--- tracks on it; and, for a connection's app registration, whether each of
--- its connections' self-rotations knows which client secret is the stored
--- one. A connection's whose self-rotation doesn't know isn't swept: its
--- stored client secret would look untracked. A rotation's new client
--- secret is tracked as pending within moments, long before the sweep
--- counts it old enough.
--- bound_since is when its first Rotation binding still there was created,
--- or the epoch if it has none: a client secret that started before it
--- can't be one of their rotations'.
+-- an orphan on it; whether Lookout may write to it; and the key IDs Lookout
+-- tracks on it, as a Rotation binding's current, superseded or pending
+-- client secret, or a connection's stored, pending or superseded one.
 WITH apps AS (
     SELECT a.*,
         EXISTS (
@@ -70,11 +134,6 @@ SELECT apps.id, apps.organization_id, apps.entra_tenant_id, apps.object_id, apps
     apps.team_id, apps.team_name, apps.write_access,
     o.name AS organization_name, o.slug AS organization_slug, o.orphan_handling,
     (apps.is_entra_connection OR apps.mail_app)::boolean AS connection,
-    ((apps.is_entra_connection::integer + apps.mail_app::integer) = (
-        SELECT count(*) FROM self_rotations r
-        WHERE r.app_registration_id = apps.id AND r.expiry_status = 'known' AND r.key_id IS NOT NULL
-    ))::boolean AS self_rotation_settled,
-    coalesce((SELECT min(b.created_at) FROM rotation_bindings b WHERE b.app_registration_id = apps.id), 'epoch')::timestamptz AS bound_since,
     ARRAY(
         SELECT DISTINCT r FROM rotation_bindings b, unnest(b.extra_recipients) r
         WHERE b.app_registration_id = apps.id ORDER BY r

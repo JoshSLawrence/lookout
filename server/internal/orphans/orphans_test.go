@@ -7,63 +7,73 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 )
 
-// TestLookoutName covers which display names follow Lookout's naming
-// pattern: a Rotation binding's and a self-rotation's, and nothing else.
-func TestLookoutName(t *testing.T) {
-	for name, want := range map[string]bool{
-		"Lookout: payroll-client-secret 2026-11-14": true,
-		"Lookout: self-rotation 2026-11-14":         true,
-		"Lookout: payroll 2026-11-14 extra":         false,
-		"lookout: payroll 2026-11-14":               false,
-		"Lookout: two words 2026-11-14":             false,
-		"Lookout: payroll 14 November 2026":         false,
-		"Lookout connection":                        false,
+// TestAttemptCreated covers which client secret an attempt created: the
+// display name and expiry it asked for, started within moments of it, or
+// the one Lookout knows it created. Nothing else, whatever its name.
+func TestAttemptCreated(t *testing.T) {
+	asked := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	name := "Lookout: payroll-client-secret 2026-11-16"
+	a := orphans.Attempt{ID: uuid.New(), DisplayName: name, End: asked.AddDate(0, 6, 0), CreatedAt: asked}
+	secret := func(name string, started time.Duration, end time.Duration) azure.ClientSecret {
+		start, e := asked.Add(started), a.End.Add(end)
+		return azure.ClientSecret{KeyID: uuid.New(), DisplayName: &name, Start: &start, End: &e}
+	}
+	noStart := secret(name, 0, 0)
+	noStart.Start = nil
+	for _, c := range []struct {
+		what    string
+		s       azure.ClientSecret
+		created bool
+	}{
+		{"its name and expiry, started as it asked", secret(name, time.Second, 0), true},
+		{"its expiry rounded by Graph", secret(name, time.Second, 30*time.Minute), true},
+		{"started a little before, by another clock", secret(name, -4*time.Minute, 0), true},
+		{"another name", secret("Lookout: other 2026-11-16", time.Second, 0), false},
+		{"another expiry", secret(name, time.Second, 2*time.Hour), false},
+		// Another deployment's, or a person's, named the same way.
+		{"started an hour after it asked", secret(name, time.Hour, 0), false},
+		{"started a day before it asked", secret(name, -24*time.Hour, 0), false},
+		{"with no start", noStart, false},
 	} {
-		if got := orphans.LookoutName(&name); got != want {
-			t.Errorf("LookoutName(%q) = %v, want %v", name, got, want)
+		if got := a.Created(c.s); got != c.created {
+			t.Errorf("%s: Created = %v, want %v", c.what, got, c.created)
 		}
 	}
-	if orphans.LookoutName(nil) {
-		t.Error("a client secret with no display name is Lookout's")
+
+	// Once Lookout knows the key ID, only that one.
+	known := secret(name, time.Second, 0)
+	a.KeyID = &known.KeyID
+	if !a.Created(known) || a.Created(secret(name, time.Second, 0)) {
+		t.Error("an attempt whose client secret Lookout knows matched another")
 	}
 }
 
-// TestOrphaned covers which client secrets the sweep counts as orphaned:
-// Lookout's by name, untracked, more than an hour old, and not older than
-// the app registration's Rotation bindings.
-func TestOrphaned(t *testing.T) {
-	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	bound := now.Add(-72 * time.Hour)
-	name, other := "Lookout: payroll-client-secret 2026-11-16", "payroll-manual"
-	secret := func(name string, startedAgo time.Duration) azure.ClientSecret {
-		start := now.Add(-startedAgo)
-		return azure.ClientSecret{KeyID: uuid.New(), DisplayName: &name, Start: &start}
+// TestMatchExcludes covers Match leaving out the client secrets Lookout
+// tracks and those other attempts created.
+func TestMatchExcludes(t *testing.T) {
+	asked := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	name := "Lookout: payroll-client-secret 2026-11-16"
+	a := orphans.Attempt{ID: uuid.New(), DisplayName: name, End: asked.AddDate(0, 6, 0), CreatedAt: asked}
+	start, end := asked.Add(time.Second), a.End
+	mk := func() azure.ClientSecret {
+		return azure.ClientSecret{KeyID: uuid.New(), DisplayName: &name, Start: &start, End: &end}
 	}
-	tracked := secret(name, 2*time.Hour)
-	noStart := secret(name, 2*time.Hour)
-	noStart.Start = nil
-	for _, c := range []struct {
-		what   string
-		s      azure.ClientSecret
-		bound  time.Time
-		orphan bool
-	}{
-		{"Lookout's, untracked, two hours old", secret(name, 2*time.Hour), bound, true},
-		{"just over an hour old", secret(name, 61*time.Minute), bound, true},
-		{"just under an hour old", secret(name, 59*time.Minute), bound, false},
-		{"tracked", tracked, bound, false},
-		{"named otherwise", secret(other, 2*time.Hour), bound, false},
-		{"with no start", noStart, bound, false},
-		{"older than the app registration's Rotation bindings", secret(name, 80*time.Hour), bound, false},
-		{"on a connection's app registration, with no Rotation binding", secret(name, 80*time.Hour), time.Unix(0, 0), true},
-		{"started just before the binding, within clock skew", secret(name, 72*time.Hour+time.Minute), bound, true},
-	} {
-		if got := orphans.Orphaned(c.s, []uuid.UUID{tracked.KeyID}, c.bound, now); got != c.orphan {
-			t.Errorf("%s: Orphaned = %v, want %v", c.what, got, c.orphan)
-		}
+	tracked, others, orphan := mk(), mk(), mk()
+	excluded := orphans.Excluded(a.ID, []uuid.UUID{tracked.KeyID}, []dbq.ListAttemptKeysRow{
+		{ID: uuid.New(), KeyID: others.KeyID},
+		// Its own known key isn't excluded from itself.
+		{ID: a.ID, KeyID: orphan.KeyID},
+	})
+	got, ok := orphans.Match(a, []azure.ClientSecret{tracked, others, orphan}, excluded)
+	if !ok || got.KeyID != orphan.KeyID {
+		t.Errorf("Match = %v, %v; want the orphan", got.KeyID, ok)
+	}
+	if _, ok := orphans.Match(a, []azure.ClientSecret{tracked, others}, excluded); ok {
+		t.Error("matched a tracked client secret, or another attempt's")
 	}
 }
 

@@ -202,12 +202,18 @@ are told, within 10 minutes**, even when the delta query never reports the
 deletion. This re-read adds no client secrets, which the next sync picks up,
 and never takes from the refresh budgets that people's refreshes use.
 
-The same run sweeps those app registrations, and the Entra connection's and
-Mail connection's own, for orphaned client secrets: ones Lookout created but
-never received the value of, named as Lookout names them, that it doesn't
-track and that are more than an hour old. It reuses what the re-read read,
-so it reads only the connections' app registrations again, one request each.
-The Organization's Orphan handling, on the Organization defaults page,
+The same run sweeps for orphaned client secrets: ones Lookout created but
+never received the value of. Before each `addPassword`, a rotation or a
+connection's self-rotation records the attempt in Lookout's database, and
+resolves it once it tracks the client secret it created. So a client secret
+is orphaned only if it matches an attempt of this deployment, more than an
+hour old, that never resolved, and Lookout doesn't track it. A client secret
+another deployment of Lookout created, even with the same name, is never
+one, nor is one a released Rotation binding left behind. The sweep reuses
+what the re-read read, and reads Graph only for the other app registrations
+with such an attempt, one request each. Attempts are deleted a week after
+the last of their kind. The Organization's Orphan handling, on the
+Organization defaults page,
 decides whether Lookout deletes them from Entra (Delete, the default) or
 leaves them and tells their Recipients once (Report only). Deleting one
 needs the same write access as rotating.

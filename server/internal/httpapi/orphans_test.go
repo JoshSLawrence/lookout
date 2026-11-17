@@ -15,6 +15,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
@@ -27,23 +28,61 @@ func (h *harness) setOrphanHandling(admin *browser, handling api.OrphanHandlingH
 	wantStatus(h.t, h.call(admin, http.MethodPut, orphanHandlingPath, api.OrphanHandling{Handling: handling}), http.StatusOK)
 }
 
-// plantOrphan adds a client secret named name to the app registration in
-// Entra, as a rotation whose answer was lost would, that started ago, and
+// recordAttempt records an addPassword attempt on the app registration, as
+// a rotation does before it calls Graph, made at, and returns its ID.
+func (h *harness) recordAttempt(appID uuid.UUID, name string, end, at time.Time) uuid.UUID {
+	h.t.Helper()
+	var id uuid.UUID
+	if err := h.pool.QueryRow(h.t.Context(), `INSERT INTO client_secret_attempts (app_registration_id, organization_id, display_name, end_at, created_at)
+		SELECT id, organization_id, $2, $3, $4 FROM app_registrations WHERE id = $1 RETURNING id`, appID, name, end, at).Scan(&id); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
+// plantOrphan leaves what a rotation whose addPassword answer was lost, or
+// that was interrupted before it tracked what it created, leaves: an
+// attempt, and the client secret Graph created for it, named name, now. It
 // syncs, so the mirror has it too.
-func (h *harness) plantOrphan(tenantID, objectID uuid.UUID, name string, ago time.Duration) azure.ClientSecret {
+func (h *harness) plantOrphan(tenantID, objectID, appID uuid.UUID, name string) azure.ClientSecret {
+	h.t.Helper()
+	s := h.plantLookalike(tenantID, objectID, name, 0)
+	h.recordAttempt(appID, name, *s.End, *s.Start)
+	return s
+}
+
+// plantLookalike adds a client secret named name, started ago, with no
+// attempt of this deployment: another deployment's, or a person's, named
+// as Lookout names them.
+func (h *harness) plantLookalike(tenantID, objectID uuid.UUID, name string, ago time.Duration) azure.ClientSecret {
 	h.t.Helper()
 	s := h.graph.AddClientSecret(tenantID, objectID, azure.FakeCredential{DisplayName: name, Lifetime: 180 * 24 * time.Hour})
-	h.graph.SetClientSecretStart(tenantID, objectID, s.KeyID, time.Now().Add(-ago))
+	start := time.Now().Add(-ago)
+	h.graph.SetClientSecretStart(tenantID, objectID, s.KeyID, start)
+	s.Start = &start
 	h.sync(tenantID)
 	return s
 }
 
-// bindLongAgo makes the app registration's Rotation bindings look created
-// days ago, so client secrets that started since count as theirs.
-func (o *bindingsOrg) bindLongAgo(appID uuid.UUID) {
-	o.h.t.Helper()
-	o.h.exec(`UPDATE rotation_bindings SET created_at = now() - interval '3 days' WHERE app_registration_id = $1`, appID)
+// rereadLater does what a cleanup run does for the Entra tenant, as of
+// later than now, so attempts made since look that old.
+func (h *harness) rereadLater(tenantID uuid.UUID, later time.Duration) {
+	h.t.Helper()
+	h.rotator.Now = func() time.Time { return time.Now().Add(later) }
+	defer func() { h.rotator.Now = time.Now }()
+	h.reread(tenantID)
 }
+
+// unresolveAttempts makes every attempt look as if it never resolved, as
+// if Lookout had lost track of what each created: the sweep must still
+// never touch a client secret Lookout tracks.
+func (h *harness) unresolveAttempts() {
+	h.t.Helper()
+	h.exec(`UPDATE client_secret_attempts SET resolved_at = NULL, key_id = NULL`)
+}
+
+// sweepLater is a cleanup run's sweep, as of later than now.
+const sweepLater = 2 * time.Hour
 
 // clientSecretView is the app registration's client secret with keyID, as
 // the API shows it.
@@ -94,54 +133,70 @@ func TestOrphanHandlingSetting(t *testing.T) {
 }
 
 // TestSweepDeletesOrphans covers a cleanup run's sweep under Orphan
-// handling Delete: an orphaned client secret, Lookout's by name, untracked
-// and more than an hour old, is deleted from Entra, audited and listed in
-// the next digest, and nobody is emailed. One younger than an hour, one
-// Lookout tracks, one named otherwise and one older than the app
-// registration's Rotation bindings are left alone.
+// handling Delete. A real orphan, from an addPassword answer lost while the
+// rotation couldn't read the app registration to find it, is deleted from
+// Entra once its attempt is more than an hour old, audited and listed in
+// the next digest, and nobody is emailed. A client secret named as Lookout
+// names them, with no attempt of this deployment, such as another
+// deployment's, is never deleted.
 func TestSweepDeletesOrphans(t *testing.T) {
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
-	o.bindLongAgo(o.hr.Id)
-	name := "Lookout: contoso-hr-portal-client-secret 2026-11-14"
-	orphan := h.plantOrphan(o.contoso, o.hr.ObjectId, name, 2*time.Hour)
-	young := h.plantOrphan(o.contoso, o.hr.ObjectId, name, 30*time.Minute)
-	manual := h.plantOrphan(o.contoso, o.hr.ObjectId, "hr-portal-manual", 2*time.Hour)
-	// Older than any Rotation binding on it, such as one a binding released
-	// long ago wrote to its Key Vault secret.
-	before := h.plantOrphan(o.contoso, o.hr.ObjectId, name, 4*24*time.Hour)
-	// The binding's own current client secret is Lookout's by name; make it
-	// old enough to count, if Lookout didn't track it.
-	current := sc.binding.CurrentClientSecret.KeyId
-	h.graph.SetClientSecretStart(o.contoso, o.hr.ObjectId, current, time.Now().Add(-2*time.Hour))
+	lookalike := h.plantLookalike(o.contoso, o.hr.ObjectId, "Lookout: contoso-hr-portal-client-secret "+time.Now().UTC().Format(time.DateOnly), 3*time.Hour)
+
+	// The answer is lost, and the rotation can't read the app registration
+	// to find what Graph created.
+	before := o.inEntra(o.hr.ObjectId)
+	h.graph.LoseNextAddPasswordAnswers(o.contoso, 1)
+	h.graph.FailApplicationReads(o.contoso, o.hr.ObjectId, true)
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, sc.binding.Id)+"/rotate", nil), http.StatusAccepted)
+	if err := h.rotateAll()[sc.binding.Id]; err == nil {
+		t.Fatal("a rotation whose answer was lost succeeded")
+	}
+	h.graph.FailApplicationReads(o.contoso, o.hr.ObjectId, false)
+	var orphan uuid.UUID
+	for _, k := range o.inEntra(o.hr.ObjectId) {
+		if !slices.Contains(before, k) {
+			orphan = k
+		}
+	}
+	if orphan == uuid.Nil {
+		t.Fatal("Graph created nothing")
+	}
 	h.sync(o.contoso)
 	h.deliverAll()
 	sent := len(h.mail.Sent())
 
+	// Within the hour, it might still be tracked: the sweep waits.
 	h.reread(o.contoso)
+	if !slices.Contains(o.inEntra(o.hr.ObjectId), orphan) {
+		t.Fatal("the sweep deleted a client secret whose attempt is less than an hour old")
+	}
+
+	h.rereadLater(o.contoso, sweepLater)
 	keys := o.inEntra(o.hr.ObjectId)
-	if slices.Contains(keys, orphan.KeyID) {
+	if slices.Contains(keys, orphan) {
 		t.Fatal("the orphaned client secret is still in Entra")
 	}
-	for what, k := range map[string]uuid.UUID{"younger than an hour": young.KeyID, "named otherwise": manual.KeyID,
-		"older than the binding": before.KeyID, "tracked as current": current} {
+	for what, k := range map[string]uuid.UUID{"with no attempt of this deployment": lookalike.KeyID,
+		"current": sc.binding.CurrentClientSecret.KeyId, "superseded": sc.binding.SupersededClientSecrets[0].KeyId} {
 		if !slices.Contains(keys, k) {
-			t.Errorf("the sweep deleted a client secret %s", what)
+			t.Errorf("the sweep deleted the client secret %s", what)
 		}
 	}
-	if o.mirrored(o.hr.Id, orphan.KeyID) {
+	if o.mirrored(o.hr.Id, orphan) {
 		t.Error("the mirror still has the deleted orphaned client secret")
 	}
-	if n := h.orphanAudits("client_secret.orphan_deleted", orphan.KeyID); n != 1 {
+	if n := h.orphanAudits("client_secret.orphan_deleted", orphan); n != 1 {
 		t.Errorf("%d deletions audited, want 1", n)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action LIKE 'client_secret.orphan_%'`); n != 1 {
 		t.Errorf("%d orphan audit entries, want only the deletion", n)
 	}
-	// Recorded for digests, with no delivery: nobody hears now.
-	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = 'orphan_deleted'`); n != 1 {
-		t.Errorf("%d orphan_deleted events, want 1", n)
+	if n := h.count(`SELECT count(*) FROM client_secret_attempts WHERE resolved_at IS NULL`); n != 0 {
+		t.Errorf("%d attempts unresolved after the sweep deleted their orphans", n)
 	}
+	// Recorded for digests, with no delivery: nobody hears now.
 	if n := h.count(`SELECT count(*) FROM river_job j JOIN notification_events e ON e.id = (j.args->>'eventId')::uuid
 		WHERE j.kind = $1 AND e.kind = 'orphan_deleted'`, notify.DeliverArgs{}.Kind()); n != 0 {
 		t.Errorf("%d deliveries queued for a deleted orphan", n)
@@ -153,29 +208,117 @@ func TestSweepDeletesOrphans(t *testing.T) {
 
 	// Sweeping again changes nothing more.
 	removed := h.graph.PasswordsRemoved(o.contoso)
-	h.reread(o.contoso)
+	h.rereadLater(o.contoso, sweepLater)
 	if h.graph.PasswordsRemoved(o.contoso) != removed {
 		t.Error("a second sweep deleted something more")
 	}
 
-	// Once the young one is older than an hour, it's orphaned too.
-	h.graph.SetClientSecretStart(o.contoso, o.hr.ObjectId, young.KeyID, time.Now().Add(-61*time.Minute))
-	h.reread(o.contoso)
-	if slices.Contains(o.inEntra(o.hr.ObjectId), young.KeyID) {
-		t.Error("an orphaned client secret just over an hour old wasn't deleted")
-	}
-
-	// The next Team digest lists each deletion.
+	// The next Team digest lists the deletion.
 	sc.clock.Set(sc.sendAt.Add(3 * time.Minute))
 	if n := h.sendDigests(h.digests); n != 1 {
 		t.Fatalf("sent %d digests, want Payments'", n)
 	}
 	d := h.digestData(notify.KindTeamDigest)[0]
-	if got := countsOf(d.Since)["Orphaned client secrets deleted"]; got != 2 {
-		t.Errorf("the digest counts %d orphaned client secrets deleted, want 2: %+v", got, d.Since)
+	if got := countsOf(d.Since)["Orphaned client secrets deleted"]; got != 1 {
+		t.Errorf("the digest counts %d orphaned client secrets deleted, want 1: %+v", got, d.Since)
 	}
 	if !slices.Contains(itemsOf(d.Since), "Orphan deleted: Contoso HR Portal") {
 		t.Errorf("since the last digest: %v", itemsOf(d.Since))
+	}
+}
+
+// TestSweepNeverTouchesTrackedClientSecrets covers the client secrets
+// Lookout tracks, even were each one's attempt never resolved: a Rotation
+// binding's current, superseded and pending client secrets are never
+// swept, nor is one named as Lookout names them that no attempt of this
+// deployment made.
+func TestSweepNeverTouchesTrackedClientSecrets(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	// A second rotation, so a client secret Lookout created is superseded.
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+	o.mustRotate()
+	b = o.binding(o.hr.Id, b.Id)
+	name := "Lookout: contoso-hr-portal-client-secret " + time.Now().UTC().Format(time.DateOnly)
+	// One a rotation created and recorded as pending, before it was
+	// interrupted.
+	pending := h.plantOrphan(o.contoso, o.hr.ObjectId, o.hr.Id, name)
+	h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at) VALUES ($1, $2, $3, $4)`,
+		b.Id, o.hr.Id, pending.KeyID, *pending.End)
+	lookalike := h.plantLookalike(o.contoso, o.hr.ObjectId, name, 3*time.Hour)
+	h.unresolveAttempts()
+	before := o.inEntra(o.hr.ObjectId)
+
+	h.setOrphanHandling(o.avery, api.Delete)
+	h.rereadLater(o.contoso, sweepLater)
+	if got := o.inEntra(o.hr.ObjectId); !slices.Equal(got, before) {
+		t.Fatalf("the sweep deleted a tracked client secret: %v, was %v", got, before)
+	}
+	for _, k := range append([]uuid.UUID{b.CurrentClientSecret.KeyId, pending.KeyID, lookalike.KeyID}, keysOf(b.SupersededClientSecrets)...) {
+		if !slices.Contains(before, k) {
+			t.Fatalf("the test lost a client secret: %s", k)
+		}
+	}
+	h.setOrphanHandling(o.avery, api.ReportOnly)
+	h.rereadLater(o.contoso, sweepLater)
+	if n := h.count(`SELECT count(*) FROM orphaned_client_secrets`); n != 0 {
+		t.Errorf("%d tracked client secrets reported as orphaned", n)
+	}
+}
+
+func keysOf(secrets []api.ManagedClientSecret) []uuid.UUID {
+	out := make([]uuid.UUID, len(secrets))
+	for i, s := range secrets {
+		out[i] = s.KeyId
+	}
+	return out
+}
+
+// TestSweepAfterRelease covers a Team releasing an app registration in the
+// middle of a cleanup run, between the re-read's Graph read and the sweep,
+// and claiming it again: the released bindings' client secrets, whose values
+// are still in their Key Vault secrets, were tracked, so their attempts
+// resolved, and the sweep never deletes them.
+func TestSweepAfterRelease(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	current := b.CurrentClientSecret.KeyId
+	// An attempt of the same day that never resolved, made as the current
+	// client secret started, as a lost answer that created nothing leaves:
+	// the current client secret is still its own, resolved, attempt's.
+	cs, ok := o.clientSecretView(o.hr.Id, current)
+	if !ok || cs.DisplayName == nil || cs.EndAt == nil || cs.StartAt == nil {
+		t.Fatalf("the current client secret: %+v", cs)
+	}
+	h.recordAttempt(o.hr.Id, *cs.DisplayName, *cs.EndAt, *cs.StartAt)
+	res, err := h.syncer.RereadClientSecrets(t.Context(), o.contoso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
+	h.rotator.Now = func() time.Time { return time.Now().Add(sweepLater) }
+	defer func() { h.rotator.Now = time.Now }()
+	if sw, err := h.rotator.SweepOrphans(t.Context(), o.contoso, res.Live); err != nil || sw.Deleted != 0 || sw.Reported != 0 {
+		t.Fatalf("the sweep after a release: %+v, %v", sw, err)
+	}
+	if !slices.Contains(o.inEntra(o.hr.ObjectId), current) {
+		t.Fatal("the released binding's current client secret was deleted")
+	}
+
+	// Claimed again, with a new binding rotated at once: still nothing of
+	// the old binding's goes.
+	h.rotator.Now = time.Now
+	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
+	hr := o.detail(o.hr.Id).AppRegistration
+	o.rotatedBinding(hr, "hr-portal", api.CreateRotationBindingRequest{KeyVaultSecretName: b.KeyVaultSecretName + "-2"})
+	h.rereadLater(o.contoso, sweepLater)
+	if !slices.Contains(o.inEntra(o.hr.ObjectId), current) {
+		t.Fatal("re-claiming let the sweep delete the released binding's current client secret")
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action LIKE 'client_secret.orphan_%'`); n != 0 {
+		t.Errorf("%d orphan audit entries after a release and a re-claim", n)
 	}
 }
 
@@ -187,14 +330,13 @@ func TestSweepDeletesOrphans(t *testing.T) {
 func TestSweepReportsOrphans(t *testing.T) {
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
-	o.bindLongAgo(o.hr.Id)
 	h.exec(`UPDATE rotation_bindings SET extra_recipients = '{oncall@contoso.example}' WHERE app_registration_id = $1`, o.hr.Id)
 	h.setOrphanHandling(o.avery, api.ReportOnly)
-	orphan := h.plantOrphan(o.contoso, o.hr.ObjectId, "Lookout: contoso-hr-portal-client-secret 2026-11-14", 2*time.Hour)
+	orphan := h.plantOrphan(o.contoso, o.hr.ObjectId, o.hr.Id, "Lookout: contoso-hr-portal-client-secret 2026-11-14")
 	const subject = "Orphaned client secret: Contoso HR Portal"
 
 	for range 2 {
-		h.reread(o.contoso)
+		h.rereadLater(o.contoso, sweepLater)
 	}
 	if !slices.Contains(o.inEntra(o.hr.ObjectId), orphan.KeyID) {
 		t.Fatal("Report only deleted the orphaned client secret")
@@ -225,7 +367,7 @@ func TestSweepReportsOrphans(t *testing.T) {
 			t.Errorf("the email doesn't say which client secret, or how to delete it:\n%s", m.Message.Text)
 		}
 	}
-	h.reread(o.contoso)
+	h.rereadLater(o.contoso, sweepLater)
 	if got := h.mailTo(subject); len(got) != len(want) {
 		t.Errorf("finding it again emailed again: %v", got)
 	}
@@ -246,7 +388,7 @@ func TestSweepReportsOrphans(t *testing.T) {
 	h.deliverAll()
 	sent := len(h.mail.Sent())
 	h.setOrphanHandling(o.avery, api.Delete)
-	h.reread(o.contoso)
+	h.rereadLater(o.contoso, sweepLater)
 	if slices.Contains(o.inEntra(o.hr.ObjectId), orphan.KeyID) {
 		t.Fatal("the reported orphan wasn't deleted once Orphan handling was Delete")
 	}
@@ -273,12 +415,11 @@ func TestSweepLeavesOrphansEntraWontDelete(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
 	o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
-	o.bindLongAgo(o.hr.Id)
-	orphan := h.plantOrphan(o.contoso, o.hr.ObjectId, "Lookout: contoso-hr-portal-client-secret 2026-11-14", 2*time.Hour)
+	orphan := h.plantOrphan(o.contoso, o.hr.ObjectId, o.hr.Id, "Lookout: contoso-hr-portal-client-secret 2026-11-14")
 	h.graph.SetWriteMode(o.contoso, azure.WriteModeReadOnly)
 	h.exec(`UPDATE entra_tenants SET write_mode = 'read_only' WHERE tenant_id = $1`, o.contoso)
 
-	h.reread(o.contoso)
+	h.rereadLater(o.contoso, sweepLater)
 	if !slices.Contains(o.inEntra(o.hr.ObjectId), orphan.KeyID) {
 		t.Fatal("a Read-only connection deleted a client secret")
 	}
@@ -291,10 +432,33 @@ func TestSweepLeavesOrphansEntraWontDelete(t *testing.T) {
 	}
 	h.setOrphanHandling(o.avery, api.ReportOnly)
 	for range 2 {
-		h.reread(o.contoso)
+		h.rereadLater(o.contoso, sweepLater)
 	}
 	if got := h.mailTo(subject); !slices.Equal(got, []string{"blake@contoso.example"}) {
 		t.Errorf("once Report only, it was emailed to %v", got)
+	}
+}
+
+// TestSweepSkipsOrphansGoneMeanwhile covers an orphaned client secret
+// that's deleted outside Lookout between the sweep's read and its delete:
+// it's neither recorded nor emailed about.
+func TestSweepSkipsOrphansGoneMeanwhile(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	orphan := h.plantOrphan(o.contoso, o.hr.ObjectId, o.hr.Id, "Lookout: contoso-hr-portal-client-secret 2026-11-14")
+	res, err := h.syncer.RereadClientSecrets(t.Context(), o.contoso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.graph.RemoveClientSecretUnreported(o.contoso, o.hr.ObjectId, orphan.KeyID)
+	h.rotator.Now = func() time.Time { return time.Now().Add(sweepLater) }
+	defer func() { h.rotator.Now = time.Now }()
+	if sw, err := h.rotator.SweepOrphans(t.Context(), o.contoso, res.Live); err != nil || sw.Deleted != 0 || sw.Reported != 0 {
+		t.Errorf("the sweep of an orphan gone meanwhile: %+v, %v", sw, err)
+	}
+	if n := h.count(`SELECT count(*) FROM orphaned_client_secrets`) + h.count(`SELECT count(*) FROM audit_entries WHERE action LIKE 'client_secret.orphan_%'`); n != 0 {
+		t.Errorf("an orphan gone meanwhile was recorded or audited (%d rows)", n)
 	}
 }
 
@@ -400,47 +564,118 @@ func TestSelfRotationOrphansHonourHandling(t *testing.T) {
 }
 
 // TestSweepConnectionApps covers the sweep of a connection's own app
-// registration, which has no Rotation binding: it waits until the
-// connection's self-rotation knows which client secret is the stored one,
-// then reports an orphaned one to Organization admins under Report only,
-// and deletes it under Delete, leaving the stored one.
+// registration, which has no Rotation binding. Its stored, pending and
+// superseded client secrets are never swept, even were their attempts
+// never resolved, nor is one another deployment's self-rotation made with
+// the same name. A real orphan, from a self-rotation whose addPassword
+// answer was lost while it couldn't read the app registration, is reported
+// to Organization admins once under Report only, and deleted under Delete.
 func TestSweepConnectionApps(t *testing.T) {
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
 	conn := connectionAppID(contoso)
-	tenants, err := dbq.New(h.pool).ListEntraTenantsToReread(t.Context())
-	if err != nil || !slices.Contains(tenants, contoso) || !slices.Contains(tenants, o.fabr) {
-		t.Fatalf("cleanup runs re-read %v (%v), want every Entra tenant with a connection's app registration", tenants, err)
+	id := h.entraSelfRotationID(contoso)
+	var connID uuid.UUID
+	if err := h.pool.QueryRow(t.Context(), `SELECT id FROM app_registrations WHERE entra_tenant_id = $1 AND object_id = $2`, contoso, conn).Scan(&connID); err != nil {
+		t.Fatal(err)
 	}
+	// A self-rotation that succeeds: the seeded client secret is superseded,
+	// and the new one stored.
+	h.mustSelfRotate(id, true, selfrotation.OutcomeRotated)
+	name := "Lookout: self-rotation " + time.Now().UTC().Format(time.DateOnly)
+	// One a self-rotation stored as pending, before it was interrupted.
+	pending := h.plantOrphan(contoso, conn, connID, name)
+	h.exec(`UPDATE connection_self_rotations SET pending_key_id = $2, pending_end_at = $3, pending_key_version = 1, pending_ciphertext = '\x00'
+		WHERE id = $1`, id, pending.KeyID, *pending.End)
+	lookalike := h.plantLookalike(contoso, conn, name, 3*time.Hour)
+	h.unresolveAttempts()
 	stored := clientSecretKeyIDs(h.fakeApp(contoso, conn))
-	h.setOrphanHandling(o.avery, api.ReportOnly)
-	orphan := h.plantOrphan(contoso, conn, "Lookout: self-rotation 2026-11-14", 2*time.Hour)
-	const subject = "Orphaned client secret: " + azure.FakeConnectionAppName
-
-	// Until self-rotation has matched the stored client secret, the sweep
-	// can't tell it from an orphan.
-	h.reread(contoso)
-	if got := h.mailTo(subject); len(got) != 0 {
-		t.Fatalf("swept a connection's app registration before its self-rotation knew the stored client secret: %v", got)
+	if len(stored) != 4 {
+		t.Fatalf("the connection's app registration has %v, want the superseded, stored, pending and lookalike client secrets", stored)
 	}
-	h.mustSelfRotate(h.entraSelfRotationID(contoso), false, selfrotation.OutcomeChecked)
+	h.setOrphanHandling(o.avery, api.Delete)
+	h.rereadLater(contoso, sweepLater)
+	if got := clientSecretKeyIDs(h.fakeApp(contoso, conn)); !slices.Equal(got, stored) {
+		t.Fatalf("the sweep deleted one of the connection's own client secrets: %v, was %v", got, stored)
+	}
+	if !slices.Contains(stored, lookalike.KeyID) {
+		t.Fatal("the test lost the lookalike")
+	}
+	h.exec(`UPDATE connection_self_rotations SET pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL WHERE id = $1`, id)
+	h.graph.RemoveClientSecret(contoso, conn, pending.KeyID)
+	h.exec(`DELETE FROM client_secret_attempts`)
+	h.sync(contoso)
+
+	// A lost answer the self-rotation couldn't look for.
+	h.setOrphanHandling(o.avery, api.ReportOnly)
+	before := clientSecretKeyIDs(h.fakeApp(contoso, conn))
+	h.graph.LoseNextAddPasswordAnswers(contoso, 1)
+	h.graph.FailApplicationReads(contoso, conn, true)
+	if _, err := h.selfRotate(id, true); err == nil {
+		t.Fatal("a self-rotation whose answer was lost succeeded")
+	}
+	h.graph.FailApplicationReads(contoso, conn, false)
+	var orphan uuid.UUID
+	for _, k := range clientSecretKeyIDs(h.fakeApp(contoso, conn)) {
+		if !slices.Contains(before, k) {
+			orphan = k
+		}
+	}
+	if orphan == uuid.Nil {
+		t.Fatal("Graph created nothing")
+	}
+	h.sync(contoso)
+	tenants, err := dbq.New(h.pool).ListEntraTenantsToReread(t.Context())
+	if err != nil || !slices.Contains(tenants, contoso) {
+		t.Fatalf("cleanup runs re-read %v (%v), want the Entra tenant with an attempt that never resolved", tenants, err)
+	}
+	const subject = "Orphaned client secret: " + azure.FakeConnectionAppName
 	for range 2 {
-		h.reread(contoso)
+		h.rereadLater(contoso, sweepLater)
 	}
 	if got := h.mailTo(subject); !slices.Equal(got, []string{"avery@contoso.example"}) {
 		t.Fatalf("the connection's orphaned client secret was emailed to %v, want the Organization admin once", got)
 	}
 
 	h.setOrphanHandling(o.avery, api.Delete)
-	h.reread(contoso)
+	h.rereadLater(contoso, sweepLater)
 	got := clientSecretKeyIDs(h.fakeApp(contoso, conn))
-	if slices.Contains(got, orphan.KeyID) || !slices.Equal(got, stored) {
-		t.Fatalf("after sweeping under Delete: %v, want only the stored %v", got, stored)
+	if slices.Contains(got, orphan) || !slices.Equal(got, before) {
+		t.Fatalf("after sweeping under Delete: %v, want %v", got, before)
 	}
-	if n := h.orphanAudits("client_secret.orphan_deleted", orphan.KeyID); n != 1 {
+	if n := h.orphanAudits("client_secret.orphan_deleted", orphan); n != 1 {
 		t.Errorf("%d deletions audited", n)
 	}
 	// The connection still works.
 	h.sync(contoso)
+}
+
+// TestPurgeAttempts covers the retention of addPassword attempts: they go
+// a week after the last one of their app registration and display name,
+// together, so an unresolved one never outlives the resolved one that
+// tells its client secret apart; one whose orphan is still recorded stays.
+func TestPurgeAttempts(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	old := time.Now().Add(-orphans.AttemptRetention - time.Hour)
+	end := time.Now().AddDate(0, 6, 0)
+	gone := h.recordAttempt(o.hr.Id, "Lookout: a 2026-11-01", end, old)
+	keptByNewer := h.recordAttempt(o.hr.Id, "Lookout: b 2026-11-01", end, old)
+	h.recordAttempt(o.hr.Id, "Lookout: b 2026-11-01", end, time.Now())
+	orphan := h.recordAttempt(o.hr.Id, "Lookout: c 2026-11-01", end, old)
+	key := uuid.New()
+	h.exec(`UPDATE client_secret_attempts SET key_id = $2 WHERE id = $1`, orphan, key)
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id)
+		SELECT id, organization_id, $2 FROM app_registrations WHERE id = $1`, o.hr.Id, key)
+
+	n, err := orphans.PurgeAttempts(t.Context(), dbq.New(h.pool), time.Now())
+	if err != nil || n != 1 {
+		t.Fatalf("purged %d (%v), want 1", n, err)
+	}
+	for id, want := range map[uuid.UUID]int{gone: 0, keptByNewer: 1, orphan: 1} {
+		if got := h.count(`SELECT count(*) FROM client_secret_attempts WHERE id = $1`, id); got != want {
+			t.Errorf("attempt %s: %d rows, want %d", id, got, want)
+		}
+	}
 }

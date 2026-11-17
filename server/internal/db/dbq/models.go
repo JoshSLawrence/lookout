@@ -151,6 +151,17 @@ type ClientSecret struct {
 	Superseded        bool
 }
 
+type ClientSecretAttempt struct {
+	ID                uuid.UUID
+	AppRegistrationID uuid.UUID
+	OrganizationID    uuid.UUID
+	DisplayName       string
+	EndAt             time.Time
+	CreatedAt         time.Time
+	KeyID             *uuid.UUID
+	ResolvedAt        *time.Time
+}
+
 type ClientSecretView struct {
 	ID                uuid.UUID
 	AppRegistrationID uuid.UUID

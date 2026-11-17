@@ -9,6 +9,34 @@
 ALTER TABLE organizations
     ADD COLUMN orphan_handling text NOT NULL DEFAULT 'delete' CHECK (orphan_handling IN ('delete', 'report_only'));
 
+-- Every addPassword this deployment makes, recorded before it calls Graph,
+-- by a rotation of a Rotation binding or a self-rotation: the app
+-- registration, the display name and expiry it asks for, and when. It's
+-- how Lookout knows a client secret is one it created: a client secret is
+-- orphaned only if it matches an attempt of this deployment that never
+-- resolved. An attempt resolves, with key_id, in the same transaction that
+-- tracks the client secret it created (as pending, for a binding or a
+-- self-rotation), or when Lookout deletes the orphan it left; one that
+-- surely created nothing resolves without one. key_id on an unresolved
+-- attempt is the orphan it left, once found. Attempts are deleted a week
+-- after the last one of their app registration and display name, so
+-- matching ones never outlive each other. Never a value.
+CREATE TABLE client_secret_attempts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    app_registration_id uuid NOT NULL,
+    organization_id uuid NOT NULL,
+    display_name text NOT NULL,
+    end_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    key_id uuid,
+    resolved_at timestamptz,
+    FOREIGN KEY (app_registration_id, organization_id)
+        REFERENCES app_registrations (id, organization_id) ON DELETE CASCADE
+);
+
+CREATE INDEX client_secret_attempts_app_idx ON client_secret_attempts (app_registration_id, display_name, end_at);
+CREATE INDEX client_secret_attempts_unresolved_idx ON client_secret_attempts (created_at) WHERE resolved_at IS NULL;
+
 -- The orphaned client secrets Lookout has found and not deleted, by app
 -- registration and key ID: under Report only, and under Delete while Entra
 -- won't delete one. Key IDs, not client_secrets rows, because a rotation
@@ -82,4 +110,5 @@ SELECT
     s.superseded
 FROM client_secrets s;
 DROP TABLE orphaned_client_secrets;
+DROP TABLE client_secret_attempts;
 ALTER TABLE organizations DROP COLUMN orphan_handling;

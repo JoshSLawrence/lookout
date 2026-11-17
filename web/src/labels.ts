@@ -402,7 +402,6 @@ function subscriber(d: Record<string, unknown>): string {
   return text(d, "subscriber") === "team" ? ` for the Team ${text(d, "team")}` : "";
 }
 
-/** A client secret in an audit entry: its display name, or its key ID. */
 /** How an Orphan handling reads in a sentence. */
 function orphanHandlingName(h: string): string {
   switch (h) {
@@ -415,6 +414,7 @@ function orphanHandlingName(h: string): string {
   }
 }
 
+/** A client secret in an audit entry: its display name, or its key ID. */
 function clientSecretName(d: Record<string, unknown>): string {
   const name = text(d, "clientSecret");
   return name

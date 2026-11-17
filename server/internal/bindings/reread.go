@@ -21,8 +21,8 @@ const RereadTimeout = ScheduleCleanupsInterval
 
 // RereadArgs are the arguments of the job that re-reads, live from Graph,
 // the client secrets of one Entra tenant's app registrations that have a
-// Rotation binding, and sweeps them and the connections' own app
-// registrations for orphaned client secrets: only the Entra tenant's ID.
+// Rotation binding, and sweeps the Entra tenant for orphaned client
+// secrets: only the Entra tenant's ID.
 type RereadArgs struct {
 	TenantID uuid.UUID `json:"tenantId"`
 }
@@ -76,7 +76,8 @@ func (w *RereadWorker) Work(ctx context.Context, job *river.Job[RereadArgs]) err
 //
 // It then sweeps the Entra tenant for orphaned client secrets
 // (Rotator.SweepOrphans), from what the re-read read, so the sweep reads
-// Graph again only for the connections' own app registrations.
+// Graph again only for the other app registrations with an attempt that
+// never resolved, such as a connection's own.
 func Reread(ctx context.Context, syncer *entra.Syncer, rotator *Rotator, log *slog.Logger, tenantID uuid.UUID) error {
 	res, rereadErr := syncer.RereadClientSecrets(ctx, tenantID)
 	if rereadErr != nil {

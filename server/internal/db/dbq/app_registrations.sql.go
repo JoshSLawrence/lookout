@@ -375,58 +375,19 @@ func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []
 	return items, nil
 }
 
-const listConnectionAppRegistrations = `-- name: ListConnectionAppRegistrations :many
-SELECT a.id, a.object_id
-FROM app_registration_view a
-WHERE a.entra_tenant_id = $1
-  AND a.deleted_in_entra_at IS NULL
-  AND (a.is_entra_connection OR EXISTS (
-      SELECT 1 FROM mail_connections mc
-      WHERE mc.organization_id = a.organization_id AND mc.tenant_id = a.entra_tenant_id AND mc.client_id = a.app_id))
-ORDER BY a.id
-`
-
-type ListConnectionAppRegistrationsRow struct {
-	ID       uuid.UUID
-	ObjectID uuid.UUID
-}
-
-// The Entra tenant's app registrations, not deleted in Entra, that are a
-// connection's own: its Entra connection's, and any Mail connection's of
-// its Organization. An orphan sweep reads their client secrets live.
-func (q *Queries) ListConnectionAppRegistrations(ctx context.Context, entraTenantID uuid.UUID) ([]ListConnectionAppRegistrationsRow, error) {
-	rows, err := q.db.Query(ctx, listConnectionAppRegistrations, entraTenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListConnectionAppRegistrationsRow
-	for rows.Next() {
-		var i ListConnectionAppRegistrationsRow
-		if err := rows.Scan(&i.ID, &i.ObjectID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listEntraTenantsToReread = `-- name: ListEntraTenantsToReread :many
 SELECT DISTINCT a.entra_tenant_id
-FROM app_registration_view a
+FROM app_registrations a
 WHERE a.deleted_in_entra_at IS NULL
-  AND (a.is_entra_connection OR a.is_mail_connection
-    OR EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id))
+  AND (EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id)
+    OR EXISTS (SELECT 1 FROM client_secret_attempts x WHERE x.app_registration_id = a.id AND x.resolved_at IS NULL))
 ORDER BY a.entra_tenant_id
 `
 
 // The Entra tenants with at least one app registration, not deleted in
-// Entra, that has a Rotation binding or is a connection's own: those a
-// cleanup run re-reads the client secrets of, and sweeps for orphaned
-// client secrets.
+// Entra, that has a Rotation binding or an addPassword attempt that never
+// resolved: those a cleanup run re-reads the client secrets of, and sweeps
+// for orphaned client secrets.
 func (q *Queries) ListEntraTenantsToReread(ctx context.Context) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listEntraTenantsToReread)
 	if err != nil {
