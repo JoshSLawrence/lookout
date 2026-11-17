@@ -267,6 +267,80 @@ func TestListTeamsFilters(t *testing.T) {
 	}
 }
 
+// TestTeamsPastTheListLimit reaches every Team of an Organization with more
+// Teams than one list holds: by name, among the asking Account's own Teams,
+// and by ID, each saying whether the Account can manage it. Pickers rely on
+// these rather than on one list of every Team.
+func TestTeamsPastTheListLimit(t *testing.T) {
+	o := newTeamOrg(t)
+	h := o.h
+	// 600 Teams that Avery, the Organization admin, owns, written straight
+	// to the database: Team 0001 to Team 0600.
+	if _, err := h.pool.Exec(t.Context(), `
+		WITH org AS (SELECT id FROM organizations WHERE slug = 'contoso'),
+		made AS (
+			INSERT INTO teams (organization_id, name, created_by)
+			SELECT org.id, 'Team ' || lpad(n::text, 4, '0'), $1
+			FROM org, generate_series(1, 600) AS n
+			RETURNING id, organization_id
+		)
+		INSERT INTO team_members (team_id, organization_id, account_id, role)
+		SELECT id, organization_id, $1, 'owner' FROM made`, o.avery.accountID); err != nil {
+		t.Fatal(err)
+	}
+	// Blake owns only Zeta, the last Team by name.
+	zeta := h.createTeam(o.blake, "contoso", "Zeta")
+
+	list := func(b *browser, query string) api.TeamList {
+		t.Helper()
+		res := h.get(b.Client, "/api/v1/orgs/contoso/teams?"+query)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.TeamList](t, res)
+	}
+	has := func(l api.TeamList, id uuid.UUID) bool {
+		return slices.ContainsFunc(l.Teams, func(team api.Team) bool { return team.Id == id })
+	}
+
+	// One list holds at most 500 Teams, so Zeta isn't in the first.
+	if got := list(o.dana, "limit=500"); len(got.Teams) != 500 || got.Total != 601 || has(got, zeta.Id) {
+		t.Fatalf("limit=500: %d Teams of %d, Zeta listed %v; want 500 of 601 without Zeta", len(got.Teams), got.Total, has(got, zeta.Id))
+	}
+	// Blake's own Teams have it, and he can manage it.
+	if got := list(o.blake, "mine=true&limit=500"); len(got.Teams) != 1 || got.Total != 1 || got.Teams[0].Id != zeta.Id || !got.Teams[0].CanManage {
+		t.Errorf("Blake's own Teams: %+v, want only Zeta, which he can manage", got)
+	}
+	// A search finds any Team by name, past the first 500.
+	for _, tc := range []struct {
+		who       *browser
+		query     string
+		want      string
+		canManage bool
+	}{
+		{o.dana, "q=zeta", "Zeta", false},
+		{o.dana, "q=0577", "Team 0577", false},
+		// An Organization admin can manage every Team, even one she isn't on.
+		{o.avery, "q=ZETA", "Zeta", true},
+		{o.blake, "q=zeta&mine=true", "Zeta", true},
+	} {
+		got := list(tc.who, tc.query+"&limit=20")
+		if len(got.Teams) != 1 || got.Total != 1 || got.Teams[0].Name != tc.want || got.Teams[0].CanManage != tc.canManage {
+			t.Errorf("as %s, %q: %+v, want only %s with canManage %v",
+				h.meOf(tc.who).Account.DisplayName, tc.query, got, tc.want, tc.canManage)
+		}
+	}
+	// A lookup by ID names any Team, and says whether the Account can manage it.
+	for _, tc := range []struct {
+		who       *browser
+		canManage bool
+	}{{o.dana, false}, {o.blake, true}, {o.avery, true}} {
+		got := decode[api.Team](t, h.get(tc.who.Client, teamPath("contoso", zeta.Id)))
+		if got.Name != "Zeta" || got.CanManage != tc.canManage {
+			t.Errorf("as %s, GET Zeta: %q, canManage %v; want Zeta, %v",
+				h.meOf(tc.who).Account.DisplayName, got.Name, got.CanManage, tc.canManage)
+		}
+	}
+}
+
 // TestListTeamsValidation refuses filters out of bounds, with the spec's
 // error shape.
 func TestListTeamsValidation(t *testing.T) {

@@ -418,17 +418,44 @@ const MAX_TEAMS = 500;
 /** How many Teams the Teams page lists before it asks for a narrower search. */
 export const TEAMS_PAGE_LIMIT = 200;
 
-/** Every Team, up to the API's limit, for pickers and filters. */
-export const teamsQuery = (orgSlug: string) =>
+/** How many Teams a Team search offers at once. */
+export const TEAM_SEARCH_LIMIT = 20;
+
+/**
+ * The Teams the signed-in Account is on, up to the API's limit, which say
+ * which of them it owns. An Organization can have more Teams than the API
+ * lists at once, so pickers search its Teams rather than list them all.
+ */
+export const myOrgTeamsQuery = (orgSlug: string) =>
   queryOptions({
-    queryKey: ["orgs", orgSlug, "teams"],
+    queryKey: ["orgs", orgSlug, "teams", "mine"],
     queryFn: async () =>
       unwrap(
-        "Loading Teams",
+        "Loading your Teams",
         await api.GET("/api/v1/orgs/{orgSlug}/teams", {
-          params: { path: { orgSlug }, query: { limit: MAX_TEAMS } },
+          params: { path: { orgSlug }, query: { mine: true, limit: MAX_TEAMS } },
         }),
-      ).teams,
+      ),
+    retry: retryTransient,
+  });
+
+/**
+ * The first TEAM_SEARCH_LIMIT of the Organization's Teams whose name
+ * contains q, by name, and how many match. An empty q matches every Team.
+ */
+export const teamSearchQuery = (orgSlug: string, q: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "search", q.trim()],
+    queryFn: async () =>
+      unwrap(
+        "Searching Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: {
+            path: { orgSlug },
+            query: { ...(q.trim() ? { q: q.trim() } : {}), limit: TEAM_SEARCH_LIMIT },
+          },
+        }),
+      ),
     retry: retryTransient,
   });
 

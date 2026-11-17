@@ -1,14 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type ReactNode } from "react";
 
-import { ApiError, type AppRegistration, type ClaimRequest, type Team } from "../api/client";
+import { ApiError, type AppRegistration, type ClaimRequest } from "../api/client";
 import {
   cancelClaimRequest,
   claimAppRegistration,
   createClaimRequest,
+  myOrgTeamsQuery,
+  orgQuery,
   releaseAppRegistration,
-  teamsQuery,
+  teamSearchQuery,
 } from "../api/queries";
+import { TeamSearch, type TeamRef } from "./TeamSearch";
 import {
   ActionGroup,
   Button,
@@ -19,7 +22,6 @@ import {
   ErrorAlert,
   Field,
   Pill,
-  Select,
   Textarea,
   Time,
   linkStyles,
@@ -44,10 +46,29 @@ function canBeClaimed(app: AppRegistration): boolean {
   return !app.teamId && !app.isEntraConnection && !app.isMailConnection && !app.deletedInEntraAt;
 }
 
-/** The Teams the signed-in Account can claim and request for. */
-function useManageableTeams(orgSlug: string): Team[] {
-  const teams = useQuery(teamsQuery(orgSlug));
-  return (teams.data ?? []).filter((t) => t.canManage);
+/**
+ * Which Teams the signed-in Account can claim, request and release for: an
+ * Organization admin, every Team; anyone else, the Teams they own. first
+ * is the one to offer first, by name, if there's any.
+ */
+function useManageableTeams(orgSlug: string): {
+  first: TeamRef | undefined;
+  canManage: (teamId: string) => boolean;
+} {
+  const org = useQuery(orgQuery(orgSlug));
+  const isAdmin = org.data?.role === "admin";
+  // An admin's first Team is the Organization's: the same search the
+  // claim dialog shows first.
+  const all = useQuery({ ...teamSearchQuery(orgSlug, ""), enabled: isAdmin });
+  const mine = useQuery({
+    ...myOrgTeamsQuery(orgSlug),
+    enabled: org.data !== undefined && !isAdmin,
+  });
+  const owned = (mine.data?.teams ?? []).filter((t) => t.canManage);
+  return {
+    first: isAdmin ? all.data?.teams[0] : owned[0],
+    canManage: (teamId) => isAdmin || owned.some((t) => t.id === teamId),
+  };
 }
 
 /** After a claim changes, reload what shows claims. */
@@ -83,11 +104,9 @@ export function ClaimActions({
   /** sm in a table row, md in a page header. */
   size?: ButtonSize;
 }) {
-  const teams = useQuery(teamsQuery(orgSlug));
-  const manageable = (teams.data ?? []).filter((t) => t.canManage);
-  const claimingTeam = app.teamId ? teams.data?.find((t) => t.id === app.teamId) : undefined;
+  const manageable = useManageableTeams(orgSlug);
   const [mode, setMode] = useState<Mode>(null);
-  const [teamId, setTeamId] = useState("");
+  const [team, setTeam] = useState<TeamRef>();
   // The Team being released from, as it was on opening: releasing clears it.
   const [releaseFrom, setReleaseFrom] = useState("");
 
@@ -100,10 +119,9 @@ export function ClaimActions({
   const show = (m: Mode, from?: HTMLElement) => {
     modeRef.current = m;
     if (from) opener.current = from;
-    if (m === "release" && claimingTeam) setReleaseFrom(claimingTeam.name);
+    if (m === "release" && app.teamName) setReleaseFrom(app.teamName);
     setMode(m);
-    const first = manageable.at(0);
-    if (!teamId && first) setTeamId(first.id);
+    if (!team && manageable.first) setTeam(manageable.first);
   };
   const openChange = (m: Exclude<Mode, null>, open: boolean) => {
     if (open) show(m);
@@ -123,8 +141,8 @@ export function ClaimActions({
     target?.focus({ preventScroll: true });
   };
 
-  const claimable = canBeClaimed(app) && manageable.length > 0;
-  const releasable = !!claimingTeam?.canManage;
+  const claimable = canBeClaimed(app) && manageable.first !== undefined;
+  const releasable = !!app.teamId && manageable.canManage(app.teamId);
   if (!claimable && !releasable && mode === null) return null;
 
   return (
@@ -177,8 +195,8 @@ export function ClaimActions({
           openChange("claim", open);
         }}
         onCloseAutoFocus={returnFocus}
-        teamId={teamId}
-        onTeamIdChange={setTeamId}
+        team={team}
+        onTeamChange={setTeam}
         onRequestInstead={() => {
           show("request");
         }}
@@ -191,8 +209,8 @@ export function ClaimActions({
           openChange("request", open);
         }}
         onCloseAutoFocus={returnFocus}
-        teamId={teamId}
-        onTeamIdChange={setTeamId}
+        team={team}
+        onTeamChange={setTeam}
       />
       <ReleaseDialog
         orgSlug={orgSlug}
@@ -221,28 +239,21 @@ interface DialogProps {
 
 /** Which Team to claim or request for, of the Teams the Account can manage. */
 interface TeamChoice {
-  teamId: string;
-  onTeamIdChange: (id: string) => void;
+  team: TeamRef | undefined;
+  onTeamChange: (team: TeamRef) => void;
 }
 
-function TeamSelect({ orgSlug, teamId, onTeamIdChange }: { orgSlug: string } & TeamChoice) {
-  const teams = useManageableTeams(orgSlug);
+/** Picks the Team to claim or request for, searching the Teams the Account can manage. */
+function TeamPicker({ orgSlug, team, onTeamChange }: { orgSlug: string } & TeamChoice) {
   return (
-    <Field label="Team">
-      <Select
-        required
-        value={teamId}
-        onChange={(e) => {
-          onTeamIdChange(e.target.value);
-        }}
-      >
-        {teams.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.name}
-          </option>
-        ))}
-      </Select>
-    </Field>
+    <TeamSearch
+      orgSlug={orgSlug}
+      label="Team"
+      manageable
+      browse
+      value={team}
+      onChange={onTeamChange}
+    />
   );
 }
 
@@ -281,8 +292,8 @@ export function ClaimDialog({
   open,
   onOpenChange,
   onCloseAutoFocus,
-  teamId,
-  onTeamIdChange,
+  team,
+  onTeamChange,
   onRequestInstead,
 }: DialogProps &
   TeamChoice & {
@@ -292,16 +303,14 @@ export function ClaimDialog({
   const formId = useId();
   const toast = useToast();
   const reload = useReloadClaims(orgSlug);
-  const teams = useManageableTeams(orgSlug);
   const claim = useMutation({
-    mutationFn: () => claimAppRegistration(orgSlug, app.id, teamId),
-    onSuccess: async (result) => {
+    mutationFn: (t: TeamRef) => claimAppRegistration(orgSlug, app.id, t.id),
+    onSuccess: async (result, t) => {
       await reload();
-      const team = teams.find((t) => t.id === teamId)?.name ?? "the Team";
       const how =
         result.method === "entraOwner" ? " directly, as one of its Entra owners" : " directly";
       toast.show({
-        title: `Claimed ${app.displayName} for ${team}${how}.`,
+        title: `Claimed ${app.displayName} for ${t.name}${how}.`,
         ...(result.ownerCheck.message ? { description: result.ownerCheck.message } : {}),
       });
       onOpenChange(false);
@@ -328,7 +337,7 @@ export function ClaimDialog({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={!teamId}
+            disabled={!team}
             loading={claim.isPending}
             loadingLabel="Claiming…"
           >
@@ -340,10 +349,10 @@ export function ClaimDialog({
       <DialogForm
         id={formId}
         onSubmit={() => {
-          claim.mutate();
+          if (team) claim.mutate(team);
         }}
       >
-        <TeamSelect orgSlug={orgSlug} teamId={teamId} onTeamIdChange={onTeamIdChange} />
+        <TeamPicker orgSlug={orgSlug} team={team} onTeamChange={onTeamChange} />
         {notOwner ? (
           <Callout tone="warning">
             <p>
@@ -383,15 +392,15 @@ export function RequestDialog({
   open,
   onOpenChange,
   onCloseAutoFocus,
-  teamId,
-  onTeamIdChange,
+  team,
+  onTeamChange,
 }: DialogProps & TeamChoice) {
   const formId = useId();
   const toast = useToast();
   const reload = useReloadClaims(orgSlug);
   const [justification, setJustification] = useState("");
   const request = useMutation({
-    mutationFn: () => createClaimRequest(orgSlug, app.id, teamId, justification),
+    mutationFn: (t: TeamRef) => createClaimRequest(orgSlug, app.id, t.id, justification),
     onSuccess: async (r) => {
       await reload();
       toast.show({
@@ -425,7 +434,7 @@ export function RequestDialog({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={!teamId || !justification.trim()}
+            disabled={!team || !justification.trim()}
             loading={request.isPending}
             loadingLabel="Submitting…"
           >
@@ -437,10 +446,10 @@ export function RequestDialog({
       <DialogForm
         id={formId}
         onSubmit={() => {
-          request.mutate();
+          if (team) request.mutate(team);
         }}
       >
-        <TeamSelect orgSlug={orgSlug} teamId={teamId} onTeamIdChange={onTeamIdChange} />
+        <TeamPicker orgSlug={orgSlug} team={team} onTeamChange={onTeamChange} />
         <Field label="Justification">
           <Textarea
             required

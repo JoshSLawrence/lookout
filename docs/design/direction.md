@@ -124,6 +124,8 @@ Container with border, lg radius, `--surface`; header row on `--surface-2`, stic
 
 **Member search** (`MemberSearch`) is how every form picks an Organization member, never a select of everyone: a combobox `Input` with its results in a listbox under it (avatar, name, email; `--accent-soft` with a check for the one picked, a `--ring` inset for the one the arrow keys highlight). It searches 300ms after typing stops, from 2 characters, and shows at most 20 results.
 
+**Team search** (`TeamSearch`) is how every form and filter picks a Team, never a select of every Team, since an Organization can have more Teams than one list holds: a combobox `Input` with its results in a listbox under it (`--accent-soft` with a check for the one picked, a `--ring` inset for the one the arrow keys highlight). It searches 250ms after typing stops and shows at most 20 Teams, saying when more match. Claim and Request list the Teams you can manage before you type, with the first picked; filters and Subscriptions search once you type, and show the Team picked as a chip or a list item by name.
+
 ### Dialogs
 
 Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete. Text-match confirmation ("type the Team name") stays for Delete Team, inside the dialog.
