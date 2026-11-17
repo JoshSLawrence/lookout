@@ -1,0 +1,104 @@
+{{- if .Values.networkPolicy.enabled -}}
+{{- $np := .Values.networkPolicy -}}
+{{- $fullname := include "lookout.fullname" . -}}
+# web: reached on 8080 by the ingress controller, or whoever webFrom lists;
+# reaches only api, and DNS to find it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-web
+  labels:
+    {{- include "lookout.componentLabels" (dict "ctx" $ "component" "web") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "lookout.componentSelectorLabels" (dict "ctx" $ "component" "web") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: 8080 }
+      {{- with $np.webFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  egress:
+    - to:
+        {{- include "lookout.np.peer" (dict "ctx" $ "component" "api") | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 8081 }
+    {{- include "lookout.np.dnsEgress" . | nindent 4 }}
+---
+# api: reached only by web, and by whoever apiMetricsFrom lists; reaches
+# DNS, Postgres, and Entra, Graph and Key Vault over HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-api
+  labels:
+    {{- include "lookout.componentLabels" (dict "ctx" $ "component" "api") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "lookout.componentSelectorLabels" (dict "ctx" $ "component" "api") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- include "lookout.np.peer" (dict "ctx" $ "component" "web") | nindent 8 }}
+        {{- with $np.apiMetricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 8081 }
+  egress:
+    {{- include "lookout.np.dnsEgress" . | nindent 4 }}
+    {{- include "lookout.np.postgresEgress" . | nindent 4 }}
+    {{- include "lookout.np.azureEgress" . | nindent 4 }}
+    {{- include "lookout.np.fakeMailEgress" . | nindent 4 }}
+---
+# worker: reached only by whoever metricsFrom lists, on its health and
+# metrics port; reaches DNS, Postgres, and Entra, Graph and Key Vault over
+# HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-worker
+  labels:
+    {{- include "lookout.componentLabels" (dict "ctx" $ "component" "worker") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "lookout.componentSelectorLabels" (dict "ctx" $ "component" "worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- with $np.metricsFrom }}
+  ingress:
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 8082 }
+  {{- else }}
+  ingress: []
+  {{- end }}
+  egress:
+    {{- include "lookout.np.dnsEgress" . | nindent 4 }}
+    {{- include "lookout.np.postgresEgress" . | nindent 4 }}
+    {{- include "lookout.np.azureEgress" . | nindent 4 }}
+    {{- include "lookout.np.fakeMailEgress" . | nindent 4 }}
+---
+{{ include "lookout.np.jobs" (dict "ctx" $ "hook" false) }}
+{{- if $np.postgres.podSelector }}
+---
+{{ include "lookout.np.postgres" (dict "ctx" $ "hook" false) }}
+{{- end }}
+{{- /*
+The hooks run before the release's other resources exist, so under a
+default-deny policy they'd have no network on a fresh install. These copies
+are hooks themselves, created first and deleted once the hooks succeed; the
+copies above serve from then on.
+*/}}
+---
+{{ include "lookout.np.jobs" (dict "ctx" $ "hook" true) }}
+{{- if $np.postgres.podSelector }}
+---
+{{ include "lookout.np.postgres" (dict "ctx" $ "hook" true) }}
+{{- end }}
+{{- end }}

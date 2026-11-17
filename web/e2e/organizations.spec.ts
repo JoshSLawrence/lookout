@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 
-import { createOrganization, openAccountPage, orgTab, signIn, unique } from "./helpers";
+import {
+  createOrganization,
+  openAccountPage,
+  openInvitations,
+  orgTab,
+  signIn,
+  unique,
+} from "./helpers";
 
 test("a Platform operator creates an Organization and becomes its admin", async ({ page }) => {
   const org = unique("E2E Create");
@@ -26,7 +33,7 @@ test("an invitee signs in, accepts the Invitation and sees the Organization", as
   const org = unique("E2E Invite");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
-  await orgTab(page, "Invitations").click();
+  await openInvitations(page);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
   await page.getByRole("button", { name: "Send Invitation" }).click();
@@ -45,7 +52,7 @@ test("an invitee signs in, accepts the Invitation and sees the Organization", as
 
   await orgTab(page, "Members").click();
   await expect(page.getByRole("row", { name: /Dana Invitee/ })).toContainText("Member");
-  await orgTab(page, "Invitations").click();
+  await page.getByRole("tab", { name: /^Invitations/ }).click();
   await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText("Accepted");
 });
 
