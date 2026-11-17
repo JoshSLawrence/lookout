@@ -44,7 +44,8 @@ Tue 10 Nov, 09:46 · Rotated · Payroll API
   key ID 5f0c0000-0000-4000-8000-000000000001.
   https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
 
-See all 31 in Lookout, including the 26 not listed here:
+26 more aren’t listed here.
+Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&managed=true&sort=nextExpiry
 
 Lookout couldn’t read 2 more events, so they’re left out. Check the
@@ -69,7 +70,8 @@ Fri 20 Nov, 09:46 · Expiry · Fabrikam Connector
   manages it.
   https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
 
-See all 28 upcoming in Lookout, including the 26 not listed here:
+26 more aren’t listed here.
+Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=5&sort=nextExpiry
 
 -- 

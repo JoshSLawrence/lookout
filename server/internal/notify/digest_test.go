@@ -22,7 +22,7 @@ func TestDigestTemplates(t *testing.T) {
 		OrganizationName: "Contoso", TeamName: "Pay<ments>", Cadence: "weekly", TimeZone: "America/New_York",
 		PeriodStart: end.Add(-7 * 24 * time.Hour), PeriodEnd: end, NextDigestAt: end.Add(7 * 24 * time.Hour),
 		Since: DigestSection{
-			Total: 27, More: 26, ListURL: list,
+			Total: 27, More: 26, ListURL: list, ListLabel: "Open the master list",
 			Counts:  []DigestCount{{Label: "Rotations", Count: 25}, {Label: "Rotation failures", Count: 1}, {Label: "Something new", Count: 1}},
 			Skipped: 2,
 			Items: []DigestItem{{
@@ -50,7 +50,7 @@ func TestDigestTemplates(t *testing.T) {
 	for _, want := range []string{
 		"Weekly digest", "Team · times in America/New_York", "Mon 9 Nov – Mon 16 Nov, 08:00 EST", "Until Mon 23 Nov, 08:00 EST",
 		"Mon 16 Nov, 07:00", "Rotations 25", "Rotation failures 1", "Nothing to report.",
-		"See all 27 in Lookout", ", including the 26 not listed here",
+		"26 more aren’t listed here.", "Open the master list",
 		"read 2 more events, so they’re left out", "Since the last digest", "Coming up before the next digest",
 	} {
 		if !strings.Contains(flatText(msg.Text), want) || !strings.Contains(msg.HTML, want) {
@@ -60,8 +60,8 @@ func TestDigestTemplates(t *testing.T) {
 	if !strings.Contains(msg.Text, list) || !strings.Contains(msg.HTML, "teamId=1&amp;sort=nextExpiry") {
 		t.Errorf("no link to the master list:\n%s", msg.HTML)
 	}
-	if !strings.Contains(msg.HTML, `sort=nextExpiry" style="color:#b43b0a;text-decoration:underline;">See all 27 in Lookout</a>, including the 26 not listed here.`) {
-		t.Errorf("the link to the rest isn't \"See all 27 in Lookout\", followed by how many aren't listed:\n%s", msg.HTML)
+	if !strings.Contains(msg.HTML, `26 more aren’t listed here. <a class="lo-link" href="`+strings.ReplaceAll(list, "&", "&amp;")+`" style="color:#b43b0a;text-decoration:underline;">Open the master list</a>.`) {
+		t.Errorf("the section doesn't say how many more there are, then link to where it goes:\n%s", msg.HTML)
 	}
 	// Each count is a pill of its label's tone; a label without one is
 	// neutral.
@@ -183,30 +183,52 @@ func wantMentions(t *testing.T, m mail.Message, want ...string) {
 
 func htmlEscape(s string) string { return strings.ReplaceAll(s, "&", "&amp;") }
 
-// TestDigestSeeAll: the link to the rest of a section says how many there
-// are and, when it lists only some, how many it doesn't; without a link,
-// it says how many it leaves out.
+// TestDigestSeeAll: under a section's items, how many more there are, if
+// any, then a link that names where it goes, since no page lists exactly
+// the section's events.
 func TestDigestSeeAll(t *testing.T) {
 	for _, c := range []struct {
 		s    DigestSection
 		want string
 	}{
-		{DigestSection{Total: 2, ListURL: "https://x.example/l"}, "See all 2 upcoming in Lookout:\nhttps://x.example/l"},
-		{DigestSection{Total: 28, More: 26, ListURL: "https://x.example/l"},
-			"See all 28 upcoming in Lookout, including the 26 not listed here:\nhttps://x.example/l"},
+		{DigestSection{Total: 2, ListURL: "https://x.example/l", ListLabel: "Open the master list"}, "Open the master list:\nhttps://x.example/l"},
+		{DigestSection{Total: 28, More: 26, ListURL: "https://x.example/l", ListLabel: "Open the audit log"},
+			"26 more aren’t listed here.\nOpen the audit log:\nhttps://x.example/l"},
+		{DigestSection{Total: 2, ListURL: "https://x.example/l"}, "Open Lookout:\nhttps://x.example/l"},
 		{DigestSection{Total: 26, More: 1}, "1 more isn’t listed here."},
 		{DigestSection{Total: 27, More: 2}, "2 more aren’t listed here."},
-		{DigestSection{Total: 1, ListURL: "https://x.example/l"}, "See it in Lookout:\nhttps://x.example/l"},
 		{DigestSection{Total: 2}, ""},
 	} {
 		c.s.Items = []DigestItem{{What: "Rotation", AppRegistrationName: "Payroll API"}}
-		v, err := newDigestSection(c.s, digestClock{loc: time.UTC, year: 2026}, "h", "", "c", "See all %d upcoming in Lookout", "Check the audit log")
+		v, err := newDigestSection(c.s, digestClock{loc: time.UTC, year: 2026}, "h", "", "c", "Check the audit log")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if v.SeeAllText != c.want {
 			t.Errorf("%+v: %q, want %q", c.s, v.SeeAllText, c.want)
 		}
+	}
+}
+
+// TestDigestSubject: a digest whose only news is events it couldn't read
+// says so, rather than "0 since the last digest, 0 coming up".
+func TestDigestSubject(t *testing.T) {
+	for skipped, want := range map[int]string{
+		0: "Weekly Team digest for Payments: 0 since the last digest, 0 coming up",
+		1: "Weekly Team digest for Payments: 1 event Lookout couldn’t read",
+		3: "Weekly Team digest for Payments: 3 events Lookout couldn’t read",
+	} {
+		d := emptyDigest()
+		d.Since.Skipped = skipped
+		if got := renderSample(t, sample{"subject", KindTeamDigest, d}).Subject; got != want {
+			t.Errorf("%d skipped: subject %q, want %q", skipped, got, want)
+		}
+	}
+	d := sampleDigest()
+	d.Since.Skipped = 2
+	if got, want := renderSample(t, sample{"subject", KindTeamDigest, d}).Subject,
+		"Weekly Team digest for Payments: 5 since the last digest, 2 coming up"; got != want {
+		t.Errorf("subject %q, want %q", got, want)
 	}
 }
 
@@ -253,5 +275,61 @@ func TestFullDigestFits(t *testing.T) {
 		t.Errorf("a full digest's HTML is %d bytes, want under 100 KB", n)
 	} else {
 		t.Logf("a full digest's HTML is %d bytes", n)
+	}
+	// Ordinary names fit whole: every item is listed.
+	if n := strings.Count(msg.HTML, "Rotation failed</strong>"); n != 2*MaxDigestItems {
+		t.Errorf("listed %d items, want all %d", n, 2*MaxDigestItems)
+	}
+}
+
+// TestHostileDigestFits: the worst a digest's values can be, names,
+// Teams and details as long as anything allows and made of " and &, which
+// HTML escapes to five times their length, still renders under the
+// budget, so Gmail doesn't clip the footer. Long values are cut, with an
+// ellipsis, in the HTML only, and the items that don't fit are counted as
+// more.
+func TestHostileDigestFits(t *testing.T) {
+	hostile := func(n int) string { return strings.Repeat(`"&`, n/2) }
+	d := sampleDigest()
+	d.TeamName = ""
+	for _, s := range []*DigestSection{&d.Since, &d.Upcoming} {
+		s.Items = nil
+		for i := range MaxDigestItems {
+			s.Items = append(s.Items, DigestItem{
+				What: "Deleted in Entra", At: at(-i, 0), AppRegistrationName: hostile(2000), TeamName: hostile(2000),
+				Detail: hostile(20000), URL: sampleAppRegURL + "?" + hostile(100),
+			})
+		}
+		s.Total, s.More = MaxDigestItems, 0
+		s.ListURL = sampleTeamListURL
+	}
+	msg := renderSample(t, sample{"hostile_digest", KindOrganizationDigest, d})
+	if n := len(msg.HTML); n > maxHTMLBytes {
+		t.Errorf("a hostile digest's HTML is %d bytes, want at most %d", n, maxHTMLBytes)
+	} else {
+		t.Logf("a hostile digest's HTML is %d bytes", n)
+	}
+	// The footer survives, and what doesn't fit is counted.
+	if !strings.Contains(msg.HTML, "Manage your notifications</a>") {
+		t.Error("the footer is missing")
+	}
+	listed := strings.Count(msg.HTML, "Deleted in Entra</strong>")
+	if listed == 0 || listed >= 2*MaxDigestItems {
+		t.Fatalf("listed %d items, want some but not all %d", listed, 2*MaxDigestItems)
+	}
+	perSection := listed / 2
+	more := fmt.Sprintf("%d more aren’t listed here.", MaxDigestItems-perSection)
+	if strings.Count(msg.HTML, more) != 2 || strings.Count(msg.Text, more) != 2 {
+		t.Errorf("each section doesn't say %q", more)
+	}
+	// Values are cut with an ellipsis: shorter in the HTML than in the
+	// text part, which keeps them longer.
+	escaped := strings.NewReplacer(`"`, "&#34;", "&", "&amp;")
+	if !strings.Contains(msg.HTML, ">"+escaped.Replace(truncate(hostile(2000), maxItemName))+"</a>") ||
+		strings.Contains(msg.HTML, strings.Repeat("&#34;&amp;", maxItemDetail/2)) {
+		t.Error("the HTML doesn't cut long values")
+	}
+	if !strings.Contains(msg.Text, truncate(hostile(2000), maxItemTextName)) || strings.Contains(msg.Text, hostile(maxItemTextDetail+2)) {
+		t.Error("the text part doesn't keep longer values, cut where they run away")
 	}
 }

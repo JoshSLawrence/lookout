@@ -104,9 +104,10 @@ func (g *Graph) Send(ctx context.Context, conn Connection, msg Message) error {
 	if res.StatusCode == http.StatusAccepted || res.StatusCode == http.StatusOK {
 		return nil
 	}
-	if res.StatusCode == http.StatusUnauthorized {
-		// Graph refused the token, perhaps revoked: the next try gets a
-		// new one.
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		// Graph refused the token: revoked, or issued before an admin
+		// granted Mail.Send, so it lacks the role. The next try gets a new
+		// one, which carries the roles as they are now.
 		g.forget(conn)
 	}
 	return sendMailError(res, conn)

@@ -431,6 +431,43 @@ var kinds = map[Kind]kind{
 	KindOrganizationDigest:      parse("digest", func() any { return &DigestData{} }),
 }
 
+// maxHTMLBytes is the most HTML an email that lists items may have: under
+// the 102 KB at which Gmail clips a message, hiding its footer, with room
+// to spare for what a client adds.
+const maxHTMLBytes = 90 * 1024
+
+// itemLimiter is a kind's data that lists items, such as a digest's, and
+// can list fewer to fit maxHTMLBytes, counting the rest as more.
+type itemLimiter interface {
+	// listed is the most items any of its lists has.
+	listed() int
+	// withItems is a copy that lists at most n items in each list.
+	withItems(n int) any
+}
+
+// fitItems renders l with as many items as fit maxHTMLBytes, the most n
+// for which the HTML does, found by bisection; with none if even that
+// doesn't fit.
+func fitItems(l itemLimiter, body func(data any) (text, html string, err error)) (text, html string, err error) {
+	lo, hi := 0, l.listed()-1
+	for lo <= hi {
+		n := (lo + hi) / 2
+		t, h, err := body(l.withItems(n))
+		if err != nil {
+			return "", "", err
+		}
+		if len(h) <= maxHTMLBytes {
+			text, html, lo = t, h, n+1
+		} else {
+			hi = n - 1
+		}
+	}
+	if html == "" {
+		return body(l.withItems(0))
+	}
+	return text, html, nil
+}
+
 // render renders an event of kind k, whose data is raw, for one recipient,
 // to, whose footer says why they got it (reason). baseURL is
 // LOOKOUT_PUBLIC_BASE_URL, which the footer links to; without it, the
@@ -458,22 +495,33 @@ func render(k Kind, raw []byte, to string, reason Reason, baseURL string, now ti
 		return mail.Message{}, fmt.Errorf("render the %s subject: %w", k, err)
 	}
 	subj := strings.Join(strings.Fields(subject), " ")
-	view := emailView{
-		Subject: subj, To: to, Reason: reason.view(org.OrganizationName),
-		OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data,
+	why := reason.view(org.OrganizationName)
+	body := func(data any) (text, html string, err error) {
+		view := emailView{
+			Subject: subj, To: to, Reason: why,
+			OrganizationName: org.OrganizationName, BaseURL: baseURL, Data: data,
+		}
+		if f, ok := data.(footerLinker); ok {
+			view.FooterLink = f.footerLink()
+		}
+		if text, err = executeTextEmail(spec.text, now, textView{
+			To: to, Reason: why, OrganizationName: org.OrganizationName, BaseURL: baseURL, FooterLink: view.FooterLink,
+		}, data); err != nil {
+			return "", "", fmt.Errorf("render the %s text: %w", k, err)
+		}
+		if html, err = executeHTML(spec.html, now, view); err != nil {
+			return "", "", fmt.Errorf("render the %s HTML: %w", k, err)
+		}
+		return text, html, nil
 	}
-	if f, ok := data.(footerLinker); ok {
-		view.FooterLink = f.footerLink()
-	}
-	text, err := executeTextEmail(spec.text, now, textView{
-		To: to, Reason: view.Reason, OrganizationName: org.OrganizationName, BaseURL: baseURL, FooterLink: view.FooterLink,
-	}, data)
+	text, html, err := body(data)
 	if err != nil {
-		return mail.Message{}, fmt.Errorf("render the %s text: %w", k, err)
+		return mail.Message{}, err
 	}
-	html, err := executeHTML(spec.html, now, view)
-	if err != nil {
-		return mail.Message{}, fmt.Errorf("render the %s HTML: %w", k, err)
+	if l, ok := data.(itemLimiter); ok && len(html) > maxHTMLBytes {
+		if text, html, err = fitItems(l, body); err != nil {
+			return mail.Message{}, err
+		}
 	}
 	return mail.Message{
 		To:      to,
