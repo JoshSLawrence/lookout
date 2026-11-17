@@ -2451,7 +2451,7 @@ type SubscriptionRule struct {
 	// TeamIds One of these Teams claims the app registration. Not with `teamNamePattern`.
 	TeamIds *[]openapi_types.UUID `json:"teamIds,omitempty"`
 
-	// TeamNamePattern The name of the Team that claims the app registration matches this, such as `payments-*`. Not with `teamIds`.
+	// TeamNamePattern The name of the Team that claimed the app registration when the event happened matches this, such as `payments-*`. It's matched against the Team's name when the email is delivered, so renaming a Team changes what the pattern matches from then on. Not with `teamIds`.
 	//
 	// Example: payments-*
 	TeamNamePattern *string `json:"teamNamePattern,omitempty"`

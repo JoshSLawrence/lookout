@@ -20,8 +20,8 @@
 {{- else}}
 {{template "muted" "Nothing to report."}}
 {{- end}}
-{{- with .Skipped}}
-{{template "muted" .}}
+{{- if .Skipped.Parts}}
+{{template "muted" .Skipped}}
 {{- end}}
 {{- end}}
 {{- end}}

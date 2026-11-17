@@ -134,6 +134,20 @@ describe("turning the master list's filters into a Subscription", () => {
     expect(draftFromMasterList({}).eventKinds).toHaveLength(9);
   });
 
+  it("cuts a long name to fit the pattern, keeping its closing *", () => {
+    const draft = draftFromMasterList({ name: "a".repeat(250) });
+    expect(draft.appRegistrationNamePattern).toBe(`*${"a".repeat(198)}*`);
+    // It survives the URL whole.
+    expect(
+      validateSubscriptionDraft(JSON.parse(JSON.stringify(draft)) as Record<string, unknown>)
+        .appRegistrationNamePattern,
+    ).toBe(draft.appRegistrationNamePattern);
+    // A character outside the BMP is two code units, and isn't cut in half.
+    expect(draftFromMasterList({ name: `${"a".repeat(197)}🔑` }).appRegistrationNamePattern).toBe(
+      `*${"a".repeat(197)}*`,
+    );
+  });
+
   it("subscribes from the master list, explaining the filters left out", async () => {
     const sent: unknown[] = [];
     useOrg();

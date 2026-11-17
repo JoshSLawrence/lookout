@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
@@ -60,6 +60,7 @@ import {
   type Column,
 } from "../../components/ui";
 import { teamRoleLabel } from "../../labels";
+import { validateTeamSearch, type TeamTab } from "../../teamSearch";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { useDebounced } from "../../useDebounced";
 import { useOrgSlug } from "./useOrgSlug";
@@ -70,7 +71,7 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 const MEMBER_SEARCH_DEBOUNCE_MS = 300;
 
-type TabValue = "members" | "app-registrations" | "digest" | "subscriptions" | "activity";
+type TabValue = TeamTab;
 
 /** A change to a Team member that may need a replacement Team owner. */
 type MemberChange = "demote" | "remove";
@@ -113,9 +114,13 @@ export function TeamPage() {
     enabled: canManage,
   });
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<TabValue>("members");
+  // The tab the link asked for, if any, opens first.
+  const { tab: linkedTab = "members" } = validateTeamSearch(useSearch({ strict: false }));
+  const [tab, setTab] = useState<TabValue>(linkedTab);
   // A panel loads once it's first opened, then keeps its state.
-  const [opened, setOpened] = useState<ReadonlySet<TabValue>>(() => new Set(["members"]));
+  const [opened, setOpened] = useState<ReadonlySet<TabValue>>(
+    () => new Set(["members", linkedTab]),
+  );
   const digestPanel = useRef<HTMLDivElement>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
@@ -208,7 +213,12 @@ export function TeamPage() {
         <Tabs
           label="Team"
           className="min-w-0"
-          value={tab}
+          // A linked tab this person can't see opens Members instead.
+          value={
+            (tab === "subscriptions" && !canManage) || (tab === "activity" && !canSeeActivity)
+              ? "members"
+              : tab
+          }
           onValueChange={(v) => {
             openTab(v as TabValue);
           }}

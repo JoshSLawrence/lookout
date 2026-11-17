@@ -23,6 +23,9 @@ Sun 15 Nov, 08:46 · Deleted in Entra · Fabrikam Connector (Payments Team)
 See all 4 in Lookout:
 https://lookout.contoso.example/o/contoso/audit
 
+Lookout couldn’t read 1 more event, so it’s left out. Check the audit log:
+https://lookout.contoso.example/o/contoso/audit
+
 Coming up before the next digest
 --------------------------------
 Until Tue 17 Nov, 04:46 EST

@@ -26,7 +26,8 @@ Tue 10 Nov, 09:46 · Rotated · Payroll API
 See all 31 in Lookout, including the 26 not listed here:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&managed=true&sort=nextExpiry
 
-Lookout couldn’t read 2 more events, so they’re left out. Check the audit log.
+Lookout couldn’t read 2 more events, so they’re left out. Check the Payments Team’s Activity:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity
 
 Coming up before the next digest
 --------------------------------

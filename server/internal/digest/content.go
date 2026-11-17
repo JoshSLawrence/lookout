@@ -76,6 +76,9 @@ func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now tim
 	if data.Since, err = s.since(ctx, q, t); err != nil {
 		return notify.DigestData{}, err
 	}
+	if data.Since.Skipped > 0 {
+		data.Since.SkippedURL = s.skippedURL(t)
+	}
 	if data.Upcoming, err = s.upcoming(ctx, q, t, loc, now); err != nil {
 		return notify.DigestData{}, err
 	}
@@ -201,6 +204,22 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 	}
 	filters.Set("sort", "nextExpiry")
 	return s.masterListURL(t.orgSlug, teamID, filters)
+}
+
+// skippedURL is where the people t goes to can see the events it couldn't
+// read: a Team digest's Team members, the Team's Activity; an Organization
+// admin, the audit log. Anyone else can open neither, so it's empty for
+// them, as it is without a base URL.
+func (s *Scheduler) skippedURL(t target) string {
+	switch {
+	case s.baseURL == "":
+		return ""
+	case t.teamID != nil:
+		return s.baseURL + "/o/" + t.orgSlug + "/teams/" + t.teamID.String() + "?tab=activity"
+	case t.admin:
+		return s.baseURL + "/o/" + t.orgSlug + "/audit"
+	}
+	return ""
 }
 
 // sinceItem is the digest item an event of kind k, with data raw, makes,

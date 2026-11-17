@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 )
 
 // TestDigestTemplates renders a Team digest and an Organization digest:
@@ -130,6 +132,57 @@ func pillCell(tone, bg, fg, text string) string {
 		bg + `">` + text + `</td>`
 }
 
+// TestDigestSkippedHint: a digest that left out events it couldn't read
+// says how many, and where to look only when it has a link its recipient
+// can open: a Team digest the Team's Activity, an Organization digest the
+// audit log.
+func TestDigestSkippedHint(t *testing.T) {
+	const activity = "https://lookout.contoso.example/o/contoso/teams/1?tab=activity"
+	const auditLog = "https://lookout.contoso.example/o/contoso/audit"
+	for _, c := range []struct {
+		name       string
+		kind       Kind
+		team, url  string
+		want, link string
+	}{
+		{"Team digest", KindTeamDigest, "Payments", activity, "Check the Payments Team’s Activity", activity},
+		{"Organization admin", KindOrganizationDigest, "", auditLog, "Check the audit log", auditLog},
+		{"Organization member", KindOrganizationDigest, "", "", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := emptyDigest()
+			d.TeamName = c.team
+			d.Since.Skipped, d.Since.SkippedURL = 2, c.url
+			msg := renderSample(t, sample{"skipped", c.kind, d})
+			wantMentions(t, msg, "Nothing to report.", "Lookout couldn’t read 2 more events, so they’re left out.")
+			if c.link == "" {
+				if strings.Contains(msg.Text, "Check") || strings.Contains(msg.HTML, "Check") {
+					t.Errorf("a digest for someone who can open neither points somewhere:\n%s", msg.Text)
+				}
+				return
+			}
+			if !strings.Contains(msg.HTML, `href="`+htmlEscape(c.link)+`" style="color:#b43b0a;text-decoration:underline;">`+c.want+`</a>.`) {
+				t.Errorf("the HTML doesn't link %q to %s", c.want, c.link)
+			}
+			if !strings.Contains(msg.Text, c.want+":\n"+c.link) {
+				t.Errorf("the text doesn't say %q with the link:\n%s", c.want, msg.Text)
+			}
+		})
+	}
+}
+
+// wantMentions checks that an email's text and HTML both say each of want.
+func wantMentions(t *testing.T, m mail.Message, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(m.Text, w) || !strings.Contains(m.HTML, w) {
+			t.Errorf("%q doesn't mention %q:\n%s", m.Subject, w, m.Text)
+		}
+	}
+}
+
+func htmlEscape(s string) string { return strings.ReplaceAll(s, "&", "&amp;") }
+
 // TestDigestSeeAll: the link to the rest of a section says how many there
 // are and, when it lists only some, how many it doesn't; without a link,
 // it says how many it leaves out.
@@ -147,7 +200,7 @@ func TestDigestSeeAll(t *testing.T) {
 		{DigestSection{Total: 2}, ""},
 	} {
 		c.s.Items = []DigestItem{{What: "Rotation", AppRegistrationName: "Payroll API"}}
-		v, err := newDigestSection(c.s, digestClock{loc: time.UTC, year: 2026}, "h", "", "c", "See all %d upcoming in Lookout")
+		v, err := newDigestSection(c.s, digestClock{loc: time.UTC, year: 2026}, "h", "", "c", "See all %d upcoming in Lookout", "Check the audit log")
 		if err != nil {
 			t.Fatal(err)
 		}

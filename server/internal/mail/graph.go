@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -26,6 +28,11 @@ import (
 // registration needs Mail.Send, scoped to the
 // sender mailbox by Exchange RBAC for Applications
 // (docs/setup/mail-connection.md).
+//
+// It keeps each connection's token until shortly before it expires, so a
+// run of emails asks Entra for one token rather than one each. A changed
+// client secret, tenant or client ID is another connection, with a token
+// of its own.
 type Graph struct {
 	// HTTPClient makes every request. Nil means a client with a
 	// 30-second timeout.
@@ -36,6 +43,10 @@ type Graph struct {
 	// GraphBaseURL is Graph's root. Empty means
 	// https://graph.microsoft.com/v1.0.
 	GraphBaseURL string
+
+	mu sync.Mutex
+	// tokens are the cached tokens, by tokenKey.
+	tokens map[[32]byte]*oauth2.Token
 }
 
 var _ Mailer = (*Graph)(nil)
@@ -45,6 +56,12 @@ const (
 	defaultGraphBaseURL = "https://graph.microsoft.com/v1.0"
 	graphScope          = "https://graph.microsoft.com/.default"
 	graphTimeout        = 30 * time.Second
+	// tokenMargin is how long before a cached token expires Graph stops
+	// using it, so a token never expires on its way to Graph.
+	tokenMargin = 5 * time.Minute
+	// maxCachedTokens bounds the cache: replaced connections leave stale
+	// tokens behind, so it starts afresh once it holds this many.
+	maxCachedTokens = 100
 	// maxErrorBody is how much of an error response Lookout reads.
 	maxErrorBody = 8 << 10
 )
@@ -87,15 +104,67 @@ func (g *Graph) Send(ctx context.Context, conn Connection, msg Message) error {
 	if res.StatusCode == http.StatusAccepted || res.StatusCode == http.StatusOK {
 		return nil
 	}
+	if res.StatusCode == http.StatusUnauthorized {
+		// Graph refused the token, perhaps revoked: the next try gets a
+		// new one.
+		g.forget(conn)
+	}
 	return sendMailError(res, conn)
 }
 
-// token gets an app-only Graph token for conn's app registration.
-func (g *Graph) token(ctx context.Context, conn Connection) (*oauth2.Token, error) {
-	login := g.LoginBaseURL
-	if login == "" {
-		login = defaultLoginBaseURL
+func (g *Graph) login() string {
+	if g.LoginBaseURL == "" {
+		return defaultLoginBaseURL
 	}
+	return g.LoginBaseURL
+}
+
+// tokenKey identifies conn's token in the cache: its authority, tenant,
+// client ID and client secret, hashed, so the cache holds no client
+// secret.
+func (g *Graph) tokenKey(conn Connection) [32]byte {
+	return sha256.Sum256([]byte(g.login() + "\x00" + conn.TenantID + "\x00" + conn.ClientID + "\x00" + conn.ClientSecret.Reveal()))
+}
+
+// forget drops conn's cached token.
+func (g *Graph) forget(conn Connection) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.tokens, g.tokenKey(conn))
+}
+
+// token returns an app-only Graph token for conn's app registration: the
+// cached one while it has more than tokenMargin left, otherwise a new one
+// from Entra, which it caches.
+func (g *Graph) token(ctx context.Context, conn Connection) (*oauth2.Token, error) {
+	key := g.tokenKey(conn)
+	g.mu.Lock()
+	cached := g.tokens[key]
+	g.mu.Unlock()
+	if cached != nil && time.Until(cached.Expiry) > tokenMargin {
+		return cached, nil
+	}
+	token, err := g.newToken(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	// A token without an expiry isn't kept: Lookout can't tell when to
+	// stop using it.
+	if !token.Expiry.IsZero() {
+		g.mu.Lock()
+		if g.tokens == nil || len(g.tokens) >= maxCachedTokens {
+			g.tokens = map[[32]byte]*oauth2.Token{}
+		}
+		g.tokens[key] = token
+		g.mu.Unlock()
+	}
+	return token, nil
+}
+
+// newToken asks Entra for an app-only Graph token for conn's app
+// registration.
+func (g *Graph) newToken(ctx context.Context, conn Connection) (*oauth2.Token, error) {
+	login := g.login()
 	cc := clientcredentials.Config{
 		ClientID:     conn.ClientID,
 		ClientSecret: conn.ClientSecret.Reveal(),
