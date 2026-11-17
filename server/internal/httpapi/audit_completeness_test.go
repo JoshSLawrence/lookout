@@ -1,0 +1,842 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+)
+
+// Audit completeness: every change that succeeds writes the audit entries
+// it should, in the Organization it changed, naming the Account that made
+// it, the role that Account acted in and the objects it changed, and
+// nothing else (issue #42, and package audit's specs from issue #61). The
+// requests come from the role matrix's builder (requestfor_test.go), sent
+// as every persona the matrix allows.
+
+// asAdminOnTeam is how the matrix's Organization admin acts on Team-scoped
+// objects: that admin created every Team in the scene, so is its Team
+// owner too. asAdminOnNoTeam is an Organization admin on no Team, so the
+// audit sweep also sees the Organization admin acting as Team owner.
+const asAdminOnNoTeam persona = "Organization admin on no Team"
+
+// actingRule is the acting role an entry must record for a persona.
+type actingRule func(p persona) audit.Role
+
+// ownsTheTeam reports whether a persona is a Team owner of the scene's
+// Teams.
+func ownsTheTeam(p persona) bool { return p == asTeamOwner || p == asAdmin }
+
+func isAdmin(p persona) bool { return p == asAdmin || p == asAdminOnNoTeam }
+
+var (
+	// actsAsAdmin: changes only an Organization admin may make.
+	actsAsAdmin actingRule = func(persona) audit.Role { return audit.RoleOrganizationAdmin }
+	// actsAsMember: changes any member may make, recorded in the
+	// Organization role the member holds (tenancy.Membership.MemberActor).
+	actsAsMember actingRule = func(p persona) audit.Role {
+		if isAdmin(p) {
+			return audit.RoleOrganizationAdmin
+		}
+		return audit.RoleOrganizationMember
+	}
+	// actsAsTeamManager: changes that need a Team owner, recorded as Team
+	// owner when the Account is one, and otherwise as the Organization
+	// admin acting as one (tenancy.TeamAccess.ManagerActor).
+	actsAsTeamManager actingRule = func(p persona) audit.Role {
+		if ownsTheTeam(p) {
+			return audit.RoleTeamOwner
+		}
+		return audit.RoleOrganizationAdmin
+	}
+	// actsAsNoteEditor: notes record the Organization admin role first,
+	// then the Team role (notes.authorizeEdit).
+	actsAsNoteEditor actingRule = func(p persona) audit.Role {
+		switch {
+		case isAdmin(p):
+			return audit.RoleOrganizationAdmin
+		case p == asTeamOwner:
+			return audit.RoleTeamOwner
+		}
+		return audit.RoleTeamMember
+	}
+	// actsAsClaimer: an Organization admin claims as one; a Team owner as
+	// an Entra owner of the app registration (claims.Claim).
+	actsAsClaimer actingRule = func(p persona) audit.Role {
+		if isAdmin(p) {
+			return audit.RoleOrganizationAdmin
+		}
+		return audit.RoleTeamOwner
+	}
+	actsAsOperator actingRule = func(persona) audit.Role { return audit.RolePlatformOperator }
+)
+
+// auditRule is what a successful request for one roleMatrix row must add to
+// the audit log.
+type auditRule struct {
+	// actions are the entries it writes, in order.
+	actions []audit.Action
+	role    actingRule
+	// platform says the entries are platform-level: in no Organization,
+	// or, for a new Organization, in that one.
+	platform bool
+	// none, if set, says why the request changes nothing the audit log
+	// records.
+	none string
+}
+
+func writes(role actingRule, actions ...audit.Action) auditRule {
+	return auditRule{actions: actions, role: role}
+}
+
+func writesNothing(why string) auditRule { return auditRule{none: why} }
+
+// auditRules maps every roleMatrix row of an unsafe method that some persona
+// is allowed to its audit entries. TestAuditRulesCoverEveryChange fails
+// when a row has no rule, or an action is written by no rule and isn't
+// listed in auditedElsewhere.
+var auditRules = map[string]auditRule{
+	"PUT /api/v1/me/default-organization": writesNothing("a personal preference: which Organization opens first"),
+
+	"DELETE /api/v1/orgs/{orgSlug}/members/{accountId}":                                      writes(actsAsAdmin, audit.MemberRemoved),
+	"PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role":                                    writes(actsAsAdmin, audit.MemberRoleChanged),
+	"POST /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer":                     writes(actsAsAdmin, audit.TeamOwnershipTransferred),
+	"POST /api/v1/orgs/{orgSlug}/teams":                                                      writes(actsAsMember, audit.TeamCreated),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/delete":                                      writes(actsAsTeamManager, audit.TeamDeleted),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/members":                                     writes(actsAsTeamManager, audit.TeamMemberAdded),
+	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId} (another Team member)": writes(actsAsTeamManager, audit.TeamMemberRemoved),
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role":                     writes(actsAsTeamManager, audit.TeamMemberRoleChanged),
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest":                                       writes(actsAsTeamManager, audit.TeamDigestChanged),
+
+	"POST /api/v1/orgs/{orgSlug}/invitations":                           writes(actsAsAdmin, audit.InvitationSent),
+	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend":     writes(actsAsAdmin, audit.InvitationResent),
+	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke":     writes(actsAsAdmin, audit.InvitationRevoked),
+	"PUT /api/v1/orgs/{orgSlug}/defaults":                               writes(actsAsAdmin, audit.OrganizationDefaultsChanged),
+	"PUT /api/v1/orgs/{orgSlug}/time-zone":                              writes(actsAsAdmin, audit.OrganizationTimeZoneChanged),
+	"PUT /api/v1/orgs/{orgSlug}/organization-digest":                    writes(actsAsMember, audit.OrganizationDigestChanged),
+	"POST /api/v1/orgs/{orgSlug}/entra-tenants":                         writes(actsAsAdmin, audit.EntraTenantRegistered),
+	"PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":             writes(actsAsAdmin, audit.EntraTenantUpdated),
+	"DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":            writes(actsAsAdmin, audit.EntraTenantRemoved),
+	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":         writesNothing("tests the connection: it reads Entra and changes nothing"),
+	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation": writes(actsAsAdmin, audit.SelfRotationChanged),
+
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh": writesNothing(
+		"re-reads one app registration from Entra into the mirror; the sync's own changes (drops, broken bindings) are audited as the system"),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note":                                                 writes(actsAsNoteEditor, audit.NoteEdited),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note":                 writes(actsAsNoteEditor, audit.NoteEdited),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note":                            writes(actsAsNoteEditor, audit.NoteEdited),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim":                                               writes(actsAsClaimer, audit.AppRegistrationClaimed),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release":                                             writes(actsAsTeamManager, audit.AppRegistrationReleased),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":                                      writes(actsAsTeamManager, audit.ClaimRequestSubmitted),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings":                                            writes(actsAsTeamManager, audit.BindingCreated),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}":                                 writes(actsAsTeamManager, audit.BindingUpdated),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate":                         writes(actsAsTeamManager, audit.RotationForced),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": writes(actsAsTeamManager, audit.CleanupForced),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         writes(actsAsTeamManager, audit.BindingRepaired),
+	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":                                     writes(actsAsTeamManager, audit.AppRegistrationDefaultChanged),
+
+	// Approving claims the app registration for the request's Team.
+	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve": writes(actsAsAdmin, audit.AppRegistrationClaimed, audit.ClaimRequestApproved),
+	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny":    writes(actsAsAdmin, audit.ClaimRequestDenied),
+	// Whoever submitted a claim request may cancel it, as a member, Team
+	// owner or not.
+	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel (the Team owner's)": writes(actsAsMember, audit.ClaimRequestCancelled),
+
+	// The scene's Organizations already have a Mail connection, so this
+	// updates it; auditExtras creates one.
+	"PUT /api/v1/orgs/{orgSlug}/mail-connection":               writes(actsAsAdmin, audit.MailConnectionUpdated),
+	"PUT /api/v1/orgs/{orgSlug}/mail-connection/self-rotation": writes(actsAsAdmin, audit.SelfRotationChanged),
+	"POST /api/v1/orgs/{orgSlug}/mail-connection/test":         writesNothing("sends one test email and records no delivery or setting"),
+
+	"POST /api/v1/orgs/{orgSlug}/subscriptions":                                   writes(actsAsMember, audit.SubscriptionCreated),
+	"PUT /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId} (own)":             writes(actsAsMember, audit.SubscriptionUpdated),
+	"DELETE /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId} (own)":          writes(actsAsMember, audit.SubscriptionDeleted),
+	"POST /api/v1/orgs/{orgSlug}/subscription-preview":                            writesNothing("previews which app registrations a rule matches, and saves nothing"),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions":                    writes(actsAsTeamManager, audit.SubscriptionCreated),
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}":    writes(actsAsTeamManager, audit.SubscriptionUpdated),
+	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": writes(actsAsTeamManager, audit.SubscriptionDeleted),
+
+	"POST /api/v1/platform/organizations":           {actions: []audit.Action{audit.OrganizationCreated}, role: actsAsOperator, platform: true},
+	"POST /api/v1/platform/operators":               {actions: []audit.Action{audit.PlatformOperatorGranted}, role: actsAsOperator, platform: true},
+	"DELETE /api/v1/platform/operators/{accountId}": {actions: []audit.Action{audit.PlatformOperatorRevoked}, role: actsAsOperator, platform: true},
+}
+
+// auditedElsewhere are the actions no request in auditRules writes: the
+// worker's, and those of flows the role matrix has no allowed request for.
+// TestEveryWorkerChangeIsAudited and auditExtras check the ones marked
+// here; the rest name the test that asserts their entries.
+var auditedElsewhere = map[audit.Action]string{
+	audit.InvitationAccepted:            "auditExtras",
+	audit.InvitationDeclined:            "auditExtras",
+	audit.MailConnectionCreated:         "auditExtras",
+	audit.BindingRotated:                "TestEveryWorkerChangeIsAudited",
+	audit.ClientSecretCleanedUp:         "TestEveryWorkerChangeIsAudited",
+	audit.BindingBroken:                 "TestEveryWorkerChangeIsAudited",
+	audit.AppRegistrationDropped:        "TestEveryWorkerChangeIsAudited",
+	audit.ConnectionRotated:             "TestEveryWorkerChangeIsAudited",
+	audit.ConnectionCleanedUp:           "TestEntraConnectionSelfRotation",
+	audit.RotationFailed:                "TestEveryWorkerChangeIsAudited",
+	audit.ConnectionRotationFailed:      "TestEveryWorkerChangeIsAudited",
+	audit.PlatformOperatorConfigRevoked: "signin.TestRevokeDelistedOperatorsKeepsGrants",
+	audit.CleanupFailed:                 "TestCleanupRespectsLeasesAndFailures",
+	audit.BindingRecovered:              "TestFalseBrokenClearsItself",
+	audit.BindingPaused:                 "TestDeletedInEntraPausesBindings",
+	audit.BindingResumed:                "TestDeletedInEntraPausesBindings",
+}
+
+// auditBuilders replace the matrix's request where it would change nothing
+// the second time it's sent, so every allowed persona's request is a real
+// change.
+var auditBuilders = map[string]requestBuilder{
+	"PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}": func(tg target) opRequest {
+		name := tg.o.unique(tg.o.name + " tenant renamed")
+		return tg.at(http.MethodPatch, "/entra-tenants/"+tg.o.tenant.TenantID.String(), api.UpdateEntraTenantRequest{DisplayName: &name})
+	},
+	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation": func(tg target) opRequest {
+		return tg.at(http.MethodPut, "/entra-tenants/"+tg.o.freshTenant().TenantId.String()+"/self-rotation", api.SetSelfRotationRequest{Enabled: false})
+	},
+	"PUT /api/v1/orgs/{orgSlug}/mail-connection/self-rotation": func(tg target) opRequest {
+		return tg.at(http.MethodPut, "/mail-connection/self-rotation", api.SetSelfRotationRequest{Enabled: false})
+	},
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest": func(tg target) opRequest {
+		tg.o.s.n++
+		return tg.at(http.MethodPut, "/teams/"+tg.o.team.Id.String()+"/digest",
+			api.SetTeamDigestRequest{Cadence: api.Daily, Time: fmt.Sprintf("06:%02d", tg.o.s.n%60), Weekday: api.Friday})
+	},
+}
+
+// auditEntry is one audit_entries row.
+type auditEntry struct {
+	id                                 int64
+	org, actor, app, team, tenant      *uuid.UUID
+	role, action, targetType, targetID string
+	details                            []byte
+}
+
+func (e auditEntry) String() string {
+	return fmt.Sprintf("#%d %s by %v as %s on %s %s (org %v, app %v, team %v, tenant %v) %s",
+		e.id, e.action, e.actor, e.role, e.targetType, e.targetID, e.org, e.app, e.team, e.tenant, e.details)
+}
+
+func (h *harness) lastAuditID() int64 {
+	h.t.Helper()
+	var id int64
+	if err := h.pool.QueryRow(h.t.Context(), `SELECT coalesce(max(id), 0) FROM audit_entries`).Scan(&id); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
+// auditEntriesAfter returns the entries written after id, oldest first.
+func (h *harness) auditEntriesAfter(id int64) []auditEntry {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT id, organization_id, actor_account_id, app_registration_id, team_id, entra_tenant_id,
+		acting_role, action, target_type, target_id, details FROM audit_entries WHERE id > $1 ORDER BY id`, id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (auditEntry, error) {
+		var e auditEntry
+		err := r.Scan(&e.id, &e.org, &e.actor, &e.app, &e.team, &e.tenant, &e.role, &e.action, &e.targetType, &e.targetID, &e.details)
+		return e, err
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return out
+}
+
+// auditCase is one request whose entries a sweep checks.
+type auditCase struct {
+	req opRequest
+	res *response
+	// org is the Organization the entries must be in; nil for none.
+	org   *uuid.UUID
+	actor *uuid.UUID
+	role  audit.Role
+	// known are IDs the entries may name besides those in the request and
+	// response: the Organization's own Team and Entra tenant, say.
+	known []uuid.UUID
+}
+
+// check returns what's wrong with the entries a request wrote.
+func (c auditCase) check(entries []auditEntry, want []audit.Action) []string {
+	var problems []string
+	got := make([]audit.Action, len(entries))
+	for i, e := range entries {
+		got[i] = audit.Action(e.action)
+	}
+	if !slices.Equal(got, want) {
+		problems = append(problems, fmt.Sprintf("wrote %v, want %v", got, want))
+	}
+	named := c.named()
+	for _, e := range entries {
+		switch {
+		case !sameID(e.org, c.org):
+			problems = append(problems, fmt.Sprintf("in Organization %v, want %v: %s", e.org, c.org, e))
+		case !sameID(e.actor, c.actor):
+			problems = append(problems, fmt.Sprintf("actor %v, want %v: %s", e.actor, c.actor, e))
+		case e.role != string(c.role):
+			problems = append(problems, fmt.Sprintf("acting role %s, want %s: %s", e.role, c.role, e))
+		}
+		// Every object it names is one the request named, made, or acted
+		// on: never another Organization's.
+		for name, id := range map[string]*uuid.UUID{"app registration": e.app, "Team": e.team, "Entra tenant": e.tenant} {
+			if id != nil && !named[*id] {
+				problems = append(problems, fmt.Sprintf("names %s %s, which the request didn't: %s", name, id, e))
+			}
+		}
+		if id, err := uuid.Parse(e.targetID); err == nil && !named[id] {
+			problems = append(problems, fmt.Sprintf("targets %s, which the request didn't name: %s", id, e))
+		}
+	}
+	if len(entries) == 0 {
+		return problems
+	}
+	// It names what the request acted on: the last ID in its path, or the
+	// object it made.
+	if ids := uuidPattern.FindAllString(c.req.path, -1); len(ids) > 0 {
+		last := ids[len(ids)-1]
+		found := false
+		for _, e := range entries {
+			for _, id := range []*uuid.UUID{e.app, e.team, e.tenant} {
+				found = found || (id != nil && id.String() == last)
+			}
+			found = found || e.targetID == last || strings.Contains(string(e.details), last)
+		}
+		if !found {
+			problems = append(problems, fmt.Sprintf("no entry names %s, which the request acted on: %v", last, entries))
+		}
+	}
+	if c.res.StatusCode == http.StatusCreated {
+		var made struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(c.res.Body, &made) == nil && made.ID != "" && entries[0].targetID != made.ID {
+			problems = append(problems, fmt.Sprintf("targets %s, want the %s it made: %s", entries[0].targetID, made.ID, entries[0]))
+		}
+	}
+	return problems
+}
+
+// named is every ID in the request, its response and the case's known IDs.
+func (c auditCase) named() map[uuid.UUID]bool {
+	out := map[uuid.UUID]bool{}
+	raw, _ := json.Marshal(c.req.body)
+	for _, s := range [][]byte{[]byte(c.req.path), raw, c.res.Body} {
+		for _, m := range uuidPattern.FindAll(s, -1) {
+			out[uuid.MustParse(string(m))] = true
+		}
+	}
+	for _, id := range c.known {
+		out[id] = true
+	}
+	// The actor's own Account: their Organization digest, say.
+	if c.actor != nil {
+		out[*c.actor] = true
+	}
+	if c.org != nil {
+		out[*c.org] = true
+	}
+	return out
+}
+
+func sameID(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// TestEveryChangeIsAudited sends every operation as every persona the role
+// matrix allows, and checks each writes exactly the audit entries
+// auditRules gives it: in the Organization it changed, by the persona's
+// Account, in the role the persona acted in, naming only objects the
+// request named or made. Reads write nothing. Then it checks every entry
+// in the log, the setup's included, holds no secret and names only its
+// own Organization's objects, and that the platform audit log shows only
+// platform actions.
+func TestEveryChangeIsAudited(t *testing.T) {
+	s := newMatrixScene(t)
+	h, o := s.h, s.alpha
+	adminOnNoTeam := o.freshMember()
+	wantStatus(t, h.setRole(o.admin, o.slug, adminOnNoTeam, api.RoleAdmin), http.StatusOK)
+	s.as[asAdminOnNoTeam] = s.browserFor(adminOnNoTeam)
+
+	for _, row := range roleMatrix {
+		method, _, _ := strings.Cut(row.op, " ")
+		rule, mapped := auditRules[row.name()]
+		build := row.build
+		if build == nil {
+			build = requestBuilders[row.op]
+		}
+		if b, ok := auditBuilders[row.name()]; ok {
+			build = b
+		}
+		senders := slices.Clone(personas)
+		// The Organization admin on no Team acts on Team-scoped objects as
+		// one; everywhere else it's the same as the matrix's.
+		if row.expect[asAdmin] == allowed && rule.role != nil && rule.role(asAdminOnNoTeam) != rule.role(asAdmin) {
+			senders = append(senders, asAdminOnNoTeam)
+		}
+		for _, p := range senders {
+			builtAs := p
+			if p == asAdminOnNoTeam {
+				builtAs = asAdmin
+			}
+			if row.expect[builtAs] != allowed {
+				continue
+			}
+			t.Run(row.name()+"/"+string(p), func(t *testing.T) {
+				if method != http.MethodGet && !mapped {
+					t.Skip("no audit rule: TestAuditRulesCoverEveryChange fails")
+				}
+				req := s.build(row.op, build, target{slug: o.slug, o: o, as: builtAs})
+				last := h.lastAuditID()
+				res := s.send(p, req)
+				if res.StatusCode < 200 || res.StatusCode > 299 {
+					t.Fatalf("%s %s as %s: %d, want 2xx\n%s", req.method, req.path, p, res.StatusCode, res.Body)
+				}
+				entries := h.auditEntriesAfter(last)
+				if method == http.MethodGet || rule.none != "" {
+					if len(entries) > 0 {
+						t.Errorf("%s %s as %s wrote %v, want nothing", req.method, req.path, p, entries)
+					}
+					return
+				}
+				c := auditCase{
+					req: req, res: res, org: &o.id, actor: &s.as[p].accountID, role: rule.role(p),
+					known: []uuid.UUID{o.team.Id, o.tenant.TenantID, o.mail.TenantId},
+				}
+				if rule.platform {
+					c.org = nil
+					var made struct {
+						ID *uuid.UUID `json:"id"`
+					}
+					if row.op == "POST /api/v1/platform/organizations" && json.Unmarshal(res.Body, &made) == nil {
+						c.org = made.ID
+					}
+				}
+				for _, problem := range c.check(entries, rule.actions) {
+					t.Errorf("%s %s as %s: %s", req.method, req.path, p, problem)
+				}
+			})
+		}
+	}
+
+	t.Run("extras", func(t *testing.T) { auditExtras(t, s) })
+	t.Run("no secrets in details", func(t *testing.T) { checkAuditDetailsHoldNoSecrets(t, s) })
+	t.Run("every entry names only its Organization's objects", func(t *testing.T) { checkAuditEntriesStayInTheirOrganization(t, h) })
+	t.Run("the platform audit log shows only platform actions", func(t *testing.T) { checkPlatformAuditScope(t, s) })
+}
+
+// auditExtras checks the changes the role matrix allows no persona: an
+// invitee answering their own Invitation, and a first Mail connection.
+func auditExtras(t *testing.T, s *matrixScene) {
+	h, o := s.h, s.alpha
+	for _, answer := range []struct {
+		verb   string
+		action audit.Action
+	}{{"accept", audit.InvitationAccepted}, {"decline", audit.InvitationDeclined}} {
+		id := s.account("Invitee to "+answer.verb, uuid.New(), uuid.New())
+		var upn string
+		if err := h.pool.QueryRow(t.Context(), `SELECT upn FROM accounts WHERE id = $1`, id).Scan(&upn); err != nil {
+			t.Fatal(err)
+		}
+		inv := h.invite(o.admin, o.slug, upn)
+		b := s.browserFor(id)
+		req := opRequest{method: http.MethodPost, path: "/api/v1/me/invitations/" + inv.Id.String() + "/" + answer.verb}
+		last := h.lastAuditID()
+		res := h.call(b, req.method, req.path, nil)
+		if res.StatusCode < 200 || res.StatusCode > 299 {
+			t.Fatalf("%s %s: %d, want 2xx\n%s", req.method, req.path, res.StatusCode, res.Body)
+		}
+		c := auditCase{req: req, res: res, org: &o.id, actor: &id, role: audit.RoleInvitee}
+		for _, problem := range c.check(h.auditEntriesAfter(last), []audit.Action{answer.action}) {
+			t.Errorf("%s an Invitation: %s", answer.verb, problem)
+		}
+	}
+
+	// A first Mail connection, in a new Organization.
+	avery := s.as[asOperator]
+	org := h.createOrg(avery, "Tailspin Mail", "tailspin-mail")
+	secret := "mail-client-secret-of-" + org.Slug
+	body := api.SetMailConnectionRequest{TenantId: uuid.New(), ClientId: uuid.New(), SenderMailbox: "lookout@tailspin.example", ClientSecret: &secret}
+	req := opRequest{method: http.MethodPut, path: "/api/v1/orgs/tailspin-mail/mail-connection", body: body}
+	last := h.lastAuditID()
+	res := h.call(avery, req.method, req.path, req.body)
+	wantStatus(t, res, http.StatusOK)
+	c := auditCase{req: req, res: res, org: &org.Id, actor: &avery.accountID, role: audit.RoleOrganizationAdmin}
+	for _, problem := range c.check(h.auditEntriesAfter(last), []audit.Action{audit.MailConnectionCreated}) {
+		t.Errorf("first Mail connection: %s", problem)
+	}
+}
+
+// TestEveryWorkerChangeIsAudited runs the worker's changes, and checks each
+// writes its entry as the system, with no Account, in the Organization it
+// changed and naming the objects it changed.
+func TestEveryWorkerChangeIsAudited(t *testing.T) {
+	s := newMatrixScene(t)
+	h, o := s.h, s.alpha
+	system := func(t *testing.T, entries []auditEntry, want []audit.Action, app api.AppRegistration, team *uuid.UUID, target string) {
+		t.Helper()
+		var got []audit.Action
+		for _, e := range entries {
+			got = append(got, audit.Action(e.action))
+			switch {
+			case e.role != string(audit.RoleSystem) || e.actor != nil:
+				t.Errorf("acted as %s, Account %v, want the system: %s", e.role, e.actor, e)
+			case !sameID(e.org, &o.id):
+				t.Errorf("in Organization %v, want %s: %s", e.org, o.id, e)
+			case !sameID(e.app, &app.Id) || !sameID(e.tenant, &o.tenant.TenantID) || !sameID(e.team, team):
+				t.Errorf("names app %v, tenant %v, Team %v; want %s, %s, %v: %s", e.app, e.tenant, e.team, app.Id, o.tenant.TenantID, team, e)
+			case e.targetID != target:
+				t.Errorf("targets %s, want %s: %s", e.targetID, target, e)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("wrote %v, want %v", got, want)
+		}
+	}
+
+	t.Run("rotation and cleanup", func(t *testing.T) {
+		app, b := o.freshBinding()
+		last := h.lastAuditID()
+		for id, err := range h.rotateAll() {
+			if err != nil {
+				t.Fatalf("rotate %s: %v", id, err)
+			}
+		}
+		system(t, h.auditEntriesAfter(last), []audit.Action{audit.BindingRotated}, app, &o.team.Id, b.Id.String())
+
+		b = o.bindingOf(app.Id, b.Id)
+		wantStatus(t, h.call(o.admin, http.MethodPost, o.path(bindingPathOf(app, b)+"/client-secrets/"+b.SupersededClientSecrets[0].KeyId.String()+"/cleanup"),
+			api.ForceCleanupRequest{ConfirmAppRegistrationName: app.DisplayName}), http.StatusAccepted)
+		last = h.lastAuditID()
+		h.cleanAll()
+		system(t, h.auditEntriesAfter(last), []audit.Action{audit.ClientSecretCleanedUp}, app, &o.team.Id, b.Id.String())
+	})
+
+	t.Run("rotation failed", func(t *testing.T) {
+		app, b := o.freshBinding()
+		vault := strings.TrimSuffix(strings.TrimPrefix(b.VaultUri, "https://"), ".vault.azure.net/")
+		h.keyVault.FailWrites(vault, azure.KeyVaultFailed)
+		defer h.keyVault.FailWrites(vault, "")
+		last := h.lastAuditID()
+		if err := h.rotateAll()[b.Id]; err == nil {
+			t.Fatal("the rotation succeeded, want it to fail on the Key Vault write")
+		}
+		system(t, h.auditEntriesAfter(last), []audit.Action{audit.RotationFailed}, app, &o.team.Id, b.Id.String())
+	})
+
+	t.Run("broken", func(t *testing.T) {
+		last := h.lastAuditID()
+		app, b := o.freshBrokenBinding()
+		var broken []auditEntry
+		for _, e := range h.auditEntriesAfter(last) {
+			if e.role == string(audit.RoleSystem) {
+				broken = append(broken, e)
+			}
+		}
+		// Rotating it once before it broke is the system's too.
+		system(t, broken, []audit.Action{audit.BindingRotated, audit.BindingBroken}, app, &o.team.Id, b.Id.String())
+	})
+
+	t.Run("dropped", func(t *testing.T) {
+		app := o.freshApp()
+		h.graph.RemoveApplication(o.tenant.TenantID, app.ObjectId)
+		h.sync(o.tenant.TenantID)
+		h.syncer.Now = func() time.Time { return time.Now().Add(31 * 24 * time.Hour) }
+		defer func() { h.syncer.Now = time.Now }()
+		last := h.lastAuditID()
+		if n, err := h.syncer.DropDeleted(t.Context()); err != nil || n != 1 {
+			t.Fatalf("DropDeleted = %d, %v; want 1", n, err)
+		}
+		system(t, h.auditEntriesAfter(last), []audit.Action{audit.AppRegistrationDropped}, app, nil, app.Id.String())
+	})
+
+	connection := func(t *testing.T, entries []auditEntry, want ...audit.Action) {
+		t.Helper()
+		var got []audit.Action
+		for _, e := range entries {
+			got = append(got, audit.Action(e.action))
+			if e.role != string(audit.RoleSystem) || e.actor != nil || !sameID(e.org, &o.id) || !sameID(e.tenant, &o.tenant.TenantID) ||
+				e.targetID != o.tenant.TenantID.String() {
+				t.Errorf("want the system, in %s, on Entra tenant %s: %s", o.id, o.tenant.TenantID, e)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("wrote %v, want %v", got, want)
+		}
+	}
+	t.Run("connection self-rotation", func(t *testing.T) {
+		id := h.entraSelfRotationID(o.tenant.TenantID)
+		last := h.lastAuditID()
+		if _, err := h.selfRotate(id, true); err != nil {
+			t.Fatalf("self-rotate: %v", err)
+		}
+		connection(t, h.auditEntriesAfter(last), audit.ConnectionRotated)
+
+		h.graph.RejectNewClientSecrets(o.tenant.TenantID, true)
+		defer h.graph.RejectNewClientSecrets(o.tenant.TenantID, false)
+		last = h.lastAuditID()
+		if _, err := h.selfRotate(id, true); err == nil {
+			t.Fatal("the self-rotation succeeded, want it to fail")
+		}
+		connection(t, h.auditEntriesAfter(last), audit.ConnectionRotationFailed)
+	})
+	checkAuditEntriesStayInTheirOrganization(t, h)
+}
+
+// TestAuditRulesCoverEveryChange fails when an operation that changes
+// something has no audit rule, a rule names no roleMatrix row, or an
+// action in package audit's specs is written by no rule and not listed in
+// auditedElsewhere.
+func TestAuditRulesCoverEveryChange(t *testing.T) {
+	rows := map[string]bool{}
+	for _, row := range roleMatrix {
+		rows[row.name()] = true
+		method, _, _ := strings.Cut(row.op, " ")
+		if method == http.MethodGet {
+			continue
+		}
+		anyAllowed := false
+		for _, p := range personas {
+			anyAllowed = anyAllowed || row.expect[p] == allowed
+		}
+		rule, ok := auditRules[row.name()]
+		switch {
+		case anyAllowed && !ok:
+			t.Errorf("%s changes something, but has no audit rule: add one to auditRules, or writesNothing with why", row.name())
+		case ok && rule.none == "" && (len(rule.actions) == 0 || rule.role == nil):
+			t.Errorf("%s's audit rule needs actions and an acting role, or writesNothing with why", row.name())
+		}
+	}
+	written := map[audit.Action]bool{}
+	for name, rule := range auditRules {
+		if !rows[name] {
+			t.Errorf("auditRules has %s, which isn't a roleMatrix row", name)
+		}
+		for _, a := range rule.actions {
+			written[a] = true
+		}
+	}
+	for name := range auditBuilders {
+		if _, ok := auditRules[name]; !ok {
+			t.Errorf("auditBuilders has %s, which has no audit rule", name)
+		}
+	}
+	for _, g := range audit.Groups(true) {
+		for _, a := range g.Actions {
+			_, elsewhere := auditedElsewhere[a]
+			switch {
+			case written[a] && elsewhere:
+				t.Errorf("%s is written by an audit rule, so drop it from auditedElsewhere", a)
+			case !written[a] && !elsewhere:
+				t.Errorf("no audit rule writes %s: add the request that does to auditRules, or say where it's tested in auditedElsewhere", a)
+			}
+		}
+	}
+	for a := range auditedElsewhere {
+		if !audit.Known(a) {
+			t.Errorf("auditedElsewhere has %s, which package audit doesn't list", a)
+		}
+	}
+}
+
+// checkAuditDetailsHoldNoSecrets scans every entry's details for the
+// secret values the scene used or made, and for keys the log redactor
+// treats as sensitive. Details must never hold secrets.
+func checkAuditDetailsHoldNoSecrets(t *testing.T, s *matrixScene) {
+	h := s.h
+	// The scene's Entra connections' and Mail connections' client secrets
+	// all hold one of these.
+	markers := []string{h.masterKey, "connection-secret", "mail-client-secret"}
+	for _, o := range []*matrixOrg{s.alpha, s.bravo} {
+		markers = append(markers, o.tenant.ClientSecret)
+	}
+	for _, v := range h.keyVault.AllValues() {
+		markers = append(markers, v.Reveal())
+	}
+	for _, b := range s.as {
+		markers = append(markers, b.csrf)
+		for _, c := range b.Jar.Cookies(mustURL(t, h.base)) {
+			markers = append(markers, c.Value)
+		}
+	}
+	rows, err := h.pool.Query(t.Context(), `SELECT id, action, details::text FROM audit_entries ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		ID      int64
+		Action  string
+		Details string
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) < 100 {
+		t.Fatalf("only %d audit entries: the sweep should have written many more", len(all))
+	}
+	for _, r := range all {
+		for _, m := range markers {
+			if len(m) >= 8 && strings.Contains(r.Details, m) {
+				t.Errorf("audit entry #%d (%s) holds a secret value in its details", r.ID, r.Action)
+			}
+		}
+		var details any
+		if err := json.Unmarshal([]byte(r.Details), &details); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range jsonFields(details) {
+			if !logging.IsSensitiveKey(f.key) {
+				continue
+			}
+			if allowed, ok := sensitiveLookingDetails[f.key]; !ok || !allowed.ok(t, h, f.value) {
+				t.Errorf("audit entry #%d (%s) has the sensitive key %q in its details: %s", r.ID, r.Action, f.key, r.Details)
+			}
+		}
+	}
+}
+
+// sensitiveLookingDetails are details keys the log redactor would treat as
+// secret, and the values they may hold instead.
+var sensitiveLookingDetails = map[string]struct {
+	why string
+	ok  func(t *testing.T, h *harness, value any) bool
+}{
+	"clientSecret": {
+		why: "the client secret's display name, as Entra shows it, never its value",
+		ok: func(t *testing.T, h *harness, value any) bool {
+			name, isString := value.(string)
+			return value == nil || isString && h.count(`SELECT count(*) FROM client_secrets WHERE display_name = $1`, name) > 0
+		},
+	},
+}
+
+type jsonField struct {
+	key   string
+	value any
+}
+
+// jsonFields returns every object field in v, at any depth.
+func jsonFields(v any) []jsonField {
+	var out []jsonField
+	switch v := v.(type) {
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			out = append(out, jsonField{k, v[k]})
+			out = append(out, jsonFields(v[k])...)
+		}
+	case []any:
+		for _, e := range v {
+			out = append(out, jsonFields(e)...)
+		}
+	}
+	return out
+}
+
+// checkAuditEntriesStayInTheirOrganization checks every entry in the log:
+// only platform actions are in no Organization; the system acts with no
+// Account; and the app registration, Team and Entra tenant an entry names
+// belong to its own Organization.
+func checkAuditEntriesStayInTheirOrganization(t *testing.T, h *harness) {
+	platform := make([]string, len(audit.PlatformActions))
+	for i, a := range audit.PlatformActions {
+		platform[i] = string(a)
+	}
+	rows, err := h.pool.Query(t.Context(), `
+		SELECT format('#%s %s: %s', e.id, e.action, p.problem)
+		FROM audit_entries e
+		CROSS JOIN LATERAL (VALUES
+			(CASE WHEN e.organization_id IS NULL AND e.action <> ALL ($1::text[]) THEN 'an Organization action in no Organization' END),
+			(CASE WHEN e.organization_id IS NULL AND e.action = 'organization.created' THEN 'an Organization created in no Organization' END),
+			(CASE WHEN e.organization_id IS NOT NULL AND e.action = ANY ($1::text[]) AND e.action <> 'organization.created'
+				THEN 'a platform action in an Organization' END),
+			(CASE WHEN e.app_registration_id IS NOT NULL AND NOT EXISTS (
+				SELECT 1 FROM app_registrations r WHERE r.id = e.app_registration_id AND r.organization_id = e.organization_id)
+				AND NOT EXISTS (SELECT 1 FROM audit_entries d WHERE d.action = 'app_registration.dropped'
+					AND d.organization_id = e.organization_id AND d.target_id = e.app_registration_id::text)
+				THEN 'names another Organization''s app registration' END),
+			(CASE WHEN e.team_id IS NOT NULL AND NOT EXISTS (
+				SELECT 1 FROM audit_entries c WHERE c.action = 'team.created'
+					AND c.organization_id = e.organization_id AND c.team_id = e.team_id)
+				THEN 'names a Team its Organization never created' END),
+			(CASE WHEN e.entra_tenant_id IS NOT NULL AND NOT EXISTS (
+				SELECT 1 FROM audit_entries c WHERE c.action IN ('entra_tenant.registered', 'mail_connection.created')
+					AND c.organization_id = e.organization_id AND c.entra_tenant_id = e.entra_tenant_id)
+				AND NOT EXISTS (SELECT 1 FROM mail_connections m WHERE m.organization_id = e.organization_id AND m.tenant_id = e.entra_tenant_id)
+				THEN 'names an Entra tenant its Organization never registered' END)
+		) p(problem)
+		WHERE p.problem IS NOT NULL
+		ORDER BY e.id`, platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+}
+
+// checkPlatformAuditScope reads the whole platform audit log through the
+// API: it holds every platform action's entry, and nothing else.
+func checkPlatformAuditScope(t *testing.T, s *matrixScene) {
+	h := s.h
+	var got []string
+	q := url.Values{"limit": {"100"}}
+	for pages := 0; ; pages++ {
+		if pages > 100 {
+			t.Fatal("pagination doesn't end")
+		}
+		res := h.call(s.as[asOperator], http.MethodGet, "/api/v1/platform/audit?"+q.Encode(), nil)
+		wantStatus(t, res, http.StatusOK)
+		page := decode[api.AuditPage](t, res)
+		for _, e := range page.Entries {
+			got = append(got, e.Id)
+			if !slices.Contains(audit.PlatformActions, audit.Action(e.Action)) {
+				t.Errorf("the platform audit log shows %s, an Organization's action: %+v", e.Action, e)
+			}
+			if (e.OrganizationId == nil) == (e.Action == string(audit.OrganizationCreated)) {
+				t.Errorf("the platform audit log shows %s in Organization %v", e.Action, e.OrganizationId)
+			}
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		q.Set("cursor", *page.NextCursor)
+	}
+	platform := make([]string, len(audit.PlatformActions))
+	for i, a := range audit.PlatformActions {
+		platform[i] = string(a)
+	}
+	rows, err := h.pool.Query(t.Context(), `SELECT e.id::text FROM audit_entries e WHERE e.action = ANY ($1::text[]) ORDER BY e.id DESC`, platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) < 3 || !slices.Equal(got, want) {
+		t.Errorf("the platform audit log shows entries %v, want %v", got, want)
+	}
+}
