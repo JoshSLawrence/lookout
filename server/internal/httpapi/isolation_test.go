@@ -116,6 +116,11 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "appRegistrationId={appRegistrationId}", nil),
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "entraTenantId={tenantId}", nil),
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "actor={adminId}", nil),
+	// Downloading the audit log, filtered or not, holds nothing of another
+	// Organization's.
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/export", "format=csv", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/export", "format=json&teamId={teamId}", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/export", "format=csv&actor={adminId}", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit/actions", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/activity", nil).with(func(from, to *orgFixture) []attack {
 		// Filtering your own Team's Activity by another Organization's app

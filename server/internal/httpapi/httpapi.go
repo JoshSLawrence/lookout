@@ -86,6 +86,9 @@ type Server struct {
 	// MemberSearches, if set, rate-limits member searches per Account, for
 	// members who aren't Organization admins; see NewMemberSearchLimiter.
 	MemberSearches *ratelimit.Keyed
+	// AuditExports caps the audit log downloads streaming at once; see
+	// NewAuditExportLimiter. If nil, one streams at a time.
+	AuditExports *AuditExportLimiter
 	// ClientIP finds each request's client IP. The zero value trusts no
 	// proxy.
 	ClientIP clientip.Resolver

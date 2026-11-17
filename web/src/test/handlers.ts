@@ -652,6 +652,12 @@ export const handlers = {
       return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
     }),
 
+  /** Answers a download of the audit log as respond says, given its URL. */
+  orgAuditExport: (respond: (url: URL) => Response | Promise<Response>) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/audit/export"), ({ request }) =>
+      respond(new URL(request.url)),
+    ),
+
   /** Answers a Team's Activity a page at a time, as orgAudit does. */
   teamActivity: (
     pages: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/activity", "get", 200>[],
