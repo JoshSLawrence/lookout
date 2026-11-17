@@ -298,7 +298,9 @@ describe("the sidebar", () => {
       "href",
       "/o/contoso/members",
     );
-    expect(screen.getByRole("button", { name: /^Organization: Contoso/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Contoso, Organization admin. Switch Organization" }),
+    ).toBeInTheDocument();
   });
 
   it("counts the pending Claim requests on Requests", async () => {
@@ -328,7 +330,7 @@ describe("the sidebar", () => {
     );
     renderApp("/o/contoso/teams");
     const requests = await screen.findByRole("link", { name: "Requests, 1 pending" });
-    expect(requests).toHaveTextContent("Requests1");
+    expect(requests).toHaveTextContent("Requests 1");
   });
 });
 
