@@ -332,6 +332,9 @@ func TestFakeCanBeMadeToFail(t *testing.T) {
 	if len(f.Sent()) != 0 {
 		t.Error("a failed send was recorded")
 	}
+	if a := f.Attempted(); len(a) != 1 || a[0].Message.To != msg.To {
+		t.Errorf("Attempted = %+v, want the failed send", a)
+	}
 }
 
 func TestNewSelectsByMode(t *testing.T) {
