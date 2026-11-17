@@ -66,6 +66,13 @@ func (o *bindingsOrg) wantRefused(err error, b api.RotationBinding, versions int
 	if n := o.h.count(`SELECT count(*) FROM rotation_pending_client_secrets WHERE binding_id = $1`, b.Id); n != 0 {
 		t.Errorf("the refusal left %d pending client secrets", n)
 	}
+	// Nor an unresolved attempt, which an orphan sweep would go on looking
+	// for in Entra: the first check refuses before one is recorded, and the
+	// second after the client secret it created resolved it.
+	if n := o.h.count(`SELECT count(*) FROM client_secret_attempts a JOIN rotation_bindings b ON b.app_registration_id = a.app_registration_id
+		WHERE b.id = $1 AND a.resolved_at IS NULL`, b.Id); n != 0 {
+		t.Errorf("the refusal left %d unresolved client secret attempts", n)
+	}
 }
 
 // TestRotationRefusesAnotherAppsKeyVaultSecret covers issue #121: a
