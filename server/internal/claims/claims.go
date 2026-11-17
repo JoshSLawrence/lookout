@@ -83,24 +83,20 @@ var (
 const MaxTextLength = 2000
 
 // Claim requests email every Organization admin, so each Account may submit
-// at most RequestsPerWindow in an Organization per RequestWindow, and a
-// Team that submits again for the same app registration within
-// RequestWindow, such as after cancelling, emails nobody.
+// at most RequestsPerWindow Requests, claim requests and Membership
+// requests together, in an Organization per RequestWindow (the budget
+// package tenancy shares), and a Team that submits again for the same app
+// registration within RequestWindow, such as after cancelling, emails
+// nobody.
 const (
-	RequestsPerWindow = 10
-	RequestWindow     = time.Hour
+	RequestsPerWindow = tenancy.RequestsPerWindow
+	RequestWindow     = tenancy.RequestWindow
 )
 
 // RequestRateLimitedError means the Account has submitted
-// RequestsPerWindow claim requests in the Organization in the last
-// RequestWindow. It may submit again after RetryAfter.
-type RequestRateLimitedError struct {
-	RetryAfter time.Duration
-}
-
-func (e *RequestRateLimitedError) Error() string {
-	return fmt.Sprintf("more than %d claim requests in %s", RequestsPerWindow, RequestWindow)
-}
+// RequestsPerWindow Requests in the Organization in the last RequestWindow.
+// It may submit again after RetryAfter.
+type RequestRateLimitedError = tenancy.RequestRateLimitedError
 
 // NotEntraOwnerError means a Team owner who isn't an Organization admin
 // tried to claim an app registration directly, and their Account's home
@@ -442,8 +438,9 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m tenan
 // registration, with a justification for the Organization admins, who are
 // each emailed, unless the Team submitted one for it within RequestWindow.
 // The acting Account must be a Team owner of the Team or an Organization
-// admin, and may submit RequestsPerWindow per RequestWindow in the
-// Organization (*RequestRateLimitedError). A Team can have one pending
+// admin, and may submit RequestsPerWindow Requests, claim requests and
+// Membership requests together, per RequestWindow in the Organization
+// (*RequestRateLimitedError). A Team can have one pending
 // request per app registration (ErrRequestPending).
 func (s *Service) Request(ctx context.Context, m tenancy.Membership, appRegistrationID, teamID uuid.UUID, justification string) (Request, error) {
 	justification, err := cleanText(justification, ErrInvalidJustification)
@@ -470,14 +467,8 @@ func (s *Service) Request(ctx context.Context, m tenancy.Membership, appRegistra
 			return err
 		}
 		window := int32(RequestWindow / time.Second)
-		recent, err := q.GetRecentClaimRequestsBy(ctx, dbq.GetRecentClaimRequestsByParams{
-			OrganizationID: m.OrgID, RequestedBy: &m.AccountID, WindowSecs: window,
-		})
-		if err != nil {
-			return fmt.Errorf("count your recent claim requests: %w", err)
-		}
-		if recent.Submitted >= RequestsPerWindow {
-			return &RequestRateLimitedError{RetryAfter: time.Duration(recent.RetryAfterSeconds) * time.Second}
+		if err := tenancy.CheckRequestBudget(ctx, q, m); err != nil {
+			return err
 		}
 		// A Team asking again for the same app registration within the
 		// window has already emailed the Organization admins.
