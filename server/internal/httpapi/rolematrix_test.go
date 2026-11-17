@@ -140,6 +140,8 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/members", expect: teamOwners},
 	{op: "DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}", variant: "another Team member", expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role", expect: teamOwners},
+	// A Team's Activity is for its Team members and Organization admins.
+	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/activity", expect: inOrg(activityNotFound, allowed, allowed, allowed)},
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/digest", expect: anyMember},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest", expect: teamOwners},
 
@@ -168,6 +170,9 @@ var roleMatrix = []matrixRow{
 
 	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations", expect: anyMember},
 	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", expect: anyMember},
+	// An app registration's Activity follows the claim: the claiming
+	// Team's members and Organization admins.
+	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity", expect: inOrg(activityNotFound, allowed, allowed, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", expect: anyMember},
 	// Notes on the Team's app registrations, their client secrets and
 	// their Rotation bindings.
@@ -195,6 +200,31 @@ var roleMatrix = []matrixRow{
 	// Organization admins deny instead.
 	{op: "POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", variant: "the Team owner's",
 		expect: inOrg(claimRequestNotFound, forbidden, allowed, forbidden)},
+
+	// Membership requests. Any member not on the Team may ask to join it;
+	// Organization admins add themselves instead. Only the Team's owners
+	// and admins decide, never the requester; only the requester cancels;
+	// to members who can't see a request, it doesn't exist. Each request
+	// is to join a fresh Team, which the Team owner and Team member
+	// personas are on.
+	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests",
+		expect: inOrg(allowed, alreadyTeamMember, alreadyTeamMember, adminCanJoinDirectly)},
+	{op: "GET /api/v1/orgs/{orgSlug}/membership-requests", expect: anyMember},
+	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", variant: "a member's",
+		expect: inOrg(membershipRequestNotFound, membershipRequestNotFound, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", variant: "own, where the persona may ask",
+		build: decideOwn("approve"), expect: inOrg(ownRequest, membershipRequestNotFound, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny", variant: "a member's",
+		expect: inOrg(membershipRequestNotFound, membershipRequestNotFound, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny", variant: "own, where the persona may ask",
+		build: decideOwn("deny"), expect: inOrg(ownRequest, membershipRequestNotFound, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel", variant: "own, where the persona may ask",
+		expect: inOrg(allowed, membershipRequestNotFound, notRequester, notRequester)},
+	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel", variant: "a member's",
+		build: func(tg target) opRequest {
+			return tg.at(http.MethodPost, "/membership-requests/"+tg.o.membersRequest().Id.String()+"/cancel", nil)
+		},
+		expect: inOrg(membershipRequestNotFound, membershipRequestNotFound, notRequester, notRequester)},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/mail-connection", expect: adminOnly},
 	{op: "PUT /api/v1/orgs/{orgSlug}/mail-connection", expect: adminOnly},
@@ -229,7 +259,22 @@ var roleMatrix = []matrixRow{
 var (
 	claimRequestNotFound = outcome{status: http.StatusNotFound, code: "claim_request_not_found"}
 	subscriptionNotFound = outcome{status: http.StatusNotFound, code: "subscription_not_found"}
+
+	membershipRequestNotFound = outcome{status: http.StatusNotFound, code: "membership_request_not_found"}
+	alreadyTeamMember         = outcome{status: http.StatusConflict, code: "already_team_member"}
+	adminCanJoinDirectly      = outcome{status: http.StatusConflict, code: "admin_can_join_directly"}
+	ownRequest                = outcome{status: http.StatusForbidden, code: "own_request"}
+	notRequester              = outcome{status: http.StatusForbidden, code: "not_requester"}
+	activityNotFound          = outcome{status: http.StatusNotFound, code: "activity_not_found"}
 )
+
+// decideOwn approves or denies the persona's own Membership request, if it
+// may ask to join a Team; otherwise a fresh member's.
+func decideOwn(action string) requestBuilder {
+	return func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/membership-requests/"+tg.ownRequest().Id.String()+"/"+action, api.DecideMembershipRequestRequest{})
+	}
+}
 
 // everyAccountGets is o for every signed-in Account, and 401 signed out.
 func everyAccountGets(o outcome) expect {
@@ -399,7 +444,7 @@ func TestRoleMatrixCoversEveryOperation(t *testing.T) {
 	// that a plain member isn't refused at that layer.
 	for _, routes := range []map[string]bool{
 		httpapi.OrgMemberRoutes, httpapi.TeamRoutes, httpapi.NoteRoutes, httpapi.ClaimRoutes,
-		httpapi.BindingRoutes, httpapi.SubscriptionRoutes, httpapi.DigestRoutes,
+		httpapi.BindingRoutes, httpapi.SubscriptionRoutes, httpapi.DigestRoutes, httpapi.MembershipRequestRoutes,
 	} {
 		for route := range routes {
 			for _, row := range roleMatrix {
@@ -545,6 +590,27 @@ func TestMemberOfTwoOrganizationsCannotMixThem(t *testing.T) {
 			t.Errorf("%s names objects in its path, but its request doesn't: build it with IDs", op)
 		}
 	}
+}
+
+// TestPromotedAdminCannotDecideOwnMembershipRequest: a member asks to join
+// a Team, then becomes an Organization admin. They still can't approve or
+// deny their own request, which stays pending; they may cancel it.
+func TestPromotedAdminCannotDecideOwnMembershipRequest(t *testing.T) {
+	s := newMatrixScene(t)
+	h, o := s.h, s.alpha
+	id := o.freshMember()
+	b := h.sessionFor(id)
+	r := o.freshMembershipRequest(b)
+	wantStatus(t, h.setRole(o.admin, o.slug, id, api.RoleAdmin), http.StatusOK)
+	before := s.state(t)
+	for _, action := range []string{"approve", "deny"} {
+		wantError(t, h.call(b, http.MethodPost, o.path("/membership-requests/"+r.Id.String()+"/"+action), api.DecideMembershipRequestRequest{}),
+			http.StatusForbidden, "own_request")
+	}
+	if after := s.state(t); after != before {
+		t.Errorf("refusing to let an admin decide their own request changed state:\nbefore %s\nafter  %s", before, after)
+	}
+	wantStatus(t, h.call(b, http.MethodPost, o.path("/membership-requests/"+r.Id.String()+"/cancel"), nil), http.StatusOK)
 }
 
 // TestRoleChangesApplyToLiveSessions demotes or removes an Account while

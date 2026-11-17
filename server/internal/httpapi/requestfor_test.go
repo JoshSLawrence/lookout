@@ -71,8 +71,11 @@ type matrixOrg struct {
 	slug, name string
 	id         uuid.UUID
 	admin      *browser
-	// members are the personas that are members of this Organization.
+	// members are the personas that are members of this Organization, and
+	// mayAsk those of them that are plain members on none of its Teams, so
+	// may ask to join one.
 	members map[persona]*browser
+	mayAsk  map[persona]bool
 	// teamOwner and teamMember hold those roles on team and on every
 	// fresh Team; teamMember may be nil. teamOwnerObjectID is the Team
 	// owner's Entra object ID, which every fresh app registration lists as
@@ -129,6 +132,7 @@ func newMatrixScene(t *testing.T) *matrixScene {
 		a.members[p.persona] = s.as[p.persona]
 	}
 	a.teamOwner, a.teamMember, a.teamOwnerObjectID = s.as[asTeamOwner], s.as[asTeamMember], ownerObjectID
+	a.mayAsk[asMember], a.mayAsk[asDual] = true, true
 
 	// Bravo's: the non-member of alpha is a plain member here, and the
 	// member of two Organizations an Organization admin and Team owner.
@@ -136,6 +140,7 @@ func newMatrixScene(t *testing.T) *matrixScene {
 	s.addMember(b, nm, api.RoleMember)
 	s.as[asNonMember] = s.browserFor(nm)
 	b.members[asNonMember] = s.as[asNonMember]
+	b.mayAsk[asNonMember] = true
 	s.addMember(b, s.as[asDual].accountID, api.RoleAdmin)
 	b.members[asDual] = s.as[asDual]
 	b.teamOwner = s.as[asDual]
@@ -157,7 +162,7 @@ func (s *matrixScene) newOrg(avery *browser, name, slug string) *matrixOrg {
 	h := s.h
 	h.t.Helper()
 	org := h.createOrg(avery, name, slug)
-	o := &matrixOrg{s: s, slug: slug, name: name, id: org.Id, members: map[persona]*browser{}}
+	o := &matrixOrg{s: s, slug: slug, name: name, id: org.Id, members: map[persona]*browser{}, mayAsk: map[persona]bool{}}
 	adminID := s.account(name+" Admin", uuid.New(), uuid.New())
 	s.addMember(o, adminID, api.RoleAdmin)
 	o.admin = s.browserFor(adminID)
@@ -245,15 +250,17 @@ func (o *matrixOrg) freshMember() uuid.UUID {
 	return id
 }
 
-// freshTeam is a new Team: the Organization admin creates it, and the
-// Team owner and Team member personas join it in those roles.
+// freshTeam is a new Team: the Team owner persona creates it, so owns it,
+// and the Team member persona joins it. The Organization admin isn't on
+// it, so acts on it only as an Organization admin.
 func (o *matrixOrg) freshTeam() api.Team {
 	h := o.s.h
 	h.t.Helper()
-	team := h.createTeam(o.admin, o.slug, o.unique(o.name+" Team"))
-	if o.teamOwner != nil {
-		wantStatus(h.t, h.addTeamMember(o.admin, o.slug, team.Id, o.teamOwner.accountID, api.TeamRoleOwner), http.StatusCreated)
+	creator := o.teamOwner
+	if creator == nil {
+		creator = o.admin
 	}
+	team := h.createTeam(creator, o.slug, o.unique(o.name+" Team"))
 	if o.teamMember != nil {
 		wantStatus(h.t, h.addTeamMember(o.admin, o.slug, team.Id, o.teamMember.accountID, api.TeamRoleMember), http.StatusCreated)
 	}
@@ -413,6 +420,33 @@ func (o *matrixOrg) freshTeamOwnerOfTeam() *browser {
 	id := o.freshMember()
 	wantStatus(h.t, h.addTeamMember(o.admin, o.slug, o.team.Id, id, api.TeamRoleOwner), http.StatusCreated)
 	return o.s.browserFor(id)
+}
+
+// freshMembershipRequest is a pending Membership request by b to join a
+// fresh Team, which the Team owner and Team member personas are on.
+func (o *matrixOrg) freshMembershipRequest(by *browser) api.MembershipRequest {
+	h := o.s.h
+	h.t.Helper()
+	team := o.freshTeam()
+	res := h.call(by, http.MethodPost, o.path("/teams/"+team.Id.String()+"/membership-requests"),
+		api.CreateMembershipRequestRequest{Message: new("I run its on-call rota")})
+	wantStatus(h.t, res, http.StatusCreated)
+	return decode[api.MembershipRequest](h.t, res)
+}
+
+// membersRequest is a pending Membership request by a fresh member, who
+// is none of the personas.
+func (o *matrixOrg) membersRequest() api.MembershipRequest {
+	return o.freshMembershipRequest(o.s.browserFor(o.freshMember()))
+}
+
+// ownRequest is a pending Membership request by the persona, if it may
+// ask to join a Team here (a plain member); otherwise by a fresh member.
+func (tg target) ownRequest() api.MembershipRequest {
+	if tg.o.mayAsk[tg.as] {
+		return tg.o.freshMembershipRequest(tg.o.members[tg.as])
+	}
+	return tg.o.membersRequest()
 }
 
 // subscriptionRequest subscribes to Expired on the Organization's claimed
@@ -620,6 +654,9 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPut, "/teams/"+tg.o.team.Id.String()+"/members/"+tg.o.freshTeamMember().String()+"/role",
 			api.SetTeamMemberRoleRequest{Role: api.TeamRoleOwner})
 	},
+	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/activity": func(tg target) opRequest {
+		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/activity", nil)
+	},
 	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/digest": func(tg target) opRequest {
 		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/digest", nil)
 	},
@@ -681,6 +718,9 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/app-registrations": orgStatic(http.MethodGet, "/app-registrations", nil),
 	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}": func(tg target) opRequest {
 		return tg.at(http.MethodGet, appPathOf(tg.o.app), nil)
+	},
+	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity": func(tg target) opRequest {
+		return tg.at(http.MethodGet, appPathOf(tg.o.app)+"/activity", nil)
 	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh": func(tg target) opRequest {
 		// A fresh one, since a refresh is rate-limited per app registration.
@@ -749,6 +789,23 @@ var requestBuilders = map[string]requestBuilder{
 			by = tg.o.admin
 		}
 		return tg.at(http.MethodPost, "/claim-requests/"+tg.o.freshClaimRequest(by).Id.String()+"/cancel", nil)
+	},
+
+	// To join a fresh Team, so nobody is already on it or asking.
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/teams/"+tg.o.freshTeam().Id.String()+"/membership-requests",
+			api.CreateMembershipRequestRequest{Message: new("I run its on-call rota")})
+	},
+	"GET /api/v1/orgs/{orgSlug}/membership-requests": orgStatic(http.MethodGet, "/membership-requests", nil),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/membership-requests/"+tg.o.membersRequest().Id.String()+"/approve", api.DecideMembershipRequestRequest{})
+	},
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/membership-requests/"+tg.o.membersRequest().Id.String()+"/deny",
+			api.DecideMembershipRequestRequest{Reason: new("The Team is full")})
+	},
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/membership-requests/"+tg.ownRequest().Id.String()+"/cancel", nil)
 	},
 
 	"GET /api/v1/orgs/{orgSlug}/mail-connection": orgStatic(http.MethodGet, "/mail-connection", nil),
