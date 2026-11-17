@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -102,11 +103,25 @@ type defTable struct {
 	Rows    []defRow
 }
 
-func newDefTable(caption string, rows ...defRow) (defTable, error) {
+// newDefTable makes a definition table of rows. An argument that isn't a
+// row is left out if it's empty, so that a template can pass an optional
+// row as (and .Hint (row "Hint" "mono" .Hint)): and returns the empty
+// .Hint, without making the row, when there's no hint.
+func newDefTable(caption string, args ...any) (defTable, error) {
+	var rows []defRow
+	for i, a := range args {
+		switch v := a.(type) {
+		case defRow:
+			rows = append(rows, v)
+		default:
+			if a != nil && !reflect.ValueOf(a).IsZero() {
+				return defTable{}, fmt.Errorf("argument %d of the definition table %q is %T %v, not a row: make it with row", i+1, caption, a, a)
+			}
+		}
+	}
 	if len(rows) == 0 {
 		return defTable{}, fmt.Errorf("the definition table %q has no rows", caption)
 	}
-	rows = slices.Clone(rows)
 	rows[0].First, rows[len(rows)-1].Last = true, true
 	return defTable{Caption: caption, Rows: rows}, nil
 }

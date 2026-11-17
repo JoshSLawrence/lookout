@@ -1,24 +1,28 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">Deleted: a superseded client secret of {{.AppRegistrationName}}</h1>
-{{if .AlreadyGone -}}
-<p>Lookout came to clean up a superseded client secret of the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}, and found it already gone from Entra, so it no longer tracks it.</p>
-{{- else if .Forced -}}
-<p>Lookout deleted a superseded client secret from the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}, as someone asked, before it expired.</p>
-{{- else -}}
-<p>Lookout deleted a superseded client secret from the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}, now that it has expired.</p>
+{{define "preheader"}}
+{{- if .AlreadyGone}}A superseded client secret of {{.AppRegistrationName}} was already gone from Entra, so Lookout no longer tracks it.
+{{- else if .Forced}}Lookout deleted a superseded client secret of {{.AppRegistrationName}}, as someone asked, before it expired.
+{{- else}}Lookout deleted a superseded client secret of {{.AppRegistrationName}}, now that it has expired.
 {{- end}}
-<table style="border-collapse:collapse;margin:16px 0;font-size:14px;">
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Client secret</td><td>{{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}</td></tr>
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Key ID</td><td><code>{{.KeyID}}</code></td></tr>
-  {{- if .Hint}}
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Hint</td><td><code>{{.Hint}}</code></td></tr>
-  {{- end}}
-  {{- if .ExpiresAt}}
-  <tr><td class="lo-fg2" style="padding:2px 12px 2px 0;color:#5c554e;">Expiry</td><td>{{date .ExpiresAt}}</td></tr>
-  {{- end}}
-</table>
-<p>The Rotation binding <strong>{{.KeyVaultSecretName}}</strong> in <code>{{.VaultURI}}</code>, for the <strong>{{.TeamName}}</strong> Team, had superseded it. Anything still using it can’t sign in with it any more: it should read the current value from that Key Vault secret.</p>
-{{if .AppRegistrationURL -}}
+{{- end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "neutral" (or (and .AlreadyGone "Already gone") "Deleted")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{- if .AlreadyGone}}
+{{template "title" (printf "A superseded client secret of %s was already gone" .AppRegistrationName)}}
+{{template "lede" (printf "Lookout came to clean up a superseded client secret of the app registration %s, claimed by the %s Team, and found it already gone from Entra, so it no longer tracks it." .AppRegistrationName .TeamName)}}
+{{- else}}
+{{template "title" (printf "A superseded client secret of %s was deleted" .AppRegistrationName)}}
+{{template "lede" (printf "Lookout deleted a superseded client secret from the app registration %s, claimed by the %s Team, %s." .AppRegistrationName .TeamName (or (and .Forced "as someone asked, before it expired") "now that it has expired"))}}
+{{- end}}
+{{template "deftable" (deftable "Superseded client secret"
+  (row "Client secret" "text" (or .DisplayName "(no display name)"))
+  (row "Key ID" "mono" .KeyID)
+  (and .Hint (row "Hint" "mono" .Hint))
+  (and .ExpiresAt (row (or (and .Forced "Expires") "Expired") "text" (date .ExpiresAt)))
+  (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
+{{template "h2" "What happens next"}}
+{{template "lede" "Anything still using it can’t sign in with it any more: it should read the current value from the Rotation binding’s Key Vault secret."}}
+{{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}
 {{- end}}

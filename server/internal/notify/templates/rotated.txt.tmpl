@@ -9,7 +9,8 @@ The new client secret (key ID {{.NewKeyID}}) is in the Key Vault secret
 {{if .SupersededKeyID}}
 The client secret it replaced (key ID {{.SupersededKeyID}}) is superseded: it
 stays valid until it expires, so anything still using it keeps working
-until then. Make sure everything reads the new value from Key Vault.
+until then, and Lookout then deletes it. Make sure everything reads the new
+value from Key Vault.
 {{end}}{{if .AppRegistrationURL}}
 Open the app registration:
 

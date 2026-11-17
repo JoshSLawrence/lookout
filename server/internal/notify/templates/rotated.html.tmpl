@@ -1,11 +1,21 @@
-{{define "content" -}}
-<h1 style="margin:0 0 16px;font-size:20px;">Rotated: {{.AppRegistrationName}}</h1>
-<p>Lookout {{if .Forced}}rotated, as someone asked,{{else}}rotated{{end}} the client secret of the app registration <strong>{{.AppRegistrationName}}</strong> in {{.OrganizationName}}, for the <strong>{{.TeamName}}</strong> Team.</p>
-<p>The new client secret (key ID <code>{{.NewKeyID}}</code>) is in the Key Vault secret <strong>{{.KeyVaultSecretName}}</strong> in <code>{{.VaultURI}}</code>. It expires {{date .ExpiresAt}}.</p>
-{{if .SupersededKeyID -}}
-<p>The client secret it replaced (key ID <code>{{.SupersededKeyID}}</code>) is superseded: it stays valid until it expires, so anything still using it keeps working until then. Make sure everything reads the new value from Key Vault.</p>
+{{define "preheader"}}The new client secret of {{.AppRegistrationName}} is in the Key Vault secret {{.KeyVaultSecretName}}, and expires on {{date .ExpiresAt}}.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "success" (or (and .Forced "Rotated on request") "Rotated")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{template "title" (printf "A client secret of %s was rotated" .AppRegistrationName)}}
+{{template "lede" (printf "%s the client secret of the app registration %s, claimed by the %s Team, into the Key Vault secret %s." (or (and .Forced "As someone asked, Lookout rotated") "Lookout rotated") .AppRegistrationName .TeamName .KeyVaultSecretName)}}
+{{template "deftable" (deftable "New client secret"
+  (row "New key ID" "mono" .NewKeyID)
+  (row "Expires" "text" (date .ExpiresAt))
+  (and .SupersededKeyID (row "Superseded key ID" "mono" .SupersededKeyID))
+  (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
+{{template "h2" "What happens next"}}
+{{- if .SupersededKeyID}}
+{{template "lede" "Anything that reads the value from the Key Vault secret gets the new one. The client secret it replaced is superseded: it stays valid until it expires, so anything still using it keeps working until then, and Lookout then deletes it. Make sure everything reads the new value from Key Vault."}}
+{{- else}}
+{{template "lede" "Anything that reads the value from the Key Vault secret gets the new one."}}
 {{- end}}
-{{if .AppRegistrationURL -}}
+{{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}
 {{- end}}

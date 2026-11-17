@@ -371,13 +371,13 @@ The partials in `templates/components.html.tmpl`, which every kind's HTML is par
 <h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">What happens next</h2>
 ```
 
-**Definition table**: `{{template "deftable" (deftable "Client secret" (row "Client secret" "text" .DisplayName) (row "Key ID" "mono" .KeyID) (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}`. The caption names the table for screen readers and is hidden by size, not `display:none`, which they skip too. The first and last rows get 10 px of padding outside them, the others 4 px.
+**Definition table**: `{{template "deftable" (deftable "Client secret" (row "Client secret" "text" .DisplayName) (row "Key ID" "mono" .KeyID) (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}`. The caption names the table for screen readers and is hidden by size, not `display:none`, which they skip too. The first and last rows get 10 px of padding outside them, the others 4 px. An optional row is `(and .Hint (row "Hint" "mono" .Hint))`: `and` returns the empty `.Hint` without making the row, and `deftable` leaves an empty argument out (anything else that isn't a row fails the render).
 
 ```html
 <table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#f4f2ee;border:1px solid #e4e1dc;border-radius:10px;border-collapse:separate;" bgcolor="#f4f2ee">
   <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">Client secret</caption>
   <tr>
-    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:104px;padding:10px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Client secret</th>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:10px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Client secret</th>
     <td valign="top" class="lo-fg" style="padding:10px 14px 4px 0;font-size:14px;line-height:20px;color:#1c1917;word-break:break-word;overflow-wrap:anywhere;">payroll-prod</td>
   </tr>
   <tr>

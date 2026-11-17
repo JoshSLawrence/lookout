@@ -7,7 +7,7 @@ A client secret of the app registration {{.AppRegistrationName}} in
 Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
 Key ID: {{.KeyID}}
 {{if .Hint}}Hint: {{.Hint}}
-{{end}}Expiry: {{date .ExpiresAt}}
+{{end}}Expires: {{date .ExpiresAt}}
 
 What happens next: it's unmanaged, so Lookout won't replace it, and anything
 still using it can't sign in with it once it expires.

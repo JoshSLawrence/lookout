@@ -39,7 +39,8 @@ after layout.html.tmpl and before its own template.
     A definition table: a data table on surface-2, a caption only screen
     readers read, and a <th scope="row"> label per row. A row's kind is
     text (body text), mono (an ID, broken anywhere to fit) or
-    strong-with-sub (bold, over a mono line in fg-2).
+    strong-with-sub (bold, over a mono line in fg-2). An optional row is
+    (and .Hint (row "Hint" "mono" .Hint)): left out when .Hint is empty.
 
   {{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
     A note in a tone's soft fill. The title may be ""; the body keeps its
@@ -106,7 +107,7 @@ screen readers skip too. */}}
   <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">{{.Caption}}</caption>
   {{- range .Rows}}
   <tr>
-    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:104px;padding:{{if .First}}10px{{else}}4px{{end}} 8px {{if .Last}}10px{{else}}4px{{end}} 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">{{.Label}}</th>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:{{if .First}}10px{{else}}4px{{end}} 8px {{if .Last}}10px{{else}}4px{{end}} 14px;font-size:12px;line-height:20px;font-weight:500;color:#6f685f;text-align:left;word-break:break-word;overflow-wrap:anywhere;">{{.Label}}</th>
     {{- if eq .Kind "mono"}}
     <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#1c1917;word-break:break-all;">{{.Value}}</td>
     {{- else if eq .Kind "strong-with-sub"}}

@@ -10,7 +10,8 @@ import (
 // TestLifecycleTemplates renders each scheduled event's email: each names
 // the app registration and the client secret by display name, key ID and
 // hint, says when it expires and what happens next, links to the app
-// registration's page, and escapes what Entra or people chose in HTML.
+// registration's page, and escapes what Entra or people chose in HTML. The
+// HTML's eyebrow pill says the status in its tone, from render's clock.
 func TestLifecycleTemplates(t *testing.T) {
 	expires := time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC)
 	rotates := expires.Add(-30 * 24 * time.Hour)
@@ -30,25 +31,43 @@ func TestLifecycleTemplates(t *testing.T) {
 	}
 	unclaimed := unmanaged
 	unclaimed.TeamName = ""
+	expiringSoon := unmanaged
+	expiringSoon.ExpiresAt = sampleNow.Add(5 * 24 * time.Hour)
+	expired := unmanaged
+	expired.ExpiresAt = sampleNow.Add(-2 * time.Hour)
 
 	for _, c := range []struct {
+		name    string
 		kind    Kind
 		data    any
 		subject string
 		says    []string
+		// pill is the eyebrow pill's tone and text.
+		pill [2]string
 	}{
-		{KindHeadsUp, headsUp, "Heads-up: a client secret of Payroll <API> rotates on 2 Nov 2026",
-			[]string{"2 Nov 2026, 09:30 UTC", "payroll-client-secret", "superseded"}},
-		{KindDeletionWarning, managed, "Deletion warning: a superseded client secret of Payroll <API> is deleted on 2 Dec 2026",
-			[]string{"cleanup deletes it", "payroll-client-secret"}},
-		{KindExpiryWarning, unmanaged, "Expiry warning: a client secret of Payroll <API> expires on 2 Dec 2026",
-			[]string{"unmanaged", "A Team owner of"}},
-		{KindExpiryWarning, unclaimed, "Expiry warning: a client secret of Payroll <API> expires on 2 Dec 2026",
-			[]string{"unmanaged", "is unclaimed"}},
-		{KindExpired, unmanaged, "Expired: a client secret of Payroll <API>",
-			[]string{"never deletes unmanaged client secrets"}},
+		{"heads-up", KindHeadsUp, headsUp, "Heads-up: a client secret of Payroll <API> rotates on 2 Nov 2026",
+			[]string{"2 Dec 2026, 09:30 UTC", "2 Nov 2026, 09:30 UTC", "payroll-client-secret", "superseded"},
+			[2]string{"info", "Rotates on 2 Nov 2026"}},
+		{"heads-up soon", KindHeadsUp, managed, "Heads-up: a client secret of Payroll <API> rotates soon",
+			[]string{"2 Dec 2026, 09:30 UTC", "payroll-client-secret", "superseded"},
+			[2]string{"info", "Rotates soon"}},
+		{"deletion warning", KindDeletionWarning, managed, "Deletion warning: a superseded client secret of Payroll <API> is deleted on 2 Dec 2026",
+			[]string{"2 Dec 2026, 09:30 UTC", "cleanup deletes it", "payroll-client-secret"},
+			[2]string{"warning", "Deletes on 2 Dec 2026"}},
+		{"expiry warning", KindExpiryWarning, unmanaged, "Expiry warning: a client secret of Payroll <API> expires on 2 Dec 2026",
+			[]string{"2 Dec 2026, 09:30 UTC", "unmanaged", "A Team owner of"},
+			[2]string{"warning", "Expires in 16 days"}},
+		{"expiry warning unclaimed", KindExpiryWarning, unclaimed, "Expiry warning: a client secret of Payroll <API> expires on 2 Dec 2026",
+			[]string{"2 Dec 2026, 09:30 UTC", "unmanaged", "is unclaimed"},
+			[2]string{"warning", "Expires in 16 days"}},
+		{"expiry warning under 7 days", KindExpiryWarning, expiringSoon, "Expiry warning: a client secret of Payroll <API> expires on 21 Nov 2026",
+			[]string{"21 Nov 2026, 09:46 UTC", "unmanaged", "A Team owner of"},
+			[2]string{"danger", "Expires in 5 days"}},
+		{"expired", KindExpired, expired, "Expired: a client secret of Payroll <API>",
+			[]string{"16 Nov 2026, 07:46 UTC", "never deletes unmanaged client secrets"},
+			[2]string{"danger", "Expired"}},
 	} {
-		t.Run(string(c.kind), func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			raw, err := json.Marshal(c.data)
 			if err != nil {
 				t.Fatal(err)
@@ -60,7 +79,7 @@ func TestLifecycleTemplates(t *testing.T) {
 			if msg.Subject != c.subject {
 				t.Errorf("subject = %q, want %q", msg.Subject, c.subject)
 			}
-			for _, want := range append([]string{"payroll-prod", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", "2 Dec 2026, 09:30 UTC", url}, c.says...) {
+			for _, want := range append([]string{"payroll-prod", "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "Ab1", url}, c.says...) {
 				if !strings.Contains(msg.Text, want) {
 					t.Errorf("text doesn't say %q:\n%s", want, msg.Text)
 				}
@@ -68,8 +87,15 @@ func TestLifecycleTemplates(t *testing.T) {
 					t.Errorf("HTML doesn't say %q:\n%s", want, msg.HTML)
 				}
 			}
+			tone, text := c.pill[0], c.pill[1]
+			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {
+				t.Errorf("HTML has no %s pill %q:\n%s", tone, text, msg.HTML)
+			}
 			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "Payroll &lt;API&gt;") {
 				t.Errorf("the app registration's name isn't escaped in HTML only:\n%s", msg.HTML)
+			}
+			if strings.Contains(msg.HTML, "<code") {
+				t.Errorf("HTML has a <code> element: IDs belong in the definition table:\n%s", msg.HTML)
 			}
 		})
 	}

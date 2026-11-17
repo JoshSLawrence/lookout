@@ -13,7 +13,7 @@ before it expired.
 Client secret: {{if .DisplayName}}{{.DisplayName}}{{else}}(no display name){{end}}
 Key ID: {{.KeyID}}
 {{if .Hint}}Hint: {{.Hint}}
-{{end}}{{if .ExpiresAt}}Expiry: {{date .ExpiresAt}}
+{{end}}{{if .ExpiresAt}}{{if .Forced}}Expires{{else}}Expired{{end}}: {{date .ExpiresAt}}
 {{end}}
 The Rotation binding {{.KeyVaultSecretName}} in {{.VaultURI}}, for the
 {{.TeamName}} Team, had superseded it. Anything still using it can't sign in

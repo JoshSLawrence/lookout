@@ -34,6 +34,10 @@ type galleryData struct {
 	Hostile, HostileShort, HostileMultiline, URL string
 	In12Days, In7Days, In6Days                   time.Time
 	In36Hours, In20Minutes, Ago                  time.Time
+
+	// Absent is an optional value that isn't there, so its definition
+	// table row is left out.
+	Absent string
 }
 
 // hostileText has what HTML must escape.
@@ -250,6 +254,8 @@ func TestComponentArguments(t *testing.T) {
 		{`{{template "deftable" (deftable "c" (row "Writes to" "strong-with-sub" "x"))}}`, `takes a value and one sub line`},
 		{`{{template "deftable" (deftable "c" (row "Key ID" "mono" "x" "y"))}}`, `takes one value, not a sub line too`},
 		{`{{template "deftable" (deftable "c")}}`, `the definition table "c" has no rows`},
+		{`{{template "deftable" (deftable "c" (and "" (row "Hint" "mono" "")))}}`, `the definition table "c" has no rows`},
+		{`{{template "deftable" (deftable "c" "Key ID")}}`, `argument 1 of the definition table "c" is string Key ID, not a row`},
 	} {
 		_, err := renderContent(t, "arguments", `{{define "content"}}`+c.content+`{{end}}`, nil)
 		if err == nil || !strings.Contains(err.Error(), c.err) {
