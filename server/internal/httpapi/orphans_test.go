@@ -234,8 +234,11 @@ func TestSweepDeletesOrphans(t *testing.T) {
 	if got := countsOf(d.Since)["Orphaned client secrets deleted"]; got != 1 {
 		t.Errorf("the digest counts %d orphaned client secrets deleted, want 1: %+v", got, d.Since)
 	}
-	if !slices.Contains(itemsOf(d.Since), "Orphan deleted: Contoso HR Portal") {
-		t.Errorf("since the last digest: %v", itemsOf(d.Since))
+	// Deleted, so nothing about it needs attention.
+	for _, a := range attentionOf(d) {
+		if strings.HasPrefix(a, "Orphaned client secret:") {
+			t.Errorf("a deleted orphan needs attention: %v", attentionOf(d))
+		}
 	}
 }
 
@@ -390,8 +393,17 @@ func TestSweepReportsOrphans(t *testing.T) {
 		t.Fatalf("sent %d digests, want Payments'", n)
 	}
 	d := h.digestData(notify.KindTeamDigest)[0]
-	if !slices.Contains(itemsOf(d.Since), "Orphaned client secret: Contoso HR Portal") || countsOf(d.Since)["Orphaned client secrets found"] != 1 {
-		t.Errorf("since the last digest: %v, %v", itemsOf(d.Since), countsOf(d.Since))
+	if countsOf(d.Since)["Orphaned client secrets found"] != 1 {
+		t.Errorf("since the last digest: %v", countsOf(d.Since))
+	}
+	// Left in Entra under Report only, it needs attention until someone
+	// deletes it.
+	found := false
+	for _, a := range attentionOf(d) {
+		found = found || (strings.HasPrefix(a, "Orphaned client secret: Contoso HR Portal (") && strings.HasSuffix(a, ", still in Entra)"))
+	}
+	if !found {
+		t.Errorf("needs attention: %v, want the orphan left in Entra", attentionOf(d))
 	}
 
 	// Switching to Delete deletes it on the next cleanup run, telling no one.

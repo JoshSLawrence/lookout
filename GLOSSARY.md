@@ -169,7 +169,7 @@ _Avoid_: Watch, follow, alert rule
 An Account or Team that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
 
 **Digest**:
-A scheduled summary email covering what happened since the last one and what is due before the next. It is always complete, so it lists events even if people were already emailed about them, and it is separate from Subscriptions. It can also be sent on demand, to its recipients or only to the person sending it, without moving its schedule: the next scheduled one still covers everything since the last scheduled one.
+A scheduled summary email: it lists what needs attention now, then summarises, as counts that link to Lookout, what happened since the last one and what is due before the next. It is always complete, so it counts events even if people were already emailed about them, and it is separate from Subscriptions. It can also be sent on demand, to its recipients or only to the person sending it, without moving its schedule: the next scheduled one still covers everything since the last scheduled one.
 _Avoid_: Report, newsletter
 
 **Team digest**:

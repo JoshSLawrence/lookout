@@ -40,6 +40,10 @@ func tone(component, name string) (toneView, error) {
 type pillView struct {
 	toneView
 	Text string
+	// URL, if set, makes the text a link, underlined in the pill's own
+	// colour, such as a digest's count linking to what it counts. Only
+	// pill-td links it.
+	URL string
 }
 
 func newPill(name, text string) (pillView, error) {

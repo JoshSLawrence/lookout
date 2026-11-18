@@ -726,7 +726,7 @@ export interface paths {
          *     one goes; `self` only to the signed-in Account. It doesn't change
          *     the schedule: the next scheduled digest still goes out on time and
          *     covers everything since the last scheduled one. It works while the
-         *     digest is off: then it covers up to the past week, lists what's due
+         *     digest is off: then it covers up to the past week, counts what's due
          *     in the next 7 days, and says its schedule is off. It sends even
          *     when there's nothing to report. Its footer says who sent it on demand. It's
          *     audited. Each Account may send 10 digests an hour in an
@@ -1106,7 +1106,7 @@ export interface paths {
          *     what's due before the next. `self` sends it to the signed-in
          *     Account alone, which any member can, whether or not they receive
          *     it; until they opt in, its schedule is off, so it covers up to the
-         *     past week, lists what's due in the next 7 days, and is in the
+         *     past week, counts what's due in the next 7 days, and is in the
          *     Organization's time zone. `recipients` sends it to every
          *     member who receives it, each their own as it would be due for them
          *     now, which only Organization admins can. It doesn't change the
@@ -2782,7 +2782,7 @@ export interface components {
             timeZone: components["schemas"]["TimeZoneName"];
             /**
              * Format: date-time
-             * @description When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
+             * @description When the next Team digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
              */
             nextDigestAt: string | null;
             /** @description Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin. */
@@ -2803,7 +2803,7 @@ export interface components {
             timeZone: components["schemas"]["TimeZoneName"];
             /**
              * Format: date-time
-             * @description When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
+             * @description When the next Organization digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
              */
             nextDigestAt: string | null;
             /**

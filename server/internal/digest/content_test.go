@@ -2,8 +2,8 @@ package digest
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -27,10 +27,10 @@ func TestCountsHaveTones(t *testing.T) {
 	}
 }
 
-// TestOrphanItems covers how a digest lists orphaned client secrets: found
-// and left in Entra, or deleted from it, each once by key ID, saying which
-// and what to do.
-func TestOrphanItems(t *testing.T) {
+// TestOrphanKeys: a digest counts each orphaned client secret once, by
+// its key ID within its app registration, found and left in Entra or
+// deleted from it.
+func TestOrphanKeys(t *testing.T) {
 	raw, err := json.Marshal(notify.OrphanData{
 		OrganizationName: "Contoso", AppRegistrationName: "Payroll API", TeamName: "Payments",
 		KeyID: "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f", DisplayName: "Lookout: payroll 2026-11-14",
@@ -38,32 +38,80 @@ func TestOrphanItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for kind, want := range map[notify.Kind]struct{ what, says string }{
-		notify.KindOrphanReported: {"Orphaned client secret", "still in Entra: delete it there"},
-		notify.KindOrphanDeleted:  {"Orphan deleted", "Deleted the orphaned client secret"},
-	} {
-		disc, item, err := sinceItem(kind, raw)
+	for _, kind := range []notify.Kind{notify.KindOrphanReported, notify.KindOrphanDeleted} {
+		app, disc, err := sinceKey(kind, raw)
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}
-		if item.What != want.what || item.AppRegistrationName != "Payroll API" || item.TeamName != "Payments" ||
-			!strings.Contains(item.Detail, want.says) || !strings.Contains(item.Detail, "Lookout: payroll 2026-11-14 (key ID 5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f)") {
-			t.Errorf("%s: %+v", kind, item)
+		if app != "Payroll API" || disc != "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f" {
+			t.Errorf("%s: counted by %q and %q, want its app registration and key ID", kind, app, disc)
 		}
-		if !strings.HasSuffix(disc, "|5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f") {
-			t.Errorf("%s: an item is told apart by %q, not its key ID", kind, disc)
-		}
+	}
+	if _, _, err := sinceKey(notify.KindHeadsUp, raw); err == nil {
+		t.Error("a digest counts Heads-ups")
 	}
 }
 
-// TestOrphanListURL covers where "Since the last digest" links when it
-// lists orphaned client secrets: to those with orphaned client secrets when
-// that's all it lists, and never to managed app registrations when one is
-// on a connection's app registration, which no Team claims.
+// TestSinceLinks covers where "Since the last digest" links, for each
+// count and to see everything: a Team digest to the Team's Activity, an
+// Organization admin's to the audit log filtered to the action and the
+// period's days in the digest's time zone, and both to the master list
+// for expiries, which the audit log doesn't record; a plain member's to
+// the master list, filtered as closely as fits.
+func TestSinceLinks(t *testing.T) {
+	const base = "https://lookout.contoso.example"
+	s := &Scheduler{baseURL: base}
+	team := uuid.New()
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	period := func(tg target) target {
+		tg.periodStart = time.Date(2026, 11, 15, 20, 0, 0, 0, time.UTC) // 16 Nov in Tokyo
+		tg.periodEnd = time.Date(2026, 11, 16, 20, 0, 0, 0, time.UTC)   // 17 Nov in Tokyo
+		return tg
+	}
+	teamDigest := period(target{orgSlug: "contoso", teamID: &team, teamName: "Payments"})
+	admin := period(target{orgSlug: "contoso", admin: true})
+	member := period(target{orgSlug: "contoso"})
+	rotations, expired := sinceKinds[0], sinceKinds[3]
+	activity := base + "/o/contoso/teams/" + team.String() + "?tab=activity"
+	for _, c := range []struct {
+		what string
+		got  string
+		want string
+	}{
+		{"a Team digest's rotations", s.sinceCountURL(teamDigest, rotations, tokyo), activity},
+		{"a Team digest's expiries", s.sinceCountURL(teamDigest, expired, tokyo),
+			base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry&teamId=" + team.String()},
+		{"an admin's rotations", s.sinceCountURL(admin, rotations, tokyo),
+			base + "/o/contoso/audit?action=rotation_binding.rotated&from=2026-11-16&to=2026-11-17"},
+		{"an admin's expiries", s.sinceCountURL(admin, expired, tokyo),
+			base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry"},
+		{"a member's rotations", s.sinceCountURL(member, rotations, tokyo),
+			base + "/o/contoso/app-registrations?managed=true&sort=nextExpiry"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: links to %q, want %q", c.what, c.got, c.want)
+		}
+	}
+	if got, label := s.sinceListURL(teamDigest, nil, nil, false, tokyo); got != activity || label != "See the Payments Team’s Activity" {
+		t.Errorf("a Team digest sees everything at %q, %q", got, label)
+	}
+	if got, label := s.sinceListURL(admin, nil, nil, false, tokyo); got != base+"/o/contoso/audit?from=2026-11-16&to=2026-11-17" || label != "See the audit log" {
+		t.Errorf("an admin sees everything at %q, %q", got, label)
+	}
+}
+
+// TestOrphanListURL covers where a plain member's "Since the last digest"
+// links to see everything when it counts orphaned client secrets: to those
+// with orphaned client secrets when that's all it counts, and never to
+// managed app registrations when one is on a connection's app
+// registration, which no Team claims.
 func TestOrphanListURL(t *testing.T) {
 	s := &Scheduler{baseURL: "https://lookout.contoso.example"}
 	team := uuid.New()
-	org := target{orgSlug: "contoso", admin: true}
+	org := target{orgSlug: "contoso"}
 	found := notify.DigestCount{Label: orphanedCount, Count: 1}
 	rotated := notify.DigestCount{Label: "Rotations", Count: 1}
 	for _, c := range []struct {
@@ -75,7 +123,7 @@ func TestOrphanListURL(t *testing.T) {
 		{"only orphans found", []notify.DigestCount{found}, true,
 			"https://lookout.contoso.example/o/contoso/app-registrations?hasOrphanedClientSecrets=true&sort=nextExpiry"},
 		{"an orphan on a connection's app registration, and a rotation", []notify.DigestCount{rotated, found}, true,
-			"https://lookout.contoso.example/o/contoso/audit"},
+			"https://lookout.contoso.example/o/contoso/teams"},
 		{"an orphan on a claimed app registration, and a rotation", []notify.DigestCount{rotated, found}, false,
 			"https://lookout.contoso.example/o/contoso/app-registrations?managed=true&sort=nextExpiry&teamId=" + team.String()},
 	} {
@@ -83,7 +131,7 @@ func TestOrphanListURL(t *testing.T) {
 		if !c.unclaimed {
 			teams[team] = true
 		}
-		if got, _ := s.sinceListURL(org, c.counts, teams, c.unclaimed); got != c.want {
+		if got, _ := s.sinceListURL(org, c.counts, teams, c.unclaimed, time.UTC); got != c.want {
 			t.Errorf("%s: links to %q, want %q", c.what, got, c.want)
 		}
 	}

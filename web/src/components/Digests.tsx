@@ -159,7 +159,7 @@ function NextDigest({ at }: { at: string | null }) {
         "It’s off."
       ) : (
         <>
-          The next one is due <Time at={at} />, unless it would be empty.
+          The next one is due <Time at={at} />, unless it would have nothing to report.
         </>
       )}
     </p>
@@ -288,7 +288,7 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
     <Card
       region
       title="Team digest"
-      description="A summary email to every Team member: what happened to this Team’s claimed app registrations since the last one, and what’s due before the next. It lists everything, even what people were already emailed about. An empty digest isn’t sent."
+      description="A summary email to every Team member: what needs attention in this Team’s claimed app registrations, then how much happened to them since the last one and how much is due before the next, each count linking to Lookout. It counts everything, even what people were already emailed about. It isn’t sent when there’s nothing to count and nothing needs attention."
     >
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
@@ -457,7 +457,7 @@ export function OrganizationDigestSection({ me }: { me: Me }) {
       region
       className="mt-4"
       title="Organization digest"
-      description="A summary email of a whole Organization, sent only to you: what happened since the last one, and what’s due before the next. It’s off until you opt in. An empty digest isn’t sent."
+      description="A summary email of a whole Organization, sent only to you: what needs attention, then how much happened since the last one and how much is due before the next, each count linking to Lookout. It’s off until you opt in. It isn’t sent when there’s nothing to count and nothing needs attention."
     >
       <Field label="Digest of" className="max-w-xs">
         <Select

@@ -2127,7 +2127,7 @@ type OrganizationDigest struct {
 	// Cadence How often a digest goes out, if at all.
 	Cadence DigestCadence `json:"cadence"`
 
-	// NextDigestAt When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
+	// NextDigestAt When the next Organization digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
 	// Recipients For an Organization admin, who can send it now to all of them,
@@ -2823,7 +2823,7 @@ type TeamDigest struct {
 	// CanManage Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin.
 	CanManage bool `json:"canManage"`
 
-	// NextDigestAt When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
+	// NextDigestAt When the next Team digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
 	// Recipients How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address.

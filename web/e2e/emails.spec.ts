@@ -64,7 +64,8 @@ const screenshotted = [
   "membership_request_denied", // neutral pill and callout
   "invitation_long_name", // long names in the header, title and table
   "hostile_names", // names HTML must escape
-  "team_digest_more", // the worst-case digest: counts, items, more, skipped
+  "team_digest_busy", // the worst-case digest: more needing attention than it lists, big counts, skipped
+  "team_digest_all_clear", // nothing needs attention
   "organization_digest", // another time zone, Teams named per item
 ];
 

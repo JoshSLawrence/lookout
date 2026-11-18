@@ -272,7 +272,8 @@ func samples() []sample {
 		// the <title>, the article's label, the header and the footer.
 		{"hostile_names", KindMailConnectionTest, TestData{OrganizationName: hostileOrg, SentBy: `Alex "Al" <Morgan> & co`}},
 		{"team_digest", KindTeamDigest, sampleDigest()},
-		{"team_digest_more", KindTeamDigest, moreDigest()},
+		{"team_digest_busy", KindTeamDigest, busyDigest()},
+		{"team_digest_all_clear", KindTeamDigest, allClearDigest()},
 		{"team_digest_empty", KindTeamDigest, emptyDigest()},
 		{"team_digest_unreadable", KindTeamDigest, unreadableDigest()},
 		{"organization_digest", KindOrganizationDigest, organizationDigest()},
@@ -341,52 +342,63 @@ func sampleReason(s sample) Reason {
 	}
 }
 
-// digestItem is an item of a sample digest, about an app registration
-// claimed by team, which only an Organization digest names.
-func digestItem(what string, when time.Time, app, team, detail string) DigestItem {
-	return DigestItem{What: what, At: when, AppRegistrationName: app, TeamName: team, Detail: detail, URL: sampleAppRegURL}
+// Sample digest links: the Payments Team's page and its Activity, the
+// audit log, and the master list.
+const (
+	sampleTeamURL         = sampleBaseURL + "/o/contoso/teams/1"
+	sampleTeamActivityURL = sampleTeamURL + "?tab=activity"
+	sampleAuditURL        = sampleBaseURL + "/o/contoso/audit"
+	sampleMasterListURL   = sampleBaseURL + "/o/contoso/app-registrations"
+)
+
+// attentionItem is a line of a sample digest's Needs attention, about an
+// app registration claimed by team, which only an Organization digest
+// names.
+func attentionItem(what, app, team, detail string, at time.Time, atIs string, danger bool) DigestAttentionItem {
+	return DigestAttentionItem{What: what, Name: app, TeamName: team, Detail: detail, At: at, AtIs: atIs, URL: sampleAppRegURL, Danger: danger}
 }
 
-// sampleDigest is a weekly Team digest with something in each section,
-// listing all of it, as package digest words it.
+// sampleAttention is what needs attention in the sample Team digest: a
+// failing Rotation binding and an unmanaged client secret expiring before
+// the next digest.
+func sampleAttention() *DigestAttention {
+	return &DigestAttention{Items: []DigestAttentionItem{
+		attentionItem("Rotation failing", "Ledger Export", "", "Key Vault secret ledger-export", at(-1, -2), AttentionSince, true),
+		attentionItem("Client secret expiring", "Fabrikam Connector", "", "fabrikam-sync, unmanaged", at(4, 0), AttentionExpires, false),
+	}}
+}
+
+// sampleDigest is a weekly Team digest with something in each section, as
+// package digest words and links it.
 func sampleDigest() DigestData {
 	d := emptyDigest()
+	d.Attention = sampleAttention()
 	d.Since = DigestSection{
-		Total:  5,
-		Counts: []DigestCount{{Label: "Rotations", Count: 3}, {Label: "Cleanups", Count: 1}, {Label: "Rotation failures", Count: 1}},
-		Items: []DigestItem{
-			digestItem("Rotated", at(0, -2), "Ledger Export", "",
-				"Rotated into the Key Vault secret ledger-export in "+sampleVaultURI+". The new client secret has key ID "+sampleKeyID+"."),
-			digestItem("Rotation failed", at(-1, -2), "Ledger Export", "",
-				"Rotation into the Key Vault secret ledger-export in "+sampleVaultURI+" has failed 3 times in a row, so the Rotation binding is failing: "+
-					"Key Vault answered 403 Forbidden: the Entra connection can't set secrets in this vault."),
-			digestItem("Cleaned up", at(-3, 0), "Payroll API", "",
-				"Deleted the superseded client secret payroll-prod (key ID "+sampleOldKeyID+") of the Key Vault secret payroll-client-secret from Entra once it expired."),
-			digestItem("Rotated", at(-5, 0), "Fabrikam Connector", "",
-				"Rotated into the Key Vault secret fabrikam-sync in "+sampleVaultURI+". The new client secret has key ID "+sampleKeyID+"."),
-			digestItem("Rotated", at(-6, 0), "Payroll API", "",
-				"Rotated into the Key Vault secret payroll-client-secret in "+sampleVaultURI+". The new client secret has key ID "+sampleKeyID+"."),
+		Total: 5,
+		Counts: []DigestCount{
+			{Label: "Rotations", Count: 3, URL: sampleTeamActivityURL},
+			{Label: "Cleanups", Count: 1, URL: sampleTeamActivityURL},
+			{Label: "Rotation failures", Count: 1, URL: sampleTeamActivityURL},
 		},
-		ListURL: sampleTeamListURL + "&managed=true&sort=nextExpiry", ListLabel: "Open the master list",
+		ListURL: sampleTeamActivityURL, ListLabel: "See the Payments Team’s Activity",
 	}
 	d.Upcoming = DigestSection{
-		Total:  2,
-		Counts: []DigestCount{{Label: "Scheduled rotations", Count: 1}, {Label: "Unmanaged client secrets expiring", Count: 1}},
-		Items: []DigestItem{
-			digestItem("Rotation", at(2, 0), "Payroll API", "",
-				"Lookout rotates the Key Vault secret payroll-client-secret in "+sampleVaultURI+": its current client secret payroll-prod (key ID "+
-					sampleKeyID+") expires on 2 Dec 2026."),
-			digestItem("Expiry", at(4, 0), "Fabrikam Connector", "",
-				"The unmanaged client secret fabrikam-sync (key ID "+sampleOldKeyID+") expires. No Rotation binding manages it."),
+		Total: 2,
+		Counts: []DigestCount{
+			{Label: "Scheduled rotations", Count: 1, URL: sampleTeamListURL + "&expiringWithinDays=17&managed=true&sort=nextExpiry"},
+			{Label: "Unmanaged client secrets expiring", Count: 1, URL: sampleTeamListURL + "&expiringWithinDays=5&hasUnmanagedClientSecrets=true&sort=nextExpiry"},
 		},
-		ListURL: sampleTeamListURL + "&expiringWithinDays=5&sort=nextExpiry", ListLabel: "Open the master list",
+		ListURL: sampleTeamListURL + "&expiringWithinDays=17&sort=nextExpiry", ListLabel: "Open the master list",
 	}
 	return d
 }
 
-// sampleTeamActivityURL is the Payments Team's Activity, where a Team
-// digest points for the events it couldn't read.
-const sampleTeamActivityURL = sampleBaseURL + "/o/contoso/teams/1?tab=activity"
+// allClearDigest is the sample Team digest when nothing needs attention.
+func allClearDigest() DigestData {
+	d := sampleDigest()
+	d.Attention = &DigestAttention{Items: []DigestAttentionItem{}}
+	return d
+}
 
 // unreadableDigest is a Team digest whose only news is an event it
 // couldn't read: it's sent, so the count isn't lost.
@@ -396,62 +408,88 @@ func unreadableDigest() DigestData {
 	return d
 }
 
-// moreDigest is a Team digest with more in each section than it lists,
-// and events it couldn't read.
-func moreDigest() DigestData {
+// busyDigest is a Team digest of a busy week: more needs attention than
+// it lists, every count is large, and it left out events it couldn't
+// read.
+func busyDigest() DigestData {
 	d := sampleDigest()
-	d.Since.Total, d.Since.More, d.Since.Skipped, d.Since.SkippedURL = 31, 26, 2, sampleTeamActivityURL
-	d.Since.Counts = []DigestCount{{Label: "Rotations", Count: 29}, {Label: "Cleanups", Count: 1}, {Label: "Rotation failures", Count: 1}}
-	d.Upcoming.Total, d.Upcoming.More = 28, 26
-	d.Upcoming.Counts = []DigestCount{{Label: "Scheduled rotations", Count: 2}, {Label: "Unmanaged client secrets expiring", Count: 26}}
+	d.Attention = &DigestAttention{
+		Items: []DigestAttentionItem{
+			attentionItem("Broken binding", "HR Portal", "", "Key Vault secret hr-portal-client-secret", at(-2, 0), AttentionSince, true),
+			attentionItem("Rotation failing", "Ledger Export", "", "Key Vault secret ledger-export", at(-1, -2), AttentionSince, true),
+			attentionItem("Client secret expired", "Legacy Reporting", "", "reporting-2025, unmanaged", at(-3, 0), AttentionExpired, true),
+			attentionItem("Deleted in Entra", "Fabrikam Connector", "", "Key Vault secret fabrikam-sync, paused", at(-1, 0), AttentionSince, false),
+			attentionItem("Orphaned client secret", "Payroll API", "", "Lookout: payroll 2026-11-14, still in Entra", at(-4, 0), AttentionSince, false),
+		},
+		More:    3,
+		MoreURL: sampleTeamListURL + "&sort=nextExpiry", MoreLabel: "Open the Payments Team’s app registrations",
+	}
+	d.Since.Total, d.Since.Skipped, d.Since.SkippedURL = 512, 2, sampleTeamActivityURL
+	d.Since.Counts = []DigestCount{
+		{Label: "Rotations", Count: 480, URL: sampleTeamActivityURL},
+		{Label: "Cleanups", Count: 21, URL: sampleTeamActivityURL},
+		{Label: "Rotation failures", Count: 4, URL: sampleTeamActivityURL},
+		{Label: "Expired client secrets", Count: 3, URL: sampleTeamListURL + "&hasExpiredClientSecrets=true&sort=nextExpiry"},
+		{Label: "Broken bindings", Count: 1, URL: sampleTeamActivityURL},
+		{Label: "Deleted in Entra", Count: 1, URL: sampleTeamActivityURL},
+		{Label: "Orphaned client secrets found", Count: 2, URL: sampleTeamActivityURL},
+	}
+	d.Upcoming.Total = 86
+	d.Upcoming.Counts = []DigestCount{
+		{Label: "Scheduled rotations", Count: 60, URL: sampleTeamListURL + "&expiringWithinDays=17&managed=true&sort=nextExpiry"},
+		{Label: "Cleanups", Count: 20, URL: sampleTeamListURL + "&expiringWithinDays=7&managed=true&sort=nextExpiry"},
+		{Label: "Unmanaged client secrets expiring", Count: 6, URL: sampleTeamListURL + "&expiringWithinDays=7&hasUnmanagedClientSecrets=true&sort=nextExpiry"},
+	}
 	return d
 }
 
 // organizationDigest is a daily Organization digest for an Organization
-// admin, whose items name their Teams, in a time zone other than UTC, and
-// which points to the audit log for an event it couldn't read.
+// admin, whose lines name their Teams, with a connection problem, in a
+// time zone other than UTC, and which links to the audit log, filtered,
+// and points there for an event it couldn't read.
 func organizationDigest() DigestData {
 	d := emptyDigest()
 	d.TeamName, d.Cadence, d.TimeZone = "", "daily", "America/New_York"
 	d.PeriodStart, d.NextDigestAt = at(-1, 0), at(1, 0)
 	d.SettingsURL = sampleBaseURL + "/account"
+	conn := DigestAttentionItem{What: "Sync failing", Name: "Contoso", Detail: "Entra connection", At: at(0, -5), AtIs: AttentionSince,
+		URL: sampleBaseURL + "/o/contoso/entra-tenants", Danger: true}
+	d.Attention = &DigestAttention{Items: []DigestAttentionItem{
+		conn,
+		attentionItem("Broken binding", "Ledger Export", "Finance", "Key Vault secret ledger-export", at(0, -4), AttentionSince, true),
+		attentionItem("Client secret expired", "Legacy Reporting", "", "reporting-2025, unmanaged", at(0, -9), AttentionExpired, true),
+	}}
+	audit := func(action string) string {
+		return sampleAuditURL + "?action=" + action + "&from=2026-11-15&to=2026-11-16"
+	}
 	d.Since = DigestSection{
 		Total: 4,
-		Counts: []DigestCount{{Label: "Rotations", Count: 1}, {Label: "Expired client secrets", Count: 1},
-			{Label: "Broken bindings", Count: 1}, {Label: "Deleted in Entra", Count: 1}},
-		Items: []DigestItem{
-			digestItem("Rotated", at(0, -1), "Payroll API", "Payments",
-				"Rotated into the Key Vault secret payroll-client-secret in "+sampleVaultURI+". The new client secret has key ID "+sampleKeyID+"."),
-			digestItem("Broken binding", at(0, -4), "Ledger Export", "Finance",
-				"The current client secret (key ID "+sampleOldKeyID+") of the Key Vault secret ledger-export is gone from Entra, so the Rotation binding is broken."),
-			digestItem("Expired", at(0, -9), "Legacy Reporting", "",
-				"The unmanaged client secret reporting-2025 (key ID "+sampleOldKeyID+") expired."),
-			digestItem("Deleted in Entra", at(0, -20), "Fabrikam Connector", "Payments",
-				"Deleted in Entra, so its Rotation bindings are paused: fabrikam-sync in "+sampleVaultURI+". Unless it's restored, Lookout drops it on 16 Dec 2026."),
+		Counts: []DigestCount{
+			{Label: "Rotations", Count: 1, URL: audit("rotation_binding.rotated")},
+			{Label: "Expired client secrets", Count: 1, URL: sampleMasterListURL + "?hasExpiredClientSecrets=true&sort=nextExpiry"},
+			{Label: "Broken bindings", Count: 1, URL: audit("rotation_binding.broken")},
+			{Label: "Deleted in Entra", Count: 1, URL: audit("rotation_binding.paused")},
 		},
-		ListURL: sampleBaseURL + "/o/contoso/audit", ListLabel: "Open the audit log",
+		ListURL: sampleAuditURL + "?from=2026-11-15&to=2026-11-16", ListLabel: "See the audit log",
 		Skipped:    1,
-		SkippedURL: sampleBaseURL + "/o/contoso/audit",
+		SkippedURL: sampleAuditURL,
 	}
 	d.Upcoming = DigestSection{
-		Total:  1,
-		Counts: []DigestCount{{Label: "Cleanups", Count: 1}},
-		Items: []DigestItem{
-			digestItem("Cleanup", at(0, 6), "Payroll API", "Payments",
-				"Cleanup deletes the superseded client secret payroll-prod (key ID "+sampleOldKeyID+") of the Key Vault secret payroll-client-secret from Entra when it expires."),
-		},
-		ListURL: sampleBaseURL + "/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry", ListLabel: "Open the master list",
+		Total:   1,
+		Counts:  []DigestCount{{Label: "Cleanups", Count: 1, URL: sampleMasterListURL + "?expiringWithinDays=1&managed=true&sort=nextExpiry"}},
+		ListURL: sampleMasterListURL + "?expiringWithinDays=1&sort=nextExpiry", ListLabel: "Open the master list",
 	}
 	return d
 }
 
-// emptyDigest is a weekly Team digest with nothing in either section.
+// emptyDigest is a weekly Team digest with nothing in any section.
 func emptyDigest() DigestData {
 	return DigestData{
 		OrganizationName: "Contoso", TeamName: "Payments", Cadence: "weekly", TimeZone: "Europe/London",
 		PeriodStart: at(-7, 0), PeriodEnd: sampleNow, NextDigestAt: at(7, 0),
-		Since:       DigestSection{Counts: []DigestCount{}, Items: []DigestItem{}},
-		Upcoming:    DigestSection{Counts: []DigestCount{}, Items: []DigestItem{}},
-		SettingsURL: sampleBaseURL + "/o/contoso/teams/1",
+		Attention:   &DigestAttention{Items: []DigestAttentionItem{}},
+		Since:       DigestSection{Counts: []DigestCount{}},
+		Upcoming:    DigestSection{Counts: []DigestCount{}},
+		SettingsURL: sampleTeamURL,
 	}
 }
