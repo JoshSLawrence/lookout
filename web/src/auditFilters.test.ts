@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { auditRangeError, isFiltered, toAuditQuery, validateAuditSearch } from "./auditFilters";
+import {
+  auditRangeError,
+  earliestToDay,
+  isFiltered,
+  toAuditQuery,
+  validateAuditSearch,
+} from "./auditFilters";
 
 const id = "7E7E7E7E-0000-4000-8000-000000000001";
 
@@ -68,6 +74,25 @@ describe("since and until", () => {
     expect(
       auditRangeError({ since: "2026-11-22T23:00:00.000Z", until: "2026-11-15T23:00:00.000Z" }),
     ).toMatch(/ends before it starts/);
+  });
+
+  it("refuses a mixed range whose To date ends before the link's since", () => {
+    // Since mid-15 Dec in the browser's time zone; To 10 Dec ends at the
+    // start of 11 Dec, before it.
+    const since = new Date(2026, 11, 15, 12).toISOString();
+    expect(auditRangeError({ since, to: "2026-12-10" })).toMatch(/ends before it starts/);
+    expect(auditRangeError({ since, to: "2026-12-15" })).toBeNull();
+    expect(auditRangeError({ from: "2026-12-20", until: since })).toMatch(/ends before it starts/);
+  });
+});
+
+describe("earliestToDay", () => {
+  it("is the From date, or the day a link's since falls on", () => {
+    expect(
+      earliestToDay({ from: "2026-12-01", since: new Date(2026, 11, 15, 12).toISOString() }),
+    ).toBe("2026-12-01");
+    expect(earliestToDay({ since: new Date(2026, 11, 15, 12).toISOString() })).toBe("2026-12-15");
+    expect(earliestToDay({})).toBeUndefined();
   });
 });
 

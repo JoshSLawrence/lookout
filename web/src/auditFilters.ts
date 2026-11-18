@@ -96,9 +96,25 @@ export function isFiltered(f: AuditFilters): boolean {
 
 /** Why the date range can't be asked for, if it can't. */
 export function auditRangeError(f: AuditFilters): string | null {
-  if (f.since && f.until && f.until <= f.since)
-    return "The period ends before it starts. Clear it, or choose dates.";
-  return f.from && f.to && f.to < f.from ? "Choose a To date on or after the From date." : null;
+  // The bounds the API is asked for, however they were set: a link's exact
+  // moments, the date pickers' days, or one of each.
+  const q = toAuditQuery(f);
+  if (!q.from || !q.to || q.to > q.from) return null;
+  return f.since || f.until
+    ? "The period ends before it starts. Clear it, or choose dates."
+    : "Choose a To date on or after the From date.";
+}
+
+/**
+ * The first day the To picker may offer: the From date, or the day, in
+ * the browser's time zone, that a link's since falls on.
+ */
+export function earliestToDay(f: AuditFilters): string | undefined {
+  if (f.from) return f.from;
+  if (!f.since) return undefined;
+  const d = new Date(f.since);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /**

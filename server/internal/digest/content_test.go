@@ -102,6 +102,27 @@ func TestSinceLinks(t *testing.T) {
 	}
 }
 
+// TestPeriodFiltersCoverThePeriod: a link's period, to the millisecond,
+// covers the digest's, to the microsecond, as an on-demand digest's is:
+// since rounds down and until up, and an exact millisecond stays as it is.
+func TestPeriodFiltersCoverThePeriod(t *testing.T) {
+	tg := target{
+		periodStart: time.Date(2026, 11, 16, 8, 0, 0, 123_456_000, time.UTC),
+		periodEnd:   time.Date(2026, 11, 17, 9, 30, 15, 987_654_321, time.UTC),
+	}
+	v := periodFilters(tg, nil)
+	if got, want := v.Get("since"), "2026-11-16T08:00:00.123Z"; got != want {
+		t.Errorf("since %q, want %q", got, want)
+	}
+	if got, want := v.Get("until"), "2026-11-17T09:30:15.988Z"; got != want {
+		t.Errorf("until %q, want %q", got, want)
+	}
+	tg.periodEnd = time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
+	if got, want := periodFilters(tg, nil).Get("until"), "2026-11-17T09:30:00.000Z"; got != want {
+		t.Errorf("until %q, want %q", got, want)
+	}
+}
+
 // TestOrphanListURL covers where a plain member's "Since the last digest"
 // links to see everything when it counts orphaned client secrets: to those
 // with orphaned client secrets when that's all it counts, and never to

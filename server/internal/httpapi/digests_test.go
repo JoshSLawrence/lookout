@@ -134,13 +134,18 @@ func attentionOf(d notify.DigestData) []string {
 }
 
 // periodQuery is the filters a digest's count of action links to: the
-// action, and exactly the digest's period.
+// action, and the digest's period, its start rounded down to the
+// millisecond and its end up.
 func periodQuery(d notify.DigestData, action string) string {
 	const ms = "2006-01-02T15:04:05.000Z07:00"
+	end := d.PeriodEnd.UTC()
+	if down := end.Truncate(time.Millisecond); down.Before(end) {
+		end = down.Add(time.Millisecond)
+	}
 	return url.Values{
 		"action": {action},
 		"since":  {d.PeriodStart.UTC().Truncate(time.Millisecond).Format(ms)},
-		"until":  {d.PeriodEnd.UTC().Truncate(time.Millisecond).Format(ms)},
+		"until":  {end.Format(ms)},
 	}.Encode()
 }
 
@@ -1287,6 +1292,14 @@ func TestTeamDigestCountLinksOpenFilteredActivity(t *testing.T) {
 		t.Fatalf("sent %d digests", n)
 	}
 	d := h.lastDigest(notify.KindTeamDigest)
+	// A rotation of the Team's after the period: the next digest's, which
+	// the link's period leaves out.
+	h.exec(`INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id,
+			app_registration_id, team_id, entra_tenant_id, created_at)
+		SELECT organization_id, NULL, 'system', 'rotation_binding.rotated', 'rotation_binding', $2::text,
+			app_registration_id, team_id, entra_tenant_id, $3
+		FROM audit_entries WHERE action = 'rotation_binding.rotated' AND team_id = $1 LIMIT 1`,
+		o.payments.Id, uuid.NewString(), d.PeriodEnd.Add(time.Hour))
 	var link string
 	for _, c := range d.Since.Counts {
 		if c.Label == "Rotations" {
@@ -1302,7 +1315,12 @@ func TestTeamDigestCountLinksOpenFilteredActivity(t *testing.T) {
 	}
 	// The page asks for since and until as the API's from and to.
 	q := u.Query()
-	filters := url.Values{"action": {q.Get("action")}, "from": {q.Get("since")}, "to": {q.Get("until")}}
+	filters := url.Values{}
+	for param, query := range map[string]string{"action": "action", "since": "from", "until": "to"} {
+		if v := q.Get(param); v != "" {
+			filters.Set(query, v)
+		}
+	}
 	res := h.call(o.blake, http.MethodGet, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/activity?"+filters.Encode(), nil)
 	wantStatus(t, res, http.StatusOK)
 	page := decode[apiAuditPage](t, res)
@@ -1314,11 +1332,22 @@ func TestTeamDigestCountLinksOpenFilteredActivity(t *testing.T) {
 			t.Errorf("the filtered Activity lists %s at %s, outside the count", e.Action, e.At)
 		}
 	}
-	// Without the filters, it lists more than the rotations.
+	// Without the filters, it lists more than the rotations, the one after
+	// the period among them.
 	res = h.call(o.blake, http.MethodGet, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/activity", nil)
 	wantStatus(t, res, http.StatusOK)
-	if all := decode[apiAuditPage](t, res); len(all.Entries) <= len(page.Entries) {
+	all := decode[apiAuditPage](t, res)
+	if len(all.Entries) <= len(page.Entries) {
 		t.Errorf("the unfiltered Activity has %d entries, the filtered %d", len(all.Entries), len(page.Entries))
+	}
+	after := 0
+	for _, e := range all.Entries {
+		if e.Action == "rotation_binding.rotated" && !e.At.Before(d.PeriodEnd) {
+			after++
+		}
+	}
+	if after != 1 {
+		t.Errorf("the unfiltered Activity has %d rotations after the period, want the one", after)
 	}
 }
 

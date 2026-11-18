@@ -162,36 +162,53 @@ test("a link opens a Team's Activity filtered, as a Team digest's count does", a
   const teamURL = new URL(page.url());
   teamURL.search = "";
 
-  // Avery makes the Team digest daily: an audited change of its own.
+  // Avery makes the Team digest daily at 06:30, then at 07:45: two
+  // audited changes of the same action.
   await page.getByRole("tab", { name: "Digest" }).click();
   const digest = page.getByRole("form", { name: "Team digest" });
-  await digest.getByRole("combobox", { name: "How often" }).selectOption("daily");
-  await digest.getByLabel("Time of day").fill("06:30");
-  await digest.getByRole("button", { name: "Save" }).click();
-  await expect(digest.getByRole("button", { name: "Save" })).toBeDisabled();
+  const setDigest = async (time: string) => {
+    await digest.getByRole("combobox", { name: "How often" }).selectOption("daily");
+    await digest.getByLabel("Time of day").fill(time);
+    await digest.getByRole("button", { name: "Save" }).click();
+    await expect(digest.getByRole("button", { name: "Save" })).toBeDisabled();
+  };
+  await setDigest("06:30");
+  // When the first was recorded, by the server's clock.
+  const teamId = teamURL.pathname.split("/").at(-1) ?? "";
+  const res = await page.request.get(
+    `/api/v1/orgs/${org.slug}/teams/${teamId}/activity?action=team.digest_changed`,
+  );
+  expect(res.ok()).toBe(true);
+  const first = ((await res.json()) as { entries: { at: string }[] }).entries[0]?.at ?? "";
+  expect(first).not.toBe("");
+  await setDigest("07:45");
 
-  // A link to the Activity, filtered to that action and an exact period
-  // around now, as a digest's count links.
-  const now = Date.now();
+  // A link to the Activity, filtered to that action and a period that
+  // starts just after the first change, as a digest's count links: the
+  // second change only, by period, and not the Team's creation, by action.
   const link = new URL(teamURL);
   link.search = new URLSearchParams({
     tab: "activity",
     action: "team.digest_changed",
-    since: new Date(now - 60 * 60 * 1000).toISOString(),
-    until: new Date(now + 60 * 60 * 1000).toISOString(),
+    since: new Date(Date.parse(first) + 1).toISOString(),
+    until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
   }).toString();
   await page.goto(link.toString());
   const table = page.getByRole("table", { name: `Activity of ${team}` });
-  await expect(table.getByRole("row", { name: /Set the Team digest/ })).toBeVisible();
+  const second = table.getByRole("row", { name: /Set the Team digest .* daily at 07:45/ });
+  const earlier = table.getByRole("row", { name: /Set the Team digest .* daily at 06:30/ });
+  await expect(second).toBeVisible();
+  await expect(earlier).toHaveCount(0);
   await expect(table.getByRole("row", { name: /Created the Team/ })).toHaveCount(0);
   const filters = page.getByRole("search", { name: `Filter the Activity of ${team}` });
   await expect(filters.getByRole("list", { name: "Filters" })).toContainText("Since");
 
   // A reload keeps the filters; clearing them shows everything.
   await page.reload();
-  await expect(table.getByRole("row", { name: /Set the Team digest/ })).toBeVisible();
-  await expect(table.getByRole("row", { name: /Created the Team/ })).toHaveCount(0);
+  await expect(second).toBeVisible();
+  await expect(earlier).toHaveCount(0);
   await filters.getByRole("button", { name: "Clear filters" }).click();
   await expect(page).toHaveURL(/\?tab=activity$/);
+  await expect(earlier).toBeVisible();
   await expect(table.getByRole("row", { name: /Created the Team/ })).toBeVisible();
 });

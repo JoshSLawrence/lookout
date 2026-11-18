@@ -21,6 +21,19 @@ describe("validateTeamSearch", () => {
     });
   });
 
+  it("drops the Team filter, which the Team's Activity fixes and offers no way to clear", () => {
+    expect(
+      validateTeamSearch({
+        tab: "activity",
+        teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+        group: "rotation",
+      }),
+    ).toEqual({ tab: "activity", group: "rotation" });
+    expect(
+      activityFilters({ tab: "activity", teamId: "7e7e7e7e-0000-4000-8000-000000000001" }),
+    ).toEqual({});
+  });
+
   it("drops filters with another tab, and everything with an unknown one", () => {
     expect(validateTeamSearch({ tab: "members", group: "rotation" })).toEqual({ tab: "members" });
     expect(validateTeamSearch({ tab: "nope", group: "rotation" })).toEqual({});

@@ -4,7 +4,7 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "
 
 import type { AuditActionGroup } from "../api/client";
 import { appRegistrationQuery, appRegistrationSearchQuery, teamQuery } from "../api/queries";
-import { auditRangeError, type AuditFilters } from "../auditFilters";
+import { auditRangeError, earliestToDay, type AuditFilters } from "../auditFilters";
 import { auditActionLabel, auditGroupLabel } from "../labels";
 import { TeamSearch } from "./TeamSearch";
 import { Button, Field, Input, cx, linkStyles } from "./ui";
@@ -179,7 +179,7 @@ export function AuditFilterBar({
           <Input
             type="date"
             value={filters.to ?? ""}
-            min={filters.from}
+            min={earliestToDay(filters)}
             onChange={(e) => {
               set({ to: e.target.value || undefined, until: undefined });
             }}

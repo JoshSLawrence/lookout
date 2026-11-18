@@ -445,9 +445,20 @@ func periodFilters(t target, filters url.Values) url.Values {
 	for k, vs := range filters {
 		v[k] = vs
 	}
+	// The link's moments are to the millisecond, and the period's to the
+	// microsecond, as an on-demand digest's ends now: since rounds down and
+	// until up, so the link never leaves out what the digest counted.
 	v.Set("since", t.periodStart.UTC().Truncate(time.Millisecond).Format(momentFormat))
-	v.Set("until", t.periodEnd.UTC().Truncate(time.Millisecond).Format(momentFormat))
+	v.Set("until", ceilMillisecond(t.periodEnd.UTC()).Format(momentFormat))
 	return v
+}
+
+// ceilMillisecond is t rounded up to the millisecond.
+func ceilMillisecond(t time.Time) time.Time {
+	if down := t.Truncate(time.Millisecond); down.Before(t) {
+		return down.Add(time.Millisecond)
+	}
+	return t
 }
 
 // skippedURL is where the people t goes to can see the events it couldn't
