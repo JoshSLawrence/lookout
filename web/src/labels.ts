@@ -466,7 +466,10 @@ export function describeAuditEntry(e: AuditEntry): string {
   }
 }
 
-/** Whose Subscription an audit entry is about: a Team's, or the actor's own. */
+/**
+ * Whose Subscription an audit entry is about: the actor's own, or, in an entry
+ * from when Teams had Subscriptions, a Team's.
+ */
 function subscriber(d: Record<string, unknown>): string {
   return text(d, "subscriber") === "team" ? ` for the Team ${text(d, "team")}` : "";
 }

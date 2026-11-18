@@ -162,11 +162,11 @@ Something that happens to a client secret that people can be emailed about: **He
 Someone the owning Team chooses to notify. By default this is every Team member, plus any extra addresses a Team owner adds.
 
 **Subscription**:
-A saved rule that belongs to an Account or a Team and chooses notification events by Entra tenant, Team, app registration, client secret and whether something is managed. Lookout matches it against each event when the event happens, and it decides which events its owner receives but never when they happen.
-_Avoid_: Watch, follow, alert rule
+A saved rule that belongs to an Account and chooses notification events by Entra tenant, Team, app registration, client secret and whether something is managed. Lookout matches it against each event when the event happens, and it decides which events its owner receives but never when they happen. Teams have no Subscriptions: a Team takes on app registrations by claiming them, and anyone who wants other email sets up their own Subscription.
+_Avoid_: Watch, follow, alert rule, Team Subscription
 
 **Subscriber**:
-An Account or Team that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
+An Account that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
 
 **Digest**:
 A scheduled summary email: it lists what needs attention now, then summarises, as counts that link to Lookout, what happened since the last one and what is due before the next. It is always complete, so it counts events even if people were already emailed about them, and it is separate from Subscriptions. It can also be sent on demand, to its recipients or only to the person sending it, without moving its schedule: the next scheduled one still covers everything since the last scheduled one.

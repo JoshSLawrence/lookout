@@ -418,14 +418,14 @@ var isolationEndpoints = []isolationEndpoint{
 		return out
 	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}", subscriptionOn).with(func(from, to *orgFixture) []attack {
-		// Nor reach another's Subscription, even its Team's.
+		// Nor reach another Organization's Subscription through your own.
 		return []attack{{
-			path: "/api/v1/orgs/" + from.slug + "/subscriptions/" + to.teamSubscriptionID.String(),
+			path: "/api/v1/orgs/" + from.slug + "/subscriptions/" + to.subscriptionID.String(),
 			body: subscriptionOn(from), want: []int{http.StatusNotFound},
 		}}
 	}),
 	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}", nil).with(func(from, to *orgFixture) []attack {
-		return []attack{{path: "/api/v1/orgs/" + from.slug + "/subscriptions/" + to.teamSubscriptionID.String(), want: []int{http.StatusNotFound}}}
+		return []attack{{path: "/api/v1/orgs/" + from.slug + "/subscriptions/" + to.subscriptionID.String(), want: []int{http.StatusNotFound}}}
 	}),
 	{
 		// Previewing a rule that names another Organization's objects finds
@@ -439,29 +439,6 @@ var isolationEndpoints = []isolationEndpoint{
 			return out
 		},
 	},
-	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", nil),
-	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", subscriptionOn).with(func(from, to *orgFixture) []attack {
-		var out []attack
-		for _, b := range crossOrgRules(to) {
-			out = append(out, attack{path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/subscriptions", body: b,
-				want: []int{http.StatusNotFound}})
-		}
-		return out
-	}),
-	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", subscriptionOn).with(func(from, to *orgFixture) []attack {
-		// Your own Team doesn't reach another Organization's Team's
-		// Subscription.
-		return []attack{{
-			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/subscriptions/" + to.teamSubscriptionID.String(),
-			body: subscriptionOn(from), want: []int{http.StatusNotFound},
-		}}
-	}),
-	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", nil).with(func(from, to *orgFixture) []attack {
-		return []attack{{
-			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/subscriptions/" + to.teamSubscriptionID.String(),
-			want: []int{http.StatusNotFound},
-		}}
-	}),
 	{
 		method: http.MethodPut, path: "/api/v1/me/default-organization",
 		attacks: func(_, to *orgFixture) []attack {
@@ -638,9 +615,9 @@ type orgFixture struct {
 	// the app registration's default.
 	bindingID                  uuid.UUID
 	vaultURI, keyVaultSecretID string
-	// The Organization admin's own Subscription, and the Team's, each on
-	// the claimed app registration.
-	subscriptionID, teamSubscriptionID uuid.UUID
+	// The Organization admin's own Subscription, on the claimed app
+	// registration.
+	subscriptionID uuid.UUID
 }
 
 // subscriptionOn is a Subscription to Expired on the fixture's claimed app
@@ -677,7 +654,7 @@ func (f *orgFixture) secrets() []string {
 		f.joinTeamID.String(), f.joinTeamName, f.membershipRequestID.String(), f.joinMessage(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
-		f.subscriptionID.String(), f.teamSubscriptionID.String(),
+		f.subscriptionID.String(),
 	}
 }
 
@@ -810,13 +787,10 @@ func TestOrganizationIsolation(t *testing.T) {
 			api.CreateClaimRequestRequest{TeamId: f.teamID, Justification: f.justification()})
 		wantStatus(t, res, http.StatusCreated)
 		f.claimRequestID = decode[api.ClaimRequest](t, res).Id
-		// Its admin subscribes, and so does its Team.
+		// Its admin subscribes.
 		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/subscriptions", subscriptionOn(f))
 		wantStatus(t, res, http.StatusCreated)
 		f.subscriptionID = decode[api.Subscription](t, res).Id
-		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/teams/"+f.teamID.String()+"/subscriptions", subscriptionOn(f))
-		wantStatus(t, res, http.StatusCreated)
-		f.teamSubscriptionID = decode[api.Subscription](t, res).Id
 	}
 	// Each binding's first rotation, which emails its Team.
 	for id, err := range h.rotateAll() {

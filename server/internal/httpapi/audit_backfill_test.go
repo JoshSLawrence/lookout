@@ -76,7 +76,7 @@ func TestAuditBackfill(t *testing.T) {
 		string(audit.BindingCreated):           audit.RelAppRegistration | audit.RelTeam | audit.RelEntraTenant,
 		string(audit.BindingRotated):           audit.RelAppRegistration | audit.RelTeam | audit.RelEntraTenant,
 		string(audit.NoteEdited):               audit.RelAppRegistration | audit.RelEntraTenant,
-		string(audit.SubscriptionCreated):      audit.RelTeam,
+		string(audit.SubscriptionCreated):      0,
 		string(audit.OrganizationCreated):      0,
 		string(audit.AppRegistrationDropped):   audit.RelAppRegistration | audit.RelEntraTenant,
 		string(audit.ClaimRequestSubmitted):    audit.RelAppRegistration | audit.RelTeam | audit.RelEntraTenant,

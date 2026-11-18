@@ -166,9 +166,10 @@ func (e *env) reasons(id uuid.UUID) map[string]string {
 // TestRecipientReasons: each recipient path records why it reached the
 // person, and a person reached by several gets the first path's reason, in
 // Resolvers' order: explicit addresses, Organization admins, Team owners,
-// Team members, then Subscribers, their own Subscription before a Team's.
-// The email's footer says it, in both parts, and never what a
-// Subscription matches.
+// Team members, then Subscribers. The email's footer says it, in both
+// parts, and never what a Subscription matches. A Team has no
+// Subscriptions, so being on a Team reaches nobody beyond the Team the
+// event names.
 func TestRecipientReasons(t *testing.T) {
 	e := newEnv(t)
 	e.setMailConnection()
@@ -185,10 +186,10 @@ func TestRecipientReasons(t *testing.T) {
 	e.member(payments, dana)
 	ledger := e.team(org, frank)
 	e.member(ledger, gina)
-	paymentsName, ledgerName := e.teamName(payments), e.teamName(ledger)
+	paymentsName := e.teamName(payments)
 
 	// An app registration Payments claims, which Dana's and Gina's own
-	// Subscriptions match, and Ledger's.
+	// Subscriptions match.
 	tenant := uuid.New()
 	if _, err := e.pool.Exec(ctx, `INSERT INTO entra_tenants (tenant_id, organization_id, display_name, client_id, client_secret_key_version, client_secret_ciphertext)
 		VALUES ($1, $2, 'Contoso', gen_random_uuid(), 1, '\x00')`, tenant, org); err != nil {
@@ -203,9 +204,9 @@ func TestRecipientReasons(t *testing.T) {
 		app, org, payments); err != nil {
 		t.Fatal(err)
 	}
-	for _, sub := range []struct{ account, team *uuid.UUID }{{account: &dana}, {account: &gina}, {team: &ledger}} {
-		if _, err := e.pool.Exec(ctx, `INSERT INTO subscriptions (organization_id, account_id, team_id, event_kinds, app_registration_name_pattern)
-			VALUES ($1, $2, $3, ARRAY['rotation_failed'], 'Payroll*')`, org, sub.account, sub.team); err != nil {
+	for _, account := range []uuid.UUID{dana, gina} {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO subscriptions (organization_id, account_id, event_kinds, app_registration_name_pattern)
+			VALUES ($1, $2, ARRAY['rotation_failed'], 'Payroll*')`, org, account); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -222,8 +223,8 @@ func TestRecipientReasons(t *testing.T) {
 
 	// Every path at once. Blake is a named address and a Team member: the
 	// address comes first. Dana is a Team member with a Subscription; Gina
-	// is on a subscribing Team, with a Subscription of her own; Frank only
-	// on the subscribing Team.
+	// is on another Team, Ledger, with a Subscription of her own; Frank,
+	// Ledger's Team owner, has none, so nothing reaches him.
 	got := deliver(notify.Event{
 		Kind: notify.KindRotationFailed, Addresses: []string{"erin@fabrikam.example", "BLAKE@contoso.example"},
 		OrganizationAdmins: true, TeamMembersOf: &payments, AppRegistrationID: &app,
@@ -235,7 +236,6 @@ func TestRecipientReasons(t *testing.T) {
 		"avery@contoso.example": "organization_admin",
 		"dana@contoso.example":  "team_member/" + paymentsName,
 		"gina@contoso.example":  "subscription",
-		"frank@contoso.example": "subscription/" + ledgerName,
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("reasons = %v, want %v", got, want)
@@ -262,7 +262,6 @@ func TestRecipientReasons(t *testing.T) {
 	for to, says := range map[string]string{
 		"dana@contoso.example":  "because you’re a member of the " + paymentsName + " Team. Ask a Team owner to change the " + paymentsName + " Team’s Recipients.",
 		"gina@contoso.example":  "because one of your Subscriptions matched it.",
-		"frank@contoso.example": "because a Subscription of the " + ledgerName + " Team, which you’re a member of, matched it.",
 		"erin@fabrikam.example": "because a Team owner of the " + paymentsName + " Team added this address to its Recipients.",
 		"avery@contoso.example": "because you’re an Organization admin of Contoso.",
 	} {

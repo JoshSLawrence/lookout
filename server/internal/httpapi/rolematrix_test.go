@@ -286,10 +286,6 @@ var roleMatrix = []matrixRow{
 	{op: "DELETE /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}", variant: "another member's", build: othersSubscription(http.MethodDelete),
 		expect: inOrg(subscriptionNotFound, subscriptionNotFound, subscriptionNotFound, subscriptionNotFound)},
 	{op: "POST /api/v1/orgs/{orgSlug}/subscription-preview", expect: anyMember},
-	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", expect: teamOwners},
-	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", expect: teamOwners},
-	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", expect: teamOwners},
-	{op: "DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", expect: teamOwners},
 
 	{op: "GET /api/v1/platform/organizations", expect: operatorsOnly},
 	{op: "POST /api/v1/platform/organizations", expect: operatorsOnly},
@@ -627,7 +623,7 @@ func (o *matrixOrg) secrets() []string {
 		o.id.String(), o.name, o.memberID.String(), o.team.Id.String(), o.team.Name,
 		o.tenant.TenantID.String(), o.tenantName, o.app.Id.String(), o.app.DisplayName,
 		o.binding.Id.String(), o.binding.KeyVaultSecretName, o.vaultURI, o.mail.SenderMailbox,
-		o.memberSubscriptionID.String(), o.teamSubscriptionID.String(),
+		o.memberSubscriptionID.String(),
 	}
 }
 

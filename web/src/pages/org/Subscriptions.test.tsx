@@ -48,8 +48,6 @@ const payments: Team = {
 function subscription(over: Partial<Subscription> = {}): Subscription {
   return {
     id: "5b5b5b5b-0000-4000-8000-000000000001",
-    subscriber: "account",
-    teamId: null,
     eventKinds: ["expiry_warning", "expired"],
     rule: {
       entraTenantIds: [tenant.tenantId],
@@ -316,7 +314,7 @@ describe("My Subscriptions", () => {
   });
 });
 
-describe("a Team's Subscriptions", () => {
+describe("a Team page", () => {
   /** What the Team page's rail loads. */
   function useTeamRail(canManage: boolean) {
     server.use(
@@ -333,38 +331,28 @@ describe("a Team's Subscriptions", () => {
     );
   }
 
-  it("are a Team settings tab for those who manage the Team", async () => {
+  it("has no Subscriptions tab, even for those who manage the Team: Teams have no Subscriptions", async () => {
     useOrg();
     useTeamRail(true);
     server.use(
       handlers.team(payments),
       handlers.teamMembers({ members: [] }),
       handlers.members({ members: [] }),
-      handlers.teamSubscriptions({
-        subscriptions: [
-          subscription({
-            subscriber: "team",
-            teamId: payments.id,
-            eventKinds: ["rotated"],
-            rule: { teamIds: [payments.id] },
-            names: { [payments.id]: "Payments" },
-          }),
-        ],
-      }),
     );
-    renderApp(`/o/contoso/teams/${payments.id}`);
-    await userEvent.click(await screen.findByRole("tab", { name: /^Subscriptions/ }));
-    const panel = screen.getByRole("tabpanel", { name: /^Subscriptions/ });
-    expect(
-      await within(panel).findByRole("listitem", { name: "Subscription 1" }),
-    ).toHaveTextContent("Team: Payments");
+    renderApp(`/o/contoso/teams/${payments.id}?tab=subscriptions`);
+    // An old link to the tab opens Members.
+    expect(await screen.findByRole("tab", { name: /^Members/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("tab", { name: /^Subscriptions/ })).not.toBeInTheDocument();
     // The Subscribe shortcut pre-fills the member's own Subscription.
     expect(
       screen.getByRole("link", { name: "Subscribe to Payments’s app registrations" }),
     ).toHaveAttribute("href", expect.stringContaining("/o/contoso/subscriptions?"));
   });
 
-  it("aren't shown to a Team member who can't manage the Team", async () => {
+  it("has no Subscriptions tab for a Team member who can't manage the Team", async () => {
     useOrg();
     useTeamRail(false);
     server.use(

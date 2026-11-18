@@ -428,7 +428,6 @@ describe("the Team page", () => {
       handlers.teamMembers({ members: [] }),
       handlers.members({ members: [] }),
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
-      handlers.teamSubscriptions({ subscriptions: [] }),
       handlers.teamDigest({
         cadence: "weekly",
         time: "08:00",

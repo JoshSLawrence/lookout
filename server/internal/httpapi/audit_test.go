@@ -57,11 +57,11 @@ func newAuditFixture(t *testing.T) *auditFixture {
 			t.Fatalf("rotate binding %s: %v", id, err)
 		}
 	}
-	// Blake joins the Team, which edits the app registration's Note and
-	// subscribes to it.
+	// Blake joins the Team, edits the app registration's Note and
+	// subscribes himself to it.
 	wantStatus(t, h.addTeamMember(f.avery, "contoso", f.payments, f.blake.accountID, api.TeamRoleMember), http.StatusCreated)
 	wantStatus(t, h.setNote(f.blake, "contoso", app.Id, nil, "Owned by payroll.", 0), http.StatusOK)
-	wantStatus(t, h.call(f.avery, http.MethodPost, "/api/v1/orgs/contoso/teams/"+f.payments.String()+"/subscriptions", api.SubscriptionRequest{
+	wantStatus(t, h.call(f.blake, http.MethodPost, "/api/v1/orgs/contoso/subscriptions", api.SubscriptionRequest{
 		EventKinds: []api.SubscriptionEventKind{api.SubscriptionEventKind(notify.KindExpired)},
 		Rule:       api.SubscriptionRule{AppRegistrationIds: &[]uuid.UUID{app.Id}},
 	}), http.StatusCreated)
@@ -117,7 +117,7 @@ func TestAuditLogFilters(t *testing.T) {
 	}{
 		{"Team", url.Values{"teamId": {f.payments.String()}},
 			func(e api.AuditEntry) bool { return e.TeamId != nil && *e.TeamId == f.payments },
-			[]string{"team.created", "app_registration.claimed", "rotation_binding.created", "rotation_binding.rotated", "team.member_added", "note.edited", "subscription.created"}},
+			[]string{"team.created", "app_registration.claimed", "rotation_binding.created", "rotation_binding.rotated", "team.member_added", "note.edited"}},
 		{"app registration", url.Values{"appRegistrationId": {f.appID.String()}},
 			func(e api.AuditEntry) bool { return e.AppRegistrationId != nil && *e.AppRegistrationId == f.appID },
 			[]string{"app_registration.claimed", "rotation_binding.created", "rotation_binding.rotated"}},

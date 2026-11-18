@@ -1,13 +1,7 @@
 import { validateAuditSearch, type AuditFilters } from "./auditFilters";
 
 /** The Team page's tabs. */
-export const teamTabs = [
-  "members",
-  "app-registrations",
-  "digest",
-  "subscriptions",
-  "activity",
-] as const;
+export const teamTabs = ["members", "app-registrations", "digest", "activity"] as const;
 
 /** A tab of the Team page. */
 export type TeamTab = (typeof teamTabs)[number];

@@ -312,9 +312,8 @@ var sampleReasons = map[string]Reason{
 	"rotated_forced": {Kind: ReasonTeamRecipient, TeamName: "Payments"},
 	// Rotation failed goes to Organization admins too.
 	"rotation_failed_once": {Kind: ReasonOrganizationAdmin},
-	// The recipient's own Subscription, and a Team's.
+	// The recipient's own Subscription.
 	"expiry_warning_unclaimed": {Kind: ReasonSubscription},
-	"deleted_already_gone":     {Kind: ReasonSubscription, TeamName: "Ledger"},
 }
 
 // sampleReason is why s went to sampleTo: sampleReasons', or the usual
