@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Send } from "lucide-react";
+import { useId, useState } from "react";
 
 import type {
+  DigestAudience,
   DigestCadence,
+  DigestSent,
   DigestWeekday,
   Me,
   OrganizationDigest,
@@ -10,6 +13,8 @@ import type {
 } from "../api/client";
 import {
   organizationDigestQuery,
+  sendOrganizationDigest,
+  sendTeamDigest,
   setOrganizationDigest,
   setTeamDigest,
   teamDigestQuery,
@@ -18,14 +23,18 @@ import { timeZoneOptions } from "../timeZones";
 import {
   Button,
   Card,
+  Dialog,
+  DialogClose,
   ErrorAlert,
   Field,
   Input,
   Loading,
   Pill,
+  Radio,
   Select,
   Skeleton,
   Time,
+  useToast,
 } from "./ui";
 
 const cadences: [DigestCadence, string][] = [
@@ -157,6 +166,118 @@ function NextDigest({ at }: { at: string | null }) {
   );
 }
 
+function people(n: number): string {
+  return n === 1 ? "1 person" : `${String(n)} people`;
+}
+
+/**
+ * Send now: a button that opens a dialog to choose who the digest goes to,
+ * all its recipients or just the signed-in person, and sends it. recipients
+ * is how many people "All recipients" is, or null when they can only send
+ * it to themselves. The send button says how many it goes to.
+ */
+function SendDigestNow({
+  digestName,
+  recipients,
+  send,
+}: {
+  /** "Team digest" or "Organization digest". */
+  digestName: string;
+  recipients: number | null;
+  send: (to: DigestAudience) => Promise<DigestSent>;
+}) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const canSendToAll = recipients !== null && recipients > 0;
+  const [to, setTo] = useState<DigestAudience>("self");
+  const group = useId();
+  const sendNow = useMutation({
+    mutationFn: send,
+    onSuccess: (sent) => {
+      toast.show({
+        title:
+          sent.to === "self"
+            ? `Sent the ${digestName} to you.`
+            : `Sent the ${digestName} to ${people(sent.recipients)}.`,
+        description: "It can take a minute or two to arrive.",
+        tone: "success",
+      });
+      setOpen(false);
+    },
+  });
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        // Just me to start, so Enter never emails everyone.
+        if (o) setTo("self");
+        sendNow.reset();
+        setOpen(o);
+      }}
+      trigger={
+        <Button size="xs" icon={Send}>
+          Send now
+        </Button>
+      }
+      title={`Send the ${digestName} now`}
+      description="It says what the next digest would say if it were due now: what happened since the last one, and what’s due before the next. The schedule doesn’t change, and the next digest still covers everything since the last."
+      form={{
+        label: `Send the ${digestName} now`,
+        onSubmit: () => {
+          sendNow.mutate(to);
+        },
+      }}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={sendNow.isPending}
+            loadingLabel="Sending…"
+          >
+            {to === "recipients" && recipients !== null
+              ? `Send to ${people(recipients)}`
+              : "Send to me"}
+          </Button>
+        </>
+      }
+    >
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2 text-xs font-medium text-fg-2">Send to</legend>
+        {recipients !== null && (
+          <Radio
+            name={group}
+            label="All recipients"
+            help={
+              recipients === 0
+                ? "Nobody receives it yet."
+                : `${people(recipients)}, as the scheduled digest goes.`
+            }
+            checked={to === "recipients"}
+            disabled={!canSendToAll}
+            onChange={() => {
+              setTo("recipients");
+            }}
+          />
+        )}
+        <Radio
+          name={group}
+          label="Just me"
+          help="Only you get it."
+          checked={to === "self"}
+          onChange={() => {
+            setTo("self");
+          }}
+        />
+      </fieldset>
+      <ErrorAlert error={sendNow.error} />
+    </Dialog>
+  );
+}
+
 /**
  * A Team's Team digest settings: the Team settings Digest tab. Team owners
  * and Organization admins change them; everyone else sees them.
@@ -219,9 +340,16 @@ export function TeamDigestCard({
       }
       footer={
         d?.canManage ? (
-          <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
-            Edit
-          </Button>
+          <>
+            <SendDigestNow
+              digestName="Team digest"
+              recipients={d.recipients}
+              send={(to) => sendTeamDigest(orgSlug, teamId, to)}
+            />
+            <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
+              Edit
+            </Button>
+          </>
         ) : undefined
       }
     >
@@ -357,11 +485,21 @@ function OrganizationDigestSettings({ orgSlug }: { orgSlug: string }) {
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
       {digest.data && (
-        <OrganizationDigestForm
-          key={JSON.stringify(digest.data)}
-          orgSlug={orgSlug}
-          saved={digest.data}
-        />
+        <>
+          <OrganizationDigestForm
+            key={JSON.stringify(digest.data)}
+            orgSlug={orgSlug}
+            saved={digest.data}
+          />
+          {/* Outside the form, so the dialog's own form doesn't submit it. */}
+          <div className="mt-3">
+            <SendDigestNow
+              digestName="Organization digest"
+              recipients={digest.data.recipients}
+              send={(to) => sendOrganizationDigest(orgSlug, to)}
+            />
+          </div>
+        </>
       )}
     </>
   );

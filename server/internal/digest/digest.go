@@ -46,6 +46,9 @@
 // and points those who can open it to where they can see what happened:
 // the Team's Activity for a Team digest, the audit log for an Organization
 // admin's Organization digest.
+//
+// A digest can also be sent on demand, mid-period, without moving its
+// schedule: see sendnow.go.
 package digest
 
 import (
@@ -69,21 +72,28 @@ import (
 const DefaultTimeZone = "UTC"
 
 // Service reads and changes digest settings and the Organization's time
-// zone, for the HTTP API.
+// zone, and sends digests on demand, for the HTTP API.
 type Service struct {
 	pool *pgxpool.Pool
 	q    *dbq.Queries
 	log  *slog.Logger
+	// sender builds and sends digests on demand, as the Scheduler builds
+	// scheduled ones.
+	sender *Scheduler
 	// Now is the clock; tests replace it.
 	Now func() time.Time
 }
 
-// New returns a Service.
-func New(pool *pgxpool.Pool, log *slog.Logger) *Service {
+// New returns a Service that sends digests on demand through recorder.
+// Emails link under publicBaseURL, LOOKOUT_PUBLIC_BASE_URL.
+func New(pool *pgxpool.Pool, recorder Recorder, publicBaseURL string, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{pool: pool, q: dbq.New(pool), log: log, Now: time.Now}
+	return &Service{
+		pool: pool, q: dbq.New(pool), log: log, Now: time.Now,
+		sender: NewScheduler(pool, recorder, publicBaseURL, log),
+	}
 }
 
 func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
@@ -162,9 +172,12 @@ type TeamDigest struct {
 	TimeZone string
 	// NextAt is when the next digest is due, unless it's off.
 	NextAt *time.Time
-	// CanManage is whether the member can change them: a Team owner of the
-	// Team or an Organization admin.
+	// CanManage is whether the member can change them, and send the
+	// digest on demand: a Team owner of the Team or an Organization admin.
 	CanManage bool
+	// Recipients is how many people it goes to: the Team's members with an
+	// email address.
+	Recipients int
 }
 
 // TeamDigest returns one of the Organization's Teams' Team digest
@@ -198,7 +211,11 @@ func (s *Service) teamDigest(ctx context.Context, q *dbq.Queries, orgID, teamID 
 	if err != nil {
 		return TeamDigest{}, fmt.Errorf("read the Organization's time zone: %w", err)
 	}
-	d := TeamDigest{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: tz}
+	n, err := q.CountTeamDigestRecipients(ctx, dbq.CountTeamDigestRecipientsParams{OrganizationID: orgID, TeamID: teamID})
+	if err != nil {
+		return TeamDigest{}, fmt.Errorf("count the Team digest's recipients: %w", err)
+	}
+	d := TeamDigest{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: tz, Recipients: int(n)}
 	d.NextAt = s.nextAt(d.Settings, tz)
 	return d, nil
 }
@@ -297,6 +314,10 @@ type OrganizationDigest struct {
 	TimeZone string
 	// NextAt is when the next digest is due, unless it's off.
 	NextAt *time.Time
+	// Recipients, for an Organization admin, who can send the digest on
+	// demand to all of them, is how many members receive it. It's nil for
+	// anyone else.
+	Recipients *int
 }
 
 // OrganizationDigest returns the member's own Organization digest
@@ -306,6 +327,20 @@ func (s *Service) OrganizationDigest(ctx context.Context, m tenancy.Membership) 
 }
 
 func (s *Service) organizationDigest(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (OrganizationDigest, error) {
+	d, err := s.ownOrganizationDigest(ctx, q, m)
+	if err != nil || !m.IsAdmin() {
+		return d, err
+	}
+	n, err := q.CountOrganizationDigestRecipients(ctx, m.OrgID)
+	if err != nil {
+		return OrganizationDigest{}, fmt.Errorf("count the Organization digest's recipients: %w", err)
+	}
+	recipients := int(n)
+	d.Recipients = &recipients
+	return d, nil
+}
+
+func (s *Service) ownOrganizationDigest(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (OrganizationDigest, error) {
 	row, err := q.GetOrganizationDigestSettings(ctx, dbq.GetOrganizationDigestSettingsParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		tz, err := q.GetOrganizationTimeZone(ctx, m.OrgID)

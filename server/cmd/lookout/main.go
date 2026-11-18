@@ -208,7 +208,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
 		SelfRotation:    selfrotation.New(pool),
-		Digests:         digest.New(pool, log),
+		Digests:         digest.New(pool, recorder, cfg.PublicBaseURL, log),
 		Subscriptions:   subscriptions.New(pool, entraTenants),
 		Orphans:         orphans.New(pool),
 		SignInStarts:    httpapi.NewSignInStartLimiter(nil),

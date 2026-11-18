@@ -25,6 +25,7 @@ import {
   Loading,
   PageHeader,
   Pill,
+  Radio,
   Section,
   Select,
   Skeleton,
@@ -279,6 +280,12 @@ function Fields() {
         <Checkbox label="Self-rotation" help="Lookout rotates its own Entra connection." />
         <Checkbox label="Disabled" disabled />
       </div>
+      <fieldset className="mt-4 flex flex-col gap-3">
+        <legend className="mb-2 text-xs font-medium text-fg-2">Send to</legend>
+        <Radio name="gallery-send-to" label="All recipients" help="12 people." defaultChecked />
+        <Radio name="gallery-send-to" label="Just me" />
+        <Radio name="gallery-send-to" label="Disabled" disabled />
+      </fieldset>
     </Section>
   );
 }

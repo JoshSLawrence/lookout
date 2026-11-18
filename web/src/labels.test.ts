@@ -256,3 +256,41 @@ describe("audit log export labels", () => {
     ).toBe("Exported the audit log as JSON, filtered: 42 entries");
   });
 });
+
+describe("digests sent now", () => {
+  const sent = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-17T09:30:00Z",
+    action,
+    actor: {
+      type: "account",
+      account: { id: "a0a0a0a0-0000-4000-8000-000000000001", displayName: "Blake Owner" },
+    },
+    actingRole: "team_owner",
+    target: { type: "team", id: "b0b0b0b0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: "b0b0b0b0-0000-4000-8000-000000000001",
+    entraTenantId: null,
+    details,
+  });
+
+  it("names the actions", () => {
+    expect(auditActionLabel("team.digest_sent")).toBe("Team digest sent now");
+    expect(auditActionLabel("organization_digest.sent")).toBe("Organization digest sent now");
+  });
+
+  it("says which digest went to whom", () => {
+    expect(
+      describeAuditEntry(
+        sent("team.digest_sent", { team: "Payments", to: "recipients", recipients: 3 }),
+      ),
+    ).toBe("Sent the Team digest of Payments now, to its 3 recipients");
+    expect(
+      describeAuditEntry(sent("team.digest_sent", { team: "Payments", to: "self", recipients: 1 })),
+    ).toBe("Sent the Team digest of Payments now, to themselves");
+    expect(
+      describeAuditEntry(sent("organization_digest.sent", { to: "recipients", recipients: 1 })),
+    ).toBe("Sent the Organization digest now, to its 1 recipient");
+  });
+});

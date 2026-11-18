@@ -60,6 +60,7 @@ describe("AccountPage", () => {
         weekday: "monday",
         timeZone: "UTC",
         nextDigestAt: null,
+        recipients: null,
       }),
       handlers.setDefaultOrganization((request) => {
         void request
@@ -88,6 +89,7 @@ describe("AccountPage", () => {
         weekday: "monday",
         timeZone: "UTC",
         nextDigestAt: null,
+        recipients: null,
       }),
       handlers.myTeams(
         {

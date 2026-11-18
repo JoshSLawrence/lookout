@@ -232,6 +232,37 @@ func TestDigestSubject(t *testing.T) {
 	}
 }
 
+// TestOffScheduleDigest: a digest whose schedule is off, sent on demand,
+// names no cadence and promises no next digest: its subject and eyebrow
+// say no cadence, its lede says the schedule is off, and its "coming up"
+// section is what's due in the next 7 days.
+func TestOffScheduleDigest(t *testing.T) {
+	for _, kind := range []Kind{KindTeamDigest, KindOrganizationDigest} {
+		d := offScheduleDigest()
+		want := "Team digest for Payments: 5 since the last digest, 2 coming up"
+		if kind == KindOrganizationDigest {
+			d.TeamName = ""
+			want = "Organization digest for Contoso: 5 since the last digest, 2 coming up"
+		}
+		msg := renderSample(t, sample{"off", kind, d})
+		if msg.Subject != want {
+			t.Errorf("%s: subject %q, want %q", kind, msg.Subject, want)
+		}
+		text := flatText(msg.Text)
+		for _, w := range []string{"Schedule off", "This digest’s schedule is off, so no digest is due next.",
+			"what’s due in the next 7 days", "Due in the next 7 days", "Until Mon 23 Nov, 09:46 GMT"} {
+			if !strings.Contains(text, w) || !strings.Contains(msg.HTML, w) {
+				t.Errorf("%s doesn't say %q:\n%s", kind, w, text)
+			}
+		}
+		for _, never := range []string{"Weekly", "Daily", "before the next digest", "Coming up before"} {
+			if strings.Contains(text, never) || strings.Contains(msg.HTML, never) {
+				t.Errorf("%s says %q", kind, never)
+			}
+		}
+	}
+}
+
 // TestDigestClock: a digest's times are in its time zone, with the year
 // only when it isn't the period's, and a period names its zone once, or
 // each end's when the clocks changed in between.

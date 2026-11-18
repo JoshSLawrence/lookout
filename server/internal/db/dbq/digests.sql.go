@@ -72,6 +72,45 @@ func (q *Queries) ClaimTeamDigestRun(ctx context.Context, arg ClaimTeamDigestRun
 	return id, err
 }
 
+const countOrganizationDigestRecipients = `-- name: CountOrganizationDigestRecipients :one
+SELECT count(*)::integer
+FROM organization_digest_settings s
+JOIN accounts a ON a.id = s.account_id
+JOIN organization_members m ON m.organization_id = s.organization_id AND m.account_id = s.account_id
+WHERE s.organization_id = $1 AND s.cadence <> 'off' AND coalesce(a.email, a.upn) IS NOT NULL
+`
+
+// How many people receive the Organization's Organization digest, as
+// ListOrganizationDigestRecipients lists them.
+func (q *Queries) CountOrganizationDigestRecipients(ctx context.Context, organizationID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countOrganizationDigestRecipients, organizationID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countTeamDigestRecipients = `-- name: CountTeamDigestRecipients :one
+SELECT count(*)::integer
+FROM team_members
+JOIN accounts ON accounts.id = team_members.account_id
+WHERE team_members.organization_id = $1 AND team_members.team_id = $2
+  AND coalesce(accounts.email, accounts.upn) IS NOT NULL
+`
+
+type CountTeamDigestRecipientsParams struct {
+	OrganizationID uuid.UUID
+	TeamID         uuid.UUID
+}
+
+// How many people a Team's Team digest goes to: its Team members with an
+// address, as ListTeamMemberRecipients resolves them.
+func (q *Queries) CountTeamDigestRecipients(ctx context.Context, arg CountTeamDigestRecipientsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countTeamDigestRecipients, arg.OrganizationID, arg.TeamID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteOldDigestRuns = `-- name: DeleteOldDigestRuns :execrows
 DELETE FROM digest_runs r
 WHERE r.period_end < $1::timestamptz
@@ -92,6 +131,19 @@ func (q *Queries) DeleteOldDigestRuns(ctx context.Context, before time.Time) (in
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getAccountAddress = `-- name: GetAccountAddress :one
+SELECT coalesce(email, upn) AS address FROM accounts WHERE id = $1
+`
+
+// Where Lookout emails an Account: its email, or its UPN if it has none.
+// NULL if it has neither.
+func (q *Queries) GetAccountAddress(ctx context.Context, id uuid.UUID) (*string, error) {
+	row := q.db.QueryRow(ctx, getAccountAddress, id)
+	var address *string
+	err := row.Scan(&address)
+	return address, err
 }
 
 const getOrganizationDigestSettings = `-- name: GetOrganizationDigestSettings :one
@@ -121,6 +173,65 @@ func (q *Queries) GetOrganizationDigestSettings(ctx context.Context, arg GetOrga
 	return i, err
 }
 
+const getOrganizationDigestTarget = `-- name: GetOrganizationDigestTarget :one
+SELECT m.organization_id, m.account_id, o.name AS organization_name, o.slug AS organization_slug,
+    coalesce(a.email, a.upn) AS address, m.role,
+    coalesce(s.cadence, 'off')::text AS cadence,
+    coalesce(s.send_minute, 480)::integer AS send_minute,
+    coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.time_zone, o.time_zone)::text AS time_zone,
+    coalesce(greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
+        WHERE r.organization_id = m.organization_id AND r.account_id = m.account_id)), 'epoch')::timestamptz AS period_start
+FROM organization_members m
+JOIN organizations o ON o.id = m.organization_id
+JOIN accounts a ON a.id = m.account_id
+LEFT JOIN organization_digest_settings s ON s.organization_id = m.organization_id AND s.account_id = m.account_id
+WHERE m.organization_id = $1 AND m.account_id = $2
+`
+
+type GetOrganizationDigestTargetParams struct {
+	OrganizationID uuid.UUID
+	AccountID      uuid.UUID
+}
+
+type GetOrganizationDigestTargetRow struct {
+	OrganizationID   uuid.UUID
+	AccountID        uuid.UUID
+	OrganizationName string
+	OrganizationSlug string
+	Address          *string
+	Role             string
+	Cadence          string
+	SendMinute       int32
+	Weekday          int32
+	TimeZone         string
+	PeriodStart      time.Time
+}
+
+// An Organization member's Organization digest, as
+// ListOrganizationDigestTargets lists it, whether they've opted in or not,
+// for sending it to them on demand. Until they opt in, it's off, in the
+// Organization's time zone, and its period has no start: the epoch.
+// address is NULL for an Account with neither an email nor a UPN.
+func (q *Queries) GetOrganizationDigestTarget(ctx context.Context, arg GetOrganizationDigestTargetParams) (GetOrganizationDigestTargetRow, error) {
+	row := q.db.QueryRow(ctx, getOrganizationDigestTarget, arg.OrganizationID, arg.AccountID)
+	var i GetOrganizationDigestTargetRow
+	err := row.Scan(
+		&i.OrganizationID,
+		&i.AccountID,
+		&i.OrganizationName,
+		&i.OrganizationSlug,
+		&i.Address,
+		&i.Role,
+		&i.Cadence,
+		&i.SendMinute,
+		&i.Weekday,
+		&i.TimeZone,
+		&i.PeriodStart,
+	)
+	return i, err
+}
+
 const getOrganizationTimeZone = `-- name: GetOrganizationTimeZone :one
 
 SELECT time_zone FROM organizations WHERE id = $1
@@ -134,6 +245,72 @@ func (q *Queries) GetOrganizationTimeZone(ctx context.Context, organizationID uu
 	var time_zone string
 	err := row.Scan(&time_zone)
 	return time_zone, err
+}
+
+const getRecentDigestSends = `-- name: GetRecentDigestSends :one
+WITH mine AS (
+    SELECT e.created_at FROM audit_entries e
+    WHERE e.organization_id = $2::uuid AND e.action = ANY($3::text[])
+      AND e.actor_account_id = $4::uuid
+      AND e.created_at > now() - make_interval(secs => $1::integer)
+), everyones AS (
+    SELECT e.created_at FROM audit_entries e
+    WHERE e.organization_id = $2::uuid AND e.action = $5::text
+      AND e.target_type = $6::text AND e.target_id = $7::text
+      AND e.details->>'to' = 'recipients'
+      AND e.created_at > now() - make_interval(secs => $1::integer)
+)
+SELECT
+    (SELECT count(*) FROM mine)::integer AS by_account,
+    greatest(ceil(extract(epoch FROM coalesce((SELECT min(created_at) FROM mine), now())
+        + make_interval(secs => $1::integer) - now())), 1)::integer AS account_retry_after_seconds,
+    (SELECT count(*) FROM everyones)::integer AS to_recipients,
+    greatest(ceil(extract(epoch FROM coalesce((SELECT min(created_at) FROM everyones), now())
+        + make_interval(secs => $1::integer) - now())), 1)::integer AS digest_retry_after_seconds
+`
+
+type GetRecentDigestSendsParams struct {
+	WindowSecs     int32
+	OrganizationID uuid.UUID
+	Actions        []string
+	AccountID      uuid.UUID
+	Action         string
+	TargetType     string
+	TargetID       string
+}
+
+type GetRecentDigestSendsRow struct {
+	ByAccount                int32
+	AccountRetryAfterSeconds int32
+	ToRecipients             int32
+	DigestRetryAfterSeconds  int32
+}
+
+// The digests sent on demand recently, as the audit log records them: how
+// many the Account sent in the Organization in the last window_secs
+// seconds, of any digest and to anyone, and how many anyone sent of one
+// digest (action, target_type and target_id) to all its recipients. Each
+// comes with how many whole seconds until the oldest of them leaves the
+// window. The caller holds the Organization's lock, so the counts hold
+// until it records its own.
+func (q *Queries) GetRecentDigestSends(ctx context.Context, arg GetRecentDigestSendsParams) (GetRecentDigestSendsRow, error) {
+	row := q.db.QueryRow(ctx, getRecentDigestSends,
+		arg.WindowSecs,
+		arg.OrganizationID,
+		arg.Actions,
+		arg.AccountID,
+		arg.Action,
+		arg.TargetType,
+		arg.TargetID,
+	)
+	var i GetRecentDigestSendsRow
+	err := row.Scan(
+		&i.ByAccount,
+		&i.AccountRetryAfterSeconds,
+		&i.ToRecipients,
+		&i.DigestRetryAfterSeconds,
+	)
+	return i, err
 }
 
 const getTeamDigestSettings = `-- name: GetTeamDigestSettings :one
@@ -177,6 +354,58 @@ func (q *Queries) GetTeamDigestSettings(ctx context.Context, arg GetTeamDigestSe
 		&i.Weekday,
 		&i.EnabledAt,
 		&i.Saved,
+	)
+	return i, err
+}
+
+const getTeamDigestTarget = `-- name: GetTeamDigestTarget :one
+SELECT t.id AS team_id, t.name AS team_name, t.organization_id, o.name AS organization_name, o.slug AS organization_slug,
+    o.time_zone,
+    coalesce(s.cadence, 'weekly')::text AS cadence,
+    coalesce(s.send_minute, 480)::integer AS send_minute,
+    coalesce(s.weekday, 1)::integer AS weekday,
+    greatest(coalesce(s.enabled_at, t.created_at),
+        (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start
+FROM teams t
+JOIN organizations o ON o.id = t.organization_id
+LEFT JOIN team_digest_settings s ON s.team_id = t.id
+WHERE t.organization_id = $1 AND t.id = $2
+`
+
+type GetTeamDigestTargetParams struct {
+	OrganizationID uuid.UUID
+	TeamID         uuid.UUID
+}
+
+type GetTeamDigestTargetRow struct {
+	TeamID           uuid.UUID
+	TeamName         string
+	OrganizationID   uuid.UUID
+	OrganizationName string
+	OrganizationSlug string
+	TimeZone         string
+	Cadence          string
+	SendMinute       int32
+	Weekday          int32
+	PeriodStart      time.Time
+}
+
+// One of the Organization's Teams' Team digest, as ListTeamDigestTargets
+// lists it, whether it's on or off, for sending it on demand.
+func (q *Queries) GetTeamDigestTarget(ctx context.Context, arg GetTeamDigestTargetParams) (GetTeamDigestTargetRow, error) {
+	row := q.db.QueryRow(ctx, getTeamDigestTarget, arg.OrganizationID, arg.TeamID)
+	var i GetTeamDigestTargetRow
+	err := row.Scan(
+		&i.TeamID,
+		&i.TeamName,
+		&i.OrganizationID,
+		&i.OrganizationName,
+		&i.OrganizationSlug,
+		&i.TimeZone,
+		&i.Cadence,
+		&i.SendMinute,
+		&i.Weekday,
+		&i.PeriodStart,
 	)
 	return i, err
 }
@@ -235,6 +464,68 @@ func (q *Queries) ListDigestEvents(ctx context.Context, arg ListDigestEventsPara
 			&i.AppRegistrationID,
 			&i.AppRegistrationName,
 			&i.TeamID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrganizationDigestRecipients = `-- name: ListOrganizationDigestRecipients :many
+SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS organization_slug,
+    coalesce(a.email, a.upn)::text AS address, m.role,
+    s.cadence, s.send_minute, s.weekday, s.time_zone,
+    greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
+        WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
+FROM organization_digest_settings s
+JOIN organizations o ON o.id = s.organization_id
+JOIN accounts a ON a.id = s.account_id
+JOIN organization_members m ON m.organization_id = s.organization_id AND m.account_id = s.account_id
+WHERE s.organization_id = $1 AND s.cadence <> 'off' AND coalesce(a.email, a.upn) IS NOT NULL
+ORDER BY s.account_id
+`
+
+type ListOrganizationDigestRecipientsRow struct {
+	OrganizationID   uuid.UUID
+	AccountID        uuid.UUID
+	OrganizationName string
+	OrganizationSlug string
+	Address          string
+	Role             string
+	Cadence          string
+	SendMinute       int32
+	Weekday          int32
+	TimeZone         string
+	PeriodStart      time.Time
+}
+
+// ListOrganizationDigestTargets in one Organization: everyone who receives
+// its Organization digest, for sending it to all of them on demand.
+func (q *Queries) ListOrganizationDigestRecipients(ctx context.Context, organizationID uuid.UUID) ([]ListOrganizationDigestRecipientsRow, error) {
+	rows, err := q.db.Query(ctx, listOrganizationDigestRecipients, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOrganizationDigestRecipientsRow
+	for rows.Next() {
+		var i ListOrganizationDigestRecipientsRow
+		if err := rows.Scan(
+			&i.OrganizationID,
+			&i.AccountID,
+			&i.OrganizationName,
+			&i.OrganizationSlug,
+			&i.Address,
+			&i.Role,
+			&i.Cadence,
+			&i.SendMinute,
+			&i.Weekday,
+			&i.TimeZone,
+			&i.PeriodStart,
 		); err != nil {
 			return nil, err
 		}

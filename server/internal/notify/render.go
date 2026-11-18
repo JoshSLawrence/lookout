@@ -522,6 +522,9 @@ func render(k Kind, raw []byte, to string, reason Reason, baseURL string, now ti
 	}
 	subj := strings.Join(strings.Fields(subject), " ")
 	why := reason.view(org.OrganizationName)
+	if r, ok := data.(reasoner); ok {
+		why = r.reason(why)
+	}
 	body := func(data any) (text, html string, err error) {
 		view := emailView{
 			Subject: subj, To: to, Reason: why,

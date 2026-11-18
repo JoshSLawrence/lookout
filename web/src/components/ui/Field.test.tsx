@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { Checkbox, Field, Input, Select, Textarea } from "./Field";
+import { Checkbox, Field, Input, Radio, Select, Textarea } from "./Field";
 
 describe("Field", () => {
   it("labels its control and describes it with the help text", () => {
@@ -53,5 +53,21 @@ describe("Checkbox", () => {
     expect(screen.getByRole("checkbox", { name: "Locked" })).toHaveAccessibleDescription(
       "Teams can’t change it.",
     );
+  });
+});
+
+describe("Radio", () => {
+  it("is labelled by its text, described by its help, and one of its group", () => {
+    render(
+      <fieldset>
+        <legend>Send to</legend>
+        <Radio name="to" label="All recipients" help="12 people." defaultChecked />
+        <Radio name="to" label="Just me" />
+      </fieldset>,
+    );
+    const all = screen.getByRole("radio", { name: "All recipients" });
+    expect(all).toHaveAccessibleDescription("12 people.");
+    expect(all).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Just me" })).not.toBeChecked();
   });
 });

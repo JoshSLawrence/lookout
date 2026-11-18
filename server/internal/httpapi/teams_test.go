@@ -803,6 +803,9 @@ func teamManagementAttacks(teamID, victim, self uuid.UUID, name string) []struct
 		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String(), nil},
 		{http.MethodDelete, "/teams/{teamId}/members/{accountId}", p + "/members/" + victim.String() + "?replacementOwnerId=" + self.String(), nil},
 		{http.MethodPut, "/teams/{teamId}/digest", p + "/digest", api.SetTeamDigestRequest{Cadence: api.Off, Time: "08:00", Weekday: api.Monday}},
+		// Sending the Team digest now emails its members, or the sender.
+		{http.MethodPost, "/teams/{teamId}/digest/send", p + "/digest/send", api.SendDigestRequest{To: api.Recipients}},
+		{http.MethodPost, "/teams/{teamId}/digest/send", p + "/digest/send", api.SendDigestRequest{To: api.Self}},
 		// A Team's Subscriptions reach every Team member, so only its Team
 		// owners and Organization admins may even read them.
 		{http.MethodGet, "/teams/{teamId}/subscriptions", p + "/subscriptions", nil},

@@ -32,6 +32,13 @@ type footerLinker interface {
 	footerLink() buttonView
 }
 
+// reasoner is a kind's data that changes what the footer says about why
+// the email went to its recipient (emailView.Reason), such as a digest
+// someone sent on demand.
+type reasoner interface {
+	reason(base reasonView) reasonView
+}
+
 // buttonView is what the "button" template shows: a label and its link.
 type buttonView struct {
 	Label, URL string
