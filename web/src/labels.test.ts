@@ -294,3 +294,32 @@ describe("digests sent now", () => {
     ).toBe("Sent the Organization digest now, to its 1 recipient");
   });
 });
+
+describe("rotation refusals", () => {
+  const refused = (details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-17T09:30:00Z",
+    action: "rotation_binding.rotation_refused",
+    actor: { type: "system", account: null },
+    actingRole: "system",
+    target: { type: "rotation_binding", id: "b1b1b1b1-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
+    teamId: null,
+    entraTenantId: null,
+    details: { appRegistration: "Contoso HR Portal", keyVaultSecretName: "hr-portal", ...details },
+  });
+  const other = "d1d1d1d1-0000-4000-8000-000000000001";
+
+  it("says why the overwrite-tag check refused", () => {
+    expect(describeAuditEntry(refused({ untagged: false, keyVaultSecretAppId: other }))).toBe(
+      `Refused to rotate Contoso HR Portal into hr-portal: its latest version is app ${other}’s client secret; the binding is failing`,
+    );
+    expect(describeAuditEntry(refused({ untagged: false }))).toBe(
+      "Refused to rotate Contoso HR Portal into hr-portal: its latest version’s lookout-app-id tag isn’t an application ID; the binding is failing",
+    );
+    expect(describeAuditEntry(refused({ untagged: true }))).toBe(
+      "Refused to rotate Contoso HR Portal into hr-portal: something other than Lookout wrote its latest version; the binding is failing",
+    );
+  });
+});
