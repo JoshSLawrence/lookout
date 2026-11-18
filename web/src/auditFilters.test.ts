@@ -27,6 +27,50 @@ describe("validateAuditSearch", () => {
   });
 });
 
+describe("since and until", () => {
+  it("keeps exact moments with an offset, as UTC, and drops the rest", () => {
+    expect(
+      validateAuditSearch({
+        since: "2026-11-16T08:00:00+09:00",
+        until: "2026-11-23T08:00:00.123456Z",
+      }),
+    ).toEqual({ since: "2026-11-15T23:00:00.000Z", until: "2026-11-23T08:00:00.123Z" });
+    for (const bad of [
+      "2026-11-16",
+      "2026-11-16T08:00:00",
+      "yesterday",
+      "2026-13-40T08:00:00Z",
+      42,
+    ]) {
+      expect(validateAuditSearch({ since: bad, until: bad })).toEqual({});
+    }
+  });
+
+  it("asks for exactly the period, ahead of the days", () => {
+    expect(
+      toAuditQuery({
+        from: "2026-11-01",
+        to: "2026-11-30",
+        since: "2026-11-15T23:00:00.000Z",
+        until: "2026-11-22T23:00:00.000Z",
+      }),
+    ).toEqual({ from: "2026-11-15T23:00:00.000Z", to: "2026-11-22T23:00:00.000Z" });
+    expect(toAuditQuery({ to: "2026-12-31", since: "2026-11-15T23:00:00.000Z" })).toEqual({
+      from: "2026-11-15T23:00:00.000Z",
+      to: new Date(2027, 0, 1).toISOString(),
+    });
+  });
+
+  it("refuses a period that ends before it starts", () => {
+    expect(
+      auditRangeError({ since: "2026-11-15T23:00:00.000Z", until: "2026-11-22T23:00:00.000Z" }),
+    ).toBeNull();
+    expect(
+      auditRangeError({ since: "2026-11-22T23:00:00.000Z", until: "2026-11-15T23:00:00.000Z" }),
+    ).toMatch(/ends before it starts/);
+  });
+});
+
 describe("toAuditQuery", () => {
   it("asks for whole days in the browser's time zone, to exclusive", () => {
     expect(toAuditQuery({ from: "2026-12-31", to: "2026-12-31", actor: "system" })).toEqual({

@@ -60,8 +60,9 @@ import {
   useToast,
   type Column,
 } from "../../components/ui";
+import { isFiltered, type AuditFilters } from "../../auditFilters";
 import { teamRoleLabel } from "../../labels";
-import { validateTeamSearch, type TeamTab } from "../../teamSearch";
+import { activityFilters, validateTeamSearch, type TeamTab } from "../../teamSearch";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -108,8 +109,20 @@ export function TeamPage() {
     enabled: canManage,
   });
   const queryClient = useQueryClient();
-  // The tab the link asked for, if any, opens first.
-  const { tab: linkedTab = "members" } = validateTeamSearch(useSearch({ strict: false }));
+  // The tab the link asked for, if any, opens first. The Activity's
+  // filters live in the URL too, so a link can open it filtered.
+  const search = validateTeamSearch(useSearch({ strict: false }));
+  const { tab: linkedTab = "members" } = search;
+  const filters = activityFilters(search);
+  const navigate = useNavigate();
+  const setFilters = (next: AuditFilters) => {
+    void navigate({
+      to: "/o/$orgSlug/teams/$teamId",
+      params: { orgSlug, teamId },
+      search: validateTeamSearch({ ...next, tab: "activity" }),
+      replace: true,
+    });
+  };
   const [tab, setTab] = useState<TabValue>(linkedTab);
   // A panel loads once it's first opened, then keeps its state.
   const [opened, setOpened] = useState<ReadonlySet<TabValue>>(
@@ -157,6 +170,15 @@ export function TeamPage() {
 
   const t = team.data;
   const openTab = (value: TabValue) => {
+    // Another tab drops the Activity's filters from the URL.
+    if (value !== "activity" && isFiltered(filters)) {
+      void navigate({
+        to: "/o/$orgSlug/teams/$teamId",
+        params: { orgSlug, teamId },
+        search: { tab: value },
+        replace: true,
+      });
+    }
     setTab(value);
     setOpened((o) => (o.has(value) ? o : new Set([...o, value])));
   };
@@ -325,7 +347,12 @@ export function TeamPage() {
                     label: "Activity",
                     content: panel(
                       "activity",
-                      <TeamActivity orgSlug={orgSlug} team={{ id: teamId, name: t.name }} />,
+                      <TeamActivity
+                        orgSlug={orgSlug}
+                        team={{ id: teamId, name: t.name }}
+                        filters={filters}
+                        onFiltersChange={setFilters}
+                      />,
                     ),
                   },
                 ]

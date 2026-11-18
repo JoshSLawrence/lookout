@@ -148,3 +148,50 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await expect(teamActivity.getByRole("row", { name: /Released Contoso HR Portal/ })).toBeVisible();
   await danaContext.close();
 });
+
+test("a link opens a Team's Activity filtered, as a Team digest's count does", async ({ page }) => {
+  const org = unique("E2E Activity Link");
+  const team = `Payroll ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
+  await page.getByRole("textbox", { name: "Team name" }).fill(team);
+  await page.getByRole("button", { name: "Create Team" }).click();
+  await expect(page.getByRole("heading", { name: team })).toBeVisible();
+  const teamURL = new URL(page.url());
+  teamURL.search = "";
+
+  // Avery makes the Team digest daily: an audited change of its own.
+  await page.getByRole("tab", { name: "Digest" }).click();
+  const digest = page.getByRole("form", { name: "Team digest" });
+  await digest.getByRole("combobox", { name: "How often" }).selectOption("daily");
+  await digest.getByLabel("Time of day").fill("06:30");
+  await digest.getByRole("button", { name: "Save" }).click();
+  await expect(digest.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  // A link to the Activity, filtered to that action and an exact period
+  // around now, as a digest's count links.
+  const now = Date.now();
+  const link = new URL(teamURL);
+  link.search = new URLSearchParams({
+    tab: "activity",
+    action: "team.digest_changed",
+    since: new Date(now - 60 * 60 * 1000).toISOString(),
+    until: new Date(now + 60 * 60 * 1000).toISOString(),
+  }).toString();
+  await page.goto(link.toString());
+  const table = page.getByRole("table", { name: `Activity of ${team}` });
+  await expect(table.getByRole("row", { name: /Set the Team digest/ })).toBeVisible();
+  await expect(table.getByRole("row", { name: /Created the Team/ })).toHaveCount(0);
+  const filters = page.getByRole("search", { name: `Filter the Activity of ${team}` });
+  await expect(filters.getByRole("list", { name: "Filters" })).toContainText("Since");
+
+  // A reload keeps the filters; clearing them shows everything.
+  await page.reload();
+  await expect(table.getByRole("row", { name: /Set the Team digest/ })).toBeVisible();
+  await expect(table.getByRole("row", { name: /Created the Team/ })).toHaveCount(0);
+  await filters.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL(/\?tab=activity$/);
+  await expect(table.getByRole("row", { name: /Created the Team/ })).toBeVisible();
+});
