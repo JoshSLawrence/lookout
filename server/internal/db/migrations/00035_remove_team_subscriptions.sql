@@ -18,11 +18,15 @@ CREATE INDEX subscriptions_account_idx ON subscriptions (organization_id, accoun
 
 -- A delivery that a Team's Subscription reached named that Team in
 -- reason_team, and its footer said so. No path reaches anyone that way any
--- more, so such a delivery's reason becomes unknown, as for one recorded
--- before Lookout kept reasons: an email still waiting to send says only
--- who it went to, rather than naming a Subscription that's gone or
--- claiming the recipient's own matched. From now on a Subscription reason
--- never names a Team.
+-- more, and from now on a Subscription reason never names a Team. One
+-- already sent keeps its history: a Subscription reached the recipient,
+-- so only the Team's name goes. One not yet sent is rendered again from
+-- its reason, so its reason becomes unknown, as for one recorded before
+-- Lookout kept reasons: its footer says only who it went to, rather than
+-- naming a Subscription that's gone or claiming the recipient's own
+-- matched.
+UPDATE notification_deliveries SET reason_team = NULL
+WHERE reason = 'subscription' AND reason_team IS NOT NULL AND status = 'sent';
 UPDATE notification_deliveries SET reason = NULL, reason_team = NULL
 WHERE reason = 'subscription' AND reason_team IS NOT NULL;
 ALTER TABLE notification_deliveries

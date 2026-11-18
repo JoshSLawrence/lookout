@@ -331,7 +331,7 @@ func TestWildcardSubscriptionCoversNewAppRegistrations(t *testing.T) {
 	}
 }
 
-// TestSubscriptionsDeduplicate: a person whom their own Subscription,
+// TestSubscriptionsDeduplicate: a person whom two of their own Subscriptions,
 // their Team membership and a binding's extra recipients all reach gets
 // one email per event, and so does everyone else. A removed Organization
 // member's Subscriptions stop, and being on a Team that doesn't claim the
@@ -341,10 +341,14 @@ func TestSubscriptionsDeduplicate(t *testing.T) {
 	o.addDana()
 	h := o.h
 	rotated := api.SubscriptionRequest{EventKinds: kinds(notify.KindRotated), Rule: api.SubscriptionRule{AppRegistrationIds: ids(o.hr.Id)}}
-	// Dana: her own Subscription, plus Payments' Team membership, plus
-	// the binding's extra recipients in another case. She's also
-	// Operations' Team owner, which doesn't claim the app registration.
+	// Dana: two Subscriptions of her own that both match, plus Payments'
+	// Team membership, plus the binding's extra recipients in another
+	// case. She's also Operations' Team owner, which doesn't claim the app
+	// registration.
 	h.subscribe(o.dana, mySubscriptions, rotated)
+	h.subscribe(o.dana, mySubscriptions, api.SubscriptionRequest{
+		EventKinds: kinds(notify.KindRotated), Rule: api.SubscriptionRule{Managed: new(true)},
+	})
 	// Avery, an Organization admin on no Team: her own Subscription.
 	averys := h.subscribe(o.avery, mySubscriptions, rotated)
 

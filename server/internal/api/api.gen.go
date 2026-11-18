@@ -2044,15 +2044,16 @@ type NotificationDelivery struct {
 	// `team_owner`: a Team member, or Team owner, of the Team the event
 	// names. `team_recipient`: an extra address in a Rotation
 	// binding's Recipients. `subscription`: one of their own
-	// Subscriptions; which, and what it matches, isn't said, since a
-	// Subscription's rules belong to its owner.
+	// Subscriptions, or, for an email sent before Teams stopped having
+	// Subscriptions, perhaps a Team's; which, and what it matches,
+	// isn't said, since a Subscription's rules belong to its owner.
 	// `organization_admin`, `organization_digest`: an Organization
 	// admin, or a member who chose the Organization digest.
 	// `invitee`, `requester`, `test`: the address an Invitation
 	// invites, the Account that made a Membership request, or the
 	// address a test email went to. Null for emails recorded before
-	// Lookout kept reasons, or that a Team's Subscription reached
-	// before Teams stopped having them.
+	// Lookout kept reasons, or that a Team's Subscription reached and
+	// that was still unsent when Teams stopped having them.
 	Reason    *NotificationDeliveryReason `json:"reason"`
 	Recipient string                      `json:"recipient"`
 	SentAt    *time.Time                  `json:"sentAt"`
@@ -2078,15 +2079,16 @@ type NotificationDeliveryEventKind string
 // `team_owner`: a Team member, or Team owner, of the Team the event
 // names. `team_recipient`: an extra address in a Rotation
 // binding's Recipients. `subscription`: one of their own
-// Subscriptions; which, and what it matches, isn't said, since a
-// Subscription's rules belong to its owner.
+// Subscriptions, or, for an email sent before Teams stopped having
+// Subscriptions, perhaps a Team's; which, and what it matches,
+// isn't said, since a Subscription's rules belong to its owner.
 // `organization_admin`, `organization_digest`: an Organization
 // admin, or a member who chose the Organization digest.
 // `invitee`, `requester`, `test`: the address an Invitation
 // invites, the Account that made a Membership request, or the
 // address a test email went to. Null for emails recorded before
-// Lookout kept reasons, or that a Team's Subscription reached
-// before Teams stopped having them.
+// Lookout kept reasons, or that a Team's Subscription reached and
+// that was still unsent when Teams stopped having them.
 type NotificationDeliveryReason string
 
 // NotificationDeliveryStatus `pending` until it's sent, including while a retry is scheduled;

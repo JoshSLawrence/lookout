@@ -32,7 +32,7 @@ import (
 //     that configure rotation, which
 //     package bindings authorizes (BindingRoutes), those for
 //     Subscriptions, which package subscriptions scopes to the Account's
-//     own or authorizes for the Team (SubscriptionRoutes), and those of a
+//     own (SubscriptionRoutes), and those of a
 //     member's own Organization digest, which package digest scopes to
 //     them (DigestRoutes), and those of a Team's or app registration's
 //     Activity, which package tenancy authorizes (ActivityRoutes).

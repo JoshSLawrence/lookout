@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
@@ -300,5 +301,47 @@ func TestRecipientReasons(t *testing.T) {
 				t.Errorf("reasons = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// TestSubscribersOnceEach: an Account two of whose Subscriptions match an
+// event is one recipient of the Subscribers path, not one per Subscription,
+// before Dedupe or the deliveries' unique key ever see it.
+func TestSubscribersOnceEach(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	org := e.admin.OrgID
+	dana := e.account(org, "member", "dana@contoso.example", "")
+	tenant := uuid.New()
+	if _, err := e.pool.Exec(ctx, `INSERT INTO entra_tenants (tenant_id, organization_id, display_name, client_id, client_secret_key_version, client_secret_ciphertext)
+		VALUES ($1, $2, 'Contoso', gen_random_uuid(), 1, '\x00')`, tenant, org); err != nil {
+		t.Fatal(err)
+	}
+	var app uuid.UUID
+	if err := e.pool.QueryRow(ctx, `INSERT INTO app_registrations (organization_id, entra_tenant_id, object_id, app_id, display_name)
+		VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), 'Payroll API') RETURNING id`, org, tenant).Scan(&app); err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range []string{"Payroll*", "*API"} {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO subscriptions (organization_id, account_id, event_kinds, app_registration_name_pattern)
+			VALUES ($1, $2, ARRAY['rotation_failed'], $3)`, org, dana, pattern); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := e.record(notify.Event{
+		Kind: notify.KindRotationFailed, AppRegistrationID: &app,
+		Data: notify.RotationFailedData{OrganizationName: "Contoso", AppRegistrationName: "Payroll API", Failures: 1, Error: "x"},
+	})
+	q := dbq.New(e.pool)
+	ev, err := q.GetNotificationEvent(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := notify.Subscribers{Q: q}.Resolve(ctx, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].AccountID == nil || *got[0].AccountID != dana || got[0].Reason.Kind != notify.ReasonSubscription {
+		t.Errorf("Subscribers = %+v, want Dana once, for her Subscriptions", got)
 	}
 }
