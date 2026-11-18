@@ -15,11 +15,14 @@ RUN pnpm build
 # The licences of the production dependencies the build bundles.
 RUN node scripts/third-party-notices.ts > THIRD_PARTY_NOTICES
 
-FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
-# The pinned base can lag Alpine's security fixes, so take the fixed
-# packages at build time (`mise run audit:images` scans the result). Only
-# this step runs as root; nginx runs as the base image's unprivileged
-# user, 101.
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e AS runtime
+# The base image is rebuilt less often than Alpine publishes security
+# fixes, so take the fixed packages at build time too. Dependabot proposes
+# each new digest (.github/dependabot.yml). A cached layer would keep the
+# packages of whenever it was first built, so the release and image-scan
+# builds run this stage uncached (no-cache-filter: runtime); other builds
+# may reuse it. Only this step runs as root; nginx runs as the base image's
+# unprivileged user, 101.
 USER root
 RUN apk upgrade --no-cache
 USER 101

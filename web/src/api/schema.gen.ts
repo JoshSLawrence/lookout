@@ -1308,9 +1308,11 @@ export interface paths {
          *     app registrations that still exist in Entra and aren't an Entra
          *     connection's or the Mail connection's. A client secret has expired
          *     if its expiry is at or before now, and is expiring if it's after
-         *     now and at most `expiringWithinDays` days on, as the master list's
-         *     `hasExpiredClientSecrets` and `expiringWithinDays` filters compare
-         *     them. With the Broken, failing and paused
+         *     now and at most `expiringWithinDays` days on. The master list's
+         *     `hasExpiredUnmanagedClientSecrets`, `unmanagedExpiringWithinDays`,
+         *     `hasOrphanedAttentionClientSecrets` and `bindingState` filters list
+         *     the app registrations counted.
+         *     With the Broken, failing and paused
          *     Rotation bindings and the orphaned client secrets, they are what a
          *     Digest's Needs attention lists for the same app registrations and
          *     horizon. Certificates aren't counted.
@@ -3014,7 +3016,9 @@ export interface components {
              *
              *     - `scheduled`: it rotates it once it's within the Organization
              *       default rotation threshold.
-             *     - `pending`: the worker hasn't looked at it yet.
+             *     - `pending`: the worker hasn't looked at it yet, or is waiting for
+             *       the first sync of the Entra tenant its app registration is in,
+             *       and looks again once it finishes.
              *     - `disabled`: self-rotation is off, so Lookout sends Organization
              *       admins Expiry warnings instead.
              *     - `blocked`: Lookout can't create client secrets on the app
@@ -3328,6 +3332,8 @@ export interface components {
             withExpiringUnmanaged: number;
             /** @description Those with a client secret counted in `clientSecrets.orphaned`. */
             withOrphaned: number;
+            /** @description Those with at least one Rotation binding counted in `rotationBindings.broken`, `failing` or `paused`, as the master list's `bindingState=attention` keeps them. */
+            withBindingAttention: number;
         };
         RotationBindingCounts: {
             /** @description Every Rotation binding. */
@@ -5920,6 +5926,42 @@ export interface operations {
                 hasExpiredClientSecrets?: boolean;
                 /** @description Only app registrations with (true), or without (false), an orphaned client secret that Lookout found and left in Entra (`orphaned` on the client secret). */
                 hasOrphanedClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations with (true), or without (false), an
+                 *     expired client secret: an unmanaged one, not superseded or
+                 *     orphaned, whose expiry is at or before now, on an app
+                 *     registration that still exists in Entra and isn't an Entra
+                 *     connection's or the Mail connection's. With `true`, it keeps
+                 *     exactly the app registrations the summary's
+                 *     `appRegistrations.withExpiredUnmanaged` counts.
+                 */
+                hasExpiredUnmanagedClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations with (true), or without (false), an
+                 *     orphaned client secret still in Entra, under either Orphan
+                 *     handling, on an app registration that still exists in Entra and
+                 *     isn't an Entra connection's or the Mail connection's. Unlike
+                 *     `hasOrphanedClientSecrets`, it leaves out those two. With
+                 *     `true`, it keeps exactly the app registrations the summary's
+                 *     `appRegistrations.withOrphaned` counts.
+                 */
+                hasOrphanedAttentionClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations with an unmanaged client secret, not
+                 *     superseded or orphaned, that hasn't expired yet but will within
+                 *     this many days, on an app registration that still exists in
+                 *     Entra and isn't an Entra connection's or the Mail connection's.
+                 *     It keeps exactly the app registrations the summary's
+                 *     `appRegistrations.withExpiringUnmanaged` counts for the same
+                 *     `expiringWithinDays`.
+                 */
+                unmanagedExpiringWithinDays?: number;
+                /**
+                 * @description Only app registrations with a Rotation binding in this state:
+                 *     Broken, failing or paused, or any of the three (`attention`),
+                 *     the states the summary's `rotationBindings` counts.
+                 */
+                bindingState?: "attention" | "broken" | "failing" | "paused";
                 /**
                  * @description Only app registrations whose client secrets Lookout can (true),
                  *     or can't (false), rotate: see `writeAccess` on each. In an

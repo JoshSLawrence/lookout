@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/riverqueue/river/rivertest"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -54,7 +55,9 @@ func (h *harness) useSyncClock() *testClock {
 // sync syncs an Entra tenant from the fake Graph, as the worker does.
 func (h *harness) sync(tenantID uuid.UUID) entra.SyncResult {
 	h.t.Helper()
-	res, err := h.syncer.Sync(h.t.Context(), tenantID)
+	// In a River job's context, as the worker's sync job runs, so what
+	// runs after a sync can queue jobs.
+	res, err := h.syncer.Sync(rivertest.WorkContext(h.t.Context(), h.jobs), tenantID)
 	if err != nil {
 		h.t.Fatalf("sync %s: %v", tenantID, err)
 	}

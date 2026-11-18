@@ -34,6 +34,9 @@ type ClientSecretCounts struct {
 // AppRegistrationCounts counts app registrations.
 type AppRegistrationCounts struct {
 	Total, Unmanaged, WithExpiredUnmanaged, WithExpiringUnmanaged, WithOrphaned int
+	// WithBindingAttention is those with a Broken, failing or paused
+	// Rotation binding.
+	WithBindingAttention int
 }
 
 // RotationBindingCounts counts Rotation bindings.
@@ -69,7 +72,7 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 		AppRegistrations: AppRegistrationCounts{
 			Total: int(r.AppRegistrations), Unmanaged: int(r.UnmanagedAppRegistrations),
 			WithExpiredUnmanaged: int(r.WithExpiredUnmanaged), WithExpiringUnmanaged: int(r.WithExpiringUnmanaged),
-			WithOrphaned: int(r.WithOrphaned),
+			WithOrphaned: int(r.WithOrphaned), WithBindingAttention: int(r.WithBindingAttention),
 		},
 		RotationBindings: RotationBindingCounts{
 			Total: int(r.RotationBindings), Broken: int(r.Broken), Failing: int(r.Failing), Paused: int(r.Paused),
