@@ -51,7 +51,7 @@ Rotation failures:
 https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.rotation_failed&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
 
 Expired client secrets:
-https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasExpiredClientSecrets=true&sort=nextExpiry
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry
 
 Broken bindings:
 https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.broken&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
@@ -82,7 +82,7 @@ Cleanups:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=7&managed=true&sort=nextExpiry
 
 Unmanaged client secrets expiring:
-https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=7&hasUnmanagedClientSecrets=true&sort=nextExpiry
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry&unmanagedExpiringWithinDays=7
 
 Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&sort=nextExpiry

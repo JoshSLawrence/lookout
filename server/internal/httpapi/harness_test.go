@@ -50,6 +50,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/subscriptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
 // harness is the API over TLS, in front of a fresh database, with the fake
@@ -92,8 +93,13 @@ type harness struct {
 	keyVault *azure.FakeKeyVault
 	rotator  *bindings.Rotator
 	// selfRotator looks after connection client secrets, as the worker
-	// does; checkSelfRotations runs it.
+	// does; selfRotate runs one look, and selfRotateQueued the looks
+	// queued so far.
 	selfRotator *selfrotation.Rotator
+	// jobs is the River client that queues jobs, as the api and worker
+	// do. It never works them: tests run their part with rotateAll,
+	// cleanAll, deliverAll and selfRotateQueued.
+	jobs *river.Client[pgx.Tx]
 	// hooks run in the middle of the rotator's and the self-rotator's
 	// calls to Entra and Key Vault.
 	hooks *hooks
@@ -238,7 +244,6 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		t.Fatal(err)
 	}
 	syncer := entra.NewSyncer(pool, keys, reach, nil, log)
-	syncer.OnSynced = rotator.Reconcile
 	syncer.SignInClientID = uuid.MustParse(cfg.SignInClientID)
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
@@ -248,6 +253,9 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		t.Fatal(err)
 	}
 	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
+	// After each sync, what the worker does: reconcile binding states, and
+	// queue looks at self-rotations, which selfRotateQueued runs.
+	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
 
 	digestSettings := digest.New(pool, recorder, base, log)
 	if opts.auditExports == nil {
@@ -298,8 +306,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: syncer,
 		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
-		selfRotator: selfRotator,
-		keyVault:    fakeVault, rotator: rotator, hooks: hk, writes: writes,
+		selfRotator: selfRotator, jobs: jobs,
+		keyVault: fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
 		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
 	}
@@ -349,6 +357,29 @@ func (h *harness) cleanAll() map[uuid.UUID]cleanupOutcome {
 		out[id] = cleanupOutcome{res, err}
 	}
 	return out
+}
+
+// selfRotateQueued does the worker's part of self-rotation for the looks
+// queued so far, such as by a sync: it runs each once, as the worker
+// would, and returns the self-rotations it looked at.
+func (h *harness) selfRotateQueued() []uuid.UUID {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT DISTINCT (args->>'selfRotationId')::uuid FROM river_job WHERE kind = $1`,
+		selfrotation.CheckArgs{}.Kind())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.exec(`DELETE FROM river_job WHERE kind = $1`, selfrotation.CheckArgs{}.Kind())
+	for _, id := range ids {
+		if _, err := h.selfRotator.Check(h.t.Context(), id, false); err != nil {
+			h.t.Fatalf("self-rotation %s: %v", id, err)
+		}
+	}
+	return ids
 }
 
 type cleanupOutcome struct {

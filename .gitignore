@@ -5,6 +5,15 @@
 mise.local.toml
 # Secret files for a Compose deployment (docs/self-hosting.md).
 /secrets/
+# Key and certificate files, and database dumps, wherever they land.
+*.pem
+*.key
+*.pfx
+*.p12
+*.dump
+# A deployment's own Compose files, which hold its hostnames and settings.
+compose.override.yaml
+compose.*.local.yaml
 
 # Go
 /server/lookout
@@ -29,3 +38,6 @@ node_modules/
 
 # Rendered email samples (mise run email:samples)
 /email-samples/
+
+# Third-party notices written for review (mise run notices)
+/third-party-notices/

@@ -94,9 +94,8 @@ interface ConnectionSecret {
  * Shows a connection's self-rotation as the worker leaves it once it has
  * checked it after the first sync: scheduled, with its client secret's key
  * ID and expiry. What the screenshots catch varies from run to run: the
- * scheduler looks only once a minute, so it may not have checked yet
- * (pending), and a check before the first sync finds the connection's app
- * registration not mirrored yet (blocked) until the next one.
+ * worker may not have checked it yet (pending), since it looks once the
+ * first sync finishes, and the scheduler only once a minute.
  */
 function settle(sr: SelfRotationState | null | undefined, secret: ConnectionSecret) {
   if (!sr) return;
@@ -198,7 +197,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     // How long ago the worker last synced, which the API works out, is the
     // same on every run too, and no sync is in progress.
     // And the connection's self-rotation shows as checked, which the
-    // worker gets to within a minute or so of the first sync.
+    // worker gets to as soon as the first sync finishes.
     await page.route("**/api/v1/orgs/*/entra-tenants", async (route) => {
       const response = await route.fetch();
       const body = (await response.json()) as {

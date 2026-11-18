@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+
+import { isFiltered, validateMasterListSearch } from "./masterListSearch";
+
+describe("validateMasterListSearch", () => {
+  it("keeps the filters that open what the Overview counts", () => {
+    expect(
+      validateMasterListSearch({
+        hasExpiredUnmanagedClientSecrets: "true",
+        unmanagedExpiringWithinDays: "30",
+        bindingState: "attention",
+      }),
+    ).toEqual({
+      hasExpiredUnmanagedClientSecrets: true,
+      unmanagedExpiringWithinDays: 30,
+      bindingState: "attention",
+    });
+    expect(validateMasterListSearch({ hasExpiredUnmanagedClientSecrets: false })).toEqual({
+      hasExpiredUnmanagedClientSecrets: false,
+    });
+    expect(validateMasterListSearch({ hasOrphanedAttentionClientSecrets: "true" })).toEqual({
+      hasOrphanedAttentionClientSecrets: true,
+    });
+    expect(validateMasterListSearch({ hasOrphanedAttentionClientSecrets: "yes" })).toEqual({});
+    for (const state of ["broken", "failing", "paused"]) {
+      expect(validateMasterListSearch({ bindingState: state })).toEqual({ bindingState: state });
+    }
+  });
+
+  it("keeps the days the API accepts, 1 to 3650, and drops the rest", () => {
+    expect(validateMasterListSearch({ unmanagedExpiringWithinDays: 1 })).toEqual({
+      unmanagedExpiringWithinDays: 1,
+    });
+    expect(validateMasterListSearch({ unmanagedExpiringWithinDays: "3650" })).toEqual({
+      unmanagedExpiringWithinDays: 3650,
+    });
+    for (const days of [0, "0", 3651, "1.5", "", "soon", -1]) {
+      expect(validateMasterListSearch({ unmanagedExpiringWithinDays: days })).toEqual({});
+    }
+  });
+
+  it("drops a binding state or yes-or-no the API wouldn't accept", () => {
+    for (const state of ["active", "Broken", "", 1, true]) {
+      expect(validateMasterListSearch({ bindingState: state })).toEqual({});
+    }
+    expect(validateMasterListSearch({ hasExpiredUnmanagedClientSecrets: "maybe" })).toEqual({});
+  });
+
+  it("counts them as filters", () => {
+    expect(isFiltered({ bindingState: "paused" })).toBe(true);
+    expect(isFiltered({ unmanagedExpiringWithinDays: 7, sort: "nextExpiry" })).toBe(true);
+    expect(isFiltered({ sort: "nextExpiry", order: "desc" })).toBe(false);
+  });
+});
