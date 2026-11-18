@@ -38,8 +38,10 @@ var (
 	managedApps = url.Values{"managed": {"true"}}
 	// expiredApps are those with an unmanaged client secret that has
 	// expired, as Needs attention and the Overview count them.
-	expiredApps  = url.Values{"hasExpiredUnmanagedClientSecrets": {"true"}}
-	orphanedApps = url.Values{"hasOrphanedClientSecrets": {"true"}}
+	expiredApps = url.Values{"hasExpiredUnmanagedClientSecrets": {"true"}}
+	// orphanedApps are those with an orphaned client secret still in
+	// Entra, as Needs attention and the Overview count them.
+	orphanedApps = url.Values{"hasOrphanedAttentionClientSecrets": {"true"}}
 	brokenApps   = url.Values{"bindingState": {"broken"}}
 	pausedApps   = url.Values{"bindingState": {"paused"}}
 )
@@ -422,7 +424,7 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 	case expired > 0 && len(counts) == 1:
 		filters.Set("hasExpiredUnmanagedClientSecrets", "true")
 	case orphaned > 0 && len(counts) == 1:
-		filters.Set("hasOrphanedClientSecrets", "true")
+		filters.Set("hasOrphanedAttentionClientSecrets", "true")
 	case expired == 0 && !unclaimed:
 		// An orphaned client secret on a connection's app registration,
 		// which no Team can claim, isn't managed.

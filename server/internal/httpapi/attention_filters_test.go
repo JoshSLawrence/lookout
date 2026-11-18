@@ -10,12 +10,14 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 )
 
 // The master list filters that open exactly what the Overview's summary
 // counts: app registrations with an expired client secret, with an
-// unmanaged client secret expiring within some days, and with a Rotation
-// binding in a state that needs attention.
+// unmanaged client secret expiring within some days, with an orphaned
+// client secret still in Entra, and with a Rotation binding in a state
+// that needs attention.
 
 // total is the master list's total for query, as b reads it.
 func (sc *summaryScene) total(b *browser, query string) int {
@@ -23,6 +25,21 @@ func (sc *summaryScene) total(b *browser, query string) int {
 	res := sc.h.get(b.Client, "/api/v1/orgs/contoso/app-registrations?limit=1&"+query)
 	wantStatus(sc.h.t, res, http.StatusOK)
 	return decode[api.AppRegistrationPage](sc.h.t, res).Total
+}
+
+// appsWithBindings counts the app registrations, in the Organization or
+// one Team, with a Rotation binding in any of states, independently of
+// the master list's filters.
+func (sc *summaryScene) appsWithBindings(team *uuid.UUID, states ...string) int {
+	sc.h.t.Helper()
+	var n int
+	if err := sc.h.pool.QueryRow(sc.h.t.Context(), `SELECT count(DISTINCT b.app_registration_id)
+		FROM rotation_bindings b JOIN app_registration_view a ON a.id = b.app_registration_id
+		WHERE a.organization_id = $1 AND ($2::uuid IS NULL OR a.team_id = $2) AND b.state = ANY ($3::text[])`,
+		sc.orgID, team, states).Scan(&n); err != nil {
+		sc.h.t.Fatal(err)
+	}
+	return n
 }
 
 // addActiveBinding adds a Rotation binding of the app registration that's
@@ -44,10 +61,14 @@ func (sc *summaryScene) addActiveBinding(appID uuid.UUID, name string) {
 //   - neither: HR Portal's managed and superseded ones, expired; Website's
 //     only one, expired but orphaned; Data Export's, expired, deleted in
 //     Entra; and the Entra connection's, expired.
-//   - Rotation bindings: HR Portal's failing, Build Pipeline's Broken,
-//     Payroll API's and Data Export's paused, and Fabrikam Orders' active.
-//     One per app registration, so the summary's count of bindings is a
-//     count of app registrations too.
+//   - orphaned, still in Entra: Website's, and Build Pipeline's "orphan".
+//     Data Export's and the Entra connection's are orphaned too, but on an
+//     app registration deleted in Entra and a connection's.
+//   - Rotation bindings: HR Portal's failing and a second one Broken,
+//     Build Pipeline's Broken, Payroll API's and Data Export's paused, and
+//     Fabrikam Orders' active. HR Portal's two make the summary's count of
+//     Broken and failing bindings more than the app registrations with
+//     one.
 func (sc *summaryScene) seedAttention(until time.Time) {
 	o, h, now := sc.bindingsOrg, sc.h, sc.now
 	t := h.t
@@ -65,8 +86,12 @@ func (sc *summaryScene) seedAttention(until time.Time) {
 	sc.expire(o.export.Id, o.export.ClientSecrets[0].KeyId, now.Add(-time.Hour))
 	h.exec(`UPDATE app_registrations SET deleted_in_entra_at = $2 WHERE id = $1`, o.export.Id, now)
 	sc.expire(o.conn.Id, o.conn.ClientSecrets[0].KeyId, now.Add(-time.Hour))
+	sc.orphan(o.build.Id, sc.addClientSecret(o.build.Id, "orphan", now.AddDate(1, 0, 0)))
+	sc.orphan(o.export.Id, o.export.ClientSecrets[0].KeyId)
+	sc.orphan(o.conn.Id, o.conn.ClientSecrets[0].KeyId)
 
 	h.exec(`UPDATE rotation_bindings SET failing_since = now() WHERE id = $1`, sc.binding.Id)
+	sc.addBinding(o.hr.Id, "hr-portal-legacy-client-secret", "broken_at")
 	sc.addBinding(o.build.Id, "build-pipeline-client-secret", "broken_at")
 	sc.addBinding(o.payroll.Id, "payroll-api-client-secret", "paused_at")
 	sc.addBinding(o.export.Id, "data-export-client-secret", "paused_at")
@@ -88,6 +113,8 @@ func TestMasterListAttentionFilters(t *testing.T) {
 		export  = "contoso/Contoso Data Export"
 		crm     = "contoso/Contoso Legacy CRM"
 		orders  = "fabrikam/Fabrikam Orders"
+		website = "fabrikam/Fabrikam Website"
+		conn    = "contoso/" + azure.FakeConnectionAppName
 	)
 	payments := "&teamId=" + o.payments.Id.String()
 	for _, tc := range []struct {
@@ -105,7 +132,11 @@ func TestMasterListAttentionFilters(t *testing.T) {
 		{"expiring, exactly at Build Pipeline's", "unmanagedExpiringWithinDays=10", []string{build}},
 		{"expiring, in a Team", "unmanagedExpiringWithinDays=30" + payments, []string{build}},
 		{"bindings needing attention", "bindingState=attention", []string{build, export, hr, payroll}},
-		{"Broken bindings", "bindingState=broken", []string{build}},
+		{"orphaned, still in Entra", "hasOrphanedAttentionClientSecrets=true", []string{build, website}},
+		{"no orphaned client secret still in Entra", "hasOrphanedAttentionClientSecrets=false", o.except(build, website)},
+		{"orphaned, in a Team", "hasOrphanedAttentionClientSecrets=true" + payments, []string{build}},
+		{"orphaned, deleted in Entra and connections' too", "hasOrphanedClientSecrets=true", []string{build, conn, export, website}},
+		{"Broken bindings, two on one", "bindingState=broken", []string{build, hr}},
 		{"failing bindings", "bindingState=failing", []string{hr}},
 		{"paused bindings, deleted in Entra too", "bindingState=paused", []string{export, payroll}},
 		{"bindings needing attention, in a Team", "bindingState=attention" + payments, []string{build, hr}},
@@ -136,6 +167,7 @@ func TestMasterListAttentionFilterValidation(t *testing.T) {
 	for _, q := range []string{
 		"unmanagedExpiringWithinDays=0", "unmanagedExpiringWithinDays=3651", "unmanagedExpiringWithinDays=soon",
 		"bindingState=active", "bindingState=Broken", "hasExpiredUnmanagedClientSecrets=maybe",
+		"hasOrphanedAttentionClientSecrets=maybe",
 	} {
 		res := h.get(b.Client, "/api/v1/orgs/contoso/app-registrations?"+q)
 		if res.StatusCode != http.StatusBadRequest {
@@ -147,43 +179,55 @@ func TestMasterListAttentionFilterValidation(t *testing.T) {
 // TestMasterListOpensWhatTheSummaryCounts: each Overview card opens the
 // master list filtered to exactly the app registrations it counts, so for
 // the same instant, horizon and scope the list's total is the summary's
-// count, at every edge seedAttention sets.
+// count of app registrations, at every edge seedAttention sets. The
+// summary counts Rotation bindings, not the app registrations with one, so
+// the binding states' totals are checked against those counted apart.
 func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 	sc := newSummaryScene(t)
 	o, now := sc.bindingsOrg, sc.now
 	sc.seedAttention(now.AddDate(0, 0, 30))
 
-	for _, scope := range []struct{ name, query string }{
-		{"the Organization", ""},
-		{"Payments", "teamId=" + o.payments.Id.String()},
-		{"Operations", "teamId=" + o.ops.Id.String()},
+	for _, scope := range []struct {
+		name, query string
+		team        *uuid.UUID
+	}{
+		{"the Organization", "", nil},
+		{"Payments", "teamId=" + o.payments.Id.String(), &o.payments.Id},
+		{"Operations", "teamId=" + o.ops.Id.String(), &o.ops.Id},
 	} {
 		for _, days := range []int{10, 29, 30} {
 			t.Run(fmt.Sprintf("%s/%d days", scope.name, days), func(t *testing.T) {
 				q := fmt.Sprintf("expiringWithinDays=%d&%s", days, scope.query)
 				s := sc.summary(o.blake, q)
-				b := s.RotationBindings
+				apps := func(states ...string) int { return sc.appsWithBindings(scope.team, states...) }
 				for _, c := range []struct {
 					query string
 					count int
 				}{
 					{"hasExpiredUnmanagedClientSecrets=true", s.AppRegistrations.WithExpiredUnmanaged},
 					{fmt.Sprintf("unmanagedExpiringWithinDays=%d", days), s.AppRegistrations.WithExpiringUnmanaged},
-					{"bindingState=attention", b.Broken + b.Failing + b.Paused},
-					{"bindingState=broken", b.Broken},
-					{"bindingState=failing", b.Failing},
-					{"bindingState=paused", b.Paused},
+					{"hasOrphanedAttentionClientSecrets=true", s.AppRegistrations.WithOrphaned},
+					{"bindingState=attention", apps("broken", "failing", "paused")},
+					{"bindingState=broken", apps("broken")},
+					{"bindingState=failing", apps("failing")},
+					{"bindingState=paused", apps("paused")},
 				} {
 					if got := sc.total(o.blake, c.query+"&"+scope.query); got != c.count {
-						t.Errorf("%s lists %d app registrations; the summary counts %d", c.query, got, c.count)
+						t.Errorf("%s lists %d app registrations; the card counts %d", c.query, got, c.count)
 					}
 				}
 			})
 		}
 	}
-	// The scene isn't empty, so the comparisons above compare something.
+	// The scene isn't empty, so the comparisons above compare something,
+	// and the summary's binding counts aren't app registrations: HR Portal
+	// has a failing and a Broken binding.
 	if s := sc.summary(o.blake, ""); s.AppRegistrations.WithExpiredUnmanaged != 3 || s.AppRegistrations.WithExpiringUnmanaged != 2 ||
-		s.RotationBindings != (api.RotationBindingCounts{Total: 5, Broken: 1, Failing: 1, Paused: 2}) {
+		s.AppRegistrations.WithOrphaned != 2 ||
+		s.RotationBindings != (api.RotationBindingCounts{Total: 6, Broken: 2, Failing: 1, Paused: 2}) {
 		t.Errorf("the scene's summary: %+v", s)
+	}
+	if n := sc.appsWithBindings(nil, "broken", "failing", "paused"); n != 4 {
+		t.Errorf("%d app registrations have a binding needing attention, want 4", n)
 	}
 }

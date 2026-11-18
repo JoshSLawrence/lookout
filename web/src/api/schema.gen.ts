@@ -1309,8 +1309,9 @@ export interface paths {
          *     connection's or the Mail connection's. A client secret has expired
          *     if its expiry is at or before now, and is expiring if it's after
          *     now and at most `expiringWithinDays` days on. The master list's
-         *     `hasExpiredUnmanagedClientSecrets`, `unmanagedExpiringWithinDays`
-         *     and `bindingState` filters list the app registrations counted.
+         *     `hasExpiredUnmanagedClientSecrets`, `unmanagedExpiringWithinDays`,
+         *     `hasOrphanedAttentionClientSecrets` and `bindingState` filters list
+         *     the app registrations counted.
          *     With the Broken, failing and paused
          *     Rotation bindings and the orphaned client secrets, they are what a
          *     Digest's Needs attention lists for the same app registrations and
@@ -5988,6 +5989,16 @@ export interface operations {
                  *     `appRegistrations.withExpiredUnmanaged` counts.
                  */
                 hasExpiredUnmanagedClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations with (true), or without (false), an
+                 *     orphaned client secret still in Entra, under either Orphan
+                 *     handling, on an app registration that still exists in Entra and
+                 *     isn't an Entra connection's or the Mail connection's. Unlike
+                 *     `hasOrphanedClientSecrets`, it leaves out those two. With
+                 *     `true`, it keeps exactly the app registrations the summary's
+                 *     `appRegistrations.withOrphaned` counts.
+                 */
+                hasOrphanedAttentionClientSecrets?: boolean;
                 /**
                  * @description Only app registrations with an unmanaged client secret, not
                  *     superseded or orphaned, that hasn't expired yet but will within

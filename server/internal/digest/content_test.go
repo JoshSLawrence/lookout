@@ -154,7 +154,7 @@ func TestOrphanListURL(t *testing.T) {
 		want      string
 	}{
 		{"only orphans found", []notify.DigestCount{found}, true,
-			"https://lookout.contoso.example/o/contoso/app-registrations?hasOrphanedClientSecrets=true&sort=nextExpiry"},
+			"https://lookout.contoso.example/o/contoso/app-registrations?hasOrphanedAttentionClientSecrets=true&sort=nextExpiry"},
 		{"an orphan on a connection's app registration, and a rotation", []notify.DigestCount{rotated, found}, true,
 			"https://lookout.contoso.example/o/contoso/teams"},
 		{"an orphan on a claimed app registration, and a rotation", []notify.DigestCount{rotated, found}, false,

@@ -99,6 +99,12 @@ type Filter struct {
 	// is at or before now. The summary's WithExpiredUnmanaged counts the
 	// same app registrations.
 	HasExpiredUnmanagedClientSecrets *bool
+	// HasOrphanedAttentionClientSecrets keeps those with (true) or without
+	// (false) an orphaned client secret attention_orphaned_client_secret_view
+	// holds: still in Entra, on an app registration still in Entra that
+	// isn't a connection's. Unlike HasOrphanedClientSecrets, it leaves out
+	// those two, as the summary's WithOrphaned does.
+	HasOrphanedAttentionClientSecrets *bool
 	// UnmanagedExpiringWithinDays keeps those with a client secret
 	// attention_client_secret_view holds whose end_at is after now and at
 	// or before this many days on. The summary's WithExpiringUnmanaged
@@ -381,6 +387,10 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		q.add(`EXISTS (SELECT 1 FROM attention_client_secret_view x WHERE x.app_registration_id = a.id
 			AND x.end_at > @now AND x.end_at <= @unmanaged_expiring_before)`,
 			"unmanaged_expiring_before", now.AddDate(0, 0, *f.UnmanagedExpiringWithinDays))
+	}
+	if f.HasOrphanedAttentionClientSecrets != nil {
+		q.add(either(*f.HasOrphanedAttentionClientSecrets, "", "NOT ") +
+			"EXISTS (SELECT 1 FROM attention_orphaned_client_secret_view o WHERE o.app_registration_id = a.id)")
 	}
 	if f.BindingState != "" {
 		q.add("EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id AND b.state = ANY (@binding_states::text[]))",

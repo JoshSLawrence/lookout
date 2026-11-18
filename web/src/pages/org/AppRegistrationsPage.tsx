@@ -426,6 +426,17 @@ function activeFilters(
       { hasOrphanedClientSecrets: undefined },
     );
   }
+  if (search.hasOrphanedAttentionClientSecrets !== undefined) {
+    add(
+      "hasOrphanedAttentionClientSecrets",
+      yesNo(
+        search.hasOrphanedAttentionClientSecrets,
+        "Has orphaned client secrets needing attention",
+        "No orphaned client secrets needing attention",
+      ),
+      { hasOrphanedAttentionClientSecrets: undefined },
+    );
+  }
   if (search.bindingState !== undefined) {
     add("bindingState", bindingStateLabels[search.bindingState], { bindingState: undefined });
   }
@@ -582,6 +593,7 @@ const moreFilterKeys = [
   "hasExpiredUnmanagedClientSecrets",
   "unmanagedExpiringWithinDays",
   "hasOrphanedClientSecrets",
+  "hasOrphanedAttentionClientSecrets",
   "bindingState",
   "writeAccess",
 ] as const;
@@ -844,6 +856,15 @@ function Filters({
           no="Has none"
           onChange={(hasOrphanedClientSecrets) => {
             set({ hasOrphanedClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Orphaned client secrets needing attention"
+          value={search.hasOrphanedAttentionClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasOrphanedAttentionClientSecrets) => {
+            set({ hasOrphanedAttentionClientSecrets });
           }}
         />
         <Field label="Rotation bindings">

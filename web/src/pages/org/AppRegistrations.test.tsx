@@ -635,6 +635,42 @@ describe("the master list", () => {
     });
   });
 
+  it("filters for orphaned client secrets needing attention, apart from all orphaned ones", async () => {
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp("/o/contoso/app-registrations?hasOrphanedAttentionClientSecrets=true");
+    const chips = await screen.findByRole("list", { name: "Active filters" });
+    expect(within(chips).getByRole("listitem")).toHaveTextContent(
+      "Has orphaned client secrets needing attention",
+    );
+    expect(asked[0]?.get("hasOrphanedAttentionClientSecrets")).toBe("true");
+    expect(
+      screen.getByRole("combobox", { name: "Orphaned client secrets needing attention" }),
+    ).toHaveValue("yes");
+    expect(screen.getByRole("combobox", { name: "Orphaned client secrets" })).toHaveValue("any");
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Orphaned client secrets needing attention" }),
+      "no",
+    );
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("hasOrphanedAttentionClientSecrets")).toBe("false");
+    });
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Remove filter: No orphaned client secrets needing attention",
+      }),
+    );
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("hasOrphanedAttentionClientSecrets");
+    });
+  });
+
   it("says when there are none yet, and when none match the filters", async () => {
     useOrg();
     server.use(handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }));

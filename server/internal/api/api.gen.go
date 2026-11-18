@@ -3326,6 +3326,15 @@ type ListAppRegistrationsParams struct {
 	// `appRegistrations.withExpiredUnmanaged` counts.
 	HasExpiredUnmanagedClientSecrets *bool `form:"hasExpiredUnmanagedClientSecrets,omitempty" json:"hasExpiredUnmanagedClientSecrets,omitempty"`
 
+	// HasOrphanedAttentionClientSecrets Only app registrations with (true), or without (false), an
+	// orphaned client secret still in Entra, under either Orphan
+	// handling, on an app registration that still exists in Entra and
+	// isn't an Entra connection's or the Mail connection's. Unlike
+	// `hasOrphanedClientSecrets`, it leaves out those two. With
+	// `true`, it keeps exactly the app registrations the summary's
+	// `appRegistrations.withOrphaned` counts.
+	HasOrphanedAttentionClientSecrets *bool `form:"hasOrphanedAttentionClientSecrets,omitempty" json:"hasOrphanedAttentionClientSecrets,omitempty"`
+
 	// UnmanagedExpiringWithinDays Only app registrations with an unmanaged client secret, not
 	// superseded or orphaned, that hasn't expired yet but will within
 	// this many days, on an app registration that still exists in
@@ -4640,6 +4649,19 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasExpiredUnmanagedClientSecrets"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasExpiredUnmanagedClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasOrphanedAttentionClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasOrphanedAttentionClientSecrets", r.URL.Query(), &params.HasOrphanedAttentionClientSecrets, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasOrphanedAttentionClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasOrphanedAttentionClientSecrets", Err: err})
 		}
 		return
 	}
