@@ -24,6 +24,12 @@ func smallPool(t *testing.T, conns int32) *pgxpool.Pool {
 	t.Helper()
 	cfg := dbtest.Migrated(t).App.Config().Copy()
 	cfg.MaxConns = conns
+	// This pool is meant to run out: the uncapped downloads queue for its
+	// connections well past dbtest.AcquireTimeout on a slow machine, so the
+	// App pool's acquire watchdog, which this config copies, would call that
+	// waiting a nested acquire. A real deadlock still fails the test, as the
+	// client's timeout and the count of downloads made catch it.
+	cfg.ConnConfig.Tracer = nil
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
