@@ -12,6 +12,8 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
+# The licences of the production dependencies the build bundles.
+RUN node scripts/third-party-notices.ts > THIRD_PARTY_NOTICES
 
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
 # The pinned base can lag Alpine's security fixes, so take the fixed
@@ -31,4 +33,5 @@ ENV LOOKOUT_DNS_RESOLVER=127.0.0.11
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /src/dist /usr/share/nginx/html
+COPY --from=build /src/THIRD_PARTY_NOTICES /usr/share/doc/lookout/THIRD_PARTY_NOTICES
 EXPOSE 8080

@@ -13,6 +13,13 @@ Kubernetes, master key rotation, upgrades and backups.
 [`GLOSSARY.md`](GLOSSARY.md) defines the domain language and
 [`docs/adr/`](docs/adr) records the decisions behind it.
 
+## Status
+
+Lookout is pre-release. v0.1.0 isn't tagged yet, so no container images are
+published: build them from source, as the [quick start](#quick-start) does.
+To contribute, read [`CONTRIBUTING.md`](CONTRIBUTING.md); to report a
+vulnerability, follow [`SECURITY.md`](SECURITY.md).
+
 ## Quick start
 
 You need [mise](https://mise.jdx.dev/getting-started.html) and Docker.
@@ -65,6 +72,12 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run test:emails`  | Axe-check every email sample and screenshot a representative set, in the pinned Playwright container |
 | `mise run email:samples`| Render every email sample, and a gallery page of them all, into `email-samples/` |
 | `mise run secret-scan`  | Scan the whole commit history for secrets                           |
+| `mise run notices`      | Write the third-party notices the images ship, into `third-party-notices/` |
+
+Each image ships the licences of the third-party code it contains at
+`/usr/share/doc/lookout/THIRD_PARTY_NOTICES`: the server image for the Go
+modules in the binary, the web image for the packages in the bundle. The
+image builds generate them, so they always match what's inside.
 
 `mise run test:emails` renders the email samples, runs axe on every one,
 and compares a representative set, at 600 and 375 px in light and dark,

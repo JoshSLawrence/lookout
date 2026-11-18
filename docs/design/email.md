@@ -6,7 +6,7 @@ The design system for Lookout's notification emails, and the review that led to 
 
 The code lives in `server/internal/notify`: the token table in `tokens.go`, the frame in `templates/layout.html.tmpl`, the components in `templates/components.html.tmpl` (§3.14), and the sample set in `samples_test.go`. Tests keep §3.1 in step with `tokens.go` and with the web app's `web/src/index.css`, so a colour can't change in one place only.
 
-Reviewed against `docs/design/direction.md` (the approved web design system), `docs/design/mockup.html` and `GLOSSARY.md`, on 16 Nov 2026. The notify package is identical in the worktree and in `the demo checkout` (commit `842a0d2`), so the findings apply to the deployed demo.
+Reviewed against `docs/design/direction.md` (the approved web design system), `docs/design/mockup.html` and `GLOSSARY.md`, on 16 Nov 2026. The notify package was identical in the working tree and in the code then deployed, so the findings applied to the running app.
 
 ## 1. Scope and method
 
@@ -201,7 +201,7 @@ The frame wraps everything in `<div role="article" aria-roledescription="email" 
 
 Inline SVG doesn't render in Gmail, Outlook or Yahoo, and `data:` URIs are blocked by Gmail web and some Outlook builds. The choices left:
 
-1. **Hosted PNG at `LOOKOUT_PUBLIC_BASE_URL/icon-192.png`.** Already served by nginx. But Lookout is self-hosted and often on a private network (the demo is on Tailscale), so a phone off the VPN shows a broken image, and Outlook for Windows blocks external images from senders not in Safe Senders. Also a tracking-pixel-shaped request per open, which security teams dislike.
+1. **Hosted PNG at `LOOKOUT_PUBLIC_BASE_URL/icon-192.png`.** Already served by nginx. But Lookout is self-hosted and often on a private network, reached over a VPN, so a phone off the VPN shows a broken image, and Outlook for Windows blocks external images from senders not in Safe Senders. Also a tracking-pixel-shaped request per open, which security teams dislike.
 2. **CID inline attachment** (`multipart/related` wrapping the `multipart/alternative`, plus an `image/png` part with `Content-ID: <lookout-mark>` and `Content-Disposition: inline`). Renders in Gmail, Outlook (all), Apple Mail and iOS Mail without a download prompt, works offline and on private networks, and adds about 3 KB per message. Graph's MIME `sendMail` limit is 4 MB, so it's negligible. Gmail web doesn't list a CID image that the HTML references as an attachment.
 3. **No image.** A typographic tile: a 28 px `<td>` with `bgcolor="#ea580c"`, `border-radius: 7px`, and a white "L"? Reads as a placeholder rather than the watchtower.
 
