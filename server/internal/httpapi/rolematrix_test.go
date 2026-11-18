@@ -205,6 +205,7 @@ var roleMatrix = []matrixRow{
 	{op: "PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", expect: adminOnly},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations", expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/app-registration-summary", expect: anyMember},
 	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", expect: anyMember},
 	// An app registration's Activity follows the claim: the claiming
 	// Team's members and Organization admins.

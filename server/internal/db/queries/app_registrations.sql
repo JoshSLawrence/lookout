@@ -229,3 +229,70 @@ RETURNING key_id;
 UPDATE app_registrations
 SET client_secrets_reread_at = greatest(client_secrets_reread_at, sqlc.arg(read_started_at)::timestamptz)
 WHERE id = @id;
+
+-- name: GetAppRegistrationSummary :one
+-- The Overview's counts, in an Organization or, when team_id isn't NULL,
+-- one Team's claimed app registrations, as of now, looking ahead to until.
+--   - Client secrets: those on app registrations that still exist in Entra
+--     and aren't a connection's, superseded ones left out. Of them, the
+--     unmanaged ones attention_client_secret_view defines that have expired
+--     (end_at before now) or are expiring (from now until until), as
+--     ListDigestAttention counts them; and the active unmanaged ones, which
+--     haven't expired.
+--   - Orphaned client secrets left in Entra under Report only, as
+--     ListDigestAttention counts them.
+--   - App registrations: all of them, as the master list counts them, those
+--     no Team claims, and those with each kind of client secret above.
+--   - Rotation bindings, and those Broken, failing and paused, as
+--     ListDigestAttention counts them.
+--   - The Entra tenants the app registrations are in.
+-- team_found is false if team_id isn't one of the Organization's Teams.
+WITH apps AS (
+    SELECT a.id, a.entra_tenant_id, a.managed,
+        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection) AS in_entra
+    FROM app_registration_view a
+    WHERE a.organization_id = @organization_id
+      AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
+), secrets AS (
+    SELECT s.managed, s.end_at
+    FROM client_secret_view s
+    JOIN apps a ON a.id = s.app_registration_id
+    WHERE a.in_entra AND NOT s.superseded
+), attention AS (
+    SELECT c.app_registration_id, c.end_at < sqlc.arg(now)::timestamptz AS expired
+    FROM attention_client_secret_view c
+    WHERE c.organization_id = @organization_id
+      AND (sqlc.narg(team_id)::uuid IS NULL OR c.team_id = sqlc.narg(team_id)::uuid)
+      AND c.end_at < sqlc.arg(until)::timestamptz
+), orphans AS (
+    SELECT o.app_registration_id
+    FROM orphaned_client_secrets o
+    JOIN organizations org ON org.id = o.organization_id
+    JOIN apps a ON a.id = o.app_registration_id
+    WHERE o.organization_id = @organization_id AND org.orphan_handling = 'report_only'
+), bindings AS (
+    SELECT b.state
+    FROM rotation_bindings b
+    JOIN apps a ON a.id = b.app_registration_id
+    WHERE b.organization_id = @organization_id
+)
+SELECT
+    (SELECT count(*) FROM secrets)::integer AS client_secrets,
+    (SELECT count(*) FROM attention WHERE expired)::integer AS expired_unmanaged,
+    (SELECT count(*) FROM attention WHERE NOT expired)::integer AS expiring_unmanaged,
+    (SELECT count(*) FROM secrets
+        WHERE NOT managed AND (end_at IS NULL OR end_at >= sqlc.arg(now)::timestamptz))::integer AS unmanaged_active,
+    (SELECT count(*) FROM orphans)::integer AS orphaned,
+    (SELECT count(*) FROM apps)::integer AS app_registrations,
+    (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
+    (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
+    (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
+    (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
+    (SELECT count(*) FROM bindings)::integer AS rotation_bindings,
+    (SELECT count(*) FROM bindings WHERE state = 'broken')::integer AS broken,
+    (SELECT count(*) FROM bindings WHERE state = 'failing')::integer AS failing,
+    (SELECT count(*) FROM bindings WHERE state = 'paused')::integer AS paused,
+    (SELECT count(DISTINCT entra_tenant_id) FROM apps)::integer AS entra_tenants,
+    (sqlc.narg(team_id)::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM teams t WHERE t.id = sqlc.narg(team_id)::uuid AND t.organization_id = @organization_id
+    ))::boolean AS team_found;

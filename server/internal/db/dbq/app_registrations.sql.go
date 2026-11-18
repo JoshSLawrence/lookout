@@ -256,6 +256,130 @@ func (q *Queries) GetAppRegistrationRefreshWait(ctx context.Context, arg GetAppR
 	return retry_after_seconds, err
 }
 
+const getAppRegistrationSummary = `-- name: GetAppRegistrationSummary :one
+WITH apps AS (
+    SELECT a.id, a.entra_tenant_id, a.managed,
+        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection) AS in_entra
+    FROM app_registration_view a
+    WHERE a.organization_id = $3
+      AND ($2::uuid IS NULL OR a.team_id = $2::uuid)
+), secrets AS (
+    SELECT s.managed, s.end_at
+    FROM client_secret_view s
+    JOIN apps a ON a.id = s.app_registration_id
+    WHERE a.in_entra AND NOT s.superseded
+), attention AS (
+    SELECT c.app_registration_id, c.end_at < $1::timestamptz AS expired
+    FROM attention_client_secret_view c
+    WHERE c.organization_id = $3
+      AND ($2::uuid IS NULL OR c.team_id = $2::uuid)
+      AND c.end_at < $4::timestamptz
+), orphans AS (
+    SELECT o.app_registration_id
+    FROM orphaned_client_secrets o
+    JOIN organizations org ON org.id = o.organization_id
+    JOIN apps a ON a.id = o.app_registration_id
+    WHERE o.organization_id = $3 AND org.orphan_handling = 'report_only'
+), bindings AS (
+    SELECT b.state
+    FROM rotation_bindings b
+    JOIN apps a ON a.id = b.app_registration_id
+    WHERE b.organization_id = $3
+)
+SELECT
+    (SELECT count(*) FROM secrets)::integer AS client_secrets,
+    (SELECT count(*) FROM attention WHERE expired)::integer AS expired_unmanaged,
+    (SELECT count(*) FROM attention WHERE NOT expired)::integer AS expiring_unmanaged,
+    (SELECT count(*) FROM secrets
+        WHERE NOT managed AND (end_at IS NULL OR end_at >= $1::timestamptz))::integer AS unmanaged_active,
+    (SELECT count(*) FROM orphans)::integer AS orphaned,
+    (SELECT count(*) FROM apps)::integer AS app_registrations,
+    (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
+    (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
+    (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
+    (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
+    (SELECT count(*) FROM bindings)::integer AS rotation_bindings,
+    (SELECT count(*) FROM bindings WHERE state = 'broken')::integer AS broken,
+    (SELECT count(*) FROM bindings WHERE state = 'failing')::integer AS failing,
+    (SELECT count(*) FROM bindings WHERE state = 'paused')::integer AS paused,
+    (SELECT count(DISTINCT entra_tenant_id) FROM apps)::integer AS entra_tenants,
+    ($2::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM teams t WHERE t.id = $2::uuid AND t.organization_id = $3
+    ))::boolean AS team_found
+`
+
+type GetAppRegistrationSummaryParams struct {
+	Now            time.Time
+	TeamID         *uuid.UUID
+	OrganizationID uuid.UUID
+	Until          time.Time
+}
+
+type GetAppRegistrationSummaryRow struct {
+	ClientSecrets             int32
+	ExpiredUnmanaged          int32
+	ExpiringUnmanaged         int32
+	UnmanagedActive           int32
+	Orphaned                  int32
+	AppRegistrations          int32
+	UnmanagedAppRegistrations int32
+	WithExpiredUnmanaged      int32
+	WithExpiringUnmanaged     int32
+	WithOrphaned              int32
+	RotationBindings          int32
+	Broken                    int32
+	Failing                   int32
+	Paused                    int32
+	EntraTenants              int32
+	TeamFound                 bool
+}
+
+// The Overview's counts, in an Organization or, when team_id isn't NULL,
+// one Team's claimed app registrations, as of now, looking ahead to until.
+//   - Client secrets: those on app registrations that still exist in Entra
+//     and aren't a connection's, superseded ones left out. Of them, the
+//     unmanaged ones attention_client_secret_view defines that have expired
+//     (end_at before now) or are expiring (from now until until), as
+//     ListDigestAttention counts them; and the active unmanaged ones, which
+//     haven't expired.
+//   - Orphaned client secrets left in Entra under Report only, as
+//     ListDigestAttention counts them.
+//   - App registrations: all of them, as the master list counts them, those
+//     no Team claims, and those with each kind of client secret above.
+//   - Rotation bindings, and those Broken, failing and paused, as
+//     ListDigestAttention counts them.
+//   - The Entra tenants the app registrations are in.
+//
+// team_found is false if team_id isn't one of the Organization's Teams.
+func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegistrationSummaryParams) (GetAppRegistrationSummaryRow, error) {
+	row := q.db.QueryRow(ctx, getAppRegistrationSummary,
+		arg.Now,
+		arg.TeamID,
+		arg.OrganizationID,
+		arg.Until,
+	)
+	var i GetAppRegistrationSummaryRow
+	err := row.Scan(
+		&i.ClientSecrets,
+		&i.ExpiredUnmanaged,
+		&i.ExpiringUnmanaged,
+		&i.UnmanagedActive,
+		&i.Orphaned,
+		&i.AppRegistrations,
+		&i.UnmanagedAppRegistrations,
+		&i.WithExpiredUnmanaged,
+		&i.WithExpiringUnmanaged,
+		&i.WithOrphaned,
+		&i.RotationBindings,
+		&i.Broken,
+		&i.Failing,
+		&i.Paused,
+		&i.EntraTenants,
+		&i.TeamFound,
+	)
+	return i, err
+}
+
 const listAppRegistrationsWithBindings = `-- name: ListAppRegistrationsWithBindings :many
 SELECT a.id, a.object_id, now()::timestamptz AS read_started_at
 FROM app_registrations a

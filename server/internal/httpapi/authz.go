@@ -63,10 +63,12 @@ var OrgMemberRoutes = map[string]bool{
 	// (TeamMembers there).
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/members": true,
 	// Members browse the master list, which names each app registration's
-	// Entra tenant. Changing Entra tenants is for admins.
+	// Entra tenant, and its counts, for any Team as its Team filter is.
+	// Changing Entra tenants is for admins.
 	"GET " + OrgPrefix + "{orgSlug}/entra-tenants":                         true,
 	"GET " + OrgPrefix + "{orgSlug}/entra-tenants/{tenantId}":              true,
 	"GET " + OrgPrefix + "{orgSlug}/app-registrations":                     true,
+	"GET " + OrgPrefix + "{orgSlug}/app-registration-summary":              true,
 	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}": true,
 	// Any member may refresh an app registration from Entra, rate-limited.
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/refresh": true,

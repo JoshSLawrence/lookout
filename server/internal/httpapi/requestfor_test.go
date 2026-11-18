@@ -757,6 +757,9 @@ var requestBuilders = map[string]requestBuilder{
 	},
 
 	"GET /api/v1/orgs/{orgSlug}/app-registrations": orgStatic(http.MethodGet, "/app-registrations", nil),
+	"GET /api/v1/orgs/{orgSlug}/app-registration-summary": func(tg target) opRequest {
+		return tg.at(http.MethodGet, "/app-registration-summary?teamId="+tg.o.team.Id.String(), nil)
+	},
 	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}": func(tg target) opRequest {
 		return tg.at(http.MethodGet, appPathOf(tg.o.app), nil)
 	},

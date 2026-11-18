@@ -189,6 +189,9 @@ func (e apiError) VisitGetMemberResponse(w http.ResponseWriter) error           
 func (e apiError) VisitPreviewOwnershipTransferResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
+func (e apiError) VisitGetAppRegistrationSummaryResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
 func (e apiError) VisitTransferOwnershipResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitListTeamsResponse(w http.ResponseWriter) error         { return e.visit(w) }
 func (e apiError) VisitCreateTeamResponse(w http.ResponseWriter) error        { return e.visit(w) }

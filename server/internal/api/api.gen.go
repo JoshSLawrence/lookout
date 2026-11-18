@@ -1091,6 +1091,24 @@ type AppRegistration struct {
 	WriteAccess bool `json:"writeAccess"`
 }
 
+// AppRegistrationCounts defines model for AppRegistrationCounts.
+type AppRegistrationCounts struct {
+	// Total Every app registration, as the master list counts them, including those deleted in Entra and the connections'.
+	Total int `json:"total"`
+
+	// Unmanaged Those no Team claims. Always 0 for a Team.
+	Unmanaged int `json:"unmanaged"`
+
+	// WithExpiredUnmanaged Those with a client secret counted in `clientSecrets.expiredUnmanaged`.
+	WithExpiredUnmanaged int `json:"withExpiredUnmanaged"`
+
+	// WithExpiringUnmanaged Those with a client secret counted in `clientSecrets.expiringUnmanaged`.
+	WithExpiringUnmanaged int `json:"withExpiringUnmanaged"`
+
+	// WithOrphaned Those with a client secret counted in `clientSecrets.orphaned`.
+	WithOrphaned int `json:"withOrphaned"`
+}
+
 // AppRegistrationDefault The app registration default: what pre-fills its new Rotation
 // bindings. It never names a Key Vault secret; new bindings are named
 // `<app registration name>-client-secret` until someone changes it.
@@ -1156,6 +1174,14 @@ type AppRegistrationPage struct {
 
 	// Total How many app registrations match the filters, on all pages together.
 	Total int `json:"total"`
+}
+
+// AppRegistrationSummary What the Overview counts, in the Organization or one Team's claimed app registrations.
+type AppRegistrationSummary struct {
+	AppRegistrations AppRegistrationCounts `json:"appRegistrations"`
+	ClientSecrets    ClientSecretCounts    `json:"clientSecrets"`
+	EntraTenants     EntraTenantCounts     `json:"entraTenants"`
+	RotationBindings RotationBindingCounts `json:"rotationBindings"`
 }
 
 // AuditActionGroup defines model for AuditActionGroup.
@@ -1386,6 +1412,31 @@ type ClientSecret struct {
 	// expire and doesn't count towards `nextExpiryAt` or the master
 	// list's expiry filters.
 	Superseded bool `json:"superseded"`
+}
+
+// ClientSecretCounts defines model for ClientSecretCounts.
+type ClientSecretCounts struct {
+	// ExpiredUnmanaged Unmanaged client secrets, not superseded or orphaned, that have
+	// expired, however long ago: expired client secrets still on
+	// their app registrations in Entra.
+	ExpiredUnmanaged int `json:"expiredUnmanaged"`
+
+	// ExpiringUnmanaged Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days.
+	ExpiringUnmanaged int `json:"expiringUnmanaged"`
+
+	// Orphaned Orphaned client secrets that Lookout found and left in Entra
+	// under Orphan handling Report only, on any of the app
+	// registrations, as a Digest's Needs attention lists them. Always
+	// 0 under Delete.
+	Orphaned int `json:"orphaned"`
+
+	// Total Client secrets on app registrations that still exist in Entra
+	// and aren't an Entra connection's or the Mail connection's,
+	// superseded ones left out: what the other counts are a share of.
+	Total int `json:"total"`
+
+	// UnmanagedActive Of `total`, those no Rotation binding manages that haven't expired, orphaned ones included.
+	UnmanagedActive int `json:"unmanagedActive"`
 }
 
 // ClientSecretNote defines model for ClientSecretNote.
@@ -1648,6 +1699,12 @@ type EntraTenant struct {
 	// UsersMaySignIn Whether people whose home Entra tenant this is may sign in to Lookout.
 	UsersMaySignIn bool            `json:"usersMaySignIn"`
 	WriteMode      WriteModeStatus `json:"writeMode"`
+}
+
+// EntraTenantCounts defines model for EntraTenantCounts.
+type EntraTenantCounts struct {
+	// Total The Entra tenants the counted app registrations are in.
+	Total int `json:"total"`
 }
 
 // EntraTenantDisplayName What Lookout calls the Entra tenant.
@@ -2408,6 +2465,21 @@ type RotationBinding struct {
 	// and Key Vault secret name: the pre-check proves Lookout can reach
 	// and read the vault, but only a write proves it may write.
 	Warning *string `json:"warning"`
+}
+
+// RotationBindingCounts defines model for RotationBindingCounts.
+type RotationBindingCounts struct {
+	// Broken Broken bindings.
+	Broken int `json:"broken"`
+
+	// Failing Failing bindings.
+	Failing int `json:"failing"`
+
+	// Paused Bindings paused because their app registration was deleted in Entra.
+	Paused int `json:"paused"`
+
+	// Total Every Rotation binding.
+	Total int `json:"total"`
 }
 
 // RotationOverride One value a Rotation binding or an app registration default sets for itself.
@@ -3177,6 +3249,15 @@ type StartSignInParams struct {
 	ReturnTo *string `form:"returnTo,omitempty" json:"returnTo,omitempty"`
 }
 
+// GetAppRegistrationSummaryParams defines parameters for GetAppRegistrationSummary.
+type GetAppRegistrationSummaryParams struct {
+	// TeamId Count only the app registrations this Team claims.
+	TeamId *openapi_types.UUID `form:"teamId,omitempty" json:"teamId,omitempty"`
+
+	// ExpiringWithinDays How many days ahead a client secret counts as expiring.
+	ExpiringWithinDays *int `form:"expiringWithinDays,omitempty" json:"expiringWithinDays,omitempty"`
+}
+
 // ListAppRegistrationsParams defines parameters for ListAppRegistrations.
 type ListAppRegistrationsParams struct {
 	// EntraTenantId Only app registrations in this Entra tenant.
@@ -3626,6 +3707,9 @@ type ServerInterface interface {
 	// GetOrganization Get an Organization
 	// (GET /api/v1/orgs/{orgSlug})
 	GetOrganization(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// GetAppRegistrationSummary Count what the Overview shows
+	// (GET /api/v1/orgs/{orgSlug}/app-registration-summary)
+	GetAppRegistrationSummary(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params GetAppRegistrationSummaryParams)
 	// ListAppRegistrations List the master list of app registrations
 	// (GET /api/v1/orgs/{orgSlug}/app-registrations)
 	ListAppRegistrations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListAppRegistrationsParams)
@@ -4272,6 +4356,61 @@ func (siw *ServerInterfaceWrapper) GetOrganization(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetOrganization(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAppRegistrationSummary operation middleware
+func (siw *ServerInterfaceWrapper) GetAppRegistrationSummary(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAppRegistrationSummaryParams
+
+	// ------------- Optional query parameter "teamId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "teamId", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "teamId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expiringWithinDays" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expiringWithinDays", r.URL.Query(), &params.ExpiringWithinDays, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expiringWithinDays"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expiringWithinDays", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAppRegistrationSummary(w, r, orgSlug, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8190,6 +8329,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", wrapper.TestEntraConnection)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", wrapper.SetEntraSelfRotation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registration-summary", wrapper.GetAppRegistrationSummary)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", wrapper.GetAppRegistration)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity", wrapper.ListAppRegistrationActivity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", wrapper.RefreshAppRegistration)
@@ -8964,6 +9104,71 @@ func (response GetOrganization401JSONResponse) VisitGetOrganizationResponse(w ht
 type GetOrganization404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response GetOrganization404JSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAppRegistrationSummaryRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  GetAppRegistrationSummaryParams
+}
+
+type GetAppRegistrationSummaryResponseObject interface {
+	VisitGetAppRegistrationSummaryResponse(w http.ResponseWriter) error
+}
+
+type GetAppRegistrationSummary200JSONResponse AppRegistrationSummary
+
+func (response GetAppRegistrationSummary200JSONResponse) VisitGetAppRegistrationSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAppRegistrationSummary400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetAppRegistrationSummary400JSONResponse) VisitGetAppRegistrationSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAppRegistrationSummary401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetAppRegistrationSummary401JSONResponse) VisitGetAppRegistrationSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAppRegistrationSummary404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetAppRegistrationSummary404JSONResponse) VisitGetAppRegistrationSummaryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -17114,6 +17319,9 @@ type StrictServerInterface interface {
 	// GetOrganization Get an Organization
 	// (GET /api/v1/orgs/{orgSlug})
 	GetOrganization(ctx context.Context, request GetOrganizationRequestObject) (GetOrganizationResponseObject, error)
+	// GetAppRegistrationSummary Count what the Overview shows
+	// (GET /api/v1/orgs/{orgSlug}/app-registration-summary)
+	GetAppRegistrationSummary(ctx context.Context, request GetAppRegistrationSummaryRequestObject) (GetAppRegistrationSummaryResponseObject, error)
 	// ListAppRegistrations List the master list of app registrations
 	// (GET /api/v1/orgs/{orgSlug}/app-registrations)
 	ListAppRegistrations(ctx context.Context, request ListAppRegistrationsRequestObject) (ListAppRegistrationsResponseObject, error)
@@ -17719,6 +17927,33 @@ func (sh *strictHandler) GetOrganization(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetOrganizationResponseObject); ok {
 		if err := validResponse.VisitGetOrganizationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAppRegistrationSummary operation middleware
+func (sh *strictHandler) GetAppRegistrationSummary(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params GetAppRegistrationSummaryParams) {
+	var request GetAppRegistrationSummaryRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAppRegistrationSummary(ctx, request.(GetAppRegistrationSummaryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAppRegistrationSummary")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAppRegistrationSummaryResponseObject); ok {
+		if err := validResponse.VisitGetAppRegistrationSummaryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

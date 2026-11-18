@@ -78,6 +78,18 @@ type AppRegistrationView struct {
 	IsMailConnection  bool
 }
 
+type AttentionClientSecretView struct {
+	ID                  uuid.UUID
+	AppRegistrationID   uuid.UUID
+	KeyID               uuid.UUID
+	DisplayName         *string
+	EndAt               *time.Time
+	OrganizationID      uuid.UUID
+	TeamID              *uuid.UUID
+	AppRegistrationName string
+	TeamName            *string
+}
+
 type AuditEntry struct {
 	ID                int64
 	OrganizationID    *uuid.UUID

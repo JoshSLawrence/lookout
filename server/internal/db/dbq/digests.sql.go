@@ -500,14 +500,11 @@ WITH items AS (
     UNION ALL
     SELECT CASE WHEN s.end_at < $4::timestamptz THEN 3 ELSE 6 END,
         CASE WHEN s.end_at < $4::timestamptz THEN 'expired' ELSE 'expiring' END,
-        a.id, a.display_name, a.team_name, s.end_at, coalesce(s.display_name, s.key_id::text)
-    FROM client_secret_view s
-    JOIN app_registration_view a ON a.id = s.app_registration_id
-    WHERE a.organization_id = $2
-      AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
-      AND s.end_at IS NOT NULL AND s.end_at < $5::timestamptz
-      AND NOT s.managed AND NOT s.superseded AND NOT s.orphaned
-      AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
+        s.app_registration_id, s.app_registration_name, s.team_name, s.end_at, coalesce(s.display_name, s.key_id::text)
+    FROM attention_client_secret_view s
+    WHERE s.organization_id = $2
+      AND ($3::uuid IS NULL OR s.team_id = $3::uuid)
+      AND s.end_at < $5::timestamptz
     UNION ALL
     SELECT 5, 'orphaned', a.id, a.display_name, a.team_name, o.found_at, coalesce(o.display_name, o.key_id::text)
     FROM orphaned_client_secrets o
@@ -548,9 +545,9 @@ type ListDigestAttentionRow struct {
 // What needs someone now, in an Organization or, when team_id isn't NULL,
 // one Team's claimed app registrations, as the state is: Broken, failing
 // and paused Rotation bindings; unmanaged client secrets that have expired
-// or expire before a time (until), leaving out connections' app
-// registrations, those deleted in Entra and orphaned client secrets; and,
-// under Report only, orphaned client secrets left in Entra. Most severe
+// or expire before a time (until), as attention_client_secret_view defines
+// them; and, under Report only, orphaned client secrets left in Entra.
+// GetAppRegistrationSummary counts the same. Most severe
 // first (severity: 1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned,
 // 6 expiring), then soonest, up to max_rows, with how many there are in
 // all. at is since when (a binding's state, an orphan's finding) or when
@@ -924,23 +921,14 @@ func (q *Queries) ListUpcomingCleanups(ctx context.Context, arg ListUpcomingClea
 }
 
 const listUpcomingExpiries = `-- name: ListUpcomingExpiries :many
-SELECT a.id AS app_registration_id, a.display_name AS app_registration_name, a.team_name,
+SELECT s.app_registration_id, s.app_registration_name, s.team_name,
     s.key_id, s.display_name, s.end_at::timestamptz AS end_at,
     count(*) OVER ()::integer AS total,
     max(s.end_at) OVER ()::timestamptz AS latest_end_at
-FROM client_secrets s
-JOIN app_registration_view a ON a.id = s.app_registration_id
-WHERE a.organization_id = $1
-  AND ($2::uuid IS NULL OR a.team_id = $2::uuid)
-  AND s.end_at IS NOT NULL
+FROM attention_client_secret_view s
+WHERE s.organization_id = $1
+  AND ($2::uuid IS NULL OR s.team_id = $2::uuid)
   AND s.end_at >= $3::timestamptz AND s.end_at < $4::timestamptz
-  AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
-  AND NOT EXISTS (
-      SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM rotation_pending_client_secrets p WHERE p.app_registration_id = s.app_registration_id AND p.key_id = s.key_id
-  )
 ORDER BY s.end_at, s.key_id
 LIMIT $5::integer
 `
@@ -965,10 +953,9 @@ type ListUpcomingExpiriesRow struct {
 }
 
 // The unmanaged client secrets that haven't expired by now but will before
-// a time, soonest first, as for ListUpcomingRotations. Unmanaged means no
-// binding tracks them as current, superseded or pending. As for Expiry
-// warnings, connections' app registrations and those deleted in Entra are
-// left out.
+// a time, soonest first, as for ListUpcomingRotations: those
+// attention_client_secret_view defines, which ListDigestAttention and
+// GetAppRegistrationSummary count as expiring too.
 func (q *Queries) ListUpcomingExpiries(ctx context.Context, arg ListUpcomingExpiriesParams) ([]ListUpcomingExpiriesRow, error) {
 	rows, err := q.db.Query(ctx, listUpcomingExpiries,
 		arg.OrganizationID,
