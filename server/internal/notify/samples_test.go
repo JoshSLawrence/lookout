@@ -276,7 +276,18 @@ func samples() []sample {
 		{"team_digest_empty", KindTeamDigest, emptyDigest()},
 		{"team_digest_unreadable", KindTeamDigest, unreadableDigest()},
 		{"organization_digest", KindOrganizationDigest, organizationDigest()},
+		// A Team owner sent the Team digest to its Recipients on demand.
+		{"team_digest_on_demand", KindTeamDigest, onDemandDigest()},
 	}
+}
+
+// onDemandDigest is the sample Team digest as Alex Morgan sent it to the
+// Team's members on demand, mid-period.
+func onDemandDigest() DigestData {
+	d := sampleDigest()
+	d.PeriodStart, d.PeriodEnd = at(-3, 0), sampleNow
+	d.OnDemand = &DigestOnDemand{SentBy: "Alex Morgan", To: DigestToRecipients}
+	return d
 }
 
 // sampleReasons are the samples whose footer gives another reason than

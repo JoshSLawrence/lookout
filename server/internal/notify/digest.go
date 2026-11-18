@@ -36,7 +36,25 @@ type DigestData struct {
 	Upcoming DigestSection `json:"upcoming"`
 	// SettingsURL is where the digest's settings are changed.
 	SettingsURL string `json:"settingsUrl,omitempty"`
+	// OnDemand is set when someone sent the digest on demand, rather than
+	// on its schedule.
+	OnDemand *DigestOnDemand `json:"onDemand,omitempty"`
 }
+
+// DigestOnDemand is who sent a digest on demand, and to whom.
+type DigestOnDemand struct {
+	// SentBy is the display name of the Account that sent it.
+	SentBy string `json:"sentBy"`
+	// To is DigestToRecipients or DigestToSelf.
+	To string `json:"to"`
+}
+
+// Who a digest sent on demand goes to: everyone its scheduled one goes to,
+// or only the person who sent it.
+const (
+	DigestToRecipients = "recipients"
+	DigestToSelf       = "self"
+)
 
 // DigestSection is one section of a digest: how many things of each kind,
 // and up to MaxDigestItems of them.
@@ -184,6 +202,22 @@ func (d DigestData) footerLink() buttonView {
 		return buttonView{}
 	}
 	return buttonView{Label: "Change this digest’s settings", URL: d.SettingsURL}
+}
+
+// reason implements reasoner: the footer of a digest sent on demand says
+// so, and by whom. Sent only to its sender, it says only that they sent
+// it; sent to its recipients, it adds who sent it to why they're one.
+func (d DigestData) reason(base reasonView) reasonView {
+	switch {
+	case d.OnDemand == nil:
+		return base
+	case d.OnDemand.To == DigestToSelf:
+		return reasonView{Because: "because you sent this digest to yourself on demand"}
+	case base.Because == "":
+		return reasonView{Because: fmt.Sprintf("because %s sent this digest on demand", d.OnDemand.SentBy)}
+	}
+	base.Because += fmt.Sprintf(", and %s sent this digest on demand", d.OnDemand.SentBy)
+	return base
 }
 
 // newDigestView lays out a digest: an eyebrow with its cadence, what it
