@@ -165,7 +165,16 @@ describe("AppShell", () => {
     const nav = await screen.findByRole("navigation", { name: "Main" });
     const home = within(nav).getByRole("link", { name: "Lookout" });
     expect(home).toHaveAttribute("href", "/");
-    expect(within(home).getByRole("presentation")).toHaveAttribute("src", "/favicon.svg");
+    // Inlined, and coloured by the --mark-* tokens, so dark mode softens it.
+    const mark = within(home).getByTestId("brand-mark");
+    expect(mark.tagName.toLowerCase()).toBe("svg");
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(mark.outerHTML).not.toMatch(/#[0-9a-f]{3,6}\b/i);
+    for (const token of ["--mark-sky-1", "--mark-sky-2"]) {
+      expect(mark.outerHTML).toContain(`var(${token})`);
+    }
+    expect(mark.querySelector(".fill-mark-sun")).not.toBeNull();
+    expect(mark.querySelector(".fill-mark-ink")).not.toBeNull();
   });
 
   it("opens the Account page from the Account menu", async () => {

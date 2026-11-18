@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <!-- Small variant of the Lookout mark (assets/icon.svg): no bracing and
-       chunkier shapes, drawn on a 32-unit grid so it stays crisp at 16px. -->
+       chunkier shapes, drawn on a 32-unit grid so it stays crisp at 16px.
+       BrandMark.tsx inlines it in the sidebar: change both together. -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#ea580c"/>
