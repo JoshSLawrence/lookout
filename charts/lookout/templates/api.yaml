@@ -46,6 +46,8 @@ spec:
             - name: LOOKOUT_TRUSTED_PROXIES
               value: {{ . | quote }}
             {{- end }}
+            - name: LOOKOUT_PROJECT_LINKS
+              value: {{ .Values.config.projectLinks | quote }}
           ports:
             - name: http
               containerPort: 8081

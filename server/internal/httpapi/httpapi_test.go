@@ -1,7 +1,10 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,10 +15,11 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
 
-func newServer(t *testing.T) *httptest.Server {
+func newServer(t *testing.T, projectLinks bool) *httptest.Server {
 	t.Helper()
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:       "1.2.3",
+		ProjectLinks:  projectLinks,
 		Log:           slog.New(slog.DiscardHandler),
 		PublicBaseURL: "https://lookout.contoso.example",
 	})
@@ -24,30 +28,52 @@ func newServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func TestGetMetaReturnsVersionAndPublicBaseURL(t *testing.T) {
-	srv := newServer(t)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/meta", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = res.Body.Close() }()
+// GET /api/v1/meta answers anyone, signed in or not, so it never says which
+// version is running: that would help someone looking for deployments of a
+// vulnerable release. Signed-in Accounts get it from GET /api/v1/me.
+func TestGetMetaLeavesOutTheVersion(t *testing.T) {
+	for _, projectLinks := range []bool{true, false} {
+		t.Run(fmt.Sprintf("projectLinks=%t", projectLinks), func(t *testing.T) {
+			srv := newServer(t, projectLinks)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/meta", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200", res.StatusCode)
+			}
+			body, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", res.StatusCode)
-	}
-	var meta api.Meta
-	if err := json.NewDecoder(res.Body).Decode(&meta); err != nil {
-		t.Fatal(err)
-	}
-	if meta.Version != "1.2.3" {
-		t.Errorf("version = %q, want 1.2.3", meta.Version)
-	}
-	if meta.PublicBaseUrl != "https://lookout.contoso.example" {
-		t.Errorf("publicBaseUrl = %q, want https://lookout.contoso.example", meta.PublicBaseUrl)
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(body, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := fields["version"]; ok {
+				t.Errorf("GET /api/v1/meta has a version, which it mustn't tell anyone who isn't signed in: %s", body)
+			}
+			if bytes.Contains(body, []byte("1.2.3")) {
+				t.Errorf("GET /api/v1/meta mentions the running version: %s", body)
+			}
+
+			var meta api.Meta
+			if err := json.Unmarshal(body, &meta); err != nil {
+				t.Fatal(err)
+			}
+			if meta.PublicBaseUrl != "https://lookout.contoso.example" {
+				t.Errorf("publicBaseUrl = %q, want https://lookout.contoso.example", meta.PublicBaseUrl)
+			}
+			if meta.ProjectLinks != projectLinks {
+				t.Errorf("projectLinks = %t, want %t", meta.ProjectLinks, projectLinks)
+			}
+		})
 	}
 }
 

@@ -55,6 +55,12 @@ for (const theme of ["light", "dark"] as const) {
       expect(await axeViolations(page)).toEqual([]);
       await page.keyboard.press("Escape");
 
+      // External links with a description, and a line of text.
+      await page.getByRole("button", { name: "Help" }).click();
+      await expect(page.getByRole("menu", { name: "Help" })).toBeVisible();
+      expect(await axeViolations(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+
       await page.getByRole("button", { name: "Toast: danger" }).click();
       await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
         "A danger toast",

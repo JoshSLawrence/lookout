@@ -7,7 +7,7 @@ import { startupRedirect } from "./startup";
 import { handlers } from "./test/handlers";
 import { server } from "./test/server";
 
-const meta = { version: "1.2.3", publicBaseUrl: "https://lookout.contoso.example" };
+const meta = { publicBaseUrl: "https://lookout.contoso.example", projectLinks: true };
 
 describe("startupRedirect", () => {
   it("moves to the same page on the public base URL", async () => {

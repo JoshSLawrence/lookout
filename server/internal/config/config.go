@@ -66,6 +66,7 @@ const (
 	// that Rotation bindings' vault URIs may use, for sovereign clouds.
 	EnvKeyVaultSuffixes  = "LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"
 	EnvTrustedProxies    = "LOOKOUT_TRUSTED_PROXIES"
+	EnvProjectLinks      = "LOOKOUT_PROJECT_LINKS"
 	defaultFakeSMTPAddr  = "localhost:1025"
 	defaultAPIListen     = ":8081"
 	defaultWorkerListen  = ":8082"
@@ -118,6 +119,10 @@ type Config struct {
 	// a Rotation binding's vault URI may use, such as vault.azure.cn for a
 	// sovereign cloud. None by default.
 	KeyVaultSuffixes []string
+	// ProjectLinks is whether the web app shows links to the Lookout
+	// project: its documentation, source code and issue tracker. True by
+	// default.
+	ProjectLinks bool
 	// PublicBaseURL is the origin people open Lookout on, such as
 	// https://lookout.contoso.example, with no trailing slash. LoadAPI
 	// requires it in real mode. LoadWorker reads it if it's set, so the
@@ -246,6 +251,12 @@ func load(getenv func(string) string, n needs) (Config, error) {
 	if err := cfg.LogLevel.UnmarshalText([]byte(level)); err != nil {
 		errs = append(errs, fmt.Errorf("%s is %q: set it to debug, info, warn or error", EnvLogLevel, level))
 	}
+
+	projectLinks, err := parseProjectLinks(get(EnvProjectLinks, "true"))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.ProjectLinks = projectLinks
 
 	suffixes, err := parseKeyVaultSuffixes(get(EnvKeyVaultSuffixes, ""))
 	if err != nil {
@@ -496,6 +507,19 @@ func readSecret(get func(name, fallback string) string, name, nameFile string) (
 		return "", fmt.Errorf("%s is %q, which is an empty file: put the value of %s in it", nameFile, file, name)
 	}
 	return secret, nil
+}
+
+// parseProjectLinks reads LOOKOUT_PROJECT_LINKS: true or false, in any
+// case.
+func parseProjectLinks(raw string) (bool, error) {
+	switch strings.ToLower(raw) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s must be true or false, got %q: set it to false to hide the links to the Lookout project, or unset it",
+		EnvProjectLinks, raw)
 }
 
 // keyVaultSuffix is a DNS suffix such as vault.azure.cn: two or more DNS

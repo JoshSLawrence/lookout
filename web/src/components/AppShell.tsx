@@ -8,6 +8,7 @@ import { entraTenantsQuery, signOut } from "../api/queries";
 import { formatLag } from "../labels";
 import { clearSignedOut, markSignedOut } from "../signIn";
 import { Breadcrumbs } from "./Breadcrumbs";
+import { HelpMenu } from "./HelpMenu";
 import { Sidebar } from "./Sidebar";
 import { Button, pageWidth } from "./ui";
 
@@ -16,7 +17,7 @@ const drawerQuery = "(width < 860px)";
 
 /**
  * The frame around every signed-in page: the sidebar, and a top bar with
- * the breadcrumbs and the last sync. On a phone the sidebar is a drawer
+ * the breadcrumbs, the last sync and the Help menu. On a phone the sidebar is a drawer
  * that the top bar's menu button opens.
  */
 export function AppShell() {
@@ -75,7 +76,10 @@ export function AppShell() {
               />
             </RadixDialog.Trigger>
             <Breadcrumbs />
-            <SyncStatus />
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <SyncStatus />
+              <HelpMenu />
+            </div>
           </header>
           {signOutMutation.isError && (
             <p role="alert" className={`${pageWidth} pt-4 text-sm text-danger`}>
@@ -134,7 +138,7 @@ function SyncStatus() {
   const Icon = failed ? TriangleAlert : RefreshCw;
 
   return (
-    <p className="ml-auto flex shrink-0 items-center gap-1.5 text-[12.5px] whitespace-nowrap text-fg-2 max-[860px]:hidden">
+    <p className="flex shrink-0 items-center gap-1.5 text-[12.5px] whitespace-nowrap text-fg-2 max-[860px]:hidden">
       <Icon aria-hidden size={14} className={failed ? "text-danger" : "text-fg-3"} />
       {text}
     </p>

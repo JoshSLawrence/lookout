@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { AppRegistrationDetail, EntraTenant } from "../api/client";
 import { CSRF_HEADER } from "../api/client";
-import { meQuery } from "../api/queries";
+import { meQuery, metaQuery } from "../api/queries";
+import { bugReportURL, projectLinks } from "../projectLinks";
 import { browser } from "../signIn";
 import { themeStorageKey } from "../theme";
 import {
@@ -543,5 +544,133 @@ describe("the top bar", () => {
     );
     renderApp("/o/fabrikam");
     expect(await screen.findByText("Last sync failed")).toBeInTheDocument();
+  });
+});
+
+describe("the Help menu", () => {
+  const meWithVersion = { ...testMeWithOrgs, lookoutVersion: "0.4.1" };
+
+  /** Opens the top bar's Help menu, and returns it. */
+  async function openHelpMenu() {
+    await userEvent.click(await screen.findByRole("button", { name: "Help" }));
+    return screen.findByRole("menu", { name: "Help" });
+  }
+
+  it("lets the bug report link carry nothing about this deployment", async () => {
+    // A deep link, with an Organization, an object ID and a query, on a
+    // deployment with its own address, by an Account with a name, an
+    // email and a tenant ID.
+    server.use(
+      handlers.getMe(meWithVersion),
+      handlers.getMeta({ publicBaseUrl: "https://lookout.contoso.example", projectLinks: true }),
+      handlers.getOrganization(fabrikam),
+      handlers.appRegistration(payrollApi),
+    );
+    const objectId = payrollApi.appRegistration.id;
+    renderApp(
+      `/o/fabrikam/app-registrations/${objectId}?team=7e7e7e7e-0000-4000-8000-000000000001`,
+    );
+    const menu = await openHelpMenu();
+
+    expect(within(menu).getByRole("menuitem", { name: /^Report a bug/ })).toHaveAttribute(
+      "href",
+      bugReportURL("0.4.1"),
+    );
+    const hrefs = within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.getAttribute("href"))
+      .filter((href) => href !== null);
+    expect(hrefs).toHaveLength(4);
+    for (const href of hrefs) {
+      for (const leak of [
+        "fabrikam",
+        "Fabrikam",
+        objectId,
+        "team=",
+        "7e7e7e7e",
+        meWithVersion.account.displayName,
+        encodeURIComponent(meWithVersion.account.displayName),
+        meWithVersion.account.email ?? "",
+        encodeURIComponent(meWithVersion.account.email ?? ""),
+        meWithVersion.account.entraTenantId,
+        meWithVersion.account.entraObjectId,
+        "lookout.contoso.example",
+      ]) {
+        expect(href).not.toContain(leak);
+      }
+    }
+  });
+
+  it("opens every link in a new tab, with no Referer and no way back", async () => {
+    server.use(handlers.getMe(meWithVersion), handlers.getMeta(), handlers.myInvitations());
+    renderApp("/account");
+    const menu = await openHelpMenu();
+    const items = within(menu)
+      .getAllByRole("menuitem")
+      .filter((item) => item.hasAttribute("href"));
+    expect(items.map((item) => item.getAttribute("href"))).toEqual([
+      projectLinks.docs,
+      projectLinks.source,
+      bugReportURL("0.4.1"),
+      projectLinks.security,
+    ]);
+    for (const item of items) {
+      expect(item).toHaveAttribute("target", "_blank");
+      expect(item.getAttribute("rel")?.split(" ")).toEqual(
+        expect.arrayContaining(["noreferrer", "noopener"]),
+      );
+      expect(item).toHaveAccessibleName(expect.stringMatching(/\(opens in a new tab\)$/));
+    }
+    expect(
+      within(menu).getByRole("menuitem", { name: /^Report a bug/ }),
+    ).toHaveAccessibleDescription("Opens a public GitHub issue. Leave out names, IDs and URLs.");
+  });
+
+  it("shows the running version, which the arrow keys reach", async () => {
+    server.use(handlers.getMe(meWithVersion), handlers.getMeta(), handlers.myInvitations());
+    renderApp("/account");
+    const menu = await openHelpMenu();
+    const version = within(menu).getByRole("menuitem", { name: "Lookout version 0.4.1" });
+    // The last item, so a screen reader reads it on the way through.
+    await userEvent.keyboard("{End}");
+    expect(version).toHaveFocus();
+    // Choosing it does nothing, and leaves the menu open.
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("menu", { name: "Help" })).toBeInTheDocument();
+  });
+
+  it("is in the top bar, not in the phone drawer", async () => {
+    server.use(handlers.getMe(meWithVersion), handlers.getMeta(), handlers.myInvitations());
+    renderApp("/account");
+    const help = await screen.findByRole("button", { name: "Help" });
+    // Beside the drawer's menu button, and nothing hides it on a phone, as
+    // the sync status is.
+    const topBar = help.closest("header");
+    if (topBar === null) throw new Error("the Help button isn't in the top bar");
+    expect(help.className).not.toMatch(/hidden/);
+    await userEvent.click(within(topBar).getByRole("button", { name: "Open navigation" }));
+    const drawer = await screen.findByRole("dialog", { name: "Navigation" });
+    expect(within(drawer).queryByRole("button", { name: "Help" })).not.toBeInTheDocument();
+  });
+
+  it("holds only the version when the deployment turns the project's links off", async () => {
+    server.use(
+      handlers.getMe(meWithVersion),
+      handlers.getMeta({ publicBaseUrl: "http://localhost:3000", projectLinks: false }),
+      handlers.myInvitations(),
+    );
+    const { queryClient } = renderApp("/account");
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(queryClient.getQueryData(metaQuery.queryKey)).toBeDefined();
+    });
+    const menu = await openHelpMenu();
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Lookout version 0.4.1"]);
+    expect(within(menu).queryByRole("link")).not.toBeInTheDocument();
+    expect(menu.querySelector("[href]")).toBeNull();
   });
 });

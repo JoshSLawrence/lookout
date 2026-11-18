@@ -127,7 +127,7 @@ describe("SignInPage", () => {
 
   it("names the public URL when the sign-in cookie went missing", async () => {
     server.use(
-      handlers.getMeta({ version: "1.2.3", publicBaseUrl: "https://lookout.contoso.example" }),
+      handlers.getMeta({ publicBaseUrl: "https://lookout.contoso.example", projectLinks: true }),
     );
     renderApp("/sign-in?error=attempt_cookie_missing");
     const alert = await screen.findByRole("alert");
@@ -186,5 +186,43 @@ describe("SignInPage", () => {
     server.use(handlers.getMeta());
     renderApp("/sign-in?error=something_new");
     expect(await screen.findByRole("alert")).toHaveTextContent("Sign-in failed. Try again.");
+  });
+
+  it("links to the source code and a bug report, without the version", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?signedOut=true");
+    const source = await screen.findByRole("link", { name: "Source code (opens in a new tab)" });
+    const bug = screen.getByRole("link", { name: "Report a bug (opens in a new tab)" });
+    expect(source).toHaveAttribute("href", "https://github.com/JoshSLawrence/lookout-v3");
+    // Nobody is signed in, so the version stays out of the link too.
+    expect(bug).toHaveAttribute(
+      "href",
+      "https://github.com/JoshSLawrence/lookout-v3/issues/new?template=bug_report.yml",
+    );
+    for (const link of [source, bug]) {
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link.getAttribute("rel")?.split(" ")).toEqual(
+        expect.arrayContaining(["noreferrer", "noopener"]),
+      );
+    }
+  });
+
+  it("never shows the server version", async () => {
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?signedOut=true");
+    await screen.findByRole("link", { name: "Source code (opens in a new tab)" });
+    expect(screen.queryByText(/version/i)).not.toBeInTheDocument();
+  });
+
+  it("leaves the links out when the deployment turns them off", async () => {
+    server.use(handlers.getMeta({ publicBaseUrl: "http://localhost:3000", projectLinks: false }));
+    // This error names the public URL, so it shows once meta has loaded.
+    renderApp("/sign-in?error=attempt_cookie_missing");
+    expect(
+      await screen.findByText(/Open Lookout at http:\/\/localhost:3000 and sign in/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Source code/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Report a bug/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with Microsoft" })).toBeInTheDocument();
   });
 });

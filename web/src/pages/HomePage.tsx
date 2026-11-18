@@ -43,9 +43,9 @@ export function HomePage() {
           Can’t reach the Lookout API. Check that the api service is running and try again.
         </p>
       )}
-      {meta.isSuccess && (
+      {meta.isSuccess && me.data && (
         <p className="text-sm text-fg-3">
-          Server version <span className="font-mono text-fg">{meta.data.version}</span>
+          Server version <span className="font-mono text-fg">{me.data.lookoutVersion}</span>
         </p>
       )}
     </main>

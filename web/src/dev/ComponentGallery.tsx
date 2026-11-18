@@ -1,4 +1,16 @@
-import { Bell, Inbox, LogOut, Plus, RefreshCw, SearchX, Trash2, User } from "lucide-react";
+import {
+  Bell,
+  BookOpen,
+  Bug,
+  CircleQuestionMark,
+  Inbox,
+  LogOut,
+  Plus,
+  RefreshCw,
+  SearchX,
+  Trash2,
+  User,
+} from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
 import { ThemeToggle } from "../components/ThemeToggle";
@@ -15,9 +27,11 @@ import {
   Dialog,
   DialogClose,
   DropdownMenu,
+  DropdownMenuExternalLink,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuText,
   EmptyState,
   Expander,
   Field,
@@ -395,7 +409,10 @@ function Overlays() {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   return (
-    <Section title="Overlays" description="Dialog, ConfirmDialog, DropdownMenu, Toast and Tooltip.">
+    <Section
+      title="Overlays"
+      description="Dialog, ConfirmDialog, DropdownMenu (with external links and a line of text), Toast and Tooltip."
+    >
       <div className="flex flex-wrap items-center gap-3">
         <Dialog
           open={open}
@@ -443,6 +460,27 @@ function Overlays() {
           <DropdownMenuItem icon={LogOut} danger>
             Sign out
           </DropdownMenuItem>
+        </DropdownMenu>
+        <DropdownMenu
+          trigger={<Button icon={CircleQuestionMark}>Help</Button>}
+          label="Help"
+          align="end"
+          className="w-72"
+        >
+          <DropdownMenuExternalLink href="https://example.com/docs" icon={BookOpen}>
+            Documentation
+          </DropdownMenuExternalLink>
+          <DropdownMenuExternalLink
+            href="https://example.com/issues/new"
+            icon={Bug}
+            description="Opens a public issue. Leave out names, IDs and URLs."
+          >
+            Report a bug
+          </DropdownMenuExternalLink>
+          <DropdownMenuSeparator />
+          <DropdownMenuText label="Lookout version">
+            <span className="font-mono">0.4.1</span>
+          </DropdownMenuText>
         </DropdownMenu>
         {(["success", "info", "warning", "danger"] as const).map((tone) => (
           <Button
