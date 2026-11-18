@@ -352,38 +352,41 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- client secret still on a connection's app registration in Entra, which
 -- attention_orphaned_client_secret_view leaves out with the rest of the
 -- connections' client secrets. name is the Entra tenant's display name,
--- empty for the Mail connection; at is since when, or when it expires.
+-- empty for the Mail connection; at is since when, or when it expires;
+-- subject is an orphaned client secret's display name, or its key ID, and
+-- empty for every other problem.
 SELECT 'entra'::text AS connection, t.display_name::text AS name, 'sync_failed'::text AS problem,
-    t.last_sync_error_at::timestamptz AS at
+    t.last_sync_error_at::timestamptz AS at, ''::text AS subject
 FROM entra_tenants t
 WHERE t.organization_id = @organization_id AND t.last_sync_error_at IS NOT NULL
   AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at)
 UNION ALL
-SELECT 'entra', t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at)
+SELECT 'entra', t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), ''
 FROM entra_tenants t
 WHERE t.organization_id = @organization_id AND t.write_mode = 'insufficient'
 UNION ALL
-SELECT 'entra', t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at
+SELECT 'entra', t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at, ''
 FROM entra_tenants t
 WHERE t.organization_id = @organization_id AND t.client_secret_unreadable_at IS NOT NULL
 UNION ALL
-SELECT 'mail', '', 'client_secret_unreadable', m.client_secret_unreadable_at
+SELECT 'mail', '', 'client_secret_unreadable', m.client_secret_unreadable_at, ''
 FROM mail_connections m
 WHERE m.organization_id = @organization_id AND m.client_secret_unreadable_at IS NOT NULL
 UNION ALL
-SELECT r.connection, coalesce(t.display_name, ''), 'self_rotation_failing', r.failing_since
+SELECT r.connection, coalesce(t.display_name, ''), 'self_rotation_failing', r.failing_since, ''
 FROM connection_self_rotations r
 LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
 WHERE r.organization_id = @organization_id AND r.failing_since IS NOT NULL
 UNION ALL
 SELECT r.connection, coalesce(t.display_name, ''),
-    CASE WHEN r.end_at < sqlc.arg(now)::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at
+    CASE WHEN r.end_at < sqlc.arg(now)::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at, ''
 FROM connection_self_rotations r
 LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
 WHERE r.organization_id = @organization_id AND r.end_at IS NOT NULL AND r.end_at < sqlc.arg(until)::timestamptz
 UNION ALL
 SELECT CASE WHEN a.is_mail_connection THEN 'mail' ELSE 'entra' END,
-    CASE WHEN a.is_mail_connection THEN '' ELSE t.display_name END, 'orphaned_client_secret', o.found_at
+    CASE WHEN a.is_mail_connection THEN '' ELSE t.display_name END, 'orphaned_client_secret', o.found_at,
+    coalesce(s.display_name, s.key_id::text)
 FROM orphaned_client_secrets o
 JOIN client_secret_view s ON s.app_registration_id = o.app_registration_id AND s.key_id = o.key_id
 JOIN app_registration_view a ON a.id = o.app_registration_id

@@ -28,7 +28,7 @@ func TestDigestNeedsAttentionForConnectionOrphans(t *testing.T) {
 		VALUES ($1, $2, 'Lookout: contoso-connection 2026-11-14', now() + interval '180 days')`, o.conn.Id, key)
 	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
 		VALUES ($1, $2, $3, now() - interval '1 day')`, o.conn.Id, o.orgID, key)
-	const line = "Orphaned client secret: Contoso (Entra connection, still in Entra)"
+	const line = "Orphaned client secret: Contoso (Entra connection, Lookout: contoso-connection 2026-11-14, still in Entra)"
 	orgAttention := func(b *browser) notify.DigestData {
 		t.Helper()
 		wantStatus(t, h.sendOrganizationDigest(b, api.Self), http.StatusOK)
@@ -52,6 +52,17 @@ func TestDigestNeedsAttentionForConnectionOrphans(t *testing.T) {
 			t.Errorf("under %s, Dana's Organization digest has the connection's orphan: %v", handling, got)
 		}
 	}
+
+	// A second on the same connection reads apart, by its key ID when it
+	// has no display name.
+	nameless := uuid.New()
+	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, end_at) VALUES ($1, $2, now() + interval '180 days')`, o.conn.Id, nameless)
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id) VALUES ($1, $2, $3)`, o.conn.Id, o.orgID, nameless)
+	second := "Orphaned client secret: Contoso (Entra connection, " + nameless.String() + ", still in Entra)"
+	if got := attentionOf(orgAttention(o.avery)); !slices.Contains(got, line) || !slices.Contains(got, second) {
+		t.Errorf("with two orphans on the connection, Avery's needs attention for %v, want %q and %q", got, line, second)
+	}
+	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, nameless)
 
 	// Once it's no longer orphaned, as once a self-rotation has superseded
 	// it, it isn't listed.

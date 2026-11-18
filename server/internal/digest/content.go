@@ -280,12 +280,13 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 	case "client_secret_expiring":
 		it.What, it.AtIs, it.Danger = "Client secret expiring", notify.AttentionExpires, false
 	case "orphaned_client_secret":
-		// As for an app registration's orphaned client secret.
+		// As for an app registration's orphaned client secret, naming it,
+		// so several on one connection read apart.
 		it.What, it.Danger = "Orphaned client secret", false
 		if it.Detail == "" {
-			it.Detail = "Still in Entra"
+			it.Detail = c.Subject + ", still in Entra"
 		} else {
-			it.Detail += ", still in Entra"
+			it.Detail += ", " + c.Subject + ", still in Entra"
 		}
 	default:
 		it.What = c.Problem
