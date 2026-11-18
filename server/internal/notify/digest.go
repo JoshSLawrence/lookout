@@ -81,6 +81,11 @@ type DigestAttention struct {
 	// to it, naming where it goes.
 	MoreURL   string `json:"moreUrl,omitempty"`
 	MoreLabel string `json:"moreLabel,omitempty"`
+	// AlsoURL, if set, is a second place the rest are, such as the Entra
+	// tenants page when they include connection problems and MoreURL is
+	// the master list, and AlsoLabel the link to it, which follows ", and".
+	AlsoURL   string `json:"alsoUrl,omitempty"`
+	AlsoLabel string `json:"alsoLabel,omitempty"`
 }
 
 // What a DigestAttentionItem's At is.
@@ -424,6 +429,10 @@ func newAttentionView(a DigestAttention, withTeams bool, clock digestClock) (att
 		label := cmp.Or(a.MoreLabel, "Open Lookout")
 		v.More = richText{Parts: []textPart{{Text: more + " "}, {Text: label, URL: a.MoreURL}, {Text: "."}}}
 		v.MoreText = more + " " + label + ":\n" + a.MoreURL
+		if a.AlsoURL != "" && a.AlsoLabel != "" {
+			v.More.Parts = append(v.More.Parts[:2], textPart{Text: ", and "}, textPart{Text: a.AlsoLabel, URL: a.AlsoURL}, textPart{Text: "."})
+			v.MoreText += "\nAnd " + a.AlsoLabel + ":\n" + a.AlsoURL
+		}
 		if a.MoreURL == "" {
 			v.More, v.MoreText = richText{Parts: []textPart{{Text: more}}}, more
 		}

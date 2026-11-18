@@ -1186,3 +1186,74 @@ func TestScheduledDigestOfOnlyAttention(t *testing.T) {
 		t.Errorf("digest periods: %v", got)
 	}
 }
+
+// TestDigestAttentionRanksConnections: connection problems rank with the
+// rest on one scale, so a Broken binding outranks a connection client
+// secret that only expires soon, and expired client secrets do too; what
+// doesn't fit is counted, and "And N more" points to the master list and
+// to the Entra tenants page for the connection problem left out.
+func TestDigestAttentionRanksConnections(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	wantStatus(t, h.call(o.avery, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
+		Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",
+	}), http.StatusOK)
+	// Six unmanaged client secrets of Build Pipeline have expired, as has
+	// Payroll API's payroll-old already.
+	for i := range 6 {
+		h.graph.AddClientSecret(o.contoso, o.build.ObjectId, azure.FakeCredential{DisplayName: fmt.Sprintf("old-%02d", i), Lifetime: time.Hour})
+	}
+	h.sync(o.contoso)
+	h.exec(`UPDATE client_secrets SET end_at = now() - interval '1 day' WHERE display_name LIKE 'old-%'`)
+	// After the sync, which would find the binding's client secret and
+	// mend it.
+	h.exec(`UPDATE rotation_bindings SET broken_at = now() WHERE id = $1`, sc.binding.Id)
+	// The Entra connection's client secret expires before the next digest.
+	h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, end_at)
+		SELECT organization_id, 'entra', tenant_id, now() + interval '20 minutes' FROM entra_tenants WHERE organization_id = $1
+		ON CONFLICT (entra_tenant_id) WHERE connection = 'entra' DO UPDATE SET end_at = EXCLUDED.end_at`, o.orgID)
+
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Self), http.StatusOK)
+	d := h.lastDigest(notify.KindOrganizationDigest)
+	a, got := d.Attention, attentionOf(d)
+	if len(a.Items) != notify.MaxAttentionItems {
+		t.Fatalf("listed %d, want %d: %v", len(a.Items), notify.MaxAttentionItems, got)
+	}
+	if !strings.HasPrefix(got[0], "Broken binding: Contoso HR Portal") {
+		t.Errorf("the Broken binding isn't first: %v", got)
+	}
+	for _, g := range got[1:] {
+		if !strings.HasPrefix(g, "Client secret expired: ") {
+			t.Errorf("an expired client secret doesn't follow the Broken binding: %v", got)
+			break
+		}
+	}
+	// The rest: two expired client secrets, the connections', and
+	// whatever else expires before the next digest.
+	if a.More < 3 {
+		t.Errorf("%d more, want at least 3", a.More)
+	}
+	if a.MoreURL != h.base+"/o/contoso/app-registrations?sort=nextExpiry" || a.AlsoURL != h.base+"/o/contoso/entra-tenants" {
+		t.Errorf("the rest link to %q and %q", a.MoreURL, a.AlsoURL)
+	}
+
+	// Once the binding is repaired and the client secrets deleted, the
+	// connections' client secrets are listed after the expired one, ahead
+	// of other client secrets that only expire too, not as failures.
+	h.exec(`UPDATE rotation_bindings SET broken_at = NULL WHERE id = $1`, sc.binding.Id)
+	h.exec(`DELETE FROM client_secrets WHERE display_name LIKE 'old-%'`)
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Self), http.StatusOK)
+	d = h.lastDigest(notify.KindOrganizationDigest)
+	items := d.Attention.Items
+	if len(items) < 2 || items[0].What != "Client secret expired" || items[1].Detail != "Entra connection" {
+		t.Fatalf("needs attention: %v", attentionOf(d))
+	}
+	for _, it := range items[1:] {
+		if it.Detail != "Entra connection" {
+			break
+		}
+		if it.What != "Client secret expiring" || it.Danger || it.URL != h.base+"/o/contoso/entra-tenants" {
+			t.Errorf("a connection's client secret expiring: %+v", it)
+		}
+	}
+}

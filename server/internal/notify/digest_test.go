@@ -181,6 +181,18 @@ func TestDigestAttention(t *testing.T) {
 		t.Errorf("preheader %q", htmlPreheader(t, busy.HTML))
 	}
 
+	// When the rest include connection problems as well as app
+	// registrations, it links to both.
+	org := organizationDigest()
+	org.Attention.More, org.Attention.MoreURL, org.Attention.MoreLabel = 4, sampleMasterListURL+"?sort=nextExpiry", "Open the master list"
+	org.Attention.AlsoURL, org.Attention.AlsoLabel = sampleBaseURL+"/o/contoso/entra-tenants", "the Entra tenants page, for connection problems"
+	both := renderSample(t, sample{"both", KindOrganizationDigest, org})
+	if !strings.Contains(both.HTML, `And 4 more. <a class="lo-link" href="`+htmlEscape(org.Attention.MoreURL)+`" style="color:#b43b0a;text-decoration:underline;">Open the master list</a>, and <a class="lo-link" href="`+
+		org.Attention.AlsoURL+`" style="color:#b43b0a;text-decoration:underline;">the Entra tenants page, for connection problems</a>.`) ||
+		!strings.Contains(both.Text, "And 4 more. Open the master list:\n"+org.Attention.MoreURL+"\nAnd the Entra tenants page, for connection problems:\n"+org.Attention.AlsoURL) {
+		t.Errorf("the rest don't link to both places:\n%s", both.Text)
+	}
+
 	clear := renderSample(t, sample{"clear", KindTeamDigest, allClearDigest()})
 	wantMentions(t, clear, "Needs attention", "Nothing needs attention.")
 	if strings.Contains(clear.HTML, `class="lo-when`) || strings.Contains(clear.Text, "more.") {

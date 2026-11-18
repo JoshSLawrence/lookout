@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -114,44 +115,112 @@ func needsAttention(data notify.DigestData) bool {
 // or expire before the next digest, and orphaned client secrets left in
 // Entra under Report only, in t's Team or Organization; and, in an
 // Organization admin's Organization digest, problems with its Entra
-// connections and Mail connection, first. It lists the most severe and
-// soonest, up to notify.MaxAttentionItems, and counts the rest.
+// connections and Mail connection. All of them rank on one scale
+// (connectionSeverity), most severe first, then soonest; it lists up to
+// notify.MaxAttentionItems and counts the rest, linking to where they are.
 func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestAttention, error) {
-	out := notify.DigestAttention{Items: []notify.DigestAttentionItem{}}
-	total := 0
-	if t.teamID == nil && t.admin {
-		conns, err := q.ListConnectionAttention(ctx, dbq.ListConnectionAttentionParams{OrganizationID: t.orgID, Now: now, Until: t.nextAt})
-		if err != nil {
-			return notify.DigestAttention{}, fmt.Errorf("list connection problems: %w", err)
-		}
-		total += len(conns)
-		for _, c := range conns[:min(len(conns), notify.MaxAttentionItems)] {
-			out.Items = append(out.Items, s.connectionItem(t, c))
-		}
+	type ranked struct {
+		severity   int32
+		item       notify.DigestAttentionItem
+		connection string
 	}
+	var all []ranked
+	// The app registrations' most severe MaxAttentionItems are all that
+	// can be listed, whatever the connections' problems are.
 	rows, err := q.ListDigestAttention(ctx, dbq.ListDigestAttentionParams{
 		OrganizationID: t.orgID, TeamID: t.teamID, Now: now, Until: t.nextAt, MaxRows: notify.MaxAttentionItems,
 	})
 	if err != nil {
 		return notify.DigestAttention{}, fmt.Errorf("list what needs attention: %w", err)
 	}
+	appTotal := 0
 	if len(rows) > 0 {
-		total += int(rows[0].Total)
+		appTotal = int(rows[0].Total)
 	}
 	for _, r := range rows {
-		if len(out.Items) == notify.MaxAttentionItems {
-			break
-		}
-		out.Items = append(out.Items, s.attentionItem(t, r))
+		all = append(all, ranked{severity: r.Severity, item: s.attentionItem(t, r)})
 	}
-	if out.More = total - len(out.Items); out.More > 0 && s.baseURL != "" {
+	if t.teamID == nil && t.admin {
+		conns, err := q.ListConnectionAttention(ctx, dbq.ListConnectionAttentionParams{OrganizationID: t.orgID, Now: now, Until: t.nextAt})
+		if err != nil {
+			return notify.DigestAttention{}, fmt.Errorf("list connection problems: %w", err)
+		}
+		for _, c := range conns {
+			all = append(all, ranked{severity: connectionSeverity(c.Problem), item: s.connectionItem(t, c), connection: c.Connection})
+		}
+	}
+	// Connections first among equals: one failing stops every rotation it
+	// serves.
+	appsLast := func(r ranked) int {
+		if r.connection != "" {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(all, func(a, b ranked) int {
+		return cmp.Or(cmp.Compare(a.severity, b.severity), cmp.Compare(appsLast(a), appsLast(b)), a.item.At.Compare(b.item.At))
+	})
+	connTotal := 0
+	for _, r := range all {
+		if r.connection != "" {
+			connTotal++
+		}
+	}
+	out := notify.DigestAttention{Items: []notify.DigestAttentionItem{}}
+	listedApps, listedConns := 0, 0
+	moreConns := map[string]int{}
+	for _, r := range all {
+		if len(out.Items) == notify.MaxAttentionItems {
+			if r.connection != "" {
+				moreConns[r.connection]++
+			}
+			continue
+		}
+		out.Items = append(out.Items, r.item)
+		if r.connection != "" {
+			listedConns++
+		} else {
+			listedApps++
+		}
+	}
+	moreApps := appTotal - listedApps
+	out.More = moreApps + connTotal - listedConns
+	if out.More == 0 || s.baseURL == "" {
+		return out, nil
+	}
+	org := s.baseURL + "/o/" + t.orgSlug
+	switch {
+	case moreApps == 0 && moreConns["entra"] == 0:
+		out.MoreURL, out.MoreLabel = org+"/mail", "Open the Mail connection"
+	case moreApps == 0:
+		out.MoreURL, out.MoreLabel = org+"/entra-tenants", "Open the Entra tenants page"
+	default:
 		out.MoreURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"sort": {"nextExpiry"}})
 		out.MoreLabel = masterListLabel
 		if t.teamID != nil {
 			out.MoreLabel = "Open the " + t.teamName + " Team’s app registrations"
 		}
+		switch {
+		case moreConns["entra"] > 0:
+			out.AlsoURL, out.AlsoLabel = org+"/entra-tenants", "the Entra tenants page, for connection problems"
+		case moreConns["mail"] > 0:
+			out.AlsoURL, out.AlsoLabel = org+"/mail", "the Mail connection, for its problems"
+		}
 	}
 	return out, nil
+}
+
+// connectionSeverity ranks a connection's problem on ListDigestAttention's
+// scale (1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned, 6
+// expiring): a connection that can't sync, write, be read or
+// authenticate, or whose self-rotation is failing, stops what depends on
+// it, alongside a Broken binding; one whose client secret only expires
+// soon is with the other expiring client secrets.
+func connectionSeverity(problem string) int32 {
+	if problem == "client_secret_expiring" {
+		return 6
+	}
+	return 1
 }
 
 // attentionItem is the line of Needs attention about r.
@@ -195,6 +264,8 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 	switch c.Problem {
 	case "sync_failed":
 		it.What = "Sync failing"
+	case "write_insufficient":
+		it.What = "Can’t write"
 	case "client_secret_unreadable":
 		it.What = "Client secret unreadable"
 	case "self_rotation_failing":

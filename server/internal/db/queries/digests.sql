@@ -357,7 +357,8 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- name: ListConnectionAttention :many
 -- What's wrong with an Organization's Entra connections and Mail
 -- connection, for its Organization admins: an Entra tenant whose last sync
--- failed, a connection whose client secret Lookout can't read, whose
+-- failed, or whose Entra connection may write too little to rotate
+-- anything, a connection whose client secret Lookout can't read, whose
 -- self-rotation is failing, or whose client secret has expired or expires
 -- before a time (until). name is the Entra tenant's display name, empty
 -- for the Mail connection; at is since when, or when it expires.
@@ -366,6 +367,10 @@ SELECT 'entra'::text AS connection, t.display_name::text AS name, 'sync_failed':
 FROM entra_tenants t
 WHERE t.organization_id = @organization_id AND t.last_sync_error_at IS NOT NULL
   AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at)
+UNION ALL
+SELECT 'entra', t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at)
+FROM entra_tenants t
+WHERE t.organization_id = @organization_id AND t.write_mode = 'insufficient'
 UNION ALL
 SELECT 'entra', t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at
 FROM entra_tenants t
@@ -377,12 +382,12 @@ WHERE m.organization_id = @organization_id AND m.client_secret_unreadable_at IS 
 UNION ALL
 SELECT r.connection, coalesce(t.display_name, ''), 'self_rotation_failing', r.failing_since
 FROM connection_self_rotations r
-LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id
+LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
 WHERE r.organization_id = @organization_id AND r.failing_since IS NOT NULL
 UNION ALL
 SELECT r.connection, coalesce(t.display_name, ''),
     CASE WHEN r.end_at < sqlc.arg(now)::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at
 FROM connection_self_rotations r
-LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id
+LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
 WHERE r.organization_id = @organization_id AND r.end_at IS NOT NULL AND r.end_at < sqlc.arg(until)::timestamptz
 ORDER BY 4, 1, 2;
