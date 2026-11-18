@@ -1,0 +1,84 @@
+name: Image scan
+
+# Scans the images api, worker and web run with Trivy. Building them and
+# downloading Trivy's database take several minutes, so a pull request runs
+# the scan only when it changes what goes into an image, or the scan itself.
+# The weekly run finds vulnerabilities published since in images that
+# haven't changed, and runs this workflow only, not CI. Run it by hand
+# ("Run workflow") to scan a branch now.
+on:
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-scan-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Each job installs only the tools it names; never fetch the rest mid-run.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
+jobs:
+  # Decides whether image-scan runs, as CI's changes job does for the code
+  # jobs: a skipped job satisfies a required check, where `paths` would
+  # leave it pending. Named apart from CI's required `changes` check.
+  # Scheduled and manual runs always scan.
+  image-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      images: ${{ github.event_name != 'pull_request' || steps.filter.outputs.images == 'true' }}
+    steps:
+      # For pull requests the filter reads the changed files from the API,
+      # so no checkout is needed.
+      - id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          # The base images, the dependencies the images ship (go.mod's go
+          # and godebug lines change the binary, though the golang image's
+          # GOTOOLCHAIN=local keeps its standard library), how they're built
+          # and scanned, and mise.lock, which pins Trivy.
+          filters: |
+            images:
+              - "**/Dockerfile"
+              - "**/.dockerignore"
+              - "compose*.yaml"
+              - "server/go.mod"
+              - "server/go.sum"
+              - "web/pnpm-lock.yaml"
+              - ".github/workflows/image-scan.yml"
+              - ".github/actions/build-images/**"
+              - "mise-tasks/audit/images"
+              - "mise-tasks/.lib/**"
+              - "mise.lock"
+
+  image-scan:
+    needs: image-changes
+    if: needs.image-changes.outputs.images == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: trivy
+      # Restores the layers CI's jobs saved and saves none of its own, but
+      # takes today's Alpine fixes, as a release built now would.
+      - uses: ./.github/actions/build-images
+        with:
+          save-cache: "false"
+          fresh-packages: "true"
+      - run: mise run audit:images --no-build
