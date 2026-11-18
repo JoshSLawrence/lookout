@@ -1600,8 +1600,11 @@ export interface paths {
          *
          *     If the Key Vault secret already exists, the tags on its latest
          *     version decide: one whose `lookout-app-id` names another app
-         *     registration answers 409 `key_vault_secret_in_use`, since binding it
-         *     would overwrite that app registration's client secret; one Lookout
+         *     registration, or isn't an application ID, answers 409
+         *     `key_vault_secret_in_use`, since binding it could overwrite another
+         *     app registration's client secret. The tag may name this app
+         *     registration in any form a UUID takes: canonical, in braces, as a
+         *     `urn:uuid:` URN, or as 32 hex digits. One Lookout
          *     didn't write answers 409 `key_vault_secret_exists` unless
          *     `overwriteExisting` confirms it may be overwritten.
          */

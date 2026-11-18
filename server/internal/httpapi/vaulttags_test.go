@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -451,8 +452,9 @@ func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
 	o.forceRotation(o.hr.Id, b.Id)
 	_, err := h.rotator.Rotate(t.Context(), b.Id)
 	var failure *bindings.RotationError
-	if !errors.As(err, &failure) || !failure.Failing || !strings.Contains(failure.Message, "refused to write over it") {
-		t.Fatalf("rotation = %v, want a refusal", err)
+	if !errors.As(err, &failure) || !failure.Failing || !strings.Contains(failure.Message, "refused to write over it") ||
+		!strings.Contains(failure.Message, "isn't an application ID") {
+		t.Fatalf("rotation = %v, want a refusal saying the tag isn't an application ID", err)
 	}
 	if strings.Contains(err.Error(), "phish") {
 		t.Errorf("the rotation's error holds the tag's text: %v", err)
@@ -518,6 +520,171 @@ func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE details::text LIKE '%phish%'`); n != 0 {
 		t.Errorf("%d audit entries hold the tag's text", n)
+	}
+	if n := h.graph.PasswordsAdded(o.contoso); n != 0 {
+		t.Errorf("addPassword called %d times", n)
+	}
+}
+
+// appIDForms is id in each form uuid.Parse accepts, as someone might tag a
+// Key Vault secret by hand. Lookout itself writes only the canonical one.
+func appIDForms(id uuid.UUID) map[string]string {
+	s := id.String()
+	return map[string]string{
+		"canonical":          s,
+		"upper case, padded": " " + strings.ToUpper(s) + " ",
+		"in braces":          "{" + s + "}",
+		"a URN":              "urn:uuid:" + s,
+		"an upper-case URN":  "URN:UUID:" + strings.ToUpper(s),
+		"32 hex digits":      strings.ReplaceAll(s, "-", ""),
+	}
+}
+
+// notAppIDs are lookout-app-id tags close to id that aren't an
+// application ID.
+func notAppIDs(id uuid.UUID) map[string]string {
+	s := id.String()
+	return map[string]string{
+		"in parentheses":  "(" + s + ")",
+		"one brace":       "{" + s,
+		"truncated":       s[:35],
+		"a non-hex digit": "g" + s[1:],
+		"prefixed":        "app " + s,
+	}
+}
+
+// TestBindingTakesItsOwnAppIDInAnyForm covers issue #166: a Key Vault
+// secret whose latest version's lookout-app-id tag is this app
+// registration's application ID in any form a UUID takes is this app
+// registration's. Creating a binding to it, moving one to it, and rotating
+// into it each go ahead without asking to confirm overwriting it, and the
+// rotation writes the canonical form.
+func TestBindingTakesItsOwnAppIDInAnyForm(t *testing.T) {
+	for name := range appIDForms(uuid.Nil) {
+		t.Run(name, func(t *testing.T) {
+			o := newBindingsOrg(t)
+			h := o.h
+			vault := vaultURI(t, testVault)
+
+			// Creating, then rotating.
+			h.keyVault.SeedSecret(vault, "hr-tagged", map[string]string{azure.TagAppID: appIDForms(o.hr.AppId)[name]})
+			res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
+				KeyVaultSecretName: "hr-tagged", AdoptCurrentValue: new(true),
+			})
+			wantStatus(t, res, http.StatusCreated)
+			b := decode[api.RotationBinding](t, res)
+			o.forceRotation(o.hr.Id, b.Id)
+			o.mustRotate()
+			got := o.binding(o.hr.Id, b.Id)
+			versions := h.keyVault.Versions(vault, b.KeyVaultSecretName)
+			if latest := versions[len(versions)-1]; got.State != api.Active || got.LastError != nil || len(versions) != 2 ||
+				latest.Tags[azure.TagAppID] != o.hr.AppId.String() {
+				t.Errorf("rotating: %s, %v; %d versions, the latest tagged %v", got.State, got.LastError, len(versions), latest.Tags)
+			}
+
+			// Moving.
+			res = o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+			wantStatus(t, res, http.StatusCreated)
+			ci := decode[api.RotationBinding](t, res)
+			h.keyVault.SeedSecret(vault, "ci-tagged", map[string]string{azure.TagAppID: appIDForms(o.build.AppId)[name]})
+			wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.build.Id, ci.Id), api.UpdateRotationBindingRequest{
+				VaultUri: testVault, KeyVaultSecretName: "ci-tagged",
+			}), http.StatusOK)
+
+			if n := h.count(`SELECT count(*) FROM audit_entries WHERE action IN ('rotation_binding.rotation_refused', 'rotation_binding.rotation_failed')`); n != 0 {
+				t.Errorf("%d failed or refused rotations", n)
+			}
+		})
+	}
+}
+
+// TestBindingRefusesAnotherAppsOrANonAppIDTag covers issue #166's other
+// side: a lookout-app-id tag naming another app registration, in any form,
+// or one that isn't an application ID at all. Creating a binding to that
+// Key Vault secret, moving one to it, and rotating into it are each
+// refused, even with overwriting confirmed, and the error says which it
+// is: another app registration's, named by its canonical application ID,
+// or a tag that isn't an application ID.
+func TestBindingRefusesAnotherAppsOrANonAppIDTag(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	vault := vaultURI(t, testVault)
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	export := o.export.AppId.String()
+
+	type tagCase struct {
+		tag string
+		// another says the tag names another app registration (Export),
+		// rather than not being an application ID.
+		another bool
+	}
+	cases := map[string]tagCase{}
+	for name, tag := range appIDForms(o.export.AppId) {
+		cases["Export's ID, "+name] = tagCase{tag, true}
+	}
+	for name, tag := range notAppIDs(o.hr.AppId) {
+		cases["HR Portal's ID "+name] = tagCase{tag, false}
+	}
+
+	i := 0
+	for name, tc := range cases {
+		i++
+		secretName := fmt.Sprintf("tagged-%d", i)
+		h.keyVault.SeedSecret(vault, secretName, map[string]string{azure.TagAppID: tc.tag})
+		wantAPIMessage := func(what string, res *response) {
+			t.Helper()
+			wantError(t, res, http.StatusConflict, "key_vault_secret_in_use")
+			msg := decode[api.Error](t, res).Message
+			if tc.another && !strings.Contains(msg, "another app registration (application ID "+export+")") {
+				t.Errorf("%s, %s: the message doesn't name Export: %s", what, name, msg)
+			}
+			if !tc.another && (!strings.Contains(msg, "tag that isn't an application ID") || strings.Contains(msg, "another app registration (")) {
+				t.Errorf("%s, %s: the message doesn't say the tag isn't an application ID: %s", what, name, msg)
+			}
+		}
+
+		wantAPIMessage("creating", o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{
+			KeyVaultSecretName: secretName, OverwriteExisting: new(true),
+		}))
+		wantAPIMessage("moving", h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
+			VaultUri: testVault, KeyVaultSecretName: secretName, OverwriteExisting: new(true),
+		}))
+
+		// Rotating into the binding's own Key Vault secret, now so tagged.
+		h.keyVault.SeedSecret(vault, b.KeyVaultSecretName, map[string]string{azure.TagAppID: tc.tag})
+		versions := len(h.keyVault.Versions(vault, b.KeyVaultSecretName))
+		o.forceRotation(o.hr.Id, b.Id)
+		err := h.rotateAll()[b.Id]
+		var failure *bindings.RotationError
+		if !errors.As(err, &failure) || !failure.Failing || !strings.Contains(failure.Message, "refused to write over it") {
+			t.Fatalf("rotating, %s: %v, want a refusal", name, err)
+		}
+		if tc.another && !strings.Contains(failure.Message, "another app registration, app "+export) {
+			t.Errorf("rotating, %s: the error doesn't name Export: %s", name, failure.Message)
+		}
+		if !tc.another && (!strings.Contains(failure.Message, "isn't an application ID") || strings.Contains(failure.Message, "another app registration")) {
+			t.Errorf("rotating, %s: the error doesn't say the tag isn't an application ID: %s", name, failure.Message)
+		}
+		if got := h.keyVault.Versions(vault, b.KeyVaultSecretName); len(got) != versions || got[len(got)-1].Tags[azure.TagAppID] != tc.tag {
+			t.Errorf("rotating, %s: the rotation wrote to the Key Vault secret", name)
+		}
+	}
+
+	if n := h.count(`SELECT count(*) FROM rotation_bindings`); n != 1 {
+		t.Errorf("%d bindings, want only HR Portal's", n)
+	}
+	if got := o.binding(o.hr.Id, b.Id); got.KeyVaultSecretName != b.KeyVaultSecretName {
+		t.Errorf("a refused move moved the binding to %s", got.KeyVaultSecretName)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_refused' AND target_id = $1
+		AND NOT (details->>'untagged')::boolean AND details->>'keyVaultSecretAppId' = $2`, b.Id.String(), export); n != len(appIDForms(o.export.AppId)) {
+		t.Errorf("%d refusals audited naming Export, want %d", n, len(appIDForms(o.export.AppId)))
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_refused' AND target_id = $1
+		AND NOT (details->>'untagged')::boolean AND NOT details ? 'keyVaultSecretAppId'`, b.Id.String()); n != len(notAppIDs(o.hr.AppId)) {
+		t.Errorf("%d refusals audited for a tag that isn't an application ID, want %d", n, len(notAppIDs(o.hr.AppId)))
 	}
 	if n := h.graph.PasswordsAdded(o.contoso); n != 0 {
 		t.Errorf("addPassword called %d times", n)
