@@ -229,3 +229,40 @@ func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 		t.Errorf("the scene's summary: %+v", s)
 	}
 }
+
+// TestAttentionViewsMatchClientSecretView: the attention views read the
+// tables that make a client secret managed or orphaned directly, so
+// Postgres can plan them (00036), and must keep client_secret_view's
+// meaning: for a scene with every kind of client secret, each view holds
+// exactly what client_secret_view's managed, superseded and orphaned
+// columns say it should. A pending rotation makes one managed, as a
+// binding does.
+func TestAttentionViewsMatchClientSecretView(t *testing.T) {
+	sc := newSummaryScene(t)
+	o, h, now := sc.bindingsOrg, sc.h, sc.now
+	sc.seedAttention(now.AddDate(0, 0, 30))
+	for _, name := range []string{"ci", "orphan"} {
+		h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id)
+			SELECT b.id, s.app_registration_id, s.key_id
+			FROM client_secrets s JOIN rotation_bindings b ON b.app_registration_id = s.app_registration_id
+			WHERE s.app_registration_id = $1 AND s.display_name = $2`, o.build.Id, name)
+	}
+	const inEntra = `a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection`
+	for _, c := range []struct{ view, want string }{
+		{"attention_client_secret_view", `SELECT s.id FROM client_secret_view s JOIN app_registration_view a ON a.id = s.app_registration_id
+			WHERE s.end_at IS NOT NULL AND NOT s.managed AND NOT s.superseded AND NOT s.orphaned AND ` + inEntra},
+		{"attention_orphaned_client_secret_view", `SELECT s.id FROM client_secret_view s JOIN app_registration_view a ON a.id = s.app_registration_id
+			WHERE s.orphaned AND ` + inEntra},
+	} {
+		var extra, missing, n int
+		if err := h.pool.QueryRow(t.Context(), `SELECT
+				(SELECT count(*) FROM (SELECT id FROM `+c.view+` EXCEPT `+c.want+`) x),
+				(SELECT count(*) FROM (`+c.want+` EXCEPT SELECT id FROM `+c.view+`) x),
+				(SELECT count(*) FROM `+c.view+`)`).Scan(&extra, &missing, &n); err != nil {
+			t.Fatal(err)
+		}
+		if extra != 0 || missing != 0 || n == 0 {
+			t.Errorf("%s holds %d client secrets: %d that client_secret_view doesn't say it should, and misses %d", c.view, n, extra, missing)
+		}
+	}
+}
