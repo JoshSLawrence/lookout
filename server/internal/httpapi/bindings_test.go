@@ -1441,8 +1441,8 @@ func TestBindingRefusalKeepsTagTextOut(t *testing.T) {
 		before := len(h.logs.String())
 		res := send("hostile-secret")
 		wantError(t, res, http.StatusConflict, "key_vault_secret_in_use")
-		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "another app registration,") {
-			t.Errorf("%s: the message doesn't say it's another app registration's: %s", what, msg)
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "tag that isn't an application ID") {
+			t.Errorf("%s: the message doesn't say the tag isn't an application ID: %s", what, msg)
 		}
 		logs := h.logs.String()[before:]
 		if !strings.Contains(logs, "refused to bind a Key Vault secret") {

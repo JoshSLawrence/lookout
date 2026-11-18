@@ -432,11 +432,10 @@ export function describeAuditEntry(e: AuditEntry): string {
       if (d.untagged === true) {
         return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: something other than Lookout wrote its latest version; the binding is failing`;
       }
-      return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: its latest version is ${
-        text(d, "keyVaultSecretAppId")
-          ? `app ${text(d, "keyVaultSecretAppId")}’s`
-          : "another app registration’s"
-      } client secret; the binding is failing`;
+      if (!text(d, "keyVaultSecretAppId")) {
+        return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: its latest version’s lookout-app-id tag isn’t an application ID; the binding is failing`;
+      }
+      return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: its latest version is app ${text(d, "keyVaultSecretAppId")}’s client secret; the binding is failing`;
     case "connection.self_rotation_changed":
       return `Turned self-rotation ${d.enabled === true ? "on" : "off"} for ${connectionName(d)}`;
     case "connection.rotated":

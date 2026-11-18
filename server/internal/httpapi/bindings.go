@@ -303,12 +303,15 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 	}
 	if inUse, ok := errors.AsType[*bindings.SecretInUseError](err); ok {
 		// AppID is an application ID or "", never the tag's text.
-		whose := "another app registration"
-		if inUse.AppID != "" {
-			whose += " (application ID " + inUse.AppID + ")"
+		if inUse.AppID == "" {
+			return apiError{status: http.StatusConflict, code: "key_vault_secret_in_use", message: "This Key Vault secret's latest version has a " +
+				azure.TagAppID + " tag that isn't an application ID, so Lookout can't tell whose client secret it holds. Binding it here could " +
+				"overwrite another app's credential: choose another Key Vault secret name, or, once nothing else uses this one, set the tag to " +
+				"this app registration's application ID."}, nil
 		}
-		return apiError{status: http.StatusConflict, code: "key_vault_secret_in_use", message: "This Key Vault secret holds the client secret of " + whose +
-			", which Lookout rotates into it. Binding it here would overwrite that app's credential: choose another Key Vault secret name."}, nil
+		return apiError{status: http.StatusConflict, code: "key_vault_secret_in_use", message: "This Key Vault secret holds the client secret of " +
+			"another app registration (application ID " + inUse.AppID + "), which Lookout rotates into it. Binding it here would overwrite " +
+			"that app's credential: choose another Key Vault secret name."}, nil
 	}
 	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
 		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.WriteModeAdvice(wm.Mode)}, nil

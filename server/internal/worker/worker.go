@@ -40,6 +40,9 @@
 //   - every selfrotation.ScheduleInterval, a job that queues a look at each
 //     connection's client secret that's due one, and those jobs
 //     themselves, which rotate it (package selfrotation);
+//   - after each sync of an Entra tenant, queuing a look at its
+//     connections' client secrets that the sync may have changed, such as
+//     those waiting for its first sync (selfrotation.QueueAfterSync);
 //   - every lifecycle.Interval, firing the scheduled notification events
 //     that are due: Heads-up, Deletion warning, Expiry warning and Expired
 //     (package lifecycle);
@@ -49,10 +52,12 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -91,13 +96,38 @@ func (w *HeartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs])
 	return nil
 }
 
+// AfterSync is what runs after each sync of an Entra tenant that
+// succeeds, as the syncer's OnSynced: with rotator, reconciling its
+// Rotation bindings' states with the mirror; with selfRotator, queuing a
+// look at each of its connections' self-rotations the sync may have
+// changed (selfrotation.QueueAfterSync). One failing doesn't stop the
+// other.
+func AfterSync(pool *pgxpool.Pool, rotator *bindings.Rotator, selfRotator *selfrotation.Rotator) func(ctx context.Context, tenantID uuid.UUID) error {
+	var after []func(ctx context.Context, tenantID uuid.UUID) error
+	if rotator != nil {
+		after = append(after, rotator.Reconcile)
+	}
+	if selfRotator != nil {
+		after = append(after, selfrotation.QueueAfterSync(dbq.New(pool)))
+	}
+	return func(ctx context.Context, tenantID uuid.UUID) error {
+		var errs []error
+		for _, f := range after {
+			errs = append(errs, f(ctx, tenantID))
+		}
+		return errors.Join(errs...)
+	}
+}
+
 // New returns a River client that runs every Lookout job, delivering
 // notifications with deliverer. Start it with Start and stop it with Stop.
 // syncer syncs Entra tenants, rotator rotates Rotation bindings and cleans
 // up their superseded client secrets, selfRotator rotates connection
 // client secrets, scheduler fires the scheduled notification events, and
 // digests sends digests; with nil, they don't. With syncer and rotator,
-// each sync reconciles the Entra tenant's bindings' states.
+// each sync reconciles the Entra tenant's bindings' states, and with
+// syncer and selfRotator, it queues looks at its connections' client
+// secrets that it may have changed (AfterSync).
 func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer,
 	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator, scheduler *lifecycle.Scheduler, digests *digest.Scheduler,
 ) (*river.Client[pgx.Tx], error) {
@@ -163,8 +193,8 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		)
 	}
 
-	if syncer != nil && rotator != nil {
-		syncer.OnSynced = rotator.Reconcile
+	if syncer != nil {
+		syncer.OnSynced = AfterSync(pool, rotator, selfRotator)
 	}
 	if rotator != nil {
 		if err := river.AddWorkerSafely(workers, &bindings.RotateWorker{Rotator: rotator}); err != nil {

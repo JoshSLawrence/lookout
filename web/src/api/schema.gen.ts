@@ -1598,8 +1598,11 @@ export interface paths {
          *
          *     If the Key Vault secret already exists, the tags on its latest
          *     version decide: one whose `lookout-app-id` names another app
-         *     registration answers 409 `key_vault_secret_in_use`, since binding it
-         *     would overwrite that app registration's client secret; one Lookout
+         *     registration, or isn't an application ID, answers 409
+         *     `key_vault_secret_in_use`, since binding it could overwrite another
+         *     app registration's client secret. The tag may name this app
+         *     registration in any form a UUID takes: canonical, in braces, as a
+         *     `urn:uuid:` URN, or as 32 hex digits. One Lookout
          *     didn't write answers 409 `key_vault_secret_exists` unless
          *     `overwriteExisting` confirms it may be overwritten.
          */
@@ -3013,7 +3016,9 @@ export interface components {
              *
              *     - `scheduled`: it rotates it once it's within the Organization
              *       default rotation threshold.
-             *     - `pending`: the worker hasn't looked at it yet.
+             *     - `pending`: the worker hasn't looked at it yet, or is waiting for
+             *       the first sync of the Entra tenant its app registration is in,
+             *       and looks again once it finishes.
              *     - `disabled`: self-rotation is off, so Lookout sends Organization
              *       admins Expiry warnings instead.
              *     - `blocked`: Lookout can't create client secrets on the app

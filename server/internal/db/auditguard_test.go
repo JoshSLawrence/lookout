@@ -117,15 +117,18 @@ var appRoleTables = map[string]tablePrivileges{
 
 func TestAppRoleGrantsMatchTheDocs(t *testing.T) {
 	d := dbtest.Migrated(t)
+	// SELECT, INSERT, UPDATE and REFERENCES can also be granted on single
+	// columns, which has_table_privilege doesn't see: a column-level UPDATE
+	// on audit_entries would pass it. has_any_column_privilege sees both.
 	rows, err := d.Owner.Query(t.Context(), `
 		SELECT c.relname,
 		       concat_ws(', ',
-		           CASE WHEN has_table_privilege($1, c.oid, 'SELECT') THEN 'SELECT' END,
-		           CASE WHEN has_table_privilege($1, c.oid, 'INSERT') THEN 'INSERT' END,
-		           CASE WHEN has_table_privilege($1, c.oid, 'UPDATE') THEN 'UPDATE' END,
+		           CASE WHEN has_any_column_privilege($1, c.oid, 'SELECT') THEN 'SELECT' END,
+		           CASE WHEN has_any_column_privilege($1, c.oid, 'INSERT') THEN 'INSERT' END,
+		           CASE WHEN has_any_column_privilege($1, c.oid, 'UPDATE') THEN 'UPDATE' END,
 		           CASE WHEN has_table_privilege($1, c.oid, 'DELETE') THEN 'DELETE' END,
 		           CASE WHEN has_table_privilege($1, c.oid, 'TRUNCATE') THEN 'TRUNCATE' END,
-		           CASE WHEN has_table_privilege($1, c.oid, 'REFERENCES') THEN 'REFERENCES' END,
+		           CASE WHEN has_any_column_privilege($1, c.oid, 'REFERENCES') THEN 'REFERENCES' END,
 		           CASE WHEN has_table_privilege($1, c.oid, 'TRIGGER') THEN 'TRIGGER' END,
 		           CASE WHEN has_table_privilege($1, c.oid, 'MAINTAIN') THEN 'MAINTAIN' END)
 		FROM pg_class c
@@ -172,7 +175,7 @@ func TestAppRoleGrantsMatchTheDocs(t *testing.T) {
 		SELECT coalesce(string_agg(format('%s %s', c.relkind, c.relname), ', ' ORDER BY c.relname), '')
 		FROM pg_class c
 		WHERE c.relnamespace = current_schema()::regnamespace AND (
-		    (c.relkind IN ('v', 'm') AND (has_table_privilege($1, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER')))
+		    (c.relkind IN ('v', 'm') AND (has_any_column_privilege($1, c.oid, 'INSERT, UPDATE') OR has_table_privilege($1, c.oid, 'DELETE, TRUNCATE, TRIGGER')))
 		    OR (c.relkind = 'S' AND has_sequence_privilege($1, c.oid, 'UPDATE')))`, d.AppRole).Scan(&other); err != nil {
 		t.Fatal(err)
 	}
