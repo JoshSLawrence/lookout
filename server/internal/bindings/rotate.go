@@ -414,8 +414,9 @@ var ErrVaultSecretUntagged = errors.New("the Key Vault secret's latest version h
 // the binding's Key Vault secret. It reads the tags of the Key Vault
 // secret's latest version, and returns:
 //
-//   - a *SecretInUseError if they name another app registration, as
-//     creating or moving the binding checks (checkOwner);
+//   - a *SecretInUseError if their lookout-app-id tag names another app
+//     registration or isn't an application ID, as creating or moving the
+//     binding checks (checkOwner);
 //   - ErrVaultSecretUntagged if they have no lookout-app-id tag and the
 //     binding has written to this Key Vault secret before
 //     (vault_verified_at). Until that first write, a version without one is
@@ -460,8 +461,14 @@ func refusalOf(err error) *refusal {
 }
 
 // errVaultSecretInUse is the cause a refusal for another app
-// registration's tag records, and what a *SecretInUseError says.
+// registration's tag records, and what a *SecretInUseError naming one
+// says.
 var errVaultSecretInUse = errors.New("the Key Vault secret's latest version is tagged as another app registration's client secret")
+
+// errVaultSecretTagNotAppID is the cause a refusal for a lookout-app-id tag
+// that isn't an application ID records, and what a *SecretInUseError
+// without an AppID says.
+var errVaultSecretTagNotAppID = errors.New("the Key Vault secret's latest version has a lookout-app-id tag that isn't an application ID")
 
 // cause is the error a refusal records as its cause. It names only a valid
 // application ID, never the tag's text: RotationError.Error includes it,
@@ -473,7 +480,7 @@ func (ref *refusal) cause() error {
 	case ref.appID != "":
 		return fmt.Errorf("%w: app %s", errVaultSecretInUse, ref.appID)
 	}
-	return errVaultSecretInUse
+	return errVaultSecretTagNotAppID
 }
 
 // failCheck records a rotation that checkVaultSecret stopped. removed says
@@ -485,16 +492,16 @@ func (r *Rotator) failCheck(ctx context.Context, log *slog.Logger, row dbq.LockB
 		return r.fail(ctx, log, row, lease, "Lookout couldn't read the Key Vault secret's tags before writing to it."+removed+" "+describeKeyVault(err), err)
 	}
 	var message string
-	if ref.untagged {
+	switch {
+	case ref.untagged:
 		message = fmt.Sprintf("The latest version of the Key Vault secret has no %s tag, though every version this Rotation binding writes has one: "+
 			"something other than Lookout wrote it since, so Lookout refused to write over it.%s ", azure.TagAppID, removed)
-	} else {
-		whose := "another app registration,"
-		if ref.appID != "" {
-			whose = "another app registration, app " + ref.appID + ","
-		}
-		message = fmt.Sprintf("The latest version of the Key Vault secret is tagged (%s) as the client secret of %s "+
-			"so Lookout refused to write over it: something other than this Rotation binding wrote it.%s ", azure.TagAppID, whose, removed)
+	case ref.appID != "":
+		message = fmt.Sprintf("The latest version of the Key Vault secret is tagged (%s) as the client secret of another app registration, app %s, "+
+			"so Lookout refused to write over it: something other than this Rotation binding wrote it.%s ", azure.TagAppID, ref.appID, removed)
+	default:
+		message = fmt.Sprintf("The latest version of the Key Vault secret has a %s tag that isn't an application ID, so Lookout can't tell "+
+			"whose client secret it holds and refused to write over it: something other than this Rotation binding wrote it.%s ", azure.TagAppID, removed)
 	}
 	message += fmt.Sprintf("Point this binding at another Key Vault secret, or, once nothing else uses this one, "+
 		"add a version tagged %s = %s; then force a rotation.", azure.TagAppID, row.AppID)

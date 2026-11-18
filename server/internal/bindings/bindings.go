@@ -813,7 +813,7 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 		return err
 	}
 	if inUse := checkOwner(state, app.AppID); inUse != nil {
-		s.log.WarnContext(ctx, "refused to bind a Key Vault secret another app registration's rotation writes",
+		s.log.WarnContext(ctx, "refused to bind a Key Vault secret whose lookout-app-id tag isn't this app registration's",
 			"organization_id", m.OrgID, "app_registration_id", app.ID, "vault", c.vault.String(), "secret_app_id", inUse.AppID)
 		return inUse
 	}
@@ -827,11 +827,12 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 // secret must pass: creating or moving a binding (precheck), and each
 // rotation before it writes (checkVaultSecret). It refuses a Key Vault
 // secret whose latest version's lookout-app-id tag names another app
-// registration than appID, so Lookout never writes over that app
-// registration's credential. A latest version with no lookout-app-id tag
-// passes here: precheck asks the person to confirm overwriting it, and a
-// rotation refuses it once the binding has written to the Key Vault
-// secret.
+// registration than appID, or isn't an application ID at all, so Lookout
+// never writes over another app registration's credential. The tag may
+// name appID in any form tagAppID accepts, not only the canonical one
+// Lookout writes. A latest version with no lookout-app-id tag passes here:
+// precheck asks the person to confirm overwriting it, and a rotation
+// refuses it once the binding has written to the Key Vault secret.
 //
 // Anyone who may write to the vault sets its tags, so the error names the
 // other app registration only by an application ID the tag parses as,
@@ -841,14 +842,30 @@ func checkOwner(state azure.SecretState, appID uuid.UUID) *SecretInUseError {
 		return nil
 	}
 	owner := strings.TrimSpace(state.Tags[azure.TagAppID])
-	if owner == "" || strings.EqualFold(owner, appID.String()) {
+	if owner == "" {
 		return nil
 	}
-	inUse := &SecretInUseError{}
-	if id, err := uuid.Parse(owner); err == nil {
-		inUse.AppID = id.String()
+	id, ok := tagAppID(owner)
+	if !ok {
+		return &SecretInUseError{}
 	}
-	return inUse
+	if id == appID {
+		return nil
+	}
+	return &SecretInUseError{AppID: id.String()}
+}
+
+// tagAppID parses a lookout-app-id tag as an application ID, in any form
+// uuid.Parse accepts: canonical, in braces, as a urn:uuid: URN, or as 32
+// hex digits, in either case. uuid.Parse doesn't check that the
+// 38-character form's first and last characters are braces, so tagAppID
+// does.
+func tagAppID(tag string) (uuid.UUID, bool) {
+	if len(tag) == 38 && (tag[0] != '{' || tag[37] != '}') {
+		return uuid.UUID{}, false
+	}
+	id, err := uuid.Parse(tag)
+	return id, err == nil
 }
 
 // ErrVaultSecretExists means the Key Vault secret already exists and
@@ -856,13 +873,15 @@ func checkOwner(state azure.SecretState, appID uuid.UUID) *SecretInUseError {
 // which the person must confirm.
 var ErrVaultSecretExists = errors.New("the Key Vault secret already exists, and Lookout didn't write it")
 
-// SecretInUseError means the Key Vault secret's latest version is another
-// app registration's client secret, written by Lookout: binding it would
-// overwrite that app registration's credential.
+// SecretInUseError means the Key Vault secret's latest version may be
+// another app registration's client secret: its lookout-app-id tag names
+// another app registration, or isn't an application ID, so Lookout can't
+// tell whose it is. Binding it could overwrite another app registration's
+// credential.
 type SecretInUseError struct {
 	// AppID is the other app registration's application (client) ID, from
-	// the lookout-app-id tag, or "" if the tag isn't one. It's never the
-	// tag's text, so responses and logs may include it.
+	// the lookout-app-id tag, or "" if the tag isn't an application ID.
+	// It's never the tag's text, so responses and logs may include it.
 	AppID string
 }
 
