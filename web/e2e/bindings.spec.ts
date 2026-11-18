@@ -238,6 +238,56 @@ test("force the cleanup of a superseded client secret, typing the app registrati
   }
 });
 
+test("clean up a superseded client secret from the Client secrets table", async ({ page }) => {
+  test.setTimeout(120_000);
+  await bindHrPortal(page, "E2E Table cleanup");
+  const table = page.getByRole("table", { name: "Client secrets of Contoso HR Portal" });
+  const row = (name: string | RegExp) =>
+    table.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
+  const supersededRow = row("hr-portal");
+  const currentRow = row(/^Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/);
+
+  // The current one says which binding it belongs to, and the superseded
+  // one when it's cleaned up. Only the superseded one offers Clean up.
+  await expect(currentRow).toContainText("Current of contoso-hr-portal-client-secret");
+  await expect(supersededRow.getByText("Superseded", { exact: true })).toBeVisible();
+  await expect(supersededRow).toContainText(/Cleanup in \d+ days/);
+  await expect(table.getByRole("button", { name: /^Clean up/ })).toHaveCount(1);
+
+  // The same dialog as the binding's card: it needs the app registration's
+  // name, exactly.
+  await supersededRow.getByRole("button", { name: "Clean up hr-portal" }).click();
+  const dialog = page.getByRole("form", {
+    name: "Delete the superseded client secret hr-portal",
+  });
+  await expect(dialog).toContainText(/Key ID[0-9a-f-]{36}/);
+  const remove = dialog.getByRole("button", { name: "Delete from Entra" });
+  await expect(remove).toBeDisabled();
+  await dialog.getByLabel("App registration name").fill("Contoso HR Portal");
+  await remove.click();
+  const section = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Client secrets", exact: true }),
+  });
+  await expect(section.getByRole("status")).toContainText(
+    "Cleanup queued. Lookout deletes hr-portal from Entra within a minute",
+  );
+
+  // The worker deletes it from Entra, so the table no longer lists it.
+  await expect(async () => {
+    await page.reload();
+    await expect(currentRow).toHaveCount(1, { timeout: 2_000 });
+    await expect(supersededRow).toHaveCount(0, { timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /^Clean up/ })).toHaveCount(0);
+
+  await orgTab(page, "Audit log").click();
+  await expect(
+    page.getByRole("row", {
+      name: /Deleted the superseded client secret hr-portal of Contoso HR Portal from Entra, as forced/,
+    }),
+  ).toBeVisible();
+});
+
 const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
 /** The page's WCAG 2.1 AA violations, once nothing on it is mid-animation. */

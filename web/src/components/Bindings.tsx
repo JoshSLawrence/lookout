@@ -651,9 +651,11 @@ function ForceRotationDialog({ orgSlug, app, binding: b, onOpen, onDone }: Actio
 /**
  * Confirms the forced cleanup of a superseded client secret: it shows what
  * will be deleted from Entra, and the person types the app registration's
- * name before Lookout queues it.
+ * name before Lookout queues it. A binding's card offers it beside each
+ * superseded client secret, and so does the app registration's Client
+ * secrets table.
  */
-function CleanupDialog({
+export function CleanupDialog({
   orgSlug,
   app,
   binding: b,

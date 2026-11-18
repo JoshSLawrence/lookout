@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { Bell, RefreshCw } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -9,7 +9,9 @@ import {
   type AppRegistrationDetail,
   type ClientSecret,
   type EntraTenant,
+  type ManagedClientSecret,
   type Note,
+  type RotationBinding,
 } from "../../api/client";
 import { appRegistrationQuery, entraTenantsQuery, refreshAppRegistration } from "../../api/queries";
 import {
@@ -20,7 +22,7 @@ import {
   OrphanedPill,
 } from "../../components/AppRegistrationParts";
 import { AppRegistrationActivity } from "../../components/AppRegistrationActivity";
-import { RotationBindings } from "../../components/Bindings";
+import { CleanupDialog, RotationBindings } from "../../components/Bindings";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import { NoteCard, NoteEditor } from "../../components/NoteEditor";
 import { SelfRotationStatus } from "../../components/SelfRotation";
@@ -35,6 +37,7 @@ import {
   Loading,
   Notice,
   PageHeader,
+  Pill,
   Section,
   Table,
   Time,
@@ -47,6 +50,7 @@ import {
   useToast,
   type Column,
 } from "../../components/ui";
+import { whyNotRotatable } from "../../bindings";
 import { writeAccessLabel, writeModeLabel } from "../../labels";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
@@ -186,7 +190,7 @@ export function AppRegistrationPage() {
           ) : (
             <RotationBindings orgSlug={orgSlug} detail={d} tenant={tenant} />
           )}
-          <ClientSecretsSection orgSlug={orgSlug} detail={d} />
+          <ClientSecretsSection orgSlug={orgSlug} detail={d} tenant={tenant} />
           <CertificatesSection app={app} />
           <EntraOwnersSection app={app} tenant={tenant} />
           {d.canSeeActivity && <AppRegistrationActivity orgSlug={orgSlug} app={app} />}
@@ -314,24 +318,103 @@ const emptyNote: Note = { body: "", version: 0, updatedAt: null, updatedBy: null
 /** Below this width, the client secrets table puts each one's pills under its name. */
 const COMPACT_WIDTH = 560;
 
+/** A client secret's place in one of the app registration's Rotation bindings. */
+interface BindingRole {
+  binding: RotationBinding;
+  /** The binding's own record of it, with any cleanup queued or failed. */
+  secret: ManagedClientSecret;
+  superseded: boolean;
+}
+
+/** Each Rotation binding's current and superseded client secrets, by key ID. */
+function bindingRoles(bindings: RotationBinding[]): Map<string, BindingRole> {
+  const roles = new Map<string, BindingRole>();
+  for (const b of bindings) {
+    if (b.currentClientSecret) {
+      roles.set(b.currentClientSecret.keyId, {
+        binding: b,
+        secret: b.currentClientSecret,
+        superseded: false,
+      });
+    }
+    for (const s of b.supersededClientSecrets) {
+      roles.set(s.keyId, { binding: b, secret: s, superseded: true });
+    }
+  }
+  return roles;
+}
+
 /**
- * The pills about a client secret, one after another: when it expires, and
- * whether Lookout manages it.
+ * The pills about a client secret, one after another: whether Lookout
+ * manages it, and how. One that belongs to a Rotation binding says which:
+ * Current of its Key Vault secret, or Superseded, whose Expires column says
+ * when it's cleaned up. A superseded one has Clean up under it, as the
+ * binding's card has beside it, with a cleanup that's queued or that failed.
  */
-function SecretPills({ secret, app }: { secret: ClientSecret; app: AppRegistration }) {
+function SecretPills({
+  secret,
+  app,
+  role,
+  cleanup,
+}: {
+  secret: ClientSecret;
+  app: AppRegistration;
+  role?: BindingRole;
+  /** Clean up, for a superseded one, if the person can. */
+  cleanup?: ReactNode;
+}) {
+  if (!role) {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        <ClientSecretBadge secret={secret} app={app} />
+        <OrphanedPill secret={secret} />
+      </div>
+    );
+  }
+  const { binding: b, secret: managed, superseded } = role;
+  // The column is as wide as the pills; the text under them wraps to fit
+  // rather than widening it, so the other columns keep their room. Under
+  // the name, on a phone, it takes the cell's width.
+  const fit = "w-0 min-w-full text-xs [overflow-wrap:anywhere]";
   return (
-    <div className="flex flex-wrap gap-1.5">
-      <ClientSecretBadge secret={secret} app={app} />
-      <OrphanedPill secret={secret} />
+    <div className="flex flex-col items-start gap-1 self-stretch">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Pill tone={superseded ? "warning" : "success"} className="shrink-0">
+          {superseded ? "Superseded" : "Current"}
+        </Pill>
+        {managed.cleanupQueued && (
+          <Pill tone="info" dot className="shrink-0">
+            Cleanup queued
+          </Pill>
+        )}
+        <OrphanedPill secret={secret} />
+      </div>
+      {superseded ? (
+        cleanup
+      ) : (
+        <>
+          {" "}
+          <span className={cx(fit, "text-fg-2")}>
+            of <code>{b.keyVaultSecretName}</code>
+          </span>
+        </>
+      )}
+      {managed.cleanupError && (
+        <p className={cx(fit, "text-danger")}>Last cleanup failed: {managed.cleanupError}</p>
+      )}
     </div>
   );
 }
 
-/** When a client secret expires: its pill, and the moment beneath it. */
-function SecretExpiry({ secret }: { secret: ClientSecret }) {
+/**
+ * When a client secret expires: its pill, and the moment beneath it. A
+ * superseded one says when it's cleaned up, which is when it expires.
+ */
+function SecretExpiry({ secret, role }: { secret: ClientSecret; role?: BindingRole }) {
+  const superseded = role ? role.superseded : secret.superseded;
   return (
     <>
-      <ClientSecretExpiry secret={secret} className="inline-flex" />
+      <ClientSecretExpiry secret={{ ...secret, superseded }} className="inline-flex" />
       {secret.endAt && (
         <div className="mt-0.5 text-xs whitespace-nowrap text-fg-3">
           <Time at={secret.endAt} />
@@ -343,19 +426,31 @@ function SecretExpiry({ secret }: { secret: ClientSecret }) {
 
 /**
  * The app registration's client secrets, a row each: its name, hint and key
- * ID, when it expires, whether Lookout manages it, its Note, and Subscribe.
+ * ID, when it expires, whether Lookout manages it, its Note, and
+ * Subscribe. One that belongs to a Rotation binding says whether it's the
+ * binding's current or a superseded client secret; a superseded one offers
+ * Clean up to those who can manage the binding, as the binding's card does.
  * Where there's no room for the Expires and Managed columns, as on a phone,
  * their pills go under the name.
  */
 function ClientSecretsSection({
   orgSlug,
   detail,
+  tenant,
 }: {
   orgSlug: string;
   detail: AppRegistrationDetail;
+  tenant?: EntraTenant;
 }) {
   const { appRegistration: app, clientSecretNotes, canEditNotes } = detail;
   const notes = new Map(clientSecretNotes.map((n) => [n.clientSecretId, n.note]));
+  const roles = bindingRoles(detail.bindings);
+  // Who can clean up from a binding's card can here too.
+  const canManage = detail.canManageBindings && !whyNotRotatable(app, tenant);
+  const [message, setMessage] = useState<string | null>(null);
+  const clear = () => {
+    setMessage(null);
+  };
   const root = useRef<HTMLDivElement>(null);
   const width = useWidth(root);
   // Unmeasured, such as before the first layout, assume room for all.
@@ -368,6 +463,11 @@ function ClientSecretsSection({
   ];
   return (
     <Section title="Client secrets">
+      {message && (
+        <Callout tone="success" role="status" className="mb-3">
+          <p>{message}</p>
+        </Callout>
+      )}
       <div ref={root}>
         {app.clientSecrets.length === 0 ? (
           <p className="text-sm text-fg-3">No client secrets.</p>
@@ -375,6 +475,17 @@ function ClientSecretsSection({
           <Table head={columns} label={`Client secrets of ${app.displayName}`}>
             {app.clientSecrets.map((s) => {
               const name = s.displayName ?? "Unnamed client secret";
+              const role = roles.get(s.keyId);
+              const cleanup = canManage && role?.superseded && (
+                <CleanupDialog
+                  orgSlug={orgSlug}
+                  app={app}
+                  binding={role.binding}
+                  secret={role.secret}
+                  onOpen={clear}
+                  onDone={setMessage}
+                />
+              );
               return (
                 <NoteEditor
                   key={s.id}
@@ -399,19 +510,19 @@ function ClientSecretsSection({
                           {compact && (
                             <div className="mt-2 flex flex-col items-start gap-1.5">
                               <div>
-                                <SecretExpiry secret={s} />
+                                <SecretExpiry secret={s} role={role} />
                               </div>
-                              <SecretPills secret={s} app={app} />
+                              <SecretPills secret={s} app={app} role={role} cleanup={cleanup} />
                             </div>
                           )}
                         </Cell>
                         {!compact && (
                           <>
                             <Cell className="align-top">
-                              <SecretExpiry secret={s} />
+                              <SecretExpiry secret={s} role={role} />
                             </Cell>
                             <Cell className="align-top">
-                              <SecretPills secret={s} app={app} />
+                              <SecretPills secret={s} app={app} role={role} cleanup={cleanup} />
                             </Cell>
                           </>
                         )}

@@ -470,6 +470,196 @@ describe("forced cleanup", () => {
   });
 });
 
+describe("the Client secrets table", () => {
+  const current = binding.currentClientSecret;
+  if (!current?.clientSecretId || !current.displayName) {
+    throw new Error("the binding needs a mirrored current client secret");
+  }
+  const currentName = current.displayName;
+  // The binding's current client secret, its superseded payroll-prod, and
+  // one no binding manages.
+  const tableApp: AppRegistration = {
+    ...app,
+    clientSecretCount: 3,
+    clientSecrets: [
+      {
+        id: current.clientSecretId,
+        keyId: current.keyId,
+        displayName: currentName,
+        hint: current.hint,
+        startAt: null,
+        endAt: current.endAt,
+        managed: true,
+        superseded: false,
+        orphaned: false,
+      },
+      { ...payrollProd, managed: true, superseded: true },
+      {
+        ...payrollProd,
+        id: "5c5c5c5c-0000-4000-8000-000000000003",
+        keyId: "6d6d6d6d-0000-4000-8000-000000000003",
+        displayName: "payroll-manual",
+        hint: "mno",
+      },
+    ],
+  };
+
+  /** The table, and its rows by client secret. */
+  async function rows() {
+    const table = await screen.findByRole("table", {
+      name: "Client secrets of Contoso Payroll API",
+    });
+    const row = (name: string) => {
+      const found = within(table)
+        .getAllByRole("row")
+        .find((r) => within(r).queryByText(name, { exact: true }));
+      if (!found) throw new Error(`no row for ${name}`);
+      return found;
+    };
+    return {
+      table,
+      current: row(currentName),
+      superseded: row("payroll-prod"),
+      unmanaged: row("payroll-manual"),
+    };
+  }
+
+  it("says whose each is, Current or Superseded, and when a superseded one is cleaned up", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail({ appRegistration: tableApp, bindings: [binding] })),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const r = await rows();
+    expect(r.current).toHaveTextContent("Current of contoso-payroll-api-client-secret");
+    expect(r.current).toHaveTextContent(/Expires in \d+ days/);
+    expect(r.current).not.toHaveTextContent("Superseded");
+    expect(within(r.superseded).getByText("Superseded")).toBeInTheDocument();
+    expect(r.superseded).toHaveTextContent(/Cleanup in \d+ days/);
+    expect(r.superseded).not.toHaveTextContent(/Expires in|Cleanup queued/);
+    expect(r.unmanaged).toHaveTextContent("Unmanaged");
+    expect(r.unmanaged).not.toHaveTextContent(/Current|Superseded/);
+  });
+
+  it("offers Clean up only on a superseded client secret, to those who can manage the binding", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail({ appRegistration: tableApp, bindings: [binding] })),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const r = await rows();
+    expect(within(r.table).getAllByRole("button", { name: /^Clean up/ })).toHaveLength(1);
+    expect(
+      within(r.superseded).getByRole("button", { name: "Clean up payroll-prod" }),
+    ).toBeInTheDocument();
+    for (const row of [r.current, r.unmanaged]) {
+      expect(within(row).queryByRole("button", { name: /^Clean up/ })).toBeNull();
+    }
+  });
+
+  it.each([
+    ["a Team member, who can't manage the binding", { canManageBindings: false }],
+    [
+      "an app registration deleted in Entra",
+      { appRegistration: { ...tableApp, deletedInEntraAt: "2026-11-16T11:00:00Z" } },
+    ],
+  ] satisfies [string, Partial<AppRegistrationDetail>][])(
+    "offers no Clean up on %s",
+    async (_, over) => {
+      useOrg();
+      server.use(
+        handlers.appRegistration(
+          detail({ appRegistration: tableApp, bindings: [binding], ...over }),
+        ),
+      );
+      renderApp(`/o/contoso/app-registrations/${app.id}`);
+      const r = await rows();
+      // It still says what each is.
+      expect(r.current).toHaveTextContent("Current of contoso-payroll-api-client-secret");
+      expect(within(r.superseded).getByText("Superseded")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Clean up/ })).toBeNull();
+    },
+  );
+
+  it("cleans up through the same dialog and endpoint as the binding's card", async () => {
+    const sent: { body: unknown; bindingId: string | undefined; keyId: string | undefined }[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail({ appRegistration: tableApp, bindings: [binding] })),
+      handlers.forceCleanup(
+        { ...binding, supersededClientSecrets: [{ ...superseded, cleanupQueued: true }] },
+        (req, p) => {
+          void req
+            .clone()
+            .json()
+            .then((body: unknown) => sent.push({ body, bindingId: p.bindingId, keyId: p.keyId }));
+        },
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const r = await rows();
+    await userEvent.click(
+      within(r.superseded).getByRole("button", { name: "Clean up payroll-prod" }),
+    );
+    const form = screen.getByRole("form", {
+      name: "Delete the superseded client secret payroll-prod",
+    });
+    expect(form).toHaveTextContent(superseded.keyId);
+    const submit = within(form).getByRole("button", { name: "Delete from Entra" });
+    expect(submit).toBeDisabled();
+    await userEvent.type(
+      within(form).getByLabelText("App registration name"),
+      "Contoso Payroll API",
+    );
+    await userEvent.click(submit);
+
+    const section = screen.getByRole("heading", { name: "Client secrets" }).closest("section");
+    if (!section) throw new Error("no Client secrets section");
+    expect(await within(section).findByRole("status")).toHaveTextContent(
+      "Cleanup queued. Lookout deletes payroll-prod from Entra within a minute",
+    );
+    await waitFor(() => {
+      expect(sent).toEqual([
+        {
+          body: { confirmAppRegistrationName: "Contoso Payroll API" },
+          bindingId: binding.id,
+          keyId: superseded.keyId,
+        },
+      ]);
+    });
+  });
+
+  it("shows a queued cleanup, and why the last one failed, as the card does", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: tableApp,
+          bindings: [
+            {
+              ...binding,
+              supersededClientSecrets: [
+                {
+                  ...superseded,
+                  cleanupQueued: true,
+                  cleanupError: "Microsoft Graph didn't delete the client secret.",
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const r = await rows();
+    expect(r.superseded).toHaveTextContent("Cleanup queued");
+    expect(r.superseded).toHaveTextContent(
+      "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
+    );
+    expect(r.current).not.toHaveTextContent(/Cleanup queued|Last cleanup failed/);
+  });
+});
+
 describe("a Broken binding", () => {
   const broken: RotationBinding = {
     ...binding,
