@@ -76,6 +76,31 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+test("a stat card's Pills stay inside it on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openGallery(page);
+  const section = page.locator("section", {
+    has: page.getByRole("heading", { name: "Stat cards" }),
+  });
+  const cards = section.getByRole("listitem").getByRole("link");
+  await expect(cards.first()).toBeVisible();
+  // What sticks out of its card: anything shown, past its edges.
+  const overflow = await cards.evaluateAll((links) =>
+    links.flatMap((link) => {
+      const card = link.getBoundingClientRect();
+      return [...link.querySelectorAll("*")]
+        .filter((el) => !el.closest(".sr-only"))
+        .map((el) => ({ el, box: el.getBoundingClientRect() }))
+        .filter(
+          ({ box }) =>
+            box.width > 0 && (box.left < card.left - 0.5 || box.right > card.right + 0.5),
+        )
+        .map(({ el }) => `${link.textContent}: ${el.textContent}`);
+    }),
+  );
+  expect(overflow).toEqual([]);
+});
+
 test("a loading button keeps its width", async ({ page }) => {
   await openGallery(page);
   const claim = page.getByTestId("loading-demo");

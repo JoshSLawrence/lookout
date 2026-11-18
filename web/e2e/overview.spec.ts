@@ -67,7 +67,7 @@ test("the Overview shows each member their Teams, and the Requests they can act 
 
   // Mallory is on no Team: Your Teams comes first, and says how to find one.
   await mallory.goto(`/o/${org.slug}`);
-  await expect(sections(mallory)).toHaveText(["Your Teams", "Organization"]);
+  await expect(sections(mallory)).toHaveText(["Your Teams", "Needs attention", "Organization"]);
   await expect(mallory.getByText("You’re not on a Team yet")).toBeVisible();
   await expect(mallory.getByRole("link", { name: "Browse Teams" })).toHaveAttribute(
     "href",
@@ -100,7 +100,7 @@ test("the Overview shows each member their Teams, and the Requests they can act 
   // Mallory's own request is now her Requests count.
   await mallory.reload();
   const yours = requestsCard(mallory, "Your pending requests");
-  await expect(yours).toContainText(/1\s*Waiting for a decision/);
+  await expect(yours).toContainText(/1,\s*Waiting for a decision/);
   await yours.click();
   await expect(mallory).toHaveURL(new RegExp(`/o/${org.slug}/requests\\?tab=yours$`));
   await expect(mallory.getByRole("tab", { name: /^Yours/ })).toHaveAttribute(
@@ -110,11 +110,11 @@ test("the Overview shows each member their Teams, and the Requests they can act 
 
   // Dana sees her Team first, in numbers, with the request to decide.
   await dana.goto(`/o/${org.slug}`);
-  await expect(sections(dana)).toHaveText(["Your Teams", "Organization"]);
+  await expect(sections(dana)).toHaveText(["Your Teams", "Needs attention", "Organization"]);
   const row = dana.getByRole("main").getByRole("row", { name: new RegExp(team) });
-  await expect(row.getByRole("cell")).toHaveText([team, "Team owner", "0", "0", "0", "1"]);
+  await expect(row.getByRole("cell")).toHaveText([team, "Team owner", "0", "0", "0", "0", "1"]);
   await expect(requestsCard(dana, "Requests to decide")).toContainText(
-    /1\s*Waiting for your decision/,
+    /1,\s*Waiting for your decision/,
   );
   await checkOverview(dana, "team-owner", testInfo);
   await row.getByRole("link", { name: `1 to decide for ${team}` }).click();
@@ -125,11 +125,20 @@ test("the Overview shows each member their Teams, and the Requests they can act 
     dana.getByRole("button", { name: /^Approve Mallory Spoofer’s request/ }),
   ).toBeVisible();
 
-  // Avery, the Organization admin, sees the Organization first.
+  // Avery, the Organization admin, sees what needs attention in the
+  // Organization first: nothing to judge yet, with no Entra tenant.
   await page.goto(`/o/${org.slug}`);
-  await expect(sections(page)).toHaveText(["Organization", "Your Teams"]);
+  await expect(sections(page)).toHaveText(["Needs attention", "Organization", "Your Teams"]);
+  const expired = page.getByRole("link", { name: /^Expired client secrets\s*:/ });
+  await expect(expired).toHaveAccessibleName(
+    /^Expired client secrets\s*:\s*0\s*,\s*No client secrets yet$/,
+  );
+  await expect(expired).toHaveAttribute(
+    "href",
+    `/o/${org.slug}/app-registrations?hasExpiredUnmanagedClientSecrets=true`,
+  );
   await expect(requestsCard(page, "Requests to decide")).toContainText(
-    /1\s*Waiting for your decision/,
+    /1,\s*Waiting for your decision/,
   );
   await expect(page.getByText("You’re not on a Team yet")).toBeVisible();
   await checkOverview(page, "admin", testInfo);

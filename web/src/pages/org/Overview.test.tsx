@@ -3,7 +3,7 @@ import { HttpResponse, http } from "msw/http";
 import { describe, expect, it } from "vitest";
 
 import type { ClaimRequest, MembershipRequest, MyOrganization, Team } from "../../api/client";
-import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, fabrikam, handlers, summary, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -71,41 +71,61 @@ const membershipRequest: MembershipRequest = {
   canCancel: false,
 };
 
-/** What each Team's counts are, by Team ID; anything else counts the whole Organization. */
-const teamCounts: Record<string, { claimed: number; expiring: number; unmanaged: number }> = {
-  [payments.id]: { claimed: 12, expiring: 2, unmanaged: 1 },
-  [billing.id]: { claimed: 4, expiring: 0, unmanaged: 0 },
+type Summary = ReturnType<typeof summary>;
+
+/** The Organization's counts: a bit of everything, as in the design's mockup. */
+const orgSummary = summary({
+  clientSecrets: {
+    total: 1012,
+    expiredUnmanaged: 312,
+    expiringUnmanaged: 9,
+    unmanagedActive: 655,
+    orphaned: 4,
+  },
+  appRegistrations: {
+    total: 412,
+    unmanaged: 148,
+    withExpiredUnmanaged: 97,
+    withExpiringUnmanaged: 7,
+    withOrphaned: 3,
+    withBindingAttention: 0,
+  },
+  rotationBindings: { total: 86 },
+  entraTenants: { total: 3 },
+});
+
+/** What each Team's counts are, by Team ID. */
+const teamSummaries: Record<string, Summary> = {
+  [payments.id]: summary({
+    clientSecrets: { total: 73, expiredUnmanaged: 14, expiringUnmanaged: 2, unmanagedActive: 9 },
+    appRegistrations: { total: 12, withExpiredUnmanaged: 5, withExpiringUnmanaged: 1 },
+  }),
+  [billing.id]: summary({ clientSecrets: { total: 44 }, appRegistrations: { total: 4 } }),
 };
 
 /**
- * Serves the master list's counts: per Team from teamCounts, and the
- * Organization's otherwise. It records each request's search, and fails
- * those that fail says to.
+ * Serves the summary: per Team from teamSummaries, and the Organization's
+ * otherwise. It records each request's search, and fails those that fail
+ * says to. The master list isn't served: the Overview counts nothing there.
  */
-function serveCounts(asked: URLSearchParams[] = [], fail?: (q: URLSearchParams) => boolean) {
+function serveSummaries(
+  org: Summary,
+  asked: URLSearchParams[] = [],
+  fail?: (q: URLSearchParams) => boolean,
+) {
   server.use(
-    http.get("*/api/v1/orgs/:orgSlug/app-registrations", ({ request }) => {
+    http.get("*/api/v1/orgs/:orgSlug/app-registration-summary", ({ request }) => {
       const q = new URL(request.url).searchParams;
       asked.push(q);
       if (fail?.(q)) {
+        // A 400, which isn't retried.
         return HttpResponse.json(
-          { code: "bad_request", message: "That filter isn't valid." },
+          { code: "bad_request", message: "Counting failed. Check the Team and try again." },
           { status: 400 },
         );
       }
-      const team = teamCounts[q.get("teamId") ?? ""];
-      const total = team
-        ? q.has("expiringWithinDays")
-          ? team.expiring
-          : q.has("hasUnmanagedClientSecrets")
-            ? team.unmanaged
-            : team.claimed
-        : q.has("managed")
-          ? 3
-          : q.has("expiringWithinDays")
-            ? 2
-            : 1250;
-      return HttpResponse.json({ appRegistrations: [], nextCursor: null, total });
+      const teamId = q.get("teamId");
+      return HttpResponse.json(teamId ? (teamSummaries[teamId] ?? summary()) : org);
     }),
   );
 }
@@ -116,7 +136,8 @@ function serve({
   claims = [],
   memberships = [],
   teamsAsked = [],
-  countsAsked = [],
+  summariesAsked = [],
+  counts = orgSummary,
   fail,
 }: {
   org: MyOrganization;
@@ -124,7 +145,9 @@ function serve({
   claims?: ClaimRequest[];
   memberships?: MembershipRequest[];
   teamsAsked?: URLSearchParams[];
-  countsAsked?: URLSearchParams[];
+  summariesAsked?: URLSearchParams[];
+  /** The Organization's counts. */
+  counts?: Summary;
   fail?: (q: URLSearchParams) => boolean;
 }) {
   server.use(
@@ -136,7 +159,7 @@ function serve({
     // The top bar's sync status.
     handlers.entraTenants({ entraTenants: [] }),
   );
-  serveCounts(countsAsked, fail);
+  serveSummaries(counts, summariesAsked, fail);
 }
 
 /** The page's section headings, in order. */
@@ -144,6 +167,47 @@ function sections() {
   return within(screen.getByRole("main"))
     .getAllByRole("heading", { level: 2 })
     .map((h) => h.textContent);
+}
+
+/** A section of the page, by its heading. */
+function section(title: string): HTMLElement {
+  const s = within(screen.getByRole("main"))
+    .getByRole("heading", { level: 2, name: title })
+    .closest("section");
+  if (!s) throw new Error(`no ${title} section`);
+  return s;
+}
+
+/** A card, once its count has loaded, by its label. */
+async function card(label: string): Promise<HTMLElement> {
+  // Cards are the only links whose names start with a label and a colon.
+  const link = await screen.findByRole("link", { name: new RegExp(`^${label}:`) });
+  await waitFor(() => {
+    expect(link).not.toHaveAccessibleName(/: loading/);
+  });
+  return link;
+}
+
+/** The cards' labels in a section, in order. */
+function cardLabels(title: string) {
+  return within(section(title))
+    .getAllByRole("listitem")
+    .map((li) => li.querySelector("a > span")?.firstChild?.textContent);
+}
+
+/** What an element shows on screen, leaving out what only screen readers get. */
+function visibleText(el: HTMLElement): string {
+  const copy = el.cloneNode(true) as HTMLElement;
+  for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove();
+  return copy.textContent.replace(/\s+/g, " ").trim();
+}
+
+/** The severity a card is coloured with, from its Pill's tone, or none. */
+function tone(card: HTMLElement) {
+  if (card.querySelector(".bg-danger-soft")) return "danger";
+  if (card.querySelector(".bg-warning-soft")) return "warning";
+  if (card.querySelector(".bg-success-soft")) return "success";
+  return "none";
 }
 
 /** Your Teams' table, once its rows have loaded in place of its skeleton. */
@@ -169,20 +233,20 @@ async function requestsCard(name: RegExp) {
 }
 
 describe("the Overview", () => {
-  it("shows a member their Teams first, each in numbers, then the Organization", async () => {
+  it("shows a member their Teams first, each in numbers, then what needs attention", async () => {
     const teamsAsked: URLSearchParams[] = [];
-    const countsAsked: URLSearchParams[] = [];
+    const summariesAsked: URLSearchParams[] = [];
     serve({
       org: fabrikam,
       teams: [billing, payroll],
       claims: [claimRequest],
       teamsAsked,
-      countsAsked,
+      summariesAsked,
     });
     renderApp("/o/fabrikam");
 
     const table = await yourTeamsTable();
-    expect(sections()).toEqual(["Your Teams", "Organization"]);
+    expect(sections()).toEqual(["Your Teams", "Needs attention", "Organization"]);
     expect(teamsAsked.map(String)).toContain("mine=true&limit=10");
 
     // Only the Teams it's on, with no To decide: it's a Team owner of none.
@@ -194,31 +258,34 @@ describe("the Overview", () => {
       "Team",
       "Your role",
       "App registrations",
+      "Expired",
       "Expiring within 30 days",
       "Unmanaged client secrets",
     ]);
     expect(within(table).getAllByRole("row")).toHaveLength(2);
     await waitFor(() => {
-      expect(row(table, "Billing")).toHaveTextContent(/^BillingTeam member400$/);
+      expect(row(table, "Billing")).toHaveTextContent(/^BillingTeam member4000$/);
     });
     expect(within(table).getByRole("link", { name: "Billing" })).toHaveAttribute(
       "href",
       `/o/fabrikam/teams/${billing.id}`,
     );
 
-    // Three counts for the one Team, and the Organization's three.
-    const perTeam = countsAsked.filter((q) => q.has("teamId"));
-    expect(perTeam.map((q) => q.get("teamId"))).toEqual([billing.id, billing.id, billing.id]);
-    expect(countsAsked).toHaveLength(6);
-    expect(countsAsked.every((q) => q.get("limit") === "1")).toBe(true);
+    // One count for the Organization and one for the Team, where there
+    // were three for each.
+    await card("Expired client secrets");
+    expect(summariesAsked.map(String).sort()).toEqual([
+      "expiringWithinDays=30",
+      `teamId=${billing.id}&expiringWithinDays=30`,
+    ]);
 
     // A member who decides nothing sees its own pending requests.
     const requests = await requestsCard(/^Your pending requests/);
-    expect(requests).toHaveTextContent(/^Your pending requests1Waiting for a decision$/);
+    expect(requests).toHaveAccessibleName("Your pending requests: 1, Waiting for a decision");
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests?tab=yours");
   });
 
-  it("shows an Organization admin the Organization first, and Requests to decide", async () => {
+  it("shows an Organization admin what needs attention first, then the Organization", async () => {
     serve({
       org: contoso,
       teams: [billing],
@@ -228,27 +295,232 @@ describe("the Overview", () => {
     renderApp("/o/contoso");
 
     expect(await yourTeamsTable()).toBeInTheDocument();
-    expect(sections()).toEqual(["Organization", "Your Teams"]);
-    const main = screen.getByRole("main");
-    const all = within(main).getByRole("link", { name: /^App registrations/ });
-    await waitFor(() => {
-      expect(all).toHaveTextContent((1250).toLocaleString());
-    });
-    expect(all).toHaveAttribute("href", "/o/contoso/app-registrations");
-    expect(within(main).getByRole("link", { name: /^Unmanaged/ })).toHaveAttribute(
-      "href",
-      "/o/contoso/app-registrations?managed=false",
-    );
-    expect(within(main).getByRole("link", { name: /^Expiring within 30 days/ })).toHaveAttribute(
-      "href",
-      "/o/contoso/app-registrations?expiringWithinDays=30&sort=nextExpiry",
-    );
+    expect(sections()).toEqual(["Needs attention", "Organization", "Your Teams"]);
+    expect(cardLabels("Needs attention")).toEqual([
+      "Expired client secrets",
+      "Expiring within 30 days",
+      "Bindings needing attention",
+      "Orphaned client secrets",
+    ]);
+    expect(cardLabels("Organization")).toEqual([
+      "App registrations",
+      "Unmanaged app registrations",
+      "Unmanaged client secrets",
+      "Requests to decide",
+    ]);
 
     const requests = await requestsCard(/^Requests to decide/);
     await waitFor(() => {
-      expect(requests).toHaveTextContent(/^Requests to decide2Waiting for your decision$/);
+      expect(requests).toHaveAccessibleName("Requests to decide: 2, Waiting for your decision");
     });
     expect(requests).toHaveAttribute("href", "/o/contoso/requests");
+  });
+
+  it("colours each Needs attention card by its share, and links it to what it counts", async () => {
+    serve({ org: contoso, teams: [] });
+    renderApp("/o/contoso");
+
+    // 312 of 1,012 is 31%: Many.
+    const expired = await card("Expired client secrets");
+    expect(expired).toHaveAccessibleName(
+      "Expired client secrets: 312, Many, 31%, of 1,012 client secrets, on 97 app registrations",
+    );
+    // On screen, the Pill's word and share, and the icon's shape.
+    expect(visibleText(expired)).toContain("Many · 31%");
+    expect(expired.querySelector("svg")).not.toBeNull();
+    expect(tone(expired)).toBe("danger");
+    expect(expired).toHaveAttribute(
+      "href",
+      "/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true",
+    );
+
+    // 9 of 1,012 is under 1%: Some.
+    const expiring = await card("Expiring within 30 days");
+    expect(expiring).toHaveAccessibleName(
+      "Expiring within 30 days: 9, Some, <1%, of 1,012 client secrets, on 7 app registrations",
+    );
+    expect(tone(expiring)).toBe("warning");
+    expect(expiring).toHaveAttribute(
+      "href",
+      "/o/contoso/app-registrations?unmanagedExpiringWithinDays=30&sort=nextExpiry",
+    );
+
+    // None of 86: green, whatever the total.
+    const bindings = await card("Bindings needing attention");
+    expect(bindings).toHaveAccessibleName(
+      "Bindings needing attention: 0, All active, of 86 Rotation bindings",
+    );
+    expect(tone(bindings)).toBe("success");
+    expect(bindings).toHaveAttribute("href", "/o/contoso/app-registrations?bindingState=attention");
+
+    const orphaned = await card("Orphaned client secrets");
+    expect(orphaned).toHaveAccessibleName(
+      "Orphaned client secrets: 4, Some, <1%, of 1,012 client secrets, on 3 app registrations",
+    );
+    expect(tone(orphaned)).toBe("warning");
+    expect(orphaned).toHaveAttribute(
+      "href",
+      "/o/contoso/app-registrations?hasOrphanedAttentionClientSecrets=true",
+    );
+  });
+
+  it("shows the Organization's coverage as plain shares, with no colour", async () => {
+    serve({ org: contoso, teams: [] });
+    renderApp("/o/contoso");
+
+    const all = await card("App registrations");
+    expect(all).toHaveAccessibleName("App registrations: 412, In 3 Entra tenants");
+    expect(all).toHaveAttribute("href", "/o/contoso/app-registrations");
+    const unmanagedApps = await card("Unmanaged app registrations");
+    expect(unmanagedApps).toHaveAccessibleName(
+      "Unmanaged app registrations: 148, 36% of 412. No Team has claimed them",
+    );
+    expect(unmanagedApps).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
+    const unmanagedSecrets = await card("Unmanaged client secrets");
+    expect(unmanagedSecrets).toHaveAccessibleName(
+      "Unmanaged client secrets: 655, 65% of 1,012. No Rotation binding",
+    );
+    expect(unmanagedSecrets).toHaveAttribute(
+      "href",
+      "/o/contoso/app-registrations?hasUnmanagedClientSecrets=true",
+    );
+    for (const c of [all, unmanagedApps, unmanagedSecrets]) {
+      expect(tone(c)).toBe("none");
+      expect(c.querySelector("svg")).toBeNull();
+    }
+  });
+
+  it("keeps a small total yellow, and turns red at 10% of a total from 3", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        clientSecrets: { total: 2, expiredUnmanaged: 1, orphaned: 2 },
+        appRegistrations: { withExpiredUnmanaged: 1, withOrphaned: 1 },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    // 1 of 2 is 50%, but fewer than 3.
+    const expired = await card("Expired client secrets");
+    expect(expired).toHaveAccessibleName(
+      "Expired client secrets: 1, Some, 50%, of 2 client secrets, on 1 app registration",
+    );
+    expect(tone(expired)).toBe("warning");
+    // Orphans are worth a look, never red.
+    const orphaned = await card("Orphaned client secrets");
+    expect(orphaned).toHaveTextContent("Some · 100%");
+    expect(tone(orphaned)).toBe("warning");
+  });
+
+  it("turns the bindings card red for any Broken or failing binding, and yellow for paused", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        rotationBindings: { total: 500, broken: 1, failing: 1, paused: 3 },
+        appRegistrations: { withBindingAttention: 4 },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    const bindings = await card("Bindings needing attention");
+    expect(bindings).toHaveAccessibleName(
+      "Bindings needing attention: 5, 1 Broken, 1 failing, 3 paused, of 500 Rotation bindings, on 4 app registrations",
+    );
+    expect(tone(bindings)).toBe("danger");
+  });
+
+  it("colours paused bindings alone yellow", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        rotationBindings: { total: 4, paused: 4 },
+        appRegistrations: { withBindingAttention: 2 },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    const bindings = await card("Bindings needing attention");
+    expect(bindings).toHaveTextContent("4 paused");
+    expect(tone(bindings)).toBe("warning");
+  });
+
+  it("doesn't colour a count with no total", async () => {
+    serve({ org: contoso, teams: [], counts: summary() });
+    renderApp("/o/contoso");
+
+    const expired = await card("Expired client secrets");
+    expect(expired).toHaveAccessibleName("Expired client secrets: 0, No client secrets yet");
+    expect(tone(expired)).toBe("none");
+    expect(expired.querySelector("svg")).toBeNull();
+    expect(await card("Bindings needing attention")).toHaveAccessibleName(
+      "Bindings needing attention: 0, No Rotation bindings yet",
+    );
+    expect(await card("App registrations")).toHaveAccessibleName(
+      "App registrations: 0, No Entra tenants yet",
+    );
+  });
+
+  it("shows a dash in every card it couldn't count, and says why once", async () => {
+    serve({ org: contoso, teams: [], fail: (q) => !q.has("teamId") });
+    renderApp("/o/contoso");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Counting failed. Check the Team and try again.",
+    );
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    const counted = [
+      "Expired client secrets",
+      "Expiring within 30 days",
+      "Bindings needing attention",
+      "Orphaned client secrets",
+      "App registrations",
+      "Unmanaged app registrations",
+      "Unmanaged client secrets",
+    ];
+    for (const label of counted) {
+      const c = await card(label);
+      expect(c).toHaveAccessibleName(new RegExp(`^${label}: couldn’t count them`));
+      expect(c).toHaveTextContent("–");
+      expect(tone(c)).toBe("none");
+    }
+    // The Requests card counts something else, and still shows.
+    expect(await requestsCard(/^Requests to decide/)).toHaveAccessibleName(
+      "Requests to decide: 0, Waiting for your decision",
+    );
+  });
+
+  it("shows each Team's expired client secrets coloured by their share of its own", async () => {
+    serve({ org: fabrikam, teams: [billing, payments] });
+    renderApp("/o/fabrikam");
+
+    const table = await yourTeamsTable();
+    const paymentsRow = row(table, "Payments");
+    // 14 of Payments' 73 is 19%: Many.
+    const expired = await within(paymentsRow).findByRole("link", {
+      name: /^14 expired client secrets in Payments/,
+    });
+    expect(expired).toHaveAccessibleName(
+      "14 expired client secrets in Payments, 19% of 73, many, on 5 app registrations",
+    );
+    expect(visibleText(expired)).toBe("14 · 19%");
+    expect(expired.querySelector(".bg-danger-soft")).not.toBeNull();
+    expect(expired).toHaveAttribute(
+      "href",
+      `/o/fabrikam/app-registrations?teamId=${payments.id}&hasExpiredUnmanagedClientSecrets=true`,
+    );
+    expect(
+      within(paymentsRow).getByRole("link", {
+        name: "2 client secrets expiring within 30 days in Payments, on 1 app registration",
+      }),
+    ).toHaveAttribute(
+      "href",
+      `/o/fabrikam/app-registrations?teamId=${payments.id}&unmanagedExpiringWithinDays=30&sort=nextExpiry`,
+    );
+    // Billing has none: a plain 0, and nothing to open.
+    expect(within(row(table, "Billing")).queryAllByRole("link")).toHaveLength(1);
   });
 
   it("shows a Team owner how many people are asking to join each Team they own", async () => {
@@ -268,7 +540,7 @@ describe("the Overview", () => {
     const paymentsRow = row(table, "Payments");
     // Payments' numbers, as its At a glance counts them, then the two asking to join.
     await waitFor(() => {
-      expect(paymentsRow).toHaveTextContent(/^PaymentsTeam owner12212$/);
+      expect(visibleText(paymentsRow)).toBe("PaymentsTeam owner1214 · 19%292");
     });
     const toDecide = within(paymentsRow).getByRole("link", { name: "2 to decide for Payments" });
     expect(toDecide).toHaveAttribute(
@@ -279,17 +551,17 @@ describe("the Overview", () => {
     expect(billingRow).toHaveTextContent(/—$/);
 
     const requests = await requestsCard(/^Requests to decide/);
-    expect(requests).toHaveTextContent(/^Requests to decide2Waiting for your decision$/);
+    expect(requests).toHaveAccessibleName("Requests to decide: 2, Waiting for your decision");
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests");
   });
 
   it("tells a member on no Team how to find one, and still links Requests", async () => {
-    const countsAsked: URLSearchParams[] = [];
-    serve({ org: fabrikam, teams: [payroll], countsAsked });
+    const summariesAsked: URLSearchParams[] = [];
+    serve({ org: fabrikam, teams: [payroll], summariesAsked });
     renderApp("/o/fabrikam");
 
     expect(await screen.findByText("You’re not on a Team yet")).toBeInTheDocument();
-    expect(sections()).toEqual(["Your Teams", "Organization"]);
+    expect(sections()).toEqual(["Your Teams", "Needs attention", "Organization"]);
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Browse Teams" })).toHaveAttribute(
       "href",
@@ -298,17 +570,19 @@ describe("the Overview", () => {
 
     const requests = await requestsCard(/^Your pending requests/);
     await waitFor(() => {
-      expect(requests).toHaveTextContent(/^Your pending requests0None waiting for a decision$/);
+      expect(requests).toHaveAccessibleName(
+        "Your pending requests: 0, None waiting for a decision",
+      );
     });
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests?tab=yours");
-    expect(countsAsked.some((q) => q.has("teamId"))).toBe(false);
+    expect(summariesAsked.some((q) => q.has("teamId"))).toBe(false);
   });
 
-  it("says a count it couldn't get in its own cell, and shows the rest", async () => {
+  it("says a Team's counts it couldn't get in their own cells, and shows the rest", async () => {
     serve({
       org: fabrikam,
       teams: [billing, payments],
-      fail: (q) => q.get("teamId") === payments.id && q.has("hasUnmanagedClientSecrets"),
+      fail: (q) => q.get("teamId") === payments.id,
     });
     renderApp("/o/fabrikam");
 
@@ -316,10 +590,12 @@ describe("the Overview", () => {
     const billingRow = row(table, "Billing");
     const cells = within(row(table, "Payments")).getAllByRole("cell");
     await waitFor(() => {
-      expect(cells[4]).toHaveTextContent("Couldn’t count them");
+      expect(cells[2]).toHaveTextContent("Couldn’t count them");
     });
-    expect(cells[2]).toHaveTextContent("12");
-    expect(billingRow).toHaveTextContent(/^BillingTeam member400/);
+    for (const cell of cells.slice(2, 6)) {
+      expect(cell).toHaveTextContent("–Couldn’t count them");
+    }
+    expect(billingRow).toHaveTextContent(/^BillingTeam member4000/);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

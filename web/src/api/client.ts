@@ -33,6 +33,7 @@ export type WriteMode = NonNullable<Schemas["WriteMode"]>;
 export type AppRegistration = Schemas["AppRegistration"];
 export type AppRegistrationPage = Schemas["AppRegistrationPage"];
 export type AppRegistrationDetail = Schemas["AppRegistrationDetail"];
+export type AppRegistrationSummary = Schemas["AppRegistrationSummary"];
 export type ClientSecret = Schemas["ClientSecret"];
 export type Certificate = Schemas["Certificate"];
 export type Note = Schemas["Note"];
