@@ -1152,8 +1152,11 @@ export interface paths {
          *     connection and reads the Microsoft Graph permissions granted to it,
          *     then stores the write mode they give. It answers 200 whether or not
          *     the connection works: `ok` says which, and `message` says what to do
-         *     about a problem. It runs at most once every 10 seconds per Entra
-         *     tenant; sooner answers 429.
+         *     about a problem. That includes a client secret Lookout can't
+         *     decrypt, which answers with the problem `client_secret_unreadable`
+         *     and the same advice as the connection's `clientSecretUnreadable`.
+         *     It runs at most once every 10 seconds per Entra tenant; sooner
+         *     answers 429.
          */
         post: operations["testEntraConnection"];
         delete?: never;
@@ -2832,9 +2835,12 @@ export interface components {
         WriteMode: "tenant_wide" | "owned_only" | "read_only" | "insufficient" | null;
         /**
          * @description Why an Entra connection doesn't work, or null if it does.
+         *     `client_secret_unreadable` means Lookout can't decrypt the stored
+         *     client secret, so it didn't reach Entra at all; the message says
+         *     what to do, as the connection's `clientSecretUnreadable` does.
          * @enum {string|null}
          */
-        ConnectionProblem: "invalid_secret" | "secret_expired" | "tenant_not_found" | "app_not_found" | "consent_missing" | "unreachable" | "failed" | null;
+        ConnectionProblem: "invalid_secret" | "secret_expired" | "tenant_not_found" | "app_not_found" | "consent_missing" | "unreachable" | "client_secret_unreadable" | "failed" | null;
         /** @description The app registration Lookout reaches the Entra tenant through. Its client secret is write-only. */
         EntraConnection: {
             /**
