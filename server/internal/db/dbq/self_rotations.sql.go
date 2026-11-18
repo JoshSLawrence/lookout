@@ -595,6 +595,39 @@ func (q *Queries) ListSelfRotationsOfOrganization(ctx context.Context, organizat
 	return items, nil
 }
 
+const listSelfRotationsToLookAtAfterSync = `-- name: ListSelfRotationsToLookAtAfterSync :many
+SELECT s.id FROM connection_self_rotations s
+JOIN entra_tenants t ON t.tenant_id = $1 AND t.organization_id = s.organization_id
+LEFT JOIN mail_connections m ON s.connection = 'mail' AND m.organization_id = s.mail_organization_id
+WHERE (s.entra_tenant_id = t.tenant_id OR m.tenant_id = t.tenant_id)
+  AND (s.last_checked_at IS NULL OR s.blocked = 'not_mirrored')
+ORDER BY s.id
+`
+
+// The self-rotations of the connections whose app registration is in the
+// Entra tenant, that a sync of it may have just changed: those the worker
+// hasn't looked at, or that wait for the Entra tenant's first sync, and
+// those whose app registration it didn't mirror at the last look.
+func (q *Queries) ListSelfRotationsToLookAtAfterSync(ctx context.Context, tenantID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSelfRotationsToLookAtAfterSync, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupersededConnectionSecrets = `-- name: ListSupersededConnectionSecrets :many
 SELECT c.self_rotation_id, c.entra_tenant_id, c.object_id, c.key_id, c.end_at, c.superseded_at FROM connection_superseded_client_secrets c
 JOIN connection_self_rotations s ON s.id = c.self_rotation_id
@@ -808,6 +841,31 @@ type RecordExpiryWarnedParams struct {
 // closer was already sent for the stored client secret.
 func (q *Queries) RecordExpiryWarned(ctx context.Context, arg RecordExpiryWarnedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordExpiryWarned, arg.OffsetDays, arg.ID, arg.Generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSelfRotationAwaitingSync = `-- name: RecordSelfRotationAwaitingSync :execrows
+UPDATE connection_self_rotations
+SET key_id = NULL, end_at = NULL, expiry_status = 'unchecked', blocked = NULL,
+    expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
+    last_checked_at = NULL, updated_at = now()
+WHERE id = $1 AND generation = $2
+`
+
+type RecordSelfRotationAwaitingSyncParams struct {
+	ID         uuid.UUID
+	Generation int32
+}
+
+// Records a look that found the Entra tenant of the connection's app
+// registration not yet through its first sync, so nothing to go on: it's
+// not checked yet, and the scheduler looks again at once, unless the
+// client secret changed meanwhile.
+func (q *Queries) RecordSelfRotationAwaitingSync(ctx context.Context, arg RecordSelfRotationAwaitingSyncParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordSelfRotationAwaitingSync, arg.ID, arg.Generation)
 	if err != nil {
 		return 0, err
 	}

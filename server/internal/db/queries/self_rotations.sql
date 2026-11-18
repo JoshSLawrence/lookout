@@ -138,6 +138,29 @@ SET key_id = @key_id, end_at = @end_at, expiry_status = @expiry_status, blocked 
     last_checked_at = now(), updated_at = now()
 WHERE id = @id AND generation = @generation;
 
+-- name: RecordSelfRotationAwaitingSync :execrows
+-- Records a look that found the Entra tenant of the connection's app
+-- registration not yet through its first sync, so nothing to go on: it's
+-- not checked yet, and the scheduler looks again at once, unless the
+-- client secret changed meanwhile.
+UPDATE connection_self_rotations
+SET key_id = NULL, end_at = NULL, expiry_status = 'unchecked', blocked = NULL,
+    expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
+    last_checked_at = NULL, updated_at = now()
+WHERE id = @id AND generation = @generation;
+
+-- name: ListSelfRotationsToLookAtAfterSync :many
+-- The self-rotations of the connections whose app registration is in the
+-- Entra tenant, that a sync of it may have just changed: those the worker
+-- hasn't looked at, or that wait for the Entra tenant's first sync, and
+-- those whose app registration it didn't mirror at the last look.
+SELECT s.id FROM connection_self_rotations s
+JOIN entra_tenants t ON t.tenant_id = @tenant_id AND t.organization_id = s.organization_id
+LEFT JOIN mail_connections m ON s.connection = 'mail' AND m.organization_id = s.mail_organization_id
+WHERE (s.entra_tenant_id = t.tenant_id OR m.tenant_id = t.tenant_id)
+  AND (s.last_checked_at IS NULL OR s.blocked = 'not_mirrored')
+ORDER BY s.id;
+
 -- name: RecordExpiryUnknownNotified :execrows
 -- Records telling Organization admins the expiry is unknown, unless they
 -- were told already: ever, or with renotify_secs set, that recently.

@@ -90,8 +90,9 @@ const (
 	// OutcomeChecked means no rotation was due, or Lookout can't or may not
 	// rotate it now.
 	OutcomeChecked Outcome = "checked"
-	// OutcomeSkipped means another rotation was in progress, or the
-	// connection changed or is gone.
+	// OutcomeSkipped means another rotation was in progress, the
+	// connection changed or is gone, or the Entra tenant of its app
+	// registration hasn't finished its first sync.
 	OutcomeSkipped Outcome = "skipped"
 	OutcomeRotated Outcome = "rotated"
 	OutcomeFailed  Outcome = "failed"
@@ -275,6 +276,15 @@ func (t target) seal(keys *secretbox.Keyring, secret logging.Secret) (int32, []b
 	return entra.SealClientSecret(keys, t.tenantID, secret)
 }
 
+// awaitingFirstSync reports whether the Entra tenant of the connection's
+// app registration hasn't finished its first sync, so Lookout doesn't
+// mirror the app registration yet. That says nothing about whether
+// Lookout can rotate it. Once a sync has failed, it isn't waiting any
+// more: a look says what stops Lookout instead.
+func (t target) awaitingFirstSync() bool {
+	return t.writer != nil && t.app == nil && t.writer.LastSyncSucceededAt == nil && t.writer.LastSyncError == nil
+}
+
 // blocked says why Lookout can't create client secrets on the connection's
 // app registration now, or nil if it can.
 func (t target) blocked() *Blocked {
@@ -434,6 +444,10 @@ func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, si
 //     secret a rotation left pending if self-rotation was turned off, and
 //     reports Rotation failed if it can't remove one (stuck).
 //
+// Until the Entra tenant of the connection's app registration finishes
+// its first sync, it does none of this: it records that it's not checked
+// yet, and the first sync queues another look (QueueAfterSync).
+//
 // It returns a *RotationError if a rotation failed, so the job retries.
 func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome, error) {
 	t, err := r.load(ctx, id)
@@ -444,6 +458,16 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 		return OutcomeSkipped, fmt.Errorf("read the connection: %w", err)
 	}
 	log := r.log.With("organization_id", t.row.OrganizationID, "connection", t.connection, "tenant_id", t.tenantID, "self_rotation_id", t.row.ID)
+	if t.awaitingFirstSync() {
+		// Nothing to go on yet: it's not checked, rather than blocked. The
+		// first sync queues a look (QueueAfterSync), and until then the
+		// scheduler keeps it due.
+		if _, err := r.q.RecordSelfRotationAwaitingSync(ctx, dbq.RecordSelfRotationAwaitingSyncParams{ID: t.row.ID, Generation: t.row.Generation}); err != nil {
+			return OutcomeSkipped, fmt.Errorf("record the check: %w", err)
+		}
+		log.DebugContext(ctx, "the Entra tenant hasn't finished its first sync: looking again once it has")
+		return OutcomeSkipped, nil
+	}
 	now := r.Now().UTC()
 	d, err := tenancy.LoadDefaults(ctx, r.q, t.row.OrganizationID)
 	if err != nil {
