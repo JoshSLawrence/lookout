@@ -300,20 +300,6 @@ export const mySubscriptionsQuery = (orgSlug: string) =>
     retry: retryTransient,
   });
 
-/** A Team's Subscriptions, which only its Team owners and Organization admins can read. */
-export const teamSubscriptionsQuery = (orgSlug: string, teamId: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "subscriptions", "team", teamId],
-    queryFn: async () =>
-      unwrap(
-        "Loading the Team’s Subscriptions",
-        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", {
-          params: { path: { orgSlug, teamId } },
-        }),
-      ).subscriptions,
-    retry: retryTransient,
-  });
-
 /**
  * Up to 10 app registrations whose names contain name, to choose from: with
  * teamId, only those that Team claims.
@@ -351,32 +337,14 @@ export const subscriptionPreviewQuery = (orgSlug: string, rule: SubscriptionRule
   });
 
 /**
- * Saves a Subscription: the signed-in Account's own, or, with teamId, a
- * Team's. With subscriptionId it replaces that one.
+ * Saves one of the signed-in Account's own Subscriptions. With
+ * subscriptionId it replaces that one.
  */
 export async function saveSubscription(
   orgSlug: string,
   body: SubscriptionRequest,
-  { teamId, subscriptionId }: { teamId?: string; subscriptionId?: string } = {},
+  subscriptionId?: string,
 ) {
-  if (teamId !== undefined && subscriptionId !== undefined) {
-    return unwrap(
-      "Saving the Subscription",
-      await api.PUT("/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", {
-        params: { path: { orgSlug, teamId, subscriptionId } },
-        body,
-      }),
-    );
-  }
-  if (teamId !== undefined) {
-    return unwrap(
-      "Saving the Subscription",
-      await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", {
-        params: { path: { orgSlug, teamId } },
-        body,
-      }),
-    );
-  }
   if (subscriptionId !== undefined) {
     return unwrap(
       "Saving the Subscription",
@@ -392,17 +360,8 @@ export async function saveSubscription(
   );
 }
 
-/** Deletes a Subscription: the signed-in Account's own, or, with teamId, a Team's. */
-export async function deleteSubscription(orgSlug: string, subscriptionId: string, teamId?: string) {
-  if (teamId !== undefined) {
-    check(
-      "Deleting the Subscription",
-      await api.DELETE("/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", {
-        params: { path: { orgSlug, teamId, subscriptionId } },
-      }),
-    );
-    return;
-  }
+/** Deletes one of the signed-in Account's own Subscriptions. */
+export async function deleteSubscription(orgSlug: string, subscriptionId: string) {
   check(
     "Deleting the Subscription",
     await api.DELETE("/api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}", {

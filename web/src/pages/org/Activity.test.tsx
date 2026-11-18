@@ -307,7 +307,6 @@ describe("a Team's Activity", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
       ...teamPage({ ...payments, myRole: null, canManage: true }),
-      handlers.teamSubscriptions({ subscriptions: [] }),
       ...filterOptions(),
       handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
     );

@@ -31,7 +31,7 @@ type Recipient struct {
 }
 
 // Resolver finds some of an event's recipients. Each recipient path, such
-// as explicit addresses, a Team's members or Subscriptions, is a Resolver.
+// as explicit addresses, a Team's members or Subscribers, is a Resolver.
 // Several may name the same person; the Deliverer keeps one.
 type Resolver interface {
 	Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Recipient, error)
@@ -124,10 +124,9 @@ func (r TeamMembers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]R
 
 // Subscribers resolves the Subscribers whose Subscriptions match the
 // event, matched as it's delivered, in the event's own Organization only:
-// the Account of each matching Account Subscription, while it's an
-// Organization member, and every current Team member of each matching
-// Team Subscription's Team. Only events about an app registration
-// (Event.AppRegistrationID) of a kind in SubscribableKinds can match.
+// the Account of each matching Subscription, while it's an Organization
+// member. Only events about an app registration (Event.AppRegistrationID)
+// of a kind in SubscribableKinds can match.
 type Subscribers struct {
 	Q *dbq.Queries
 }
@@ -141,15 +140,10 @@ func (r Subscribers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]R
 	if err != nil {
 		return nil, fmt.Errorf("match Subscriptions: %w", err)
 	}
-	// A person's own Subscription comes before their Teams', so Dedupe
-	// keeps it. Neither reason says what the Subscription matches.
+	// The reason never says what the Subscription matches.
 	out := make([]Recipient, len(rows))
 	for i, row := range rows {
-		reason := Reason{Kind: ReasonSubscription}
-		if row.TeamName != nil {
-			reason.TeamName = *row.TeamName
-		}
-		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: reason}
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: Reason{Kind: ReasonSubscription}}
 	}
 	return out, nil
 }

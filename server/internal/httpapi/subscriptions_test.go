@@ -16,10 +16,6 @@ import (
 
 const mySubscriptions = "/api/v1/orgs/contoso/subscriptions"
 
-func teamSubscriptions(teamID uuid.UUID) string {
-	return "/api/v1/orgs/contoso/teams/" + teamID.String() + "/subscriptions"
-}
-
 func kinds(ks ...notify.Kind) []api.SubscriptionEventKind {
 	out := make([]api.SubscriptionEventKind, len(ks))
 	for i, k := range ks {
@@ -81,9 +77,6 @@ func TestMySubscriptions(t *testing.T) {
 		EventKinds: kinds(notify.KindExpired, notify.KindExpiryWarning),
 		Rule:       api.SubscriptionRule{EntraTenantIds: ids(o.contoso), AppRegistrationNamePattern: new("  *PAYROLL*  ")},
 	})
-	if mine.Subscriber != api.SubscriptionSubscriberAccount || mine.TeamId != nil {
-		t.Errorf("subscriber %q, Team %v", mine.Subscriber, mine.TeamId)
-	}
 	// Event kinds once each, in a stable order; the pattern trimmed.
 	if !slices.Equal(mine.EventKinds, kinds(notify.KindExpiryWarning, notify.KindExpired)) {
 		t.Errorf("event kinds %v", mine.EventKinds)
@@ -159,58 +152,6 @@ func TestMySubscriptions(t *testing.T) {
 	h.subscribe(o.dana, mySubscriptions, api.SubscriptionRequest{EventKinds: kinds(notify.KindExpired)})
 	wantError(t, h.call(o.dana, http.MethodPost, mySubscriptions, api.SubscriptionRequest{EventKinds: kinds(notify.KindExpired)}),
 		http.StatusConflict, "too_many_subscriptions")
-}
-
-// TestTeamSubscriptionsNeedATeamOwner covers who manages a Team's
-// Subscriptions: its Team owners and Organization admins, and nobody
-// else, Team members included.
-func TestTeamSubscriptionsNeedATeamOwner(t *testing.T) {
-	o := newClaimsOrg(t)
-	h := o.h
-	path := teamSubscriptions(o.payments.Id)
-	req := api.SubscriptionRequest{EventKinds: kinds(notify.KindRotated), Rule: api.SubscriptionRule{TeamIds: ids(o.payments.Id)}}
-
-	// Dana isn't on Payments, then is a plain Team member: neither lets her.
-	for _, step := range []string{"not on the Team", "Team member"} {
-		if step == "Team member" {
-			wantStatus(t, h.addTeamMember(o.blake, "contoso", o.payments.Id, o.dana.accountID, api.TeamRoleMember), http.StatusCreated)
-		}
-		wantError(t, h.call(o.dana, http.MethodGet, path, nil), http.StatusForbidden, "forbidden")
-		wantError(t, h.call(o.dana, http.MethodPost, path, req), http.StatusForbidden, "forbidden")
-	}
-
-	// Blake, its Team owner, subscribes it; Avery, an Organization admin,
-	// changes it.
-	sub := h.subscribe(o.blake, path, req)
-	if sub.Subscriber != api.SubscriptionSubscriberTeam || sub.TeamId == nil || *sub.TeamId != o.payments.Id {
-		t.Errorf("subscriber %q, Team %v", sub.Subscriber, sub.TeamId)
-	}
-	if sub.Names[o.payments.Id.String()] != "Payments" {
-		t.Errorf("names %v", sub.Names)
-	}
-	item := path + "/" + sub.Id.String()
-	wantError(t, h.call(o.dana, http.MethodPut, item, req), http.StatusForbidden, "forbidden")
-	wantError(t, h.call(o.dana, http.MethodDelete, item, nil), http.StatusForbidden, "forbidden")
-	res := h.call(o.avery, http.MethodPut, item, api.SubscriptionRequest{
-		EventKinds: kinds(notify.KindRotated, notify.KindRotationFailed), Rule: api.SubscriptionRule{TeamNamePattern: new("pay*")},
-	})
-	wantStatus(t, res, http.StatusOK)
-	list := decode[api.SubscriptionList](t, h.call(o.avery, http.MethodGet, path, nil)).Subscriptions
-	if len(list) != 1 || *list[0].Rule.TeamNamePattern != "pay*" {
-		t.Fatalf("the Team's Subscriptions: %+v", list)
-	}
-	// A Team's Subscription isn't anyone's own, and another Team doesn't
-	// reach it.
-	wantError(t, h.call(o.blake, http.MethodDelete, mySubscriptions+"/"+sub.Id.String(), nil), http.StatusNotFound, "subscription_not_found")
-	wantError(t, h.call(o.dana, http.MethodDelete, teamSubscriptions(o.ops.Id)+"/"+sub.Id.String(), nil), http.StatusNotFound, "subscription_not_found")
-	wantError(t, h.call(o.avery, http.MethodGet, teamSubscriptions(uuid.New()), nil), http.StatusNotFound, "team_not_found")
-
-	wantStatus(t, h.call(o.blake, http.MethodDelete, item, nil), http.StatusNoContent)
-	if got := h.subscriptionAudit(sub.Id); !slices.Equal(got, []string{
-		"subscription.created as team_owner", "subscription.updated as organization_admin", "subscription.deleted as team_owner",
-	}) {
-		t.Errorf("audit %v", got)
-	}
 }
 
 // subscribableApps are the app registrations a Subscription's rule can
@@ -390,25 +331,23 @@ func TestWildcardSubscriptionCoversNewAppRegistrations(t *testing.T) {
 	}
 }
 
-// TestSubscriptionsDeduplicate: a person whom their own Subscription, two
-// Team Subscriptions, their Team membership and a binding's extra
-// recipients all reach gets one email per event, and so does everyone
-// else. A removed Organization member's Subscriptions stop, and a Team's
-// follow its current membership.
+// TestSubscriptionsDeduplicate: a person whom two of their own Subscriptions,
+// their Team membership and a binding's extra recipients all reach gets
+// one email per event, and so does everyone else. A removed Organization
+// member's Subscriptions stop, and being on a Team that doesn't claim the
+// app registration reaches nobody.
 func TestSubscriptionsDeduplicate(t *testing.T) {
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
 	rotated := api.SubscriptionRequest{EventKinds: kinds(notify.KindRotated), Rule: api.SubscriptionRule{AppRegistrationIds: ids(o.hr.Id)}}
-	// Dana: her own Subscription, Payments' (she's a Team member) and
-	// Operations' (she's its Team owner), plus Payments' Team membership,
-	// plus the binding's extra recipients in another case.
+	// Dana: two Subscriptions of her own that both match, plus Payments'
+	// Team membership, plus the binding's extra recipients in another
+	// case. She's also Operations' Team owner, which doesn't claim the app
+	// registration.
 	h.subscribe(o.dana, mySubscriptions, rotated)
-	h.subscribe(o.blake, teamSubscriptions(o.payments.Id), api.SubscriptionRequest{
-		EventKinds: kinds(notify.KindRotated), Rule: api.SubscriptionRule{TeamNamePattern: new("payments")},
-	})
-	h.subscribe(o.dana, teamSubscriptions(o.ops.Id), api.SubscriptionRequest{
-		EventKinds: kinds(notify.KindRotated, notify.KindDeleted), Rule: api.SubscriptionRule{Managed: new(true)},
+	h.subscribe(o.dana, mySubscriptions, api.SubscriptionRequest{
+		EventKinds: kinds(notify.KindRotated), Rule: api.SubscriptionRule{Managed: new(true)},
 	})
 	// Avery, an Organization admin on no Team: her own Subscription.
 	averys := h.subscribe(o.avery, mySubscriptions, rotated)
@@ -432,9 +371,8 @@ func TestSubscriptionsDeduplicate(t *testing.T) {
 
 	// Dana leaves Payments, and Avery removes her from the Organization,
 	// naming herself Operations' Team owner in her place: Dana's own
-	// Subscription goes with her membership, and Payments' no longer
-	// reaches her. Avery drops her own Subscription, but Operations' now
-	// reaches her, as its Team member.
+	// Subscription goes with her membership. Avery drops her own
+	// Subscription, and being Operations' Team owner doesn't reach her.
 	wantStatus(t, h.call(o.blake, http.MethodDelete, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/members/"+o.dana.accountID.String(), nil),
 		http.StatusNoContent)
 	wantStatus(t, h.call(o.avery, http.MethodDelete, "/api/v1/orgs/contoso/members/"+o.dana.accountID.String()+
@@ -453,7 +391,7 @@ func TestSubscriptionsDeduplicate(t *testing.T) {
 	sent = len(h.mail.Sent())
 	o.mustRotate()
 	got = recipients(h.mailSince(sent, "Rotated: Contoso HR Portal"))
-	want = []string{"avery@contoso.example", "blake@contoso.example", "oncall@contoso.example"}
+	want = []string{"blake@contoso.example", "oncall@contoso.example"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the second Rotated went to %v, want %v", got, want)
 	}

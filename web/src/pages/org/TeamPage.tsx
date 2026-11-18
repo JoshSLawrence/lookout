@@ -21,14 +21,12 @@ import {
   setTeamMemberRole,
   teamMembersQuery,
   teamQuery,
-  teamSubscriptionsQuery,
 } from "../../api/queries";
 import { TeamActivity } from "../../components/Activity";
 import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
-import { SubscriptionsPanel } from "../../components/Subscriptions";
 import {
   Avatar,
   Button,
@@ -103,11 +101,6 @@ export function TeamPage() {
   const canSeeMembers = team.data !== undefined && (team.data.myRole !== null || canManage);
   const members = useQuery({ ...teamMembersQuery(orgSlug, teamId), enabled: canSeeMembers });
   const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId }));
-  // A Team's Subscriptions are for its Team owners and Organization admins.
-  const subscriptions = useQuery({
-    ...teamSubscriptionsQuery(orgSlug, teamId),
-    enabled: canManage,
-  });
   const queryClient = useQueryClient();
   // The tab the link asked for, if any, opens first. The Activity's
   // filters live in the URL too, so a link can open it filtered.
@@ -231,11 +224,7 @@ export function TeamPage() {
           label="Team"
           className="min-w-0"
           // A linked tab this person can't see opens Members instead.
-          value={
-            (tab === "subscriptions" && !canManage) || (tab === "activity" && !canSeeActivity)
-              ? "members"
-              : tab
-          }
+          value={tab === "activity" && !canSeeActivity ? "members" : tab}
           onValueChange={(v) => {
             openTab(v as TabValue);
           }}
@@ -321,25 +310,6 @@ export function TeamPage() {
                 </div>
               ),
             },
-            ...(canManage
-              ? [
-                  {
-                    value: "subscriptions",
-                    label: "Subscriptions",
-                    count: subscriptions.data?.length,
-                    content: panel(
-                      "subscriptions",
-                      <>
-                        <p className="text-sm text-fg-2">
-                          A Team’s Subscriptions email every member of {t.name}, as they are when
-                          each event happens. Each person still gets each event once.
-                        </p>
-                        <SubscriptionsPanel orgSlug={orgSlug} teamId={teamId} />
-                      </>,
-                    ),
-                  },
-                ]
-              : []),
             ...(canSeeActivity
               ? [
                   {

@@ -105,7 +105,7 @@ var specs = []spec{
 	{OrganizationTimeZoneChanged, GroupSettings, 0},
 	{OrphanHandlingChanged, GroupSettings, 0},
 
-	// A Team's Subscription names its Team.
+	// One from when Teams had Subscriptions may name its Team.
 	{SubscriptionCreated, GroupNotifications, 0},
 	{SubscriptionUpdated, GroupNotifications, 0},
 	{SubscriptionDeleted, GroupNotifications, 0},

@@ -1,6 +1,7 @@
 // Package subscriptions manages Subscriptions (GLOSSARY.md): saved rules
 // that choose notification events for their Subscriber, an Account in one
-// Organization or a Team.
+// Organization. Teams have no Subscriptions: a Team takes on app
+// registrations by claiming them.
 //
 // A rule is an AND of optional criteria: Entra tenants; the claiming Team,
 // by ID or by a name pattern; the app registration, by ID or by a display
@@ -18,17 +19,13 @@
 // Team renamed in between is matched by its new name. Connection app
 // registrations match no rule, and the rule's match count leaves them out.
 //
-// Who may do what:
-//
-//   - Every Organization member manages their own Account's Subscriptions
-//     in that Organization, and nobody else's. Admins get the same page.
-//   - Team owners of a Team, and Organization admins, manage its
-//     Subscriptions, which reach every current Team member.
+// Every Organization member manages their own Account's Subscriptions in
+// that Organization, and nobody else's. Admins get the same page.
 //
 // The HTTP API's authorization layer only checks that the Account is an
 // Organization member. Every change here locks the Organization and reads
-// the Account's membership, and Team role, again inside its transaction,
-// and is audited there. Every ID a rule names must belong to the
+// the Account's membership again inside its transaction, and is audited
+// there. Every ID a rule names must belong to the
 // Organization, so a rule never reaches into another one.
 package subscriptions
 
@@ -56,7 +53,7 @@ import (
 // Bounds on a Subscription.
 const (
 	// MaxPerSubscriber is how many Subscriptions an Account may have in
-	// one Organization, and a Team may have.
+	// one Organization.
 	MaxPerSubscriber = 50
 	// MaxEntraTenants, MaxTeams and MaxAppRegistrations bound how many of
 	// each a rule names.
@@ -71,8 +68,7 @@ const (
 	MaxWildcards = 10
 )
 
-// Errors. tenancy.ErrForbidden and tenancy.ErrTeamNotFound mean what they
-// mean there.
+// Errors.
 var (
 	// ErrNotFound means the Subscriber has no Subscription with the ID.
 	ErrNotFound = errors.New("subscription not found")
@@ -134,14 +130,12 @@ type Matches struct {
 
 // Subscription is a saved Subscription, with what it matches now.
 type Subscription struct {
-	ID uuid.UUID
-	// AccountID or TeamID is the Subscriber.
-	AccountID, TeamID *uuid.UUID
-	EventKinds        []notify.Kind
-	Rule              Rule
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	Matches           Matches
+	ID         uuid.UUID
+	EventKinds []notify.Kind
+	Rule       Rule
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	Matches    Matches
 	// Names are the display names of the Entra tenants, Teams, app
 	// registrations and client secret (by key ID) the rule names, that
 	// the Organization still has.
@@ -171,29 +165,9 @@ func New(pool *pgxpool.Pool, counter Counter) *Service {
 // Mine returns the acting Account's Subscriptions in its Organization,
 // oldest first.
 func (s *Service) Mine(ctx context.Context, m tenancy.Membership) ([]Subscription, error) {
-	rows, err := s.q.ListAccountSubscriptions(ctx, dbq.ListAccountSubscriptionsParams{OrganizationID: m.OrgID, AccountID: &m.AccountID})
+	rows, err := s.q.ListAccountSubscriptions(ctx, dbq.ListAccountSubscriptionsParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
 	if err != nil {
 		return nil, fmt.Errorf("list Subscriptions: %w", err)
-	}
-	return s.withMatches(ctx, m.OrgID, rows)
-}
-
-// TeamSubscriptions returns a Team's Subscriptions, oldest first. Only its
-// Team owners and Organization admins can read them.
-func (s *Service) TeamSubscriptions(ctx context.Context, m tenancy.Membership, teamID uuid.UUID) ([]Subscription, error) {
-	team, err := s.q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, tenancy.ErrTeamNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read Team: %w", err)
-	}
-	if !m.IsAdmin() && (team.MyRole == nil || tenancy.TeamRole(*team.MyRole) != tenancy.TeamRoleOwner) {
-		return nil, tenancy.ErrForbidden
-	}
-	rows, err := s.q.ListTeamSubscriptions(ctx, dbq.ListTeamSubscriptionsParams{OrganizationID: m.OrgID, TeamID: &teamID})
-	if err != nil {
-		return nil, fmt.Errorf("list the Team's Subscriptions: %w", err)
 	}
 	return s.withMatches(ctx, m.OrgID, rows)
 }
@@ -211,85 +185,31 @@ func (s *Service) Preview(ctx context.Context, m tenancy.Membership, rule Rule) 
 	return s.matches(ctx, m.OrgID, in.Rule)
 }
 
-// subscriber is whose Subscription a change is to, as read under the
-// Organization's lock.
-type subscriber struct {
-	accountID, teamID *uuid.UUID
-	teamName          string
-	actor             audit.Actor
-}
-
-// lockMe locks the Organization and checks the acting Account is still a
-// member.
-func lockMe(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (subscriber, error) {
+// lockMe locks the Organization, checks the acting Account is still a
+// member, and returns it as the actor of the change.
+func lockMe(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (audit.Actor, error) {
 	role, err := tenancy.LockAsMember(ctx, q, m)
 	if err != nil {
-		return subscriber{}, err
+		return audit.Actor{}, err
 	}
-	return subscriber{accountID: &m.AccountID, actor: m.MemberActor(role)}, nil
-}
-
-// lockTeam locks the Organization and checks the acting Account can manage
-// the Team.
-func lockTeam(ctx context.Context, q *dbq.Queries, m tenancy.Membership, teamID uuid.UUID) (subscriber, error) {
-	t, err := tenancy.LockTeam(ctx, q, m, teamID)
-	if err != nil {
-		return subscriber{}, err
-	}
-	if !t.CanManage() {
-		return subscriber{}, tenancy.ErrForbidden
-	}
-	id := t.TeamID()
-	return subscriber{teamID: &id, teamName: t.TeamName(), actor: t.ManagerActor()}, nil
+	return m.MemberActor(role), nil
 }
 
 // CreateMine saves a Subscription for the acting Account.
 func (s *Service) CreateMine(ctx context.Context, m tenancy.Membership, in Input) (Subscription, error) {
-	return s.create(ctx, m, in, func(q *dbq.Queries) (subscriber, error) { return lockMe(ctx, q, m) })
-}
-
-// CreateForTeam saves a Subscription for a Team. Its Team owners and
-// Organization admins can.
-func (s *Service) CreateForTeam(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, in Input) (Subscription, error) {
-	return s.create(ctx, m, in, func(q *dbq.Queries) (subscriber, error) { return lockTeam(ctx, q, m, teamID) })
-}
-
-// UpdateMine replaces one of the acting Account's Subscriptions.
-func (s *Service) UpdateMine(ctx context.Context, m tenancy.Membership, id uuid.UUID, in Input) (Subscription, error) {
-	return s.update(ctx, m, id, in, func(q *dbq.Queries) (subscriber, error) { return lockMe(ctx, q, m) })
-}
-
-// UpdateForTeam replaces one of a Team's Subscriptions.
-func (s *Service) UpdateForTeam(ctx context.Context, m tenancy.Membership, teamID, id uuid.UUID, in Input) (Subscription, error) {
-	return s.update(ctx, m, id, in, func(q *dbq.Queries) (subscriber, error) { return lockTeam(ctx, q, m, teamID) })
-}
-
-// DeleteMine deletes one of the acting Account's Subscriptions.
-func (s *Service) DeleteMine(ctx context.Context, m tenancy.Membership, id uuid.UUID) error {
-	return s.delete(ctx, m, id, func(q *dbq.Queries) (subscriber, error) { return lockMe(ctx, q, m) })
-}
-
-// DeleteForTeam deletes one of a Team's Subscriptions.
-func (s *Service) DeleteForTeam(ctx context.Context, m tenancy.Membership, teamID, id uuid.UUID) error {
-	return s.delete(ctx, m, id, func(q *dbq.Queries) (subscriber, error) { return lockTeam(ctx, q, m, teamID) })
-}
-
-type locker func(q *dbq.Queries) (subscriber, error)
-
-func (s *Service) create(ctx context.Context, m tenancy.Membership, in Input, lock locker) (Subscription, error) {
 	in, err := clean(in)
 	if err != nil {
 		return Subscription{}, err
 	}
 	var row dbq.Subscription
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
-		sub, err := lock(q)
+		actor, err := lockMe(ctx, q, m)
 		if err != nil {
 			return err
 		}
-		n, err := count(ctx, q, m.OrgID, sub)
+		n, err := q.CountAccountSubscriptions(ctx, dbq.CountAccountSubscriptionsParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
 		if err != nil {
-			return err
+			return fmt.Errorf("count Subscriptions: %w", err)
 		}
 		if n >= MaxPerSubscriber {
 			return ErrTooMany
@@ -299,7 +219,7 @@ func (s *Service) create(ctx context.Context, m tenancy.Membership, in Input, lo
 		}
 		p := params(in)
 		row, err = q.InsertSubscription(ctx, dbq.InsertSubscriptionParams{
-			OrganizationID: m.OrgID, AccountID: sub.accountID, TeamID: sub.teamID, CreatedBy: &m.AccountID,
+			OrganizationID: m.OrgID, AccountID: m.AccountID, CreatedBy: &m.AccountID,
 			EventKinds: p.EventKinds, EntraTenantIds: p.EntraTenantIds, TeamIds: p.TeamIds, TeamNamePattern: p.TeamNamePattern,
 			AppRegistrationIds: p.AppRegistrationIds, AppRegistrationNamePattern: p.AppRegistrationNamePattern, Managed: p.Managed,
 			ClientSecretAppRegistrationID: p.ClientSecretAppRegistrationID, ClientSecretKeyID: p.ClientSecretKeyID,
@@ -307,7 +227,7 @@ func (s *Service) create(ctx context.Context, m tenancy.Membership, in Input, lo
 		if err != nil {
 			return fmt.Errorf("save the Subscription: %w", err)
 		}
-		return record(ctx, q, m.OrgID, sub, audit.SubscriptionCreated, row.ID, map[string]any{"to": details(in)})
+		return record(ctx, q, m.OrgID, actor, audit.SubscriptionCreated, row.ID, map[string]any{"to": details(in)})
 	})
 	if err != nil {
 		return Subscription{}, err
@@ -315,18 +235,19 @@ func (s *Service) create(ctx context.Context, m tenancy.Membership, in Input, lo
 	return s.one(ctx, m.OrgID, row)
 }
 
-func (s *Service) update(ctx context.Context, m tenancy.Membership, id uuid.UUID, in Input, lock locker) (Subscription, error) {
+// UpdateMine replaces one of the acting Account's Subscriptions.
+func (s *Service) UpdateMine(ctx context.Context, m tenancy.Membership, id uuid.UUID, in Input) (Subscription, error) {
 	in, err := clean(in)
 	if err != nil {
 		return Subscription{}, err
 	}
 	var row dbq.Subscription
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
-		sub, err := lock(q)
+		actor, err := lockMe(ctx, q, m)
 		if err != nil {
 			return err
 		}
-		old, err := get(ctx, q, m.OrgID, sub, id)
+		old, err := get(ctx, q, m, id)
 		if err != nil {
 			return err
 		}
@@ -340,7 +261,7 @@ func (s *Service) update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		if err != nil {
 			return fmt.Errorf("save the Subscription: %w", err)
 		}
-		return record(ctx, q, m.OrgID, sub, audit.SubscriptionUpdated, id, map[string]any{
+		return record(ctx, q, m.OrgID, actor, audit.SubscriptionUpdated, id, map[string]any{
 			"from": details(Input{EventKinds: before.EventKinds, Rule: before.Rule}), "to": details(in),
 		})
 	})
@@ -350,13 +271,14 @@ func (s *Service) update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	return s.one(ctx, m.OrgID, row)
 }
 
-func (s *Service) delete(ctx context.Context, m tenancy.Membership, id uuid.UUID, lock locker) error {
+// DeleteMine deletes one of the acting Account's Subscriptions.
+func (s *Service) DeleteMine(ctx context.Context, m tenancy.Membership, id uuid.UUID) error {
 	return s.inTx(ctx, func(q *dbq.Queries) error {
-		sub, err := lock(q)
+		actor, err := lockMe(ctx, q, m)
 		if err != nil {
 			return err
 		}
-		old, err := get(ctx, q, m.OrgID, sub, id)
+		old, err := get(ctx, q, m, id)
 		if err != nil {
 			return err
 		}
@@ -364,22 +286,16 @@ func (s *Service) delete(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			return fmt.Errorf("delete the Subscription: %w", err)
 		}
 		before := fromRow(old)
-		return record(ctx, q, m.OrgID, sub, audit.SubscriptionDeleted, id, map[string]any{
+		return record(ctx, q, m.OrgID, actor, audit.SubscriptionDeleted, id, map[string]any{
 			"from": details(Input{EventKinds: before.EventKinds, Rule: before.Rule}),
 		})
 	})
 }
 
-// get reads and locks one of the Subscriber's Subscriptions. Another
-// Subscriber's, or another Organization's, is ErrNotFound.
-func get(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, sub subscriber, id uuid.UUID) (dbq.Subscription, error) {
-	var row dbq.Subscription
-	var err error
-	if sub.teamID != nil {
-		row, err = q.GetTeamSubscription(ctx, dbq.GetTeamSubscriptionParams{ID: id, OrganizationID: orgID, TeamID: sub.teamID})
-	} else {
-		row, err = q.GetAccountSubscription(ctx, dbq.GetAccountSubscriptionParams{ID: id, OrganizationID: orgID, AccountID: sub.accountID})
-	}
+// get reads and locks one of the acting Account's Subscriptions. Another
+// Account's, or another Organization's, is ErrNotFound.
+func get(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id uuid.UUID) (dbq.Subscription, error) {
+	row, err := q.GetAccountSubscription(ctx, dbq.GetAccountSubscriptionParams{ID: id, OrganizationID: m.OrgID, AccountID: m.AccountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbq.Subscription{}, ErrNotFound
 	}
@@ -389,30 +305,10 @@ func get(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, sub subscriber, i
 	return row, nil
 }
 
-func count(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, sub subscriber) (int64, error) {
-	var n int64
-	var err error
-	if sub.teamID != nil {
-		n, err = q.CountTeamSubscriptions(ctx, dbq.CountTeamSubscriptionsParams{OrganizationID: orgID, TeamID: sub.teamID})
-	} else {
-		n, err = q.CountAccountSubscriptions(ctx, dbq.CountAccountSubscriptionsParams{OrganizationID: orgID, AccountID: sub.accountID})
-	}
-	if err != nil {
-		return 0, fmt.Errorf("count Subscriptions: %w", err)
-	}
-	return n, nil
-}
-
-func record(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, sub subscriber, action audit.Action, id uuid.UUID, d map[string]any) error {
-	d["subscriber"] = "account"
-	var related audit.Related
-	if sub.teamID != nil {
-		d["subscriber"], d["teamId"], d["team"] = "team", sub.teamID.String(), sub.teamName
-		related = audit.ForTeam(*sub.teamID)
-	}
+func record(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor audit.Actor, action audit.Action, id uuid.UUID, d map[string]any) error {
 	return audit.Record(ctx, q, audit.Entry{
-		Organization: &orgID, Actor: sub.actor, Action: action,
-		TargetType: audit.TargetSubscription, TargetID: id.String(), Related: related, Details: d,
+		Organization: &orgID, Actor: actor, Action: action,
+		TargetType: audit.TargetSubscription, TargetID: id.String(), Details: d,
 	})
 }
 
@@ -629,7 +525,7 @@ func orEmpty(ids []uuid.UUID) []uuid.UUID {
 
 func fromRow(row dbq.Subscription) Subscription {
 	out := Subscription{
-		ID: row.ID, AccountID: row.AccountID, TeamID: row.TeamID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		ID: row.ID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Rule: Rule{
 			EntraTenantIDs: row.EntraTenantIds, TeamIDs: row.TeamIds, AppRegistrationIDs: row.AppRegistrationIds,
 			Managed: row.Managed,

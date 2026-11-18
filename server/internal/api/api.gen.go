@@ -676,24 +676,6 @@ func (e SignInApprovalStatus) Valid() bool {
 	}
 }
 
-// Defines values for SubscriptionSubscriber.
-const (
-	SubscriptionSubscriberAccount SubscriptionSubscriber = "account"
-	SubscriptionSubscriberTeam    SubscriptionSubscriber = "team"
-)
-
-// Valid indicates whether the value is a known member of the SubscriptionSubscriber enum.
-func (e SubscriptionSubscriber) Valid() bool {
-	switch e {
-	case SubscriptionSubscriberAccount:
-		return true
-	case SubscriptionSubscriberTeam:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for SubscriptionEventKind.
 const (
 	SubscriptionEventKindBrokenBinding   SubscriptionEventKind = "broken_binding"
@@ -2088,15 +2070,17 @@ type NotificationDelivery struct {
 	// the first recipient path that reached them. `team_member`,
 	// `team_owner`: a Team member, or Team owner, of the Team the event
 	// names. `team_recipient`: an extra address in a Rotation
-	// binding's Recipients. `subscription`: a matching Subscription,
-	// their own or a Team's they're on; which, and what it matches,
+	// binding's Recipients. `subscription`: one of their own
+	// Subscriptions, or, for an email sent before Teams stopped having
+	// Subscriptions, perhaps a Team's; which, and what it matches,
 	// isn't said, since a Subscription's rules belong to its owner.
 	// `organization_admin`, `organization_digest`: an Organization
 	// admin, or a member who chose the Organization digest.
 	// `invitee`, `requester`, `test`: the address an Invitation
 	// invites, the Account that made a Membership request, or the
 	// address a test email went to. Null for emails recorded before
-	// Lookout kept reasons.
+	// Lookout kept reasons, or that a Team's Subscription reached and
+	// that was still unsent when Teams stopped having them.
 	Reason    *NotificationDeliveryReason `json:"reason"`
 	Recipient string                      `json:"recipient"`
 	SentAt    *time.Time                  `json:"sentAt"`
@@ -2121,15 +2105,17 @@ type NotificationDeliveryEventKind string
 // the first recipient path that reached them. `team_member`,
 // `team_owner`: a Team member, or Team owner, of the Team the event
 // names. `team_recipient`: an extra address in a Rotation
-// binding's Recipients. `subscription`: a matching Subscription,
-// their own or a Team's they're on; which, and what it matches,
+// binding's Recipients. `subscription`: one of their own
+// Subscriptions, or, for an email sent before Teams stopped having
+// Subscriptions, perhaps a Team's; which, and what it matches,
 // isn't said, since a Subscription's rules belong to its owner.
 // `organization_admin`, `organization_digest`: an Organization
 // admin, or a member who chose the Organization digest.
 // `invitee`, `requester`, `test`: the address an Invitation
 // invites, the Account that made a Membership request, or the
 // address a test email went to. Null for emails recorded before
-// Lookout kept reasons.
+// Lookout kept reasons, or that a Team's Subscription reached and
+// that was still unsent when Teams stopped having them.
 type NotificationDeliveryReason string
 
 // NotificationDeliveryStatus `pending` until it's sent, including while a retry is scheduled;
@@ -2791,18 +2777,9 @@ type Subscription struct {
 	// anything. A pattern ignores case, and `*` is its only wildcard,
 	// matching any run of characters: every other character, `%` and `_`
 	// included, matches only itself. A pattern has at most 10 `*`.
-	Rule SubscriptionRule `json:"rule"`
-
-	// Subscriber Whether it's an Account's own Subscription or a Team's.
-	Subscriber SubscriptionSubscriber `json:"subscriber"`
-
-	// TeamId The Team, for a Team's Subscription.
-	TeamId    *openapi_types.UUID `json:"teamId"`
-	UpdatedAt time.Time           `json:"updatedAt"`
+	Rule      SubscriptionRule `json:"rule"`
+	UpdatedAt time.Time        `json:"updatedAt"`
 }
-
-// SubscriptionSubscriber Whether it's an Account's own Subscription or a Team's.
-type SubscriptionSubscriber string
 
 // SubscriptionClientSecret One client secret, which the event must be about.
 type SubscriptionClientSecret struct {
@@ -3716,12 +3693,6 @@ type SetTeamMemberRoleJSONRequestBody = SetTeamMemberRoleRequest
 // CreateMembershipRequestJSONRequestBody defines body for CreateMembershipRequest for application/json ContentType.
 type CreateMembershipRequestJSONRequestBody = CreateMembershipRequestRequest
 
-// CreateTeamSubscriptionJSONRequestBody defines body for CreateTeamSubscription for application/json ContentType.
-type CreateTeamSubscriptionJSONRequestBody = SubscriptionRequest
-
-// UpdateTeamSubscriptionJSONRequestBody defines body for UpdateTeamSubscription for application/json ContentType.
-type UpdateTeamSubscriptionJSONRequestBody = SubscriptionRequest
-
 // SetOrganizationTimeZoneJSONRequestBody defines body for SetOrganizationTimeZone for application/json ContentType.
 type SetOrganizationTimeZoneJSONRequestBody = OrganizationTimeZone
 
@@ -4000,18 +3971,6 @@ type ServerInterface interface {
 	// CreateMembershipRequest Ask to join a Team
 	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests)
 	CreateMembershipRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
-	// ListTeamSubscriptions List a Team's Subscriptions
-	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions)
-	ListTeamSubscriptions(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
-	// CreateTeamSubscription Subscribe a Team
-	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions)
-	CreateTeamSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
-	// DeleteTeamSubscription Unsubscribe a Team
-	// (DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId})
-	DeleteTeamSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, subscriptionId SubscriptionId)
-	// UpdateTeamSubscription Change one of a Team's Subscriptions
-	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId})
-	UpdateTeamSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, subscriptionId SubscriptionId)
 	// GetOrganizationTimeZone Get the Organization's time zone
 	// (GET /api/v1/orgs/{orgSlug}/time-zone)
 	GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -7928,164 +7887,6 @@ func (siw *ServerInterfaceWrapper) CreateMembershipRequest(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
-// ListTeamSubscriptions operation middleware
-func (siw *ServerInterfaceWrapper) ListTeamSubscriptions(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "orgSlug" -------------
-	var orgSlug OrgSlug
-
-	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "teamId" -------------
-	var teamId TeamId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListTeamSubscriptions(w, r, orgSlug, teamId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// CreateTeamSubscription operation middleware
-func (siw *ServerInterfaceWrapper) CreateTeamSubscription(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "orgSlug" -------------
-	var orgSlug OrgSlug
-
-	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "teamId" -------------
-	var teamId TeamId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateTeamSubscription(w, r, orgSlug, teamId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// DeleteTeamSubscription operation middleware
-func (siw *ServerInterfaceWrapper) DeleteTeamSubscription(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "orgSlug" -------------
-	var orgSlug OrgSlug
-
-	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "teamId" -------------
-	var teamId TeamId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "subscriptionId" -------------
-	var subscriptionId SubscriptionId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "subscriptionId", r.PathValue("subscriptionId"), &subscriptionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subscriptionId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteTeamSubscription(w, r, orgSlug, teamId, subscriptionId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// UpdateTeamSubscription operation middleware
-func (siw *ServerInterfaceWrapper) UpdateTeamSubscription(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "orgSlug" -------------
-	var orgSlug OrgSlug
-
-	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "teamId" -------------
-	var teamId TeamId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "subscriptionId" -------------
-	var subscriptionId SubscriptionId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "subscriptionId", r.PathValue("subscriptionId"), &subscriptionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subscriptionId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateTeamSubscription(w, r, orgSlug, teamId, subscriptionId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetOrganizationTimeZone operation middleware
 func (siw *ServerInterfaceWrapper) GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request) {
 
@@ -8477,10 +8278,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}", wrapper.DeleteMySubscription)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}", wrapper.UpdateMySubscription)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/subscription-preview", wrapper.PreviewSubscription)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", wrapper.ListTeamSubscriptions)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions", wrapper.CreateTeamSubscription)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", wrapper.DeleteTeamSubscription)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}", wrapper.UpdateTeamSubscription)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.ListAllOrganizations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/platform/organizations", wrapper.CreateOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/platform/operators", wrapper.ListPlatformOperators)
@@ -16408,362 +16205,6 @@ func (response CreateMembershipRequest429JSONResponse) VisitCreateMembershipRequ
 	return err
 }
 
-type ListTeamSubscriptionsRequestObject struct {
-	OrgSlug OrgSlug `json:"orgSlug"`
-	TeamId  TeamId  `json:"teamId"`
-}
-
-type ListTeamSubscriptionsResponseObject interface {
-	VisitListTeamSubscriptionsResponse(w http.ResponseWriter) error
-}
-
-type ListTeamSubscriptions200JSONResponse SubscriptionList
-
-func (response ListTeamSubscriptions200JSONResponse) VisitListTeamSubscriptionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListTeamSubscriptions400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ListTeamSubscriptions400JSONResponse) VisitListTeamSubscriptionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListTeamSubscriptions401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ListTeamSubscriptions401JSONResponse) VisitListTeamSubscriptionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListTeamSubscriptions403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ListTeamSubscriptions403JSONResponse) VisitListTeamSubscriptionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListTeamSubscriptions404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response ListTeamSubscriptions404JSONResponse) VisitListTeamSubscriptionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateTeamSubscriptionRequestObject struct {
-	OrgSlug OrgSlug `json:"orgSlug"`
-	TeamId  TeamId  `json:"teamId"`
-	Body    *CreateTeamSubscriptionJSONRequestBody
-}
-
-type CreateTeamSubscriptionResponseObject interface {
-	VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error
-}
-
-type CreateTeamSubscription201JSONResponse Subscription
-
-func (response CreateTeamSubscription201JSONResponse) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(201)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateTeamSubscription400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response CreateTeamSubscription400JSONResponse) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateTeamSubscription401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response CreateTeamSubscription401JSONResponse) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateTeamSubscription403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response CreateTeamSubscription403JSONResponse) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateTeamSubscription404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response CreateTeamSubscription404JSONResponse) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateTeamSubscription409JSONResponse struct{ ConflictJSONResponse }
-
-func (response CreateTeamSubscription409JSONResponse) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateTeamSubscription413JSONResponse struct{ PayloadTooLargeJSONResponse }
-
-func (response CreateTeamSubscription413JSONResponse) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(413)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteTeamSubscriptionRequestObject struct {
-	OrgSlug        OrgSlug        `json:"orgSlug"`
-	TeamId         TeamId         `json:"teamId"`
-	SubscriptionId SubscriptionId `json:"subscriptionId"`
-}
-
-type DeleteTeamSubscriptionResponseObject interface {
-	VisitDeleteTeamSubscriptionResponse(w http.ResponseWriter) error
-}
-
-type DeleteTeamSubscription204Response struct {
-}
-
-func (response DeleteTeamSubscription204Response) VisitDeleteTeamSubscriptionResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type DeleteTeamSubscription400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response DeleteTeamSubscription400JSONResponse) VisitDeleteTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteTeamSubscription401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response DeleteTeamSubscription401JSONResponse) VisitDeleteTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteTeamSubscription403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response DeleteTeamSubscription403JSONResponse) VisitDeleteTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteTeamSubscription404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response DeleteTeamSubscription404JSONResponse) VisitDeleteTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateTeamSubscriptionRequestObject struct {
-	OrgSlug        OrgSlug        `json:"orgSlug"`
-	TeamId         TeamId         `json:"teamId"`
-	SubscriptionId SubscriptionId `json:"subscriptionId"`
-	Body           *UpdateTeamSubscriptionJSONRequestBody
-}
-
-type UpdateTeamSubscriptionResponseObject interface {
-	VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error
-}
-
-type UpdateTeamSubscription200JSONResponse Subscription
-
-func (response UpdateTeamSubscription200JSONResponse) VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateTeamSubscription400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response UpdateTeamSubscription400JSONResponse) VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateTeamSubscription401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response UpdateTeamSubscription401JSONResponse) VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateTeamSubscription403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response UpdateTeamSubscription403JSONResponse) VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateTeamSubscription404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response UpdateTeamSubscription404JSONResponse) VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateTeamSubscription413JSONResponse struct{ PayloadTooLargeJSONResponse }
-
-func (response UpdateTeamSubscription413JSONResponse) VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(413)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetOrganizationTimeZoneRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -17664,18 +17105,6 @@ type StrictServerInterface interface {
 	// CreateMembershipRequest Ask to join a Team
 	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests)
 	CreateMembershipRequest(ctx context.Context, request CreateMembershipRequestRequestObject) (CreateMembershipRequestResponseObject, error)
-	// ListTeamSubscriptions List a Team's Subscriptions
-	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions)
-	ListTeamSubscriptions(ctx context.Context, request ListTeamSubscriptionsRequestObject) (ListTeamSubscriptionsResponseObject, error)
-	// CreateTeamSubscription Subscribe a Team
-	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions)
-	CreateTeamSubscription(ctx context.Context, request CreateTeamSubscriptionRequestObject) (CreateTeamSubscriptionResponseObject, error)
-	// DeleteTeamSubscription Unsubscribe a Team
-	// (DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId})
-	DeleteTeamSubscription(ctx context.Context, request DeleteTeamSubscriptionRequestObject) (DeleteTeamSubscriptionResponseObject, error)
-	// UpdateTeamSubscription Change one of a Team's Subscriptions
-	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId})
-	UpdateTeamSubscription(ctx context.Context, request UpdateTeamSubscriptionRequestObject) (UpdateTeamSubscriptionResponseObject, error)
 	// GetOrganizationTimeZone Get the Organization's time zone
 	// (GET /api/v1/orgs/{orgSlug}/time-zone)
 	GetOrganizationTimeZone(ctx context.Context, request GetOrganizationTimeZoneRequestObject) (GetOrganizationTimeZoneResponseObject, error)
@@ -20371,130 +19800,6 @@ func (sh *strictHandler) CreateMembershipRequest(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateMembershipRequestResponseObject); ok {
 		if err := validResponse.VisitCreateMembershipRequestResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// ListTeamSubscriptions operation middleware
-func (sh *strictHandler) ListTeamSubscriptions(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
-	var request ListTeamSubscriptionsRequestObject
-
-	request.OrgSlug = orgSlug
-	request.TeamId = teamId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ListTeamSubscriptions(ctx, request.(ListTeamSubscriptionsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListTeamSubscriptions")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListTeamSubscriptionsResponseObject); ok {
-		if err := validResponse.VisitListTeamSubscriptionsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// CreateTeamSubscription operation middleware
-func (sh *strictHandler) CreateTeamSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
-	var request CreateTeamSubscriptionRequestObject
-
-	request.OrgSlug = orgSlug
-	request.TeamId = teamId
-
-	var body CreateTeamSubscriptionJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.CreateTeamSubscription(ctx, request.(CreateTeamSubscriptionRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "CreateTeamSubscription")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(CreateTeamSubscriptionResponseObject); ok {
-		if err := validResponse.VisitCreateTeamSubscriptionResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// DeleteTeamSubscription operation middleware
-func (sh *strictHandler) DeleteTeamSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, subscriptionId SubscriptionId) {
-	var request DeleteTeamSubscriptionRequestObject
-
-	request.OrgSlug = orgSlug
-	request.TeamId = teamId
-	request.SubscriptionId = subscriptionId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.DeleteTeamSubscription(ctx, request.(DeleteTeamSubscriptionRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "DeleteTeamSubscription")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(DeleteTeamSubscriptionResponseObject); ok {
-		if err := validResponse.VisitDeleteTeamSubscriptionResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// UpdateTeamSubscription operation middleware
-func (sh *strictHandler) UpdateTeamSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, subscriptionId SubscriptionId) {
-	var request UpdateTeamSubscriptionRequestObject
-
-	request.OrgSlug = orgSlug
-	request.TeamId = teamId
-	request.SubscriptionId = subscriptionId
-
-	var body UpdateTeamSubscriptionJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.UpdateTeamSubscription(ctx, request.(UpdateTeamSubscriptionRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "UpdateTeamSubscription")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(UpdateTeamSubscriptionResponseObject); ok {
-		if err := validResponse.VisitUpdateTeamSubscriptionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

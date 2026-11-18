@@ -1,22 +1,14 @@
 -- Subscriptions: saved rules that choose notification events for an
--- Account, in one Organization, or for a Team. Package subscriptions manages
--- them; package notify matches them against each event as it's delivered.
+-- Account, in one Organization. Package subscriptions manages them; package
+-- notify matches them against each event as it's delivered.
 
 -- name: ListAccountSubscriptions :many
 SELECT * FROM subscriptions
 WHERE organization_id = $1 AND account_id = $2
 ORDER BY created_at, id;
 
--- name: ListTeamSubscriptions :many
-SELECT * FROM subscriptions
-WHERE organization_id = $1 AND team_id = $2
-ORDER BY created_at, id;
-
 -- name: CountAccountSubscriptions :one
 SELECT count(*) FROM subscriptions WHERE organization_id = $1 AND account_id = $2;
-
--- name: CountTeamSubscriptions :one
-SELECT count(*) FROM subscriptions WHERE organization_id = $1 AND team_id = $2;
 
 -- name: GetAccountSubscription :one
 -- One of an Account's own Subscriptions in the Organization, locked.
@@ -24,16 +16,10 @@ SELECT * FROM subscriptions
 WHERE id = $1 AND organization_id = $2 AND account_id = $3
 FOR UPDATE;
 
--- name: GetTeamSubscription :one
--- One of a Team's Subscriptions in the Organization, locked.
-SELECT * FROM subscriptions
-WHERE id = $1 AND organization_id = $2 AND team_id = $3
-FOR UPDATE;
-
 -- name: InsertSubscription :one
-INSERT INTO subscriptions (organization_id, account_id, team_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern,
+INSERT INTO subscriptions (organization_id, account_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern,
     app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by)
-VALUES (sqlc.arg(organization_id), sqlc.narg(account_id), sqlc.narg(team_id), sqlc.arg(event_kinds)::text[],
+VALUES (sqlc.arg(organization_id), sqlc.arg(account_id), sqlc.arg(event_kinds)::text[],
     sqlc.arg(entra_tenant_ids)::uuid[], sqlc.arg(team_ids)::uuid[], sqlc.narg(team_name_pattern),
     sqlc.arg(app_registration_ids)::uuid[], sqlc.narg(app_registration_name_pattern), sqlc.narg(managed),
     sqlc.narg(client_secret_app_registration_id), sqlc.narg(client_secret_key_id), sqlc.arg(created_by))
@@ -101,20 +87,14 @@ WHERE a.organization_id = sqlc.arg(organization_id) AND a.id = ANY (sqlc.arg(ids
 
 -- name: ListSubscriberRecipients :many
 -- The people the event's Organization's Subscriptions send it to, matched
--- now: each matching Account Subscription's Account, while it's still an
--- Organization member, and every current Team member, Team owners
--- included, of each matching Team Subscription's Team. As for
--- ListOrganizationAdminRecipients, each Account's email or else its UPN.
--- An event about no app registration matches nothing.
---
--- team_name is the Team whose Subscription reached the person, or NULL for
--- their own Account Subscription. A person may be reached both ways, and
--- through several Teams: their own Subscription comes first, then each
--- Team by name, so the first row for a person is the one to keep.
+-- now: each matching Subscription's Account, while it's still an
+-- Organization member, once each. As for ListOrganizationAdminRecipients,
+-- each Account's email or else its UPN. An event about no app registration
+-- matches nothing.
 WITH ev AS (
     SELECT * FROM notification_events WHERE notification_events.id = sqlc.arg(event_id)
 ), matched AS (
-    SELECT s.account_id, s.team_id
+    SELECT s.account_id
     FROM subscriptions s
     JOIN ev ON s.organization_id = ev.organization_id
     WHERE ev.app_registration_id IS NOT NULL
@@ -132,18 +112,10 @@ WITH ev AS (
       AND (s.client_secret_key_id IS NULL
           OR (s.client_secret_app_registration_id = ev.app_registration_id AND s.client_secret_key_id = ANY (ev.key_ids)))
 )
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, NULL::text AS team_name
+SELECT DISTINCT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
 FROM matched
 JOIN ev ON true
 JOIN organization_members om ON om.organization_id = ev.organization_id AND om.account_id = matched.account_id
 JOIN accounts ON accounts.id = om.account_id
 WHERE coalesce(accounts.email, accounts.upn) IS NOT NULL
-UNION
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, teams.name AS team_name
-FROM matched
-JOIN ev ON true
-JOIN team_members tm ON tm.organization_id = ev.organization_id AND tm.team_id = matched.team_id
-JOIN teams ON teams.id = tm.team_id
-JOIN accounts ON accounts.id = tm.account_id
-WHERE coalesce(accounts.email, accounts.upn) IS NOT NULL
-ORDER BY 1, 3 NULLS FIRST;
+ORDER BY 1;

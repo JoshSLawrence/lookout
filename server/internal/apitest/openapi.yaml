@@ -94,8 +94,7 @@ tags:
       Subscriptions: saved rules that choose notification events by Entra
       tenant, Team, app registration, client secret and whether the app
       registration is managed. Each Account manages its own in each
-      Organization; Team owners and Organization admins manage a Team's,
-      which reach every Team member. Each person gets at most one email per
+      Organization; Teams have none. Each person gets at most one email per
       event, however many Subscriptions, Teams and recipient paths match.
   - name: platform
     description: The Platform operator console. Only Platform operators can use it.
@@ -3938,135 +3937,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
-  /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions:
-    get:
-      operationId: listTeamSubscriptions
-      summary: List a Team's Subscriptions
-      description: |
-        Team owners of the Team and Organization admins only. The Team's
-        Subscriptions, oldest first, each with what its rule matches now.
-        A Team Subscription's events go to every current Team member.
-      tags:
-        - subscriptions
-      parameters:
-        - $ref: "#/components/parameters/OrgSlug"
-        - $ref: "#/components/parameters/TeamId"
-      responses:
-        "200":
-          description: The Team's Subscriptions.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SubscriptionList"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    post:
-      operationId: createTeamSubscription
-      summary: Subscribe a Team
-      description: |
-        Team owners of the Team and Organization admins only. Saves a
-        Subscription for the Team, up to 50, whose events go to every
-        current Team member. The change is audited.
-      tags:
-        - subscriptions
-      security:
-        - session: []
-          csrf: []
-      parameters:
-        - $ref: "#/components/parameters/OrgSlug"
-        - $ref: "#/components/parameters/TeamId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SubscriptionRequest"
-      responses:
-        "201":
-          description: The new Subscription.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-  /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}:
-    put:
-      operationId: updateTeamSubscription
-      summary: Change one of a Team's Subscriptions
-      description: Team owners of the Team and Organization admins only. The change is audited.
-      tags:
-        - subscriptions
-      security:
-        - session: []
-          csrf: []
-      parameters:
-        - $ref: "#/components/parameters/OrgSlug"
-        - $ref: "#/components/parameters/TeamId"
-        - $ref: "#/components/parameters/SubscriptionId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SubscriptionRequest"
-      responses:
-        "200":
-          description: The Subscription.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-    delete:
-      operationId: deleteTeamSubscription
-      summary: Unsubscribe a Team
-      description: Team owners of the Team and Organization admins only. The change is audited.
-      tags:
-        - subscriptions
-      security:
-        - session: []
-          csrf: []
-      parameters:
-        - $ref: "#/components/parameters/OrgSlug"
-        - $ref: "#/components/parameters/TeamId"
-        - $ref: "#/components/parameters/SubscriptionId"
-      responses:
-        "204":
-          description: Deleted.
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
   /api/v1/platform/organizations:
     get:
       operationId: listAllOrganizations
@@ -7628,15 +7498,17 @@ components:
             the first recipient path that reached them. `team_member`,
             `team_owner`: a Team member, or Team owner, of the Team the event
             names. `team_recipient`: an extra address in a Rotation
-            binding's Recipients. `subscription`: a matching Subscription,
-            their own or a Team's they're on; which, and what it matches,
+            binding's Recipients. `subscription`: one of their own
+            Subscriptions, or, for an email sent before Teams stopped having
+            Subscriptions, perhaps a Team's; which, and what it matches,
             isn't said, since a Subscription's rules belong to its owner.
             `organization_admin`, `organization_digest`: an Organization
             admin, or a member who chose the Organization digest.
             `invitee`, `requester`, `test`: the address an Invitation
             invites, the Account that made a Membership request, or the
             address a test email went to. Null for emails recorded before
-            Lookout kept reasons.
+            Lookout kept reasons, or that a Team's Subscription reached and
+            that was still unsent when Teams stopped having them.
           enum:
             - team_member
             - team_owner
@@ -7817,8 +7689,6 @@ components:
       additionalProperties: false
       required:
         - id
-        - subscriber
-        - teamId
         - eventKinds
         - rule
         - matchCount
@@ -7830,17 +7700,6 @@ components:
         id:
           type: string
           format: uuid
-        subscriber:
-          type: string
-          description: Whether it's an Account's own Subscription or a Team's.
-          enum:
-            - account
-            - team
-        teamId:
-          type: string
-          format: uuid
-          nullable: true
-          description: The Team, for a Team's Subscription.
         eventKinds:
           type: array
           minItems: 1

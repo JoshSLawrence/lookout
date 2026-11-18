@@ -32,7 +32,7 @@ import (
 //     that configure rotation, which
 //     package bindings authorizes (BindingRoutes), those for
 //     Subscriptions, which package subscriptions scopes to the Account's
-//     own or authorizes for the Team (SubscriptionRoutes), and those of a
+//     own (SubscriptionRoutes), and those of a
 //     member's own Organization digest, which package digest scopes to
 //     them (DigestRoutes), and those of a Team's or app registration's
 //     Activity, which package tenancy authorizes (ActivityRoutes).
@@ -181,19 +181,13 @@ var DigestRoutes = map[string]bool{
 // SubscriptionRoutes are the Organization-scoped routes, as ServeMux
 // patterns, for Subscriptions. Any Organization member may reach them:
 // every member manages their own Account's Subscriptions, which package
-// subscriptions scopes each request to, and Team owners needn't be
-// Organization admins, so package subscriptions checks the Team role for
-// a Team's Subscriptions, inside the transaction that makes the change.
+// subscriptions scopes each request to.
 var SubscriptionRoutes = map[string]bool{
-	"GET " + OrgPrefix + "{orgSlug}/subscriptions":                                    true,
-	"POST " + OrgPrefix + "{orgSlug}/subscriptions":                                   true,
-	"PUT " + OrgPrefix + "{orgSlug}/subscriptions/{subscriptionId}":                   true,
-	"DELETE " + OrgPrefix + "{orgSlug}/subscriptions/{subscriptionId}":                true,
-	"POST " + OrgPrefix + "{orgSlug}/subscription-preview":                            true,
-	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions":                     true,
-	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions":                    true,
-	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}":    true,
-	"DELETE " + OrgPrefix + "{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": true,
+	"GET " + OrgPrefix + "{orgSlug}/subscriptions":                     true,
+	"POST " + OrgPrefix + "{orgSlug}/subscriptions":                    true,
+	"PUT " + OrgPrefix + "{orgSlug}/subscriptions/{subscriptionId}":    true,
+	"DELETE " + OrgPrefix + "{orgSlug}/subscriptions/{subscriptionId}": true,
+	"POST " + OrgPrefix + "{orgSlug}/subscription-preview":             true,
 }
 
 // ActivityRoutes are the Organization-scoped routes, as ServeMux patterns,

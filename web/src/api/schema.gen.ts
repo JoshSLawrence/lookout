@@ -2153,58 +2153,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List a Team's Subscriptions
-         * @description Team owners of the Team and Organization admins only. The Team's
-         *     Subscriptions, oldest first, each with what its rule matches now.
-         *     A Team Subscription's events go to every current Team member.
-         */
-        get: operations["listTeamSubscriptions"];
-        put?: never;
-        /**
-         * Subscribe a Team
-         * @description Team owners of the Team and Organization admins only. Saves a
-         *     Subscription for the Team, up to 50, whose events go to every
-         *     current Team member. The change is audited.
-         */
-        post: operations["createTeamSubscription"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Change one of a Team's Subscriptions
-         * @description Team owners of the Team and Organization admins only. The change is audited.
-         */
-        put: operations["updateTeamSubscription"];
-        post?: never;
-        /**
-         * Unsubscribe a Team
-         * @description Team owners of the Team and Organization admins only. The change is audited.
-         */
-        delete: operations["deleteTeamSubscription"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/platform/organizations": {
         parameters: {
             query?: never;
@@ -3900,15 +3848,17 @@ export interface components {
              *     the first recipient path that reached them. `team_member`,
              *     `team_owner`: a Team member, or Team owner, of the Team the event
              *     names. `team_recipient`: an extra address in a Rotation
-             *     binding's Recipients. `subscription`: a matching Subscription,
-             *     their own or a Team's they're on; which, and what it matches,
+             *     binding's Recipients. `subscription`: one of their own
+             *     Subscriptions, or, for an email sent before Teams stopped having
+             *     Subscriptions, perhaps a Team's; which, and what it matches,
              *     isn't said, since a Subscription's rules belong to its owner.
              *     `organization_admin`, `organization_digest`: an Organization
              *     admin, or a member who chose the Organization digest.
              *     `invitee`, `requester`, `test`: the address an Invitation
              *     invites, the Account that made a Membership request, or the
              *     address a test email went to. Null for emails recorded before
-             *     Lookout kept reasons.
+             *     Lookout kept reasons, or that a Team's Subscription reached and
+             *     that was still unsent when Teams stopped having them.
              * @enum {string|null}
              */
             reason: "team_member" | "team_owner" | "team_recipient" | "subscription" | "organization_admin" | "organization_digest" | "invitee" | "requester" | "test" | null;
@@ -4004,16 +3954,6 @@ export interface components {
         Subscription: {
             /** Format: uuid */
             id: string;
-            /**
-             * @description Whether it's an Account's own Subscription or a Team's.
-             * @enum {string}
-             */
-            subscriber: "account" | "team";
-            /**
-             * Format: uuid
-             * @description The Team, for a Team's Subscription.
-             */
-            teamId: string | null;
             eventKinds: components["schemas"]["SubscriptionEventKind"][];
             rule: components["schemas"]["SubscriptionRule"];
             /** @description How many the rule matches now. */
@@ -7201,129 +7141,6 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             413: components["responses"]["PayloadTooLarge"];
-        };
-    };
-    listTeamSubscriptions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The Organization's slug. */
-                orgSlug: components["parameters"]["OrgSlug"];
-                teamId: components["parameters"]["TeamId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The Team's Subscriptions. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SubscriptionList"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    createTeamSubscription: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The Organization's slug. */
-                orgSlug: components["parameters"]["OrgSlug"];
-                teamId: components["parameters"]["TeamId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SubscriptionRequest"];
-            };
-        };
-        responses: {
-            /** @description The new Subscription. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Subscription"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            413: components["responses"]["PayloadTooLarge"];
-        };
-    };
-    updateTeamSubscription: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The Organization's slug. */
-                orgSlug: components["parameters"]["OrgSlug"];
-                teamId: components["parameters"]["TeamId"];
-                subscriptionId: components["parameters"]["SubscriptionId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SubscriptionRequest"];
-            };
-        };
-        responses: {
-            /** @description The Subscription. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Subscription"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            413: components["responses"]["PayloadTooLarge"];
-        };
-    };
-    deleteTeamSubscription: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The Organization's slug. */
-                orgSlug: components["parameters"]["OrgSlug"];
-                teamId: components["parameters"]["TeamId"];
-                subscriptionId: components["parameters"]["SubscriptionId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
         };
     };
     listAllOrganizations: {

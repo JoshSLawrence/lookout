@@ -69,16 +69,15 @@ func TestFootersSayWhy(t *testing.T) {
 }
 
 // TestReasonsNameNoSubscription: a Subscription reason says only that one
-// matched, whoever's it is, never its rules; a Team's says which Team, and
-// that the recipient is on it.
+// of the recipient's own matched, never its rules, and never names a Team:
+// Teams have no Subscriptions.
 func TestReasonsNameNoSubscription(t *testing.T) {
 	own := Reason{Kind: ReasonSubscription}.view("Contoso")
 	if own.Because != "because one of your Subscriptions matched it" || own.Advice != "" {
 		t.Errorf("own Subscription: %+v", own)
 	}
-	team := Reason{Kind: ReasonSubscription, TeamName: "Ledger"}.view("Contoso")
-	if team.Because != "because a Subscription of the Ledger Team, which you’re a member of, matched it" {
-		t.Errorf("Team Subscription: %+v", team)
+	if named := (Reason{Kind: ReasonSubscription, TeamName: "Ledger"}).view("Contoso"); named != own {
+		t.Errorf("a Subscription reason with a Team: %+v, want %+v", named, own)
 	}
 	if none := (Reason{}).view("Contoso"); none != (reasonView{}) {
 		t.Errorf("no reason: %+v, want nothing", none)
