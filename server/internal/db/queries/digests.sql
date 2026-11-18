@@ -231,8 +231,9 @@ ORDER BY created_at, id;
 
 -- name: ListUpcomingRotations :many
 -- The Rotation bindings whose current client secret crosses its rotation
--- threshold before a time, soonest first, up to max_rows, with how many
--- there are in all and the latest expiry among them. Not paused or Broken
+-- threshold by a time (until, inclusive, as for ListUpcomingExpiries),
+-- soonest first, up to max_rows, with how many there are in all and the
+-- latest expiry among them. Not paused or Broken
 -- bindings, which don't rotate on schedule. The threshold resolves as
 -- rotation does.
 SELECT b.app_registration_id, a.display_name AS app_registration_name, a.team_name,
@@ -254,13 +255,14 @@ CROSS JOIN LATERAL (SELECT
 WHERE b.organization_id = @organization_id AND a.organization_id = @organization_id
   AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
   AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at - make_interval(hours => e.threshold_days * 24) < sqlc.arg(until)::timestamptz
+  AND c.end_at - make_interval(hours => e.threshold_days * 24) <= sqlc.arg(until)::timestamptz
 ORDER BY due_at, c.key_id
 LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ListUpcomingCleanups :many
--- The superseded client secrets that expire before a time, so cleanup
--- deletes them, soonest first, as for ListUpcomingRotations. Not those of
+-- The superseded client secrets that expire by a time (until, inclusive),
+-- so cleanup deletes them, soonest first, as for ListUpcomingRotations.
+-- Not those of
 -- paused or Broken bindings, whose cleanups wait.
 SELECT b.app_registration_id, a.display_name AS app_registration_name, a.team_name,
     b.vault_uri, b.key_vault_secret_name,
@@ -275,7 +277,7 @@ WHERE b.organization_id = @organization_id AND a.organization_id = @organization
   AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
   AND c.role = 'superseded' AND c.end_at IS NOT NULL
   AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at < sqlc.arg(until)::timestamptz
+  AND c.end_at <= sqlc.arg(until)::timestamptz
 ORDER BY c.end_at, c.key_id
 LIMIT sqlc.arg(max_rows)::integer;
 
@@ -346,8 +348,11 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- failed, or whose Entra connection may write too little to rotate
 -- anything, a connection whose client secret Lookout can't read, whose
 -- self-rotation is failing, or whose client secret has expired or expires
--- before a time (until). name is the Entra tenant's display name, empty
--- for the Mail connection; at is since when, or when it expires.
+-- before a time (until); and, under either Orphan handling, each orphaned
+-- client secret still on a connection's app registration in Entra, which
+-- attention_orphaned_client_secret_view leaves out with the rest of the
+-- connections' client secrets. name is the Entra tenant's display name,
+-- empty for the Mail connection; at is since when, or when it expires.
 SELECT 'entra'::text AS connection, t.display_name::text AS name, 'sync_failed'::text AS problem,
     t.last_sync_error_at::timestamptz AS at
 FROM entra_tenants t
@@ -376,4 +381,13 @@ SELECT r.connection, coalesce(t.display_name, ''),
 FROM connection_self_rotations r
 LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
 WHERE r.organization_id = @organization_id AND r.end_at IS NOT NULL AND r.end_at < sqlc.arg(until)::timestamptz
+UNION ALL
+SELECT CASE WHEN a.is_mail_connection THEN 'mail' ELSE 'entra' END,
+    CASE WHEN a.is_mail_connection THEN '' ELSE t.display_name END, 'orphaned_client_secret', o.found_at
+FROM orphaned_client_secrets o
+JOIN client_secret_view s ON s.app_registration_id = o.app_registration_id AND s.key_id = o.key_id
+JOIN app_registration_view a ON a.id = o.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id AND t.organization_id = a.organization_id
+WHERE o.organization_id = @organization_id AND a.organization_id = @organization_id
+  AND s.orphaned AND a.deleted_in_entra_at IS NULL AND (a.is_entra_connection OR a.is_mail_connection)
 ORDER BY 4, 1, 2;

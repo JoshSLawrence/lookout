@@ -214,10 +214,15 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 // scale (1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned, 6
 // expiring): a connection that can't sync, write, be read or
 // authenticate, or whose self-rotation is failing, stops what depends on
-// it, alongside a Broken binding; one whose client secret only expires
-// soon is with the other expiring client secrets.
+// it, alongside a Broken binding; an orphaned client secret on its app
+// registration is with the other orphaned client secrets; and one whose
+// client secret only expires soon is with the other expiring client
+// secrets.
 func connectionSeverity(problem string) int32 {
-	if problem == "client_secret_expiring" {
+	switch problem {
+	case "orphaned_client_secret":
+		return 5
+	case "client_secret_expiring":
 		return 6
 	}
 	return 1
@@ -274,6 +279,14 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 		it.What, it.AtIs = "Client secret expired", notify.AttentionExpired
 	case "client_secret_expiring":
 		it.What, it.AtIs, it.Danger = "Client secret expiring", notify.AttentionExpires, false
+	case "orphaned_client_secret":
+		// As for an app registration's orphaned client secret.
+		it.What, it.Danger = "Orphaned client secret", false
+		if it.Detail == "" {
+			it.Detail = "Still in Entra"
+		} else {
+			it.Detail += ", still in Entra"
+		}
 	default:
 		it.What = c.Problem
 	}
