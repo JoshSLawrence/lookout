@@ -43,18 +43,22 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
-          # The base images, the dependencies the images ship, how they're
-          # built and scanned, and mise.lock, which pins Trivy.
+          # The base images, the dependencies the images ship (go.mod's go
+          # and godebug lines change the binary, though the golang image's
+          # GOTOOLCHAIN=local keeps its standard library), how they're built
+          # and scanned, and mise.lock, which pins Trivy.
           filters: |
             images:
               - "**/Dockerfile"
               - "**/.dockerignore"
               - "compose*.yaml"
+              - "server/go.mod"
               - "server/go.sum"
               - "web/pnpm-lock.yaml"
               - ".github/workflows/image-scan.yml"
               - ".github/actions/build-images/**"
               - "mise-tasks/audit/images"
+              - "mise-tasks/.lib/**"
               - "mise.lock"
 
   image-scan:
