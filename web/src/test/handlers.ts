@@ -497,6 +497,16 @@ export const handlers = {
     onRequest?: (r: Request, params: Record<string, string>) => void,
   ) => json("put", "/api/v1/orgs/{orgSlug}/organization-digest", 200, body, onRequest),
 
+  sendTeamDigest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", "post", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", 200, body, onRequest),
+
+  sendOrganizationDigest: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest/send", "post", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/organization-digest/send", 200, body, onRequest),
+
   appRegistrations: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations", "get", 200>,
     onRequest?: (r: Request) => void,

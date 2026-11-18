@@ -218,6 +218,8 @@ const auditActionLabels: Record<string, string> = {
   "subscription.deleted": "Subscription deleted",
   "team.digest_changed": "Team digest changed",
   "organization_digest.changed": "Organization digest changed",
+  "team.digest_sent": "Team digest sent now",
+  "organization_digest.sent": "Organization digest sent now",
   "app_registration.dropped": "App registration dropped",
   "note.edited": "Note edited",
   "app_registration.claimed": "Claimed",
@@ -353,6 +355,10 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Set the Team digest of ${text(d, "team")} to ${describeDigest(d.to)}`;
     case "organization_digest.changed":
       return `Set their Organization digest to ${describeDigest(d.to)}`;
+    case "team.digest_sent":
+      return `Sent the Team digest of ${text(d, "team")} now, ${describeDigestAudience(d)}`;
+    case "organization_digest.sent":
+      return `Sent the Organization digest now, ${describeDigestAudience(d)}`;
     case "note.edited":
       if (text(d, "bindingId")) {
         return `Edited the Note on the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
@@ -657,6 +663,13 @@ const defaultNames: Record<string, string> = {
 };
 
 const weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** Who a digest sent now went to, as its audit entry records it. */
+function describeDigestAudience(d: Record<string, unknown>): string {
+  if (d.to === "self") return "to themselves";
+  const n = typeof d.recipients === "number" ? d.recipients : 0;
+  return `to its ${plural(n, "recipient")}`;
+}
 
 /** Describes digest settings as an audit entry records them. */
 export function describeDigest(v: unknown): string {

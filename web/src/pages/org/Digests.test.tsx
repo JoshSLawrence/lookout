@@ -27,6 +27,7 @@ const weeklyDefault: TeamDigest = {
   timeZone: "Europe/London",
   nextDigestAt: "2026-11-23T08:00:00Z",
   canManage: true,
+  recipients: 3,
 };
 
 function useTeam(digest: TeamDigest, team: Team = payments) {
@@ -89,6 +90,57 @@ describe("Team digest", () => {
     expect(within(form).getByText(/Only Team owners and Organization admins/)).toBeInTheDocument();
   });
 
+  it("is sent now from its card, to all its recipients or just you", async () => {
+    const sent: unknown[] = [];
+    useTeam(weeklyDefault);
+    server.use(
+      handlers.sendTeamDigest({ to: "recipients", recipients: 3 }, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
+    let dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
+    const all = within(dialog).getByRole("radio", { name: "All recipients" });
+    const me = within(dialog).getByRole("radio", { name: "Just me" });
+    expect(all).toBeChecked();
+    expect(all).toHaveAccessibleDescription("3 people, as the scheduled digest goes.");
+    expect(me).not.toBeChecked();
+    // It says how many people it goes to before sending to all.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send to 3 people" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ to: "recipients" }]);
+    });
+    expect(await screen.findByText("Sent the Team digest to 3 people.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    server.use(
+      handlers.sendTeamDigest({ to: "self", recipients: 1 }, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    await userEvent.click(within(card).getByRole("button", { name: "Send now" }));
+    dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Just me" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send to me" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ to: "recipients" }, { to: "self" }]);
+    });
+    expect(await screen.findByText("Sent the Team digest to you.")).toBeInTheDocument();
+  });
+
+  it("can't be sent now by those who can't manage it", async () => {
+    useTeam(
+      { ...weeklyDefault, canManage: false },
+      { ...payments, myRole: null, canManage: false },
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    await within(card).findByText(/Mondays at 08:00/);
+    expect(within(card).queryByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+  });
+
   it("says when it's off", async () => {
     useTeam({ ...weeklyDefault, cadence: "off", nextDigestAt: null });
     renderApp(`/o/contoso/teams/${payments.id}`);
@@ -105,6 +157,7 @@ describe("Organization digest", () => {
     weekday: "monday",
     timeZone: "UTC",
     nextDigestAt: null,
+    recipients: null,
   };
 
   it("opts in from Account settings, for the chosen Organization", async () => {
@@ -151,6 +204,66 @@ describe("Organization digest", () => {
         },
       ]);
     });
+  });
+
+  async function openSendNow() {
+    renderApp("/account");
+    const card = await screen.findByRole("region", { name: "Organization digest" });
+    await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
+    return screen.findByRole("dialog", { name: "Send the Organization digest now" });
+  }
+
+  it("is sent now to yourself by a member who can't send it to all", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      handlers.organizationDigest(off),
+      handlers.sendOrganizationDigest({ to: "self", recipients: 1 }, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    const dialog = await openSendNow();
+    // Only Just me.
+    expect(within(dialog).getAllByRole("radio")).toHaveLength(1);
+    expect(within(dialog).getByRole("radio", { name: "Just me" })).toBeChecked();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send to me" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ to: "self" }]);
+    });
+    expect(await screen.findByText("Sent the Organization digest to you.")).toBeInTheDocument();
+  });
+
+  it("is sent now by an Organization admin to everyone who receives it", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      handlers.organizationDigest({ ...off, recipients: 1 }),
+      handlers.sendOrganizationDigest({ to: "recipients", recipients: 1 }, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    const dialog = await openSendNow();
+    expect(within(dialog).getByRole("radio", { name: "All recipients" })).toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: "Just me" })).not.toBeChecked();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send to 1 person" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ to: "recipients" }]);
+    });
+  });
+
+  it("can't go to all its recipients while nobody receives it", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      handlers.organizationDigest({ ...off, recipients: 0 }),
+    );
+    const dialog = await openSendNow();
+    const all = within(dialog).getByRole("radio", { name: "All recipients" });
+    expect(all).toBeDisabled();
+    expect(all).toHaveAccessibleDescription("Nobody receives it yet.");
+    expect(within(dialog).getByRole("radio", { name: "Just me" })).toBeChecked();
   });
 });
 

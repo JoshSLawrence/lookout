@@ -131,13 +131,29 @@ export function Select({
   );
 }
 
+type ChoiceProps = Omit<ComponentProps<"input">, "type"> & { label: ReactNode; help?: ReactNode };
+
 /** A checkbox with its label beside it, and optional help under the label. */
-export function Checkbox({
+export function Checkbox(props: ChoiceProps) {
+  return <Choice type="checkbox" {...props} />;
+}
+
+/**
+ * A radio button with its label beside it, and optional help under the
+ * label. Give each of a group the same name, inside a fieldset whose legend
+ * names the choice.
+ */
+export function Radio(props: ChoiceProps) {
+  return <Choice type="radio" {...props} />;
+}
+
+function Choice({
+  type,
   label,
   help,
   className,
   ...props
-}: Omit<ComponentProps<"input">, "type"> & { label: ReactNode; help?: ReactNode }) {
+}: ChoiceProps & { type: "checkbox" | "radio" }) {
   const id = useId();
   const helpId = `${id}-help`;
   return (
@@ -148,7 +164,7 @@ export function Checkbox({
       )}
     >
       <input
-        type="checkbox"
+        type={type}
         className="peer mt-0.5 size-4 cursor-pointer accent-accent disabled:cursor-not-allowed"
         aria-describedby={help === undefined ? undefined : helpId}
         {...props}
