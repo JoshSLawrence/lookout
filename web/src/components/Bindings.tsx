@@ -662,7 +662,15 @@ export function CleanupDialog({
   secret: s,
   onOpen,
   onDone,
-}: ActionProps & { secret: ManagedClientSecret }) {
+  triggerLabel = `Clean up ${secretName(s)}`,
+}: ActionProps & {
+  secret: ManagedClientSecret;
+  /**
+   * The Clean up button's accessible name. Where the binding isn't plain
+   * from what's around it, as in the Client secrets table, it names it too.
+   */
+  triggerLabel?: string;
+}) {
   const reload = useReload(orgSlug);
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
@@ -689,7 +697,7 @@ export function CleanupDialog({
         setOpen(o);
       }}
       trigger={
-        <Button variant="danger" size="xs" aria-label={`Clean up ${secretName(s)}`}>
+        <Button variant="danger" size="xs" aria-label={triggerLabel}>
           Clean up
         </Button>
       }

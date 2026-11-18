@@ -349,7 +349,8 @@ function bindingRoles(bindings: RotationBinding[]): Map<string, BindingRole> {
  * manages it, and how. One that belongs to a Rotation binding says which:
  * Current of its Key Vault secret, or Superseded, whose Expires column says
  * when it's cleaned up. A superseded one has Clean up under it, as the
- * binding's card has beside it, with a cleanup that's queued or that failed.
+ * binding's card has beside it, and says when a cleanup is queued; why one
+ * failed goes under the key ID (CleanupError).
  */
 function SecretPills({
   secret,
@@ -372,9 +373,11 @@ function SecretPills({
     );
   }
   const { binding: b, secret: managed, superseded } = role;
-  // The column is as wide as the pills; the text under them wraps to fit
-  // rather than widening it, so the other columns keep their room. Under
-  // the name, on a phone, it takes the cell's width.
+  // The column is as wide as the pills; the Key Vault secret's name under
+  // them wraps to fit, at its hyphens, rather than widening it. Wider, or
+  // under the key ID, it would wrap the client secret's name onto more
+  // lines and make every row taller. Under the name, on a phone, it takes
+  // the cell's width.
   const fit = "w-0 min-w-full text-xs [overflow-wrap:anywhere]";
   return (
     <div className="flex flex-col items-start gap-1 self-stretch">
@@ -393,17 +396,25 @@ function SecretPills({
         cleanup
       ) : (
         <>
-          {" "}
+          {/* Keep this space: without it the row's text, which screen
+              readers and tests read, runs together as "Currentof …". */}{" "}
           <span className={cx(fit, "text-fg-2")}>
             of <code>{b.keyVaultSecretName}</code>
           </span>
         </>
       )}
-      {managed.cleanupError && (
-        <p className={cx(fit, "text-danger")}>Last cleanup failed: {managed.cleanupError}</p>
-      )}
     </div>
   );
+}
+
+/**
+ * Why a binding's client secret's last cleanup failed, if it did, under its
+ * key ID: the widest column, where a long error reads in a line or two.
+ */
+function CleanupError({ role }: { role?: BindingRole }) {
+  const error = role?.secret.cleanupError;
+  if (!error) return null;
+  return <p className="mt-0.5 text-xs text-danger">Last cleanup failed: {error}</p>;
 }
 
 /**
@@ -482,6 +493,8 @@ function ClientSecretsSection({
                   app={app}
                   binding={role.binding}
                   secret={role.secret}
+                  // The binding's card has a Clean up of its own for it.
+                  triggerLabel={`Clean up ${role.secret.displayName ?? role.secret.keyId} of ${role.binding.keyVaultSecretName}`}
                   onOpen={clear}
                   onDone={setMessage}
                 />
@@ -507,6 +520,7 @@ function ClientSecretsSection({
                           <div className="mt-0.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
                             Key ID <code>{s.keyId}</code>
                           </div>
+                          <CleanupError role={role} />
                           {compact && (
                             <div className="mt-2 flex flex-col items-start gap-1.5">
                               <div>

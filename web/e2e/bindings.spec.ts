@@ -256,7 +256,12 @@ test("clean up a superseded client secret from the Client secrets table", async 
 
   // The same dialog as the binding's card: it needs the app registration's
   // name, exactly.
-  await supersededRow.getByRole("button", { name: "Clean up hr-portal" }).click();
+  await supersededRow
+    .getByRole("button", {
+      name: "Clean up hr-portal of contoso-hr-portal-client-secret",
+      exact: true,
+    })
+    .click();
   const dialog = page.getByRole("form", {
     name: "Delete the superseded client secret hr-portal",
   });

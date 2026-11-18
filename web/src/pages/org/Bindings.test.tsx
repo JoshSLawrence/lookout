@@ -550,24 +550,53 @@ describe("the Client secrets table", () => {
     const r = await rows();
     expect(within(r.table).getAllByRole("button", { name: /^Clean up/ })).toHaveLength(1);
     expect(
-      within(r.superseded).getByRole("button", { name: "Clean up payroll-prod" }),
+      within(r.superseded).getByRole("button", {
+        name: "Clean up payroll-prod of contoso-payroll-api-client-secret",
+      }),
     ).toBeInTheDocument();
     for (const row of [r.current, r.unmanaged]) {
       expect(within(row).queryByRole("button", { name: /^Clean up/ })).toBeNull();
     }
+    // The binding's card has its own, which the table's name tells apart.
+    const card = screen.getByRole("listitem", {
+      name: "Rotation binding contoso-payroll-api-client-secret",
+    });
+    expect(within(card).getByRole("button", { name: /^Clean up/ })).toHaveAccessibleName(
+      "Clean up payroll-prod",
+    );
+    const names = screen
+      .getAllByRole("button", { name: /^Clean up/ })
+      .map((b) => b.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(names.length);
   });
 
+  const ownedOnly: EntraTenant = {
+    ...tenant,
+    writeMode: {
+      mode: "owned_only",
+      grantedPermissions: ["Application.ReadWrite.OwnedBy"],
+      checkedAt: "2026-11-15T12:00:00Z",
+    },
+  };
+
   it.each([
-    ["a Team member, who can't manage the binding", { canManageBindings: false }],
+    ["a Team member, who can't manage the binding", { canManageBindings: false }, tenant],
     [
       "an app registration deleted in Entra",
       { appRegistration: { ...tableApp, deletedInEntraAt: "2026-11-16T11:00:00Z" } },
+      tenant,
     ],
-  ] satisfies [string, Partial<AppRegistrationDetail>][])(
+    [
+      "an app registration Lookout can't write to: Owned-only, and not an Entra owner",
+      { appRegistration: { ...tableApp, writeAccess: false, lookoutIsOwner: false } },
+      ownedOnly,
+    ],
+  ] satisfies [string, Partial<AppRegistrationDetail>, EntraTenant][])(
     "offers no Clean up on %s",
-    async (_, over) => {
+    async (_, over, entraTenant) => {
       useOrg();
       server.use(
+        handlers.entraTenants({ entraTenants: [entraTenant] }),
         handlers.appRegistration(
           detail({ appRegistration: tableApp, bindings: [binding], ...over }),
         ),
@@ -599,7 +628,9 @@ describe("the Client secrets table", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     const r = await rows();
     await userEvent.click(
-      within(r.superseded).getByRole("button", { name: "Clean up payroll-prod" }),
+      within(r.superseded).getByRole("button", {
+        name: "Clean up payroll-prod of contoso-payroll-api-client-secret",
+      }),
     );
     const form = screen.getByRole("form", {
       name: "Delete the superseded client secret payroll-prod",
