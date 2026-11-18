@@ -101,7 +101,9 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
   const card = page.getByRole("region", { name: "Team digest" });
   await card.getByRole("button", { name: "Send now" }).click();
   const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });
-  await expect(dialog.getByRole("radio", { name: "All recipients" })).toBeChecked();
+  // Just me to start; All recipients says how many it would reach.
+  await expect(dialog.getByRole("radio", { name: "Just me" })).toBeChecked();
+  await dialog.getByRole("radio", { name: "All recipients" }).check();
   await expect(dialog.getByRole("button", { name: "Send to 1 person" })).toBeVisible();
   await dialog.getByRole("radio", { name: "Just me" }).check();
   await dialog.getByRole("button", { name: "Send to me" }).click();

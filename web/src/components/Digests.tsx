@@ -209,7 +209,8 @@ function SendDigestNow({
     <Dialog
       open={open}
       onOpenChange={(o) => {
-        if (o) setTo(canSendToAll ? "recipients" : "self");
+        // Just me to start, so Enter never emails everyone.
+        if (o) setTo("self");
         sendNow.reset();
         setOpen(o);
       }}

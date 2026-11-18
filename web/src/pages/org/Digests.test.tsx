@@ -104,9 +104,11 @@ describe("Team digest", () => {
     let dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     const all = within(dialog).getByRole("radio", { name: "All recipients" });
     const me = within(dialog).getByRole("radio", { name: "Just me" });
-    expect(all).toBeChecked();
+    // Just me to start, so sending never emails everyone by default.
+    expect(me).toBeChecked();
+    expect(all).not.toBeChecked();
     expect(all).toHaveAccessibleDescription("3 people, as the scheduled digest goes.");
-    expect(me).not.toBeChecked();
+    await userEvent.click(all);
     // It says how many people it goes to before sending to all.
     await userEvent.click(within(dialog).getByRole("button", { name: "Send to 3 people" }));
     await waitFor(() => {
@@ -122,8 +124,9 @@ describe("Team digest", () => {
     );
     await userEvent.click(within(card).getByRole("button", { name: "Send now" }));
     dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
-    await userEvent.click(within(dialog).getByRole("radio", { name: "Just me" }));
-    await userEvent.click(within(dialog).getByRole("button", { name: "Send to me" }));
+    // Back to Just me, and Enter sends it to me alone.
+    expect(within(dialog).getByRole("radio", { name: "Just me" })).toBeChecked();
+    await userEvent.keyboard("{Enter}");
     await waitFor(() => {
       expect(sent).toEqual([{ to: "recipients" }, { to: "self" }]);
     });
@@ -245,8 +248,8 @@ describe("Organization digest", () => {
       }),
     );
     const dialog = await openSendNow();
-    expect(within(dialog).getByRole("radio", { name: "All recipients" })).toBeChecked();
-    expect(within(dialog).getByRole("radio", { name: "Just me" })).not.toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: "Just me" })).toBeChecked();
+    await userEvent.click(within(dialog).getByRole("radio", { name: "All recipients" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Send to 1 person" }));
     await waitFor(() => {
       expect(sent).toEqual([{ to: "recipients" }]);
