@@ -34,18 +34,24 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 		Size: entra.DefaultPageSize,
 		Sort: entra.SortName,
 		Filter: entra.Filter{
-			EntraTenantID:             p.EntraTenantId,
-			TeamID:                    p.TeamId,
-			Claimed:                   p.Claimed,
-			Managed:                   p.Managed,
-			HasUnmanagedClientSecrets: p.HasUnmanagedClientSecrets,
-			MinClientSecrets:          p.MinClientSecrets,
-			MaxClientSecrets:          p.MaxClientSecrets,
-			ExpiringWithinDays:        p.ExpiringWithinDays,
-			HasExpiredClientSecrets:   p.HasExpiredClientSecrets,
-			HasOrphanedClientSecrets:  p.HasOrphanedClientSecrets,
-			WriteAccess:               p.WriteAccess,
+			EntraTenantID:                     p.EntraTenantId,
+			TeamID:                            p.TeamId,
+			Claimed:                           p.Claimed,
+			Managed:                           p.Managed,
+			HasUnmanagedClientSecrets:         p.HasUnmanagedClientSecrets,
+			MinClientSecrets:                  p.MinClientSecrets,
+			MaxClientSecrets:                  p.MaxClientSecrets,
+			ExpiringWithinDays:                p.ExpiringWithinDays,
+			HasExpiredClientSecrets:           p.HasExpiredClientSecrets,
+			HasOrphanedClientSecrets:          p.HasOrphanedClientSecrets,
+			WriteAccess:                       p.WriteAccess,
+			HasExpiredUnmanagedClientSecrets:  p.HasExpiredUnmanagedClientSecrets,
+			UnmanagedExpiringWithinDays:       p.UnmanagedExpiringWithinDays,
+			HasOrphanedAttentionClientSecrets: p.HasOrphanedAttentionClientSecrets,
 		},
+	}
+	if p.BindingState != nil {
+		o.Filter.BindingState = entra.BindingState(*p.BindingState)
 	}
 	if p.Limit != nil {
 		o.Size = *p.Limit
@@ -119,6 +125,7 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 		AppRegistrations: api.AppRegistrationCounts{
 			Total: a.Total, Unmanaged: a.Unmanaged, WithExpiredUnmanaged: a.WithExpiredUnmanaged,
 			WithExpiringUnmanaged: a.WithExpiringUnmanaged, WithOrphaned: a.WithOrphaned,
+			WithBindingAttention: a.WithBindingAttention,
 		},
 		RotationBindings: api.RotationBindingCounts{Total: b.Total, Broken: b.Broken, Failing: b.Failing, Paused: b.Paused},
 		EntraTenants:     api.EntraTenantCounts{Total: sum.EntraTenants},

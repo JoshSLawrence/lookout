@@ -57,6 +57,10 @@ export type UnmappedFilter =
   | "maxClientSecrets"
   | "expiringWithinDays"
   | "hasExpiredClientSecrets"
+  | "hasExpiredUnmanagedClientSecrets"
+  | "unmanagedExpiringWithinDays"
+  | "hasOrphanedAttentionClientSecrets"
+  | "bindingState"
   | "writeAccess"
   | "claimed"
   | "nameWildcard";
@@ -73,6 +77,14 @@ export const unmappedFilterReason: Record<UnmappedFilter, string> = {
     "“Expiring within” is a window from today. A Subscription chooses events instead: Expiry warnings arrive at your Organization’s offsets before each unmanaged client secret expires, and Heads-ups before each managed one is rotated.",
   hasExpiredClientSecrets:
     "“Expired client secrets” describes an app registration as it is right now. Keep the Expired event to hear as each client secret expires.",
+  hasExpiredUnmanagedClientSecrets:
+    "“Expired unmanaged client secrets” describes an app registration as it is right now. Keep the Expired event to hear as each unmanaged client secret expires.",
+  unmanagedExpiringWithinDays:
+    "“Unmanaged expiring within” is a window from today. A Subscription chooses events instead: Expiry warnings arrive at your Organization’s offsets before each unmanaged client secret expires.",
+  hasOrphanedAttentionClientSecrets:
+    "“Orphaned client secrets needing attention” describes an app registration as it is right now, and a Subscription has no event for orphaned client secrets.",
+  bindingState:
+    "“Rotation bindings” describes a binding’s state right now. Keep the Broken binding, Rotation failed and Deleted in Entra events to hear as a binding needs attention.",
   writeAccess:
     "“Write access” depends on the Entra connection’s permissions, which a rule can’t choose by.",
   claimed:
@@ -204,6 +216,10 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
     "maxClientSecrets",
     "expiringWithinDays",
     "hasExpiredClientSecrets",
+    "hasExpiredUnmanagedClientSecrets",
+    "unmanagedExpiringWithinDays",
+    "hasOrphanedAttentionClientSecrets",
+    "bindingState",
     "writeAccess",
   ] as const) {
     if (s[key] !== undefined) unmapped.push(key);
