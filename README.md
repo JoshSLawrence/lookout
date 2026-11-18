@@ -60,6 +60,7 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run test`         | Go tests (with Postgres from Compose), web unit tests, shell helper tests and Compose hardening checks |
 | `mise run audit`        | Known vulnerabilities: govulncheck, `pnpm audit` of the production dependencies and a Trivy scan of the built images |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
+| `mise run test:e2e:update-snapshots` | Re-render the screenshot baselines in the pinned Playwright container |
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
 | `mise run test:emails`  | Axe-check every email sample and screenshot a representative set, in the pinned Playwright container |
 | `mise run email:samples`| Render every email sample, and a gallery page of them all, into `email-samples/` |
@@ -72,6 +73,13 @@ pinned Playwright container (linux/amd64) that renders them.
 `mise run test:e2e` runs it last, so CI's e2e job does too. After a
 deliberate template change, run `mise run test:emails --update-snapshots`
 and review the changed images before committing them.
+
+The Playwright screenshot tests, tagged `@visual`, compare the key pages
+with the baselines in `web/e2e/__screenshots__`. Their browser runs in a
+pinned Playwright container as linux/amd64, locally and in CI, so the
+baselines match everywhere. After a deliberate UI change, run
+`mise run test:e2e:update-snapshots` and review the changed images before
+committing them.
 
 `LOOKOUT_TEST_LIVE_ENTRA=1 mise run test:go ./internal/auth` also checks the
 real Entra authority's discovery document and signing keys; it needs network

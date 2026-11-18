@@ -1,4 +1,5 @@
-import { expect, type Browser, type Locator, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 
 // Helpers shared by the end-to-end tests. They run against the Compose
 // stack in fake mode, whose database outlives each run, so every test
@@ -156,4 +157,82 @@ export async function inviteMallory(
   await mallory.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
   await expect(mallory).toHaveURL(new RegExp(`/o/${org.slug}$`));
   return mallory;
+}
+
+/**
+ * The fake Graph's Contoso connection (docs/setup/entra-connection.md): a
+ * Tenant-wide tenant with six app registrations. In fake mode any tenant ID
+ * works with it, as a copy of fake Contoso.
+ */
+export const fakeContoso = {
+  clientId: "5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2",
+  clientSecret: "fake-contoso-connection-secret",
+};
+
+/** Creates a Team in the Organization open in page, and opens it. Returns its path. */
+export async function createTeam(page: Page, name: string) {
+  await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
+  await page.getByRole("textbox", { name: "Team name" }).fill(name);
+  await page.getByRole("button", { name: "Create Team" }).click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+/**
+ * Registers a copy of fake Contoso in the Organization open in page, and
+ * waits on the master list until the worker has synced its six app
+ * registrations.
+ */
+export async function registerFakeContoso(
+  page: Page,
+  tenant: { tenantId: string; displayName: string },
+) {
+  await orgTab(page, "Entra tenants").click();
+  await page.getByRole("button", { name: "Register an Entra tenant" }).click();
+  const form = page.getByRole("form", { name: "Register an Entra tenant" });
+  await form.getByLabel("Tenant ID").fill(tenant.tenantId);
+  await form.getByLabel("Display name").fill(tenant.displayName);
+  await form.getByLabel("Client ID").fill(fakeContoso.clientId);
+  await form.getByLabel("Client secret").fill(fakeContoso.clientSecret);
+  await form.getByRole("button", { name: "Register" }).click();
+  await orgTab(page, "App registrations").click();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole("status")).toHaveText("6 app registrations.", { timeout: 2_000 });
+  }).toPass({ timeout: 45_000 });
+}
+
+/** The WCAG 2.1 A and AA rules. */
+export const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+/**
+ * The page's serious and critical axe violations of the WCAG 2.1 A and AA
+ * rules, as each rule and its targets, once its animations have finished.
+ */
+export async function seriousAxeViolations(page: Page) {
+  // Mid-animation, a fading-in dialog's text has too little contrast. The
+  // spinners and skeletons loop for good, so they're left out.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
+  );
+  const { violations } = await new AxeBuilder({ page }).withTags(wcag).analyze();
+  return violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
+}
+
+/**
+ * Fails a screenshot test unless its browser is the one in the pinned
+ * Playwright container, which rendered the baselines: the visual projects'
+ * browser, once `mise run test:e2e` has started the container.
+ */
+export function requireScreenshotBrowser(testInfo: TestInfo) {
+  if (!testInfo.project.use.connectOptions) {
+    throw new Error(
+      "The screenshot tests compare against baselines rendered in the pinned Playwright container. Run them with 'mise run test:e2e', which starts it, and update the baselines with 'mise run test:e2e:update-snapshots'.",
+    );
+  }
 }
