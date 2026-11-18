@@ -17,7 +17,6 @@ import {
   saveSubscription,
   subscriptionPreviewQuery,
   teamQuery,
-  teamSubscriptionsQuery,
 } from "../api/queries";
 import {
   MAX_APP_REGISTRATION_NAME_PATTERN,
@@ -60,26 +59,21 @@ export interface NewSubscription {
 }
 
 /**
- * A Subscriber's Subscriptions, each with what its rule matches now, and the
- * form that creates and edits them: the signed-in Account's own, or, with
- * teamId, a Team's.
+ * The signed-in Account's own Subscriptions, each with what its rule matches
+ * now, and the form that creates and edits them.
  */
 export function SubscriptionsPanel({
   orgSlug,
-  teamId,
   start,
   onStarted,
 }: {
   orgSlug: string;
-  teamId?: string;
   /** A new Subscription to open the form with, such as from a Subscribe shortcut. */
   start?: NewSubscription;
   /** Called once the form has taken start, or been closed. */
   onStarted?: () => void;
 }) {
-  const list = useQuery(
-    teamId === undefined ? mySubscriptionsQuery(orgSlug) : teamSubscriptionsQuery(orgSlug, teamId),
-  );
+  const list = useQuery(mySubscriptionsQuery(orgSlug));
   const queryClient = useQueryClient();
   // "new", a Subscription's ID, or nothing.
   const [editing, setEditing] = useState<string | null>(start ? "new" : null);
@@ -104,7 +98,7 @@ export function SubscriptionsPanel({
   };
   const save = useMutation({
     mutationFn: ({ body, id }: { body: SubscriptionRequest; id?: string }) =>
-      saveSubscription(orgSlug, body, { teamId, subscriptionId: id }),
+      saveSubscription(orgSlug, body, id),
     onSuccess: async (_, { id }) => {
       setSaved(id ? "Saved the Subscription." : "Subscribed.");
       close();
@@ -112,7 +106,7 @@ export function SubscriptionsPanel({
     },
   });
   const remove = useMutation({
-    mutationFn: (id: string) => deleteSubscription(orgSlug, id, teamId),
+    mutationFn: (id: string) => deleteSubscription(orgSlug, id),
     onSuccess: async () => {
       setSaved("Deleted the Subscription.");
       await refresh();
@@ -130,9 +124,7 @@ export function SubscriptionsPanel({
       {list.isPending && <Loading />}
       {list.data?.length === 0 && editing !== "new" && (
         <EmptyState icon={BellOff} title="No Subscriptions yet" className="mt-4">
-          {teamId === undefined
-            ? "You have no Subscriptions here yet."
-            : "This Team has no Subscriptions yet."}
+          You have no Subscriptions here yet.
         </EmptyState>
       )}
       <ul className="mt-4 flex flex-col gap-3 empty:hidden" aria-label="Subscriptions">

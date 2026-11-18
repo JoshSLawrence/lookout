@@ -40,7 +40,7 @@ SELECT count(*) FROM subscriptions WHERE organization_id = $1 AND account_id = $
 
 type CountAccountSubscriptionsParams struct {
 	OrganizationID uuid.UUID
-	AccountID      *uuid.UUID
+	AccountID      uuid.UUID
 }
 
 func (q *Queries) CountAccountSubscriptions(ctx context.Context, arg CountAccountSubscriptionsParams) (int64, error) {
@@ -86,22 +86,6 @@ func (q *Queries) CountEntraTenantsIn(ctx context.Context, arg CountEntraTenants
 	return count, err
 }
 
-const countTeamSubscriptions = `-- name: CountTeamSubscriptions :one
-SELECT count(*) FROM subscriptions WHERE organization_id = $1 AND team_id = $2
-`
-
-type CountTeamSubscriptionsParams struct {
-	OrganizationID uuid.UUID
-	TeamID         *uuid.UUID
-}
-
-func (q *Queries) CountTeamSubscriptions(ctx context.Context, arg CountTeamSubscriptionsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countTeamSubscriptions, arg.OrganizationID, arg.TeamID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countTeamsIn = `-- name: CountTeamsIn :one
 SELECT count(*) FROM teams
 WHERE organization_id = $1 AND id = ANY ($2::uuid[])
@@ -138,7 +122,7 @@ func (q *Queries) DeleteSubscription(ctx context.Context, arg DeleteSubscription
 }
 
 const getAccountSubscription = `-- name: GetAccountSubscription :one
-SELECT id, organization_id, account_id, team_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at FROM subscriptions
+SELECT id, organization_id, account_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at FROM subscriptions
 WHERE id = $1 AND organization_id = $2 AND account_id = $3
 FOR UPDATE
 `
@@ -146,7 +130,7 @@ FOR UPDATE
 type GetAccountSubscriptionParams struct {
 	ID             uuid.UUID
 	OrganizationID uuid.UUID
-	AccountID      *uuid.UUID
+	AccountID      uuid.UUID
 }
 
 // One of an Account's own Subscriptions in the Organization, locked.
@@ -157,44 +141,6 @@ func (q *Queries) GetAccountSubscription(ctx context.Context, arg GetAccountSubs
 		&i.ID,
 		&i.OrganizationID,
 		&i.AccountID,
-		&i.TeamID,
-		&i.EventKinds,
-		&i.EntraTenantIds,
-		&i.TeamIds,
-		&i.TeamNamePattern,
-		&i.AppRegistrationIds,
-		&i.AppRegistrationNamePattern,
-		&i.Managed,
-		&i.ClientSecretAppRegistrationID,
-		&i.ClientSecretKeyID,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getTeamSubscription = `-- name: GetTeamSubscription :one
-SELECT id, organization_id, account_id, team_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at FROM subscriptions
-WHERE id = $1 AND organization_id = $2 AND team_id = $3
-FOR UPDATE
-`
-
-type GetTeamSubscriptionParams struct {
-	ID             uuid.UUID
-	OrganizationID uuid.UUID
-	TeamID         *uuid.UUID
-}
-
-// One of a Team's Subscriptions in the Organization, locked.
-func (q *Queries) GetTeamSubscription(ctx context.Context, arg GetTeamSubscriptionParams) (Subscription, error) {
-	row := q.db.QueryRow(ctx, getTeamSubscription, arg.ID, arg.OrganizationID, arg.TeamID)
-	var i Subscription
-	err := row.Scan(
-		&i.ID,
-		&i.OrganizationID,
-		&i.AccountID,
-		&i.TeamID,
 		&i.EventKinds,
 		&i.EntraTenantIds,
 		&i.TeamIds,
@@ -212,19 +158,18 @@ func (q *Queries) GetTeamSubscription(ctx context.Context, arg GetTeamSubscripti
 }
 
 const insertSubscription = `-- name: InsertSubscription :one
-INSERT INTO subscriptions (organization_id, account_id, team_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern,
+INSERT INTO subscriptions (organization_id, account_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern,
     app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by)
-VALUES ($1, $2, $3, $4::text[],
-    $5::uuid[], $6::uuid[], $7,
-    $8::uuid[], $9, $10,
-    $11, $12, $13)
-RETURNING id, organization_id, account_id, team_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at
+VALUES ($1, $2, $3::text[],
+    $4::uuid[], $5::uuid[], $6,
+    $7::uuid[], $8, $9,
+    $10, $11, $12)
+RETURNING id, organization_id, account_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at
 `
 
 type InsertSubscriptionParams struct {
 	OrganizationID                uuid.UUID
-	AccountID                     *uuid.UUID
-	TeamID                        *uuid.UUID
+	AccountID                     uuid.UUID
 	EventKinds                    []string
 	EntraTenantIds                []uuid.UUID
 	TeamIds                       []uuid.UUID
@@ -241,7 +186,6 @@ func (q *Queries) InsertSubscription(ctx context.Context, arg InsertSubscription
 	row := q.db.QueryRow(ctx, insertSubscription,
 		arg.OrganizationID,
 		arg.AccountID,
-		arg.TeamID,
 		arg.EventKinds,
 		arg.EntraTenantIds,
 		arg.TeamIds,
@@ -258,7 +202,6 @@ func (q *Queries) InsertSubscription(ctx context.Context, arg InsertSubscription
 		&i.ID,
 		&i.OrganizationID,
 		&i.AccountID,
-		&i.TeamID,
 		&i.EventKinds,
 		&i.EntraTenantIds,
 		&i.TeamIds,
@@ -277,19 +220,19 @@ func (q *Queries) InsertSubscription(ctx context.Context, arg InsertSubscription
 
 const listAccountSubscriptions = `-- name: ListAccountSubscriptions :many
 
-SELECT id, organization_id, account_id, team_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at FROM subscriptions
+SELECT id, organization_id, account_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at FROM subscriptions
 WHERE organization_id = $1 AND account_id = $2
 ORDER BY created_at, id
 `
 
 type ListAccountSubscriptionsParams struct {
 	OrganizationID uuid.UUID
-	AccountID      *uuid.UUID
+	AccountID      uuid.UUID
 }
 
 // Subscriptions: saved rules that choose notification events for an
-// Account, in one Organization, or for a Team. Package subscriptions manages
-// them; package notify matches them against each event as it's delivered.
+// Account, in one Organization. Package subscriptions manages them; package
+// notify matches them against each event as it's delivered.
 func (q *Queries) ListAccountSubscriptions(ctx context.Context, arg ListAccountSubscriptionsParams) ([]Subscription, error) {
 	rows, err := q.db.Query(ctx, listAccountSubscriptions, arg.OrganizationID, arg.AccountID)
 	if err != nil {
@@ -303,7 +246,6 @@ func (q *Queries) ListAccountSubscriptions(ctx context.Context, arg ListAccountS
 			&i.ID,
 			&i.OrganizationID,
 			&i.AccountID,
-			&i.TeamID,
 			&i.EventKinds,
 			&i.EntraTenantIds,
 			&i.TeamIds,
@@ -331,7 +273,7 @@ const listSubscriberRecipients = `-- name: ListSubscriberRecipients :many
 WITH ev AS (
     SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name FROM notification_events WHERE notification_events.id = $1
 ), matched AS (
-    SELECT s.account_id, s.team_id
+    SELECT s.account_id
     FROM subscriptions s
     JOIN ev ON s.organization_id = ev.organization_id
     WHERE ev.app_registration_id IS NOT NULL
@@ -349,40 +291,25 @@ WITH ev AS (
       AND (s.client_secret_key_id IS NULL
           OR (s.client_secret_app_registration_id = ev.app_registration_id AND s.client_secret_key_id = ANY (ev.key_ids)))
 )
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, NULL::text AS team_name
+SELECT DISTINCT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address
 FROM matched
 JOIN ev ON true
 JOIN organization_members om ON om.organization_id = ev.organization_id AND om.account_id = matched.account_id
 JOIN accounts ON accounts.id = om.account_id
 WHERE coalesce(accounts.email, accounts.upn) IS NOT NULL
-UNION
-SELECT accounts.id, coalesce(accounts.email, accounts.upn)::text AS address, teams.name AS team_name
-FROM matched
-JOIN ev ON true
-JOIN team_members tm ON tm.organization_id = ev.organization_id AND tm.team_id = matched.team_id
-JOIN teams ON teams.id = tm.team_id
-JOIN accounts ON accounts.id = tm.account_id
-WHERE coalesce(accounts.email, accounts.upn) IS NOT NULL
-ORDER BY 1, 3 NULLS FIRST
+ORDER BY 1
 `
 
 type ListSubscriberRecipientsRow struct {
-	ID       uuid.UUID
-	Address  string
-	TeamName *string
+	ID      uuid.UUID
+	Address string
 }
 
 // The people the event's Organization's Subscriptions send it to, matched
-// now: each matching Account Subscription's Account, while it's still an
-// Organization member, and every current Team member, Team owners
-// included, of each matching Team Subscription's Team. As for
-// ListOrganizationAdminRecipients, each Account's email or else its UPN.
-// An event about no app registration matches nothing.
-//
-// team_name is the Team whose Subscription reached the person, or NULL for
-// their own Account Subscription. A person may be reached both ways, and
-// through several Teams: their own Subscription comes first, then each
-// Team by name, so the first row for a person is the one to keep.
+// now: each matching Subscription's Account, while it's still an
+// Organization member, once each. As for ListOrganizationAdminRecipients,
+// each Account's email or else its UPN. An event about no app registration
+// matches nothing.
 func (q *Queries) ListSubscriberRecipients(ctx context.Context, eventID uuid.UUID) ([]ListSubscriberRecipientsRow, error) {
 	rows, err := q.db.Query(ctx, listSubscriberRecipients, eventID)
 	if err != nil {
@@ -392,7 +319,7 @@ func (q *Queries) ListSubscriberRecipients(ctx context.Context, eventID uuid.UUI
 	var items []ListSubscriberRecipientsRow
 	for rows.Next() {
 		var i ListSubscriberRecipientsRow
-		if err := rows.Scan(&i.ID, &i.Address, &i.TeamName); err != nil {
+		if err := rows.Scan(&i.ID, &i.Address); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -453,54 +380,6 @@ func (q *Queries) ListSubscriptionNames(ctx context.Context, arg ListSubscriptio
 	return items, nil
 }
 
-const listTeamSubscriptions = `-- name: ListTeamSubscriptions :many
-SELECT id, organization_id, account_id, team_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at FROM subscriptions
-WHERE organization_id = $1 AND team_id = $2
-ORDER BY created_at, id
-`
-
-type ListTeamSubscriptionsParams struct {
-	OrganizationID uuid.UUID
-	TeamID         *uuid.UUID
-}
-
-func (q *Queries) ListTeamSubscriptions(ctx context.Context, arg ListTeamSubscriptionsParams) ([]Subscription, error) {
-	rows, err := q.db.Query(ctx, listTeamSubscriptions, arg.OrganizationID, arg.TeamID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Subscription
-	for rows.Next() {
-		var i Subscription
-		if err := rows.Scan(
-			&i.ID,
-			&i.OrganizationID,
-			&i.AccountID,
-			&i.TeamID,
-			&i.EventKinds,
-			&i.EntraTenantIds,
-			&i.TeamIds,
-			&i.TeamNamePattern,
-			&i.AppRegistrationIds,
-			&i.AppRegistrationNamePattern,
-			&i.Managed,
-			&i.ClientSecretAppRegistrationID,
-			&i.ClientSecretKeyID,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const updateSubscription = `-- name: UpdateSubscription :one
 UPDATE subscriptions SET
     event_kinds = $1::text[],
@@ -514,7 +393,7 @@ UPDATE subscriptions SET
     client_secret_key_id = $9,
     updated_at = now()
 WHERE id = $10 AND organization_id = $11
-RETURNING id, organization_id, account_id, team_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at
+RETURNING id, organization_id, account_id, event_kinds, entra_tenant_ids, team_ids, team_name_pattern, app_registration_ids, app_registration_name_pattern, managed, client_secret_app_registration_id, client_secret_key_id, created_by, created_at, updated_at
 `
 
 type UpdateSubscriptionParams struct {
@@ -550,7 +429,6 @@ func (q *Queries) UpdateSubscription(ctx context.Context, arg UpdateSubscription
 		&i.ID,
 		&i.OrganizationID,
 		&i.AccountID,
-		&i.TeamID,
 		&i.EventKinds,
 		&i.EntraTenantIds,
 		&i.TeamIds,

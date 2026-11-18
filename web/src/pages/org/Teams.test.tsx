@@ -61,7 +61,6 @@ function teamPageExtras() {
       canManage: true,
       recipients: 3,
     }),
-    handlers.teamSubscriptions({ subscriptions: [] }),
   ];
 }
 

@@ -182,13 +182,10 @@ var auditRules = map[string]auditRule{
 	"PUT /api/v1/orgs/{orgSlug}/mail-connection/self-rotation": writes(actsAsAdmin, audit.SelfRotationChanged),
 	"POST /api/v1/orgs/{orgSlug}/mail-connection/test":         writesNothing("sends one test email and records no delivery or setting"),
 
-	"POST /api/v1/orgs/{orgSlug}/subscriptions":                                   writes(actsAsMember, audit.SubscriptionCreated),
-	"PUT /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId} (own)":             writes(actsAsMember, audit.SubscriptionUpdated),
-	"DELETE /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId} (own)":          writes(actsAsMember, audit.SubscriptionDeleted),
-	"POST /api/v1/orgs/{orgSlug}/subscription-preview":                            writesNothing("previews which app registrations a rule matches, and saves nothing"),
-	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions":                    writes(actsAsTeamManager, audit.SubscriptionCreated),
-	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}":    writes(actsAsTeamManager, audit.SubscriptionUpdated),
-	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": writes(actsAsTeamManager, audit.SubscriptionDeleted),
+	"POST /api/v1/orgs/{orgSlug}/subscriptions":                          writes(actsAsMember, audit.SubscriptionCreated),
+	"PUT /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId} (own)":    writes(actsAsMember, audit.SubscriptionUpdated),
+	"DELETE /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId} (own)": writes(actsAsMember, audit.SubscriptionDeleted),
+	"POST /api/v1/orgs/{orgSlug}/subscription-preview":                   writesNothing("previews which app registrations a rule matches, and saves nothing"),
 
 	"POST /api/v1/platform/organizations":           {actions: []audit.Action{audit.OrganizationCreated}, role: actsAsOperator, platform: true},
 	"POST /api/v1/platform/operators":               {actions: []audit.Action{audit.PlatformOperatorGranted}, role: actsAsOperator, platform: true},

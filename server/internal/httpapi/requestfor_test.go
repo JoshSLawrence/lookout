@@ -101,9 +101,8 @@ type matrixOrg struct {
 	binding  api.RotationBinding
 	vaultURI string
 	mail     api.SetMailConnectionRequest
-	// memberSubscriptionID is memberID's own Subscription, and
-	// teamSubscriptionID team's.
-	memberSubscriptionID, teamSubscriptionID uuid.UUID
+	// memberSubscriptionID is memberID's own Subscription.
+	memberSubscriptionID uuid.UUID
 }
 
 func newMatrixScene(t *testing.T) *matrixScene {
@@ -211,7 +210,6 @@ func (o *matrixOrg) populate() {
 	wantStatus(h.t, h.call(o.admin, http.MethodPut, o.path("/mail-connection"), o.mail), http.StatusOK)
 	o.mail.ClientSecret = nil
 	o.memberSubscriptionID = o.freshSubscription(o.s.browserFor(o.memberID)).Id
-	o.teamSubscriptionID = o.freshTeamSubscription().Id
 	// The plain member receives the Organization digest, so an
 	// Organization admin has someone to send it to.
 	wantStatus(h.t, h.call(o.s.browserFor(o.memberID), http.MethodPut, o.path("/organization-digest"),
@@ -493,14 +491,6 @@ func (o *matrixOrg) freshSubscription(b *browser) api.Subscription {
 	h := o.s.h
 	h.t.Helper()
 	res := h.call(b, http.MethodPost, o.path("/subscriptions"), o.subscriptionRequest())
-	wantStatus(h.t, res, http.StatusCreated)
-	return decode[api.Subscription](h.t, res)
-}
-
-func (o *matrixOrg) freshTeamSubscription() api.Subscription {
-	h := o.s.h
-	h.t.Helper()
-	res := h.call(o.admin, http.MethodPost, o.path("/teams/"+o.team.Id.String()+"/subscriptions"), o.subscriptionRequest())
 	wantStatus(h.t, res, http.StatusCreated)
 	return decode[api.Subscription](h.t, res)
 }
@@ -880,18 +870,6 @@ var requestBuilders = map[string]requestBuilder{
 	},
 	"POST /api/v1/orgs/{orgSlug}/subscription-preview": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/subscription-preview", tg.o.subscriptionRequest().Rule)
-	},
-	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions": func(tg target) opRequest {
-		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/subscriptions", nil)
-	},
-	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions": func(tg target) opRequest {
-		return tg.at(http.MethodPost, "/teams/"+tg.o.team.Id.String()+"/subscriptions", tg.o.subscriptionRequest())
-	},
-	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": func(tg target) opRequest {
-		return tg.at(http.MethodPut, "/teams/"+tg.o.team.Id.String()+"/subscriptions/"+tg.o.freshTeamSubscription().Id.String(), tg.o.subscriptionRequest())
-	},
-	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}": func(tg target) opRequest {
-		return tg.at(http.MethodDelete, "/teams/"+tg.o.team.Id.String()+"/subscriptions/"+tg.o.freshTeamSubscription().Id.String(), nil)
 	},
 
 	"GET /api/v1/platform/organizations": static(http.MethodGet, "/api/v1/platform/organizations"),

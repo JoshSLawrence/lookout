@@ -525,8 +525,7 @@ type SignInAttempt struct {
 type Subscription struct {
 	ID                            uuid.UUID
 	OrganizationID                uuid.UUID
-	AccountID                     *uuid.UUID
-	TeamID                        *uuid.UUID
+	AccountID                     uuid.UUID
 	EventKinds                    []string
 	EntraTenantIds                []uuid.UUID
 	TeamIds                       []uuid.UUID

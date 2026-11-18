@@ -15,9 +15,8 @@ import (
 
 // The Subscription handlers. authorize lets any Organization member reach
 // the routes in SubscriptionRoutes; package subscriptions then scopes each
-// to the acting Account's own Subscriptions, or checks it's a Team owner of
-// the Team or an Organization admin, inside the transaction that makes the
-// change.
+// to the acting Account's own Subscriptions, inside the transaction that
+// makes the change.
 
 const subscriptionNotFound = "You have no Subscription with this ID here. Reload the list of Subscriptions."
 
@@ -85,57 +84,6 @@ func (s *Server) PreviewSubscription(ctx context.Context, req api.PreviewSubscri
 	return api.PreviewSubscription200JSONResponse(api.SubscriptionPreview{MatchCount: got.Count, Matches: matchUnit(got)}), nil
 }
 
-// ListTeamSubscriptions implements GET /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions.
-func (s *Server) ListTeamSubscriptions(ctx context.Context, req api.ListTeamSubscriptionsRequestObject) (api.ListTeamSubscriptionsResponseObject, error) {
-	m, err := membershipFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	subs, err := s.Subscriptions.TeamSubscriptions(ctx, m, req.TeamId)
-	if err != nil {
-		return subscriptionFailure(err)
-	}
-	return api.ListTeamSubscriptions200JSONResponse(subscriptionListJSON(subs)), nil
-}
-
-// CreateTeamSubscription implements POST /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions.
-func (s *Server) CreateTeamSubscription(ctx context.Context, req api.CreateTeamSubscriptionRequestObject) (api.CreateTeamSubscriptionResponseObject, error) {
-	m, err := membershipFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sub, err := s.Subscriptions.CreateForTeam(ctx, m, req.TeamId, subscriptionInput(*req.Body))
-	if err != nil {
-		return subscriptionFailure(err)
-	}
-	return api.CreateTeamSubscription201JSONResponse(subscriptionJSON(sub)), nil
-}
-
-// UpdateTeamSubscription implements PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}.
-func (s *Server) UpdateTeamSubscription(ctx context.Context, req api.UpdateTeamSubscriptionRequestObject) (api.UpdateTeamSubscriptionResponseObject, error) {
-	m, err := membershipFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sub, err := s.Subscriptions.UpdateForTeam(ctx, m, req.TeamId, req.SubscriptionId, subscriptionInput(*req.Body))
-	if err != nil {
-		return subscriptionFailure(err)
-	}
-	return api.UpdateTeamSubscription200JSONResponse(subscriptionJSON(sub)), nil
-}
-
-// DeleteTeamSubscription implements DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}.
-func (s *Server) DeleteTeamSubscription(ctx context.Context, req api.DeleteTeamSubscriptionRequestObject) (api.DeleteTeamSubscriptionResponseObject, error) {
-	m, err := membershipFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.Subscriptions.DeleteForTeam(ctx, m, req.TeamId, req.SubscriptionId); err != nil {
-		return subscriptionFailure(err)
-	}
-	return api.DeleteTeamSubscription204Response{}, nil
-}
-
 // subscriptionFailure turns an error from package subscriptions into its
 // error response.
 func subscriptionFailure(err error) (apiError, error) {
@@ -155,7 +103,7 @@ func subscriptionFailure(err error) (apiError, error) {
 	case errors.Is(err, entra.ErrInvalidFilter):
 		return apiError{status: http.StatusBadRequest, code: "invalid_subscription", message: err.Error()}, nil
 	}
-	return failure(err, teamNotFound)
+	return failure(err, orgNotFoundMessage)
 }
 
 func subscriptionInput(b api.SubscriptionRequest) subscriptions.Input {
@@ -224,13 +172,9 @@ func subscriptionJSON(sub subscriptions.Subscription) api.Subscription {
 		rule.ClientSecret = &api.SubscriptionClientSecret{AppRegistrationId: r.ClientSecret.AppRegistrationID, KeyId: r.ClientSecret.KeyID}
 	}
 	out := api.Subscription{
-		Id: sub.ID, Subscriber: api.SubscriptionSubscriberAccount, TeamId: sub.TeamID,
-		EventKinds: make([]api.SubscriptionEventKind, len(sub.EventKinds)), Rule: rule,
+		Id: sub.ID, EventKinds: make([]api.SubscriptionEventKind, len(sub.EventKinds)), Rule: rule,
 		MatchCount: sub.Matches.Count, Matches: matchUnit(sub.Matches),
 		Names: map[string]string{}, CreatedAt: sub.CreatedAt, UpdatedAt: sub.UpdatedAt,
-	}
-	if sub.TeamID != nil {
-		out.Subscriber = api.SubscriptionSubscriberTeam
 	}
 	for i, k := range sub.EventKinds {
 		out.EventKinds[i] = api.SubscriptionEventKind(k)
@@ -241,18 +185,8 @@ func subscriptionJSON(sub subscriptions.Subscription) api.Subscription {
 	return out
 }
 
-func (e apiError) VisitListMySubscriptionsResponse(w http.ResponseWriter) error   { return e.visit(w) }
-func (e apiError) VisitCreateMySubscriptionResponse(w http.ResponseWriter) error  { return e.visit(w) }
-func (e apiError) VisitUpdateMySubscriptionResponse(w http.ResponseWriter) error  { return e.visit(w) }
-func (e apiError) VisitDeleteMySubscriptionResponse(w http.ResponseWriter) error  { return e.visit(w) }
-func (e apiError) VisitPreviewSubscriptionResponse(w http.ResponseWriter) error   { return e.visit(w) }
-func (e apiError) VisitListTeamSubscriptionsResponse(w http.ResponseWriter) error { return e.visit(w) }
-func (e apiError) VisitCreateTeamSubscriptionResponse(w http.ResponseWriter) error {
-	return e.visit(w)
-}
-func (e apiError) VisitUpdateTeamSubscriptionResponse(w http.ResponseWriter) error {
-	return e.visit(w)
-}
-func (e apiError) VisitDeleteTeamSubscriptionResponse(w http.ResponseWriter) error {
-	return e.visit(w)
-}
+func (e apiError) VisitListMySubscriptionsResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitCreateMySubscriptionResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitUpdateMySubscriptionResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitDeleteMySubscriptionResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitPreviewSubscriptionResponse(w http.ResponseWriter) error  { return e.visit(w) }

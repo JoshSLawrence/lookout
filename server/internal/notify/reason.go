@@ -25,8 +25,8 @@ const (
 	// ReasonTeamRecipient is an extra address a Team owner added to a
 	// Rotation binding's Recipients.
 	ReasonTeamRecipient ReasonKind = "team_recipient"
-	// ReasonSubscription is a matching Subscription: the recipient's own,
-	// or, if the Reason names a Team, one of a Team they're a member of.
+	// ReasonSubscription is one of the recipient's own Subscriptions. It
+	// never names a Team.
 	ReasonSubscription ReasonKind = "subscription"
 	// ReasonOrganizationAdmin is an Organization admin.
 	ReasonOrganizationAdmin ReasonKind = "organization_admin"
@@ -52,10 +52,9 @@ var Reasons = []ReasonKind{
 //
 // It says only what the recipient may know already. TeamName is the Team
 // the path names, which the recipient is a member or Team owner of, or
-// which listed their address. A Reason never names or describes an
-// Account Subscription: its rules belong to its Account alone, and a Team
-// Subscription's to the Team's owners, so the footer says only that one
-// matched.
+// which listed their address. A Reason never names or describes a
+// Subscription: its rules belong to its Account alone, so the footer says
+// only that one matched.
 type Reason struct {
 	Kind     ReasonKind
 	TeamName string
@@ -129,13 +128,7 @@ func (r Reason) view(organization string) reasonView {
 			Advice:  fmt.Sprintf("Ask a Team owner to change the %s Team’s Recipients.", team),
 		}
 	case ReasonSubscription:
-		if team == "" {
-			return reasonView{Because: "because one of your Subscriptions matched it"}
-		}
-		return reasonView{
-			Because: fmt.Sprintf("because a Subscription of the %s Team, which you’re a member of, matched it", team),
-			Advice:  fmt.Sprintf("Ask a Team owner to change the %s Team’s Subscriptions.", team),
-		}
+		return reasonView{Because: "because one of your Subscriptions matched it"}
 	case ReasonOrganizationAdmin:
 		return reasonView{Because: fmt.Sprintf("because you’re an Organization admin of %s", organization)}
 	case ReasonOrganizationDigest:
