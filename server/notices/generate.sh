@@ -17,13 +17,12 @@ command -v go-licenses >/dev/null 2>&1 || {
 }
 
 module="$(go list -m)"
-report="$(go-licenses report ./cmd/lookout --ignore "$module" --template notices/notices.tmpl)"
-
-if grep -q '^License: Unknown$' <<<"$report"; then
-  grep -B1 '^License: Unknown$' <<<"$report" | grep -v -e '^License: ' -e '^--$' >&2
-  echo "go-licenses couldn't identify the licence of the packages above. Check each one's licence by hand before shipping it." >&2
+# go-licenses exits non-zero, naming each package, when it can't identify a
+# licence.
+report="$(go-licenses report ./cmd/lookout --ignore "$module" --template notices/notices.tmpl)" || {
+  echo "go-licenses failed: it couldn't identify the licence of the packages named above, or couldn't load them. Check each one's licence by hand before shipping it, then rerun." >&2
   exit 1
-fi
+}
 
 printf '%s\n' "$report"
 printf '\n%s\n' "================================================================================"

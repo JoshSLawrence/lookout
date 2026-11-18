@@ -61,9 +61,9 @@ colour, type, spacing, components and motion, in light and dark themes.
   - the linters pass (Go, TypeScript, ESLint, Prettier, the OpenAPI spec,
     GitHub Actions workflows, shell scripts and the Helm chart), along with
     the shell helper tests and the Compose hardening checks;
-  - the Go modules and the web app's production dependencies have no known
-    vulnerabilities, and the built images have no fixable high or critical
-    ones;
+  - the code reaches no known vulnerability in the Go modules (govulncheck),
+    and the web app's production dependencies have no known high or
+    critical one (`pnpm audit`);
   - the Go tests and the web unit tests pass;
   - regenerating code from `openapi.yaml` and the SQL queries changes nothing;
   - the API matches its contract (Schemathesis);
@@ -71,6 +71,8 @@ colour, type, spacing, components and motion, in light and dark themes.
   - the commit history contains no secrets.
 
   A pull request that changes only documentation runs just the secret scan.
+  A separate image scan, which isn't a required check, runs Trivy on the
+  built images when they or the lockfiles change, and weekly.
 
 ## Security issues
 

@@ -12,7 +12,6 @@ mise.local.toml
 *.p12
 *.dump
 # A deployment's own Compose files, which hold its hostnames and settings.
-compose.demo.yaml
 compose.override.yaml
 compose.*.local.yaml
 
