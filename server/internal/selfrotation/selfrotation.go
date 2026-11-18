@@ -9,12 +9,13 @@
 //   - Service is what the API uses: each connection's self-rotation status,
 //     and turning self-rotation on or off, which Organization admins can.
 //   - Rotator is what the worker uses: one look at one connection, run by
-//     the CheckArgs job, which the ScheduleArgs job queues. A look works
-//     out which of the app registration's client secrets is the stored
-//     one, removes superseded client secrets that have expired, rotates
-//     the stored one once it's within the Organization default rotation
-//     threshold, and, when Lookout won't rotate it, sends Organization
-//     admins Expiry warnings instead.
+//     the CheckArgs job, which the ScheduleArgs job queues, and so does
+//     each sync of an Entra tenant for its connections that need one
+//     (QueueAfterSync). A look works out which of the app registration's
+//     client secrets is the stored one, removes superseded client secrets
+//     that have expired, rotates the stored one once it's within the
+//     Organization default rotation threshold, and, when Lookout won't
+//     rotate it, sends Organization admins Expiry warnings instead.
 //
 // A rotation creates the client secret with Graph's addPassword, seals it
 // into the database at once, checks that Entra issues tokens for it three
@@ -68,7 +69,9 @@ const (
 	// StatusExpiryUnknown means Lookout can't tell which client secret is
 	// the stored one, so it doesn't rotate it.
 	StatusExpiryUnknown Status = "expiry_unknown"
-	// StatusPending means the worker hasn't looked at it yet.
+	// StatusPending means the worker hasn't looked at it yet, or is
+	// waiting for the first sync of the Entra tenant its app registration
+	// is in.
 	StatusPending Status = "pending"
 	// StatusScheduled means Lookout rotates it when it's due.
 	StatusScheduled Status = "scheduled"

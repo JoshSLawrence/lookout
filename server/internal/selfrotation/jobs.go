@@ -116,3 +116,55 @@ func Due(ctx context.Context, q *dbq.Queries) ([]uuid.UUID, error) {
 	}
 	return ids, nil
 }
+
+// QueueAfterSync queues a look at each connection whose app registration
+// is in the Entra tenant, if the sync that just succeeded may have changed
+// its self-rotation: one the worker hasn't looked at, or that waits for
+// the Entra tenant's first sync; one it found had no Entra connection,
+// such as a Mail connection set up before its Entra tenant was
+// registered; and one whose app registration it didn't mirror at the last
+// look, once the mirror has it. So a new Entra tenant's connections show
+// their self-rotation as soon as its first sync finishes, rather than
+// CheckEvery later. It's for the syncer's OnSynced, which runs in the
+// sync's River job, and queues with that job's client. Outside a job, such
+// as in a test, it queues nothing: the scheduler looks at those waiting
+// for the first sync within ScheduleInterval anyway.
+//
+// A look already queued or running isn't queued again, since CheckArgs is
+// unique while running too. So a look that read the connection before the
+// sync committed, and is still running, gets no second look. If it was
+// waiting for the first sync, it leaves the self-rotation due, and the
+// scheduler looks again within ScheduleInterval; at worst, one that found
+// the app registration not mirrored after a failed first sync, or no
+// Entra connection, stays blocked until its next look, CheckEvery later.
+func QueueAfterSync(q *dbq.Queries) func(ctx context.Context, tenantID uuid.UUID) error {
+	return func(ctx context.Context, tenantID uuid.UUID) error {
+		client, inJob := jobClient(ctx)
+		if !inJob {
+			return nil
+		}
+		ids, err := q.ListSelfRotationsToLookAtAfterSync(ctx, tenantID)
+		if err != nil {
+			return fmt.Errorf("list the self-rotations to look at after the sync: %w", err)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		params := make([]river.InsertManyParams, len(ids))
+		for i, id := range ids {
+			params[i] = river.InsertManyParams{Args: CheckArgs{SelfRotationID: id}}
+		}
+		// A look already queued or running isn't queued again (see above).
+		if _, err := client.InsertMany(ctx, params); err != nil {
+			return fmt.Errorf("queue self-rotation checks: %w", err)
+		}
+		return nil
+	}
+}
+
+// jobClient is the River client of the job ctx belongs to, and whether it
+// belongs to one.
+func jobClient(ctx context.Context) (*river.Client[pgx.Tx], bool) {
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	return client, err == nil
+}

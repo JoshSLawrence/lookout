@@ -2534,7 +2534,9 @@ type SelfRotation struct {
 	//
 	// - `scheduled`: it rotates it once it's within the Organization
 	//   default rotation threshold.
-	// - `pending`: the worker hasn't looked at it yet.
+	// - `pending`: the worker hasn't looked at it yet, or is waiting for
+	//   the first sync of the Entra tenant its app registration is in,
+	//   and looks again once it finishes.
 	// - `disabled`: self-rotation is off, so Lookout sends Organization
 	//   admins Expiry warnings instead.
 	// - `blocked`: Lookout can't create client secrets on the app
@@ -2564,7 +2566,9 @@ type SelfRotationExpiryStatus string
 //
 //   - `scheduled`: it rotates it once it's within the Organization
 //     default rotation threshold.
-//   - `pending`: the worker hasn't looked at it yet.
+//   - `pending`: the worker hasn't looked at it yet, or is waiting for
+//     the first sync of the Entra tenant its app registration is in,
+//     and looks again once it finishes.
 //   - `disabled`: self-rotation is off, so Lookout sends Organization
 //     admins Expiry warnings instead.
 //   - `blocked`: Lookout can't create client secrets on the app
