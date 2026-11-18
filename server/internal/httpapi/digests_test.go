@@ -504,10 +504,11 @@ func TestTeamDigestContents(t *testing.T) {
 	}
 	noSecretValues(t, h, msgs)
 
-	// Day two: nothing happened, and the binding's rotation and cleanup
-	// are no longer coming up, so the digest is empty and isn't sent, but
-	// its period has run.
+	// Day two: nothing happened, the binding's rotation and cleanup are no
+	// longer coming up, and ci, renewed, no longer needs attention, so the
+	// digest is empty and isn't sent, but its period has run.
 	h.exec(`UPDATE binding_client_secrets SET end_at = $2 WHERE key_id = ANY($1)`, []uuid.UUID{cur, sup}, x.Add(300*day))
+	h.exec(`UPDATE client_secrets SET end_at = $2 WHERE key_id = $1`, sc.ciKey, x.Add(300*day))
 	sc.clock.Set(x.Add(day + 3*time.Minute))
 	sent = len(h.mail.Sent())
 	if n := h.sendDigests(h.digests); n != 0 {
@@ -1133,5 +1134,55 @@ func TestDigestNeedsAttention(t *testing.T) {
 		if !found {
 			t.Errorf("an Organization digest doesn't need attention for the paused binding: %v", attentionOf(d))
 		}
+	}
+}
+
+// TestScheduledDigestOfOnlyAttention: a scheduled digest with nothing to
+// count is still sent while something needs attention, since a digest is
+// a report and a binding that keeps failing must keep showing up; once
+// nothing needs attention either, it isn't sent, though its period runs.
+func TestScheduledDigestOfOnlyAttention(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	x, payments := sc.sendAt, o.payments.Id
+	// Nothing coming up, nor needing attention but what the test sets.
+	cur, sup := sc.binding.CurrentClientSecret.KeyId, sc.binding.SupersededClientSecrets[0].KeyId
+	h.exec(`UPDATE binding_client_secrets SET end_at = $2 WHERE key_id = ANY($1)`, []uuid.UUID{cur, sup}, x.Add(300*day))
+	h.exec(`UPDATE client_secrets SET end_at = $2 WHERE key_id = $1`, sc.ciKey, x.Add(300*day))
+
+	// Day one counts the scene's rotation.
+	sc.clock.Set(x.Add(3 * time.Minute))
+	if n := h.sendDigests(h.digests); n != 1 {
+		t.Fatalf("day one: sent %d digests", n)
+	}
+	h.deliverAll()
+
+	// Day two: nothing happened, but the binding is failing.
+	h.exec(`UPDATE rotation_bindings SET failing_since = $2 WHERE id = $1`, sc.binding.Id, x.Add(time.Hour))
+	sc.clock.Set(x.Add(day + 3*time.Minute))
+	sent := len(h.mail.Sent())
+	if n := h.sendDigests(h.digests); n != 1 {
+		t.Fatalf("day two: sent %d digests, want the one whose binding is failing", n)
+	}
+	d := h.lastDigest(notify.KindTeamDigest)
+	if d.Since.Total != 0 || d.Upcoming.Total != 0 || !slices.ContainsFunc(attentionOf(d), func(s string) bool {
+		return strings.HasPrefix(s, "Rotation failing: Contoso HR Portal")
+	}) {
+		t.Errorf("day two: since %d, coming up %d, needs attention %v", d.Since.Total, d.Upcoming.Total, attentionOf(d))
+	}
+	msgs := h.mailSince(sent, "Daily Team digest for Payments")
+	if len(msgs) != 2 {
+		t.Fatalf("day two went to %d people, want Payments' 2 members", len(msgs))
+	}
+	wantMentions(t, msgs[0], "Rotation failing", "Contoso HR Portal", "Nothing to report.")
+
+	// Day three: it's fixed, and nothing else needs attention.
+	h.exec(`UPDATE rotation_bindings SET failing_since = NULL WHERE id = $1`, sc.binding.Id)
+	sc.clock.Set(x.Add(2*day + 3*time.Minute))
+	if n := h.sendDigests(h.digests); n != 0 {
+		t.Errorf("day three: sent %d digests of nothing: %v", n, attentionOf(h.lastDigest(notify.KindTeamDigest)))
+	}
+	if got := h.digestRuns(payments); len(got) != 3 || !strings.HasSuffix(got[1], " sent") || !strings.HasSuffix(got[2], " empty") {
+		t.Errorf("digest periods: %v", got)
 	}
 }

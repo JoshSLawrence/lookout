@@ -2782,7 +2782,7 @@ export interface components {
             timeZone: components["schemas"]["TimeZoneName"];
             /**
              * Format: date-time
-             * @description When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
+             * @description When the next Team digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
              */
             nextDigestAt: string | null;
             /** @description Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin. */
@@ -2803,7 +2803,7 @@ export interface components {
             timeZone: components["schemas"]["TimeZoneName"];
             /**
              * Format: date-time
-             * @description When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
+             * @description When the next Organization digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
              */
             nextDigestAt: string | null;
             /**

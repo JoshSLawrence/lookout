@@ -104,6 +104,11 @@ func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now tim
 	return data, nil
 }
 
+// needsAttention reports whether anything in data needs attention.
+func needsAttention(data notify.DigestData) bool {
+	return data.Attention != nil && len(data.Attention.Items)+data.Attention.More > 0
+}
+
 // attention is what needs someone now, as the state is: Broken, failing
 // and paused Rotation bindings, unmanaged client secrets that have expired
 // or expire before the next digest, and orphaned client secrets left in

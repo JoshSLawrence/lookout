@@ -207,10 +207,12 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("build %s: %w", t.describe, err)
 	}
-	if data.Since.Total == 0 && data.Upcoming.Total == 0 && data.Since.Skipped == 0 {
+	if data.Since.Total == 0 && data.Upcoming.Total == 0 && data.Since.Skipped == 0 && !needsAttention(data) {
 		// An empty digest isn't sent, but its period has run. One that
 		// left out events it couldn't read is sent, so the count of them
-		// isn't lost with the period.
+		// isn't lost with the period, and so is one with nothing to count
+		// but something that needs attention: a digest is a report, and a
+		// Rotation binding that keeps failing keeps showing up.
 		if err := tx.Commit(ctx); err != nil {
 			return false, fmt.Errorf("commit: %w", err)
 		}

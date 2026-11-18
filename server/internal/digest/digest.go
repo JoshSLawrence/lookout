@@ -31,8 +31,10 @@
 // threshold), cleanups (a superseded client secret expiring) and expiries
 // of unmanaged client secrets due before the next digest, each linking to
 // the master list filtered to match. A scheduled digest with nothing in
-// either count section isn't sent, unless it left out events it couldn't
-// read: then it's sent to say so.
+// either count section and nothing that needs attention isn't sent, unless
+// it left out events it couldn't read: then it's sent to say so. One with
+// nothing to count but something that needs attention is sent, so what
+// stays wrong keeps showing up.
 //
 // Periods. A digest is due at each send time of its Schedule. Its period
 // runs from the end of its last period, or from when it was enabled if
