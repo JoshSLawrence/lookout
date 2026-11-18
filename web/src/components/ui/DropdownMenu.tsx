@@ -47,10 +47,13 @@ export function DropdownMenu({
   );
 }
 
-const itemBaseStyles = cx(
-  "flex cursor-pointer gap-2.5 rounded-sm px-2.5 py-1.5 outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-highlighted:bg-surface-2",
+/** An item's box and highlight, with no cursor: not every item does something. */
+const itemBoxStyles = cx(
+  "flex gap-2.5 rounded-sm px-2.5 py-1.5 outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-highlighted:bg-surface-2",
   controlMotion,
 );
+
+const itemBaseStyles = cx(itemBoxStyles, "cursor-pointer");
 
 const itemStyles = cx(itemBaseStyles, "items-center");
 
@@ -135,15 +138,23 @@ export function DropdownMenuExternalLink({
 }
 
 /**
- * A line of text in a menu that isn't an item, such as the running version:
- * a label on the left and its value on the right.
+ * A line of information in a menu, such as the running version: a label on
+ * the left and its value on the right. It's an item that does nothing, so
+ * the arrow keys reach it and a screen reader reads it, "Lookout version
+ * 0.4.1"; choosing it leaves the menu open.
  */
 export function DropdownMenuText({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex justify-between gap-3 px-2.5 pt-1.5 pb-1 text-xs text-fg-3">
-      <span>{label}</span>
-      <span className="text-fg-2">{children}</span>
-    </div>
+    <RadixMenu.Item
+      onSelect={(e) => {
+        e.preventDefault();
+      }}
+      className={cx(itemBoxStyles, "cursor-default items-center justify-between text-xs text-fg-3")}
+    >
+      {/* The space between them is only for the accessible name: flex
+          items ignore it. */}
+      <span>{label}</span> <span className="text-fg-2">{children}</span>
+    </RadixMenu.Item>
   );
 }
 

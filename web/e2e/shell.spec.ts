@@ -214,8 +214,15 @@ for (const colorScheme of ["light", "dark"] as const) {
             "href",
             `https://github.com/JoshSLawrence/lookout-v3/issues/new?template=bug_report.yml&version=${encodeURIComponent(version)}`,
           );
-          await expect(menu).toContainText(`Lookout version${version}`);
           expect(await scrollWidth(page)).toBe(width);
+          expect(await axeViolations(page, '[role="menu"]')).toEqual([]);
+
+          // The arrow keys reach the version, so a screen reader reads it,
+          // highlighted with no loss of contrast.
+          await page.keyboard.press("End");
+          await expect(
+            menu.getByRole("menuitem", { name: `Lookout version ${version}` }),
+          ).toBeFocused();
           expect(await axeViolations(page, '[role="menu"]')).toEqual([]);
 
           await page.keyboard.press("Escape");

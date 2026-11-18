@@ -15,14 +15,15 @@ import {
 /**
  * The top bar's Help menu: links to the Lookout project's documentation,
  * source code and issue tracker, and the running version, which only
- * signed-in people see. It isn't there when the deployment turns the
- * project's links off (LOOKOUT_PROJECT_LINKS=false).
+ * signed-in people see. When the deployment turns the project's links off
+ * (LOOKOUT_PROJECT_LINKS=false), it holds the version alone.
  */
 export function HelpMenu() {
   const meta = useQuery(metaQuery);
   const me = useQuery(meQuery);
-  if (meta.data?.projectLinks !== true) return null;
+  const links = meta.data?.projectLinks === true;
   const version = me.data?.lookoutVersion;
+  if (!links && version === undefined) return null;
 
   return (
     <DropdownMenu
@@ -39,30 +40,34 @@ export function HelpMenu() {
       }
     >
       <DropdownMenuLabel>Help</DropdownMenuLabel>
-      <DropdownMenuExternalLink href={projectLinks.docs} icon={BookOpen}>
-        Documentation
-      </DropdownMenuExternalLink>
-      <DropdownMenuExternalLink href={projectLinks.source} icon={Code}>
-        Source code on GitHub
-      </DropdownMenuExternalLink>
-      <DropdownMenuSeparator />
-      <DropdownMenuExternalLink
-        href={bugReportURL(version)}
-        icon={Bug}
-        description="Opens a public GitHub issue. Leave out names, IDs and URLs."
-      >
-        Report a bug
-      </DropdownMenuExternalLink>
-      <DropdownMenuExternalLink
-        href={projectLinks.security}
-        icon={ShieldAlert}
-        description="Privately, to the maintainers."
-      >
-        Report a security issue
-      </DropdownMenuExternalLink>
+      {links && (
+        <>
+          <DropdownMenuExternalLink href={projectLinks.docs} icon={BookOpen}>
+            Documentation
+          </DropdownMenuExternalLink>
+          <DropdownMenuExternalLink href={projectLinks.source} icon={Code}>
+            Source code on GitHub
+          </DropdownMenuExternalLink>
+          <DropdownMenuSeparator />
+          <DropdownMenuExternalLink
+            href={bugReportURL(version)}
+            icon={Bug}
+            description="Opens a public GitHub issue. Leave out names, IDs and URLs."
+          >
+            Report a bug
+          </DropdownMenuExternalLink>
+          <DropdownMenuExternalLink
+            href={projectLinks.security}
+            icon={ShieldAlert}
+            description="Privately, to the maintainers."
+          >
+            Report a security issue
+          </DropdownMenuExternalLink>
+        </>
+      )}
       {version !== undefined && (
         <>
-          <DropdownMenuSeparator />
+          {links && <DropdownMenuSeparator />}
           <DropdownMenuText label="Lookout version">
             <span className="font-mono">{version}</span>
           </DropdownMenuText>

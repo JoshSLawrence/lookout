@@ -578,7 +578,8 @@ describe("the Help menu", () => {
     );
     const hrefs = within(menu)
       .getAllByRole("menuitem")
-      .map((item) => item.getAttribute("href") ?? "");
+      .map((item) => item.getAttribute("href"))
+      .filter((href) => href !== null);
     expect(hrefs).toHaveLength(4);
     for (const href of hrefs) {
       for (const leak of [
@@ -604,7 +605,9 @@ describe("the Help menu", () => {
     server.use(handlers.getMe(meWithVersion), handlers.getMeta(), handlers.myInvitations());
     renderApp("/account");
     const menu = await openHelpMenu();
-    const items = within(menu).getAllByRole("menuitem");
+    const items = within(menu)
+      .getAllByRole("menuitem")
+      .filter((item) => item.hasAttribute("href"));
     expect(items.map((item) => item.getAttribute("href"))).toEqual([
       projectLinks.docs,
       projectLinks.source,
@@ -623,11 +626,17 @@ describe("the Help menu", () => {
     ).toHaveAccessibleDescription("Opens a public GitHub issue. Leave out names, IDs and URLs.");
   });
 
-  it("shows the running version", async () => {
+  it("shows the running version, which the arrow keys reach", async () => {
     server.use(handlers.getMe(meWithVersion), handlers.getMeta(), handlers.myInvitations());
     renderApp("/account");
     const menu = await openHelpMenu();
-    expect(menu).toHaveTextContent("Lookout version0.4.1");
+    const version = within(menu).getByRole("menuitem", { name: "Lookout version 0.4.1" });
+    // The last item, so a screen reader reads it on the way through.
+    await userEvent.keyboard("{End}");
+    expect(version).toHaveFocus();
+    // Choosing it does nothing, and leaves the menu open.
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("menu", { name: "Help" })).toBeInTheDocument();
   });
 
   it("is in the top bar, not in the phone drawer", async () => {
@@ -644,7 +653,7 @@ describe("the Help menu", () => {
     expect(within(drawer).queryByRole("button", { name: "Help" })).not.toBeInTheDocument();
   });
 
-  it("isn't there when the deployment turns the project's links off", async () => {
+  it("holds only the version when the deployment turns the project's links off", async () => {
     server.use(
       handlers.getMe(meWithVersion),
       handlers.getMeta({ publicBaseUrl: "http://localhost:3000", projectLinks: false }),
@@ -655,6 +664,13 @@ describe("the Help menu", () => {
     await waitFor(() => {
       expect(queryClient.getQueryData(metaQuery.queryKey)).toBeDefined();
     });
-    expect(screen.queryByRole("button", { name: "Help" })).not.toBeInTheDocument();
+    const menu = await openHelpMenu();
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Lookout version 0.4.1"]);
+    expect(within(menu).queryByRole("link")).not.toBeInTheDocument();
+    expect(menu.querySelector("[href]")).toBeNull();
   });
 });
