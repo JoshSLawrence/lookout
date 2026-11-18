@@ -186,7 +186,9 @@ func TestRefreshBudgetReadsTheClockOnceLocked(t *testing.T) {
 	for _, b := range budgets {
 		t.Run(string(b.limit), func(t *testing.T) {
 			subject := uuid.New()
-			early, err := pool.Begin(t.Context())
+			// The early refresh runs in another process: its transaction
+			// stays open while this one's pool takes the others.
+			early, err := dbtest.OtherProcess(t, pool).Begin(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -32,7 +33,9 @@ type DB struct {
 	// `lookout migrate` does.
 	Owner *pgxpool.Pool
 	// App connects as the app role, as api and worker do: it holds only
-	// what Migrate grants it.
+	// what Migrate grants it. It has one connection, unless
+	// EnvAppMaxConns says otherwise, so code that takes a second
+	// connection while it holds one fails the test after AcquireTimeout.
 	App *pgxpool.Pool
 	// AppRole is the app role's name, to pass to db.Migrate.
 	AppRole string
@@ -113,21 +116,35 @@ func New(t testing.TB) *DB {
 		}
 	})
 
-	connect := func(user *url.Userinfo) *pgxpool.Pool {
+	connect := func(user *url.Userinfo, maxConns int32, watchdog *acquireWatchdog) *pgxpool.Pool {
 		t.Helper()
 		c := *u
 		c.User, c.Path = user, "/"+name
-		pool, err := pgxpool.New(ctx, c.String())
+		cfg, err := pgxpool.ParseConfig(c.String())
+		if err != nil {
+			t.Fatalf("open test database: %v", err)
+		}
+		if maxConns > 0 {
+			cfg.MaxConns = maxConns
+		}
+		if watchdog != nil {
+			cfg.ConnConfig.Tracer = watchdog
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
 		if err != nil {
 			t.Fatalf("open test database: %v", err)
 		}
 		// Registered after the drop, so it runs first.
 		t.Cleanup(pool.Close)
+		if watchdog != nil {
+			// Registered last, so it runs before the pool closes.
+			t.Cleanup(watchdog.stop)
+		}
 		return pool
 	}
 
 	// The roles' schema privileges, as the setup SQL grants them.
-	setup := connect(u.User)
+	setup := connect(u.User, 0, nil)
 	for _, stmt := range []string{
 		"REVOKE CREATE ON SCHEMA public FROM PUBLIC",
 		"GRANT USAGE, CREATE ON SCHEMA public TO " + pgx.Identifier{owner}.Sanitize(),
@@ -141,10 +158,53 @@ func New(t testing.TB) *DB {
 	return &DB{
 		Admin:   setup,
 		Name:    name,
-		Owner:   connect(url.UserPassword(owner, ownerPassword)),
-		App:     connect(url.UserPassword(app, appPassword)),
+		Owner:   connect(url.UserPassword(owner, ownerPassword), 0, nil),
+		App:     connect(url.UserPassword(app, appPassword), appMaxConns(t), newAcquireWatchdog(AcquireTimeout, t.Errorf)),
 		AppRole: app,
 	}
+}
+
+// The App pool has DefaultAppMaxConns connections, unless EnvAppMaxConns
+// names another number. One connection finds code that takes a second
+// connection while it holds one, such as a query on the pool inside a
+// transaction: with one connection, that waits for a connection that never
+// comes, where a deployment's pool hangs only under load. The App pool's
+// watchdog fails the test after AcquireTimeout, with the stack of the
+// goroutine that waited. A test that plays another process uses
+// OtherProcess.
+const (
+	EnvAppMaxConns     = "LOOKOUT_TEST_APP_MAX_CONNS"
+	DefaultAppMaxConns = 1
+)
+
+// OtherProcess returns a second pool to pool's database, as the same role,
+// for a test that plays another api or worker process: one that holds a
+// transaction while the code under test runs, say. It has connections of
+// its own, so it works however few connections pool has. It's closed
+// when the test ends.
+func OtherProcess(t testing.TB, pool *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	cfg := pool.Config()
+	cfg.MaxConns = 4
+	other, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("open a second pool to the test database: %v", err)
+	}
+	t.Cleanup(other.Close)
+	return other
+}
+
+func appMaxConns(t testing.TB) int32 {
+	t.Helper()
+	v := os.Getenv(EnvAppMaxConns)
+	if v == "" {
+		return DefaultAppMaxConns
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n < 1 {
+		t.Fatalf("%s is %q: set it to a whole number of connections, 1 or more, or unset it", EnvAppMaxConns, v)
+	}
+	return int32(n)
 }
 
 func randomHex(t testing.TB) string {
