@@ -93,6 +93,18 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 			ORDER BY x.end_at, x.key_id LIMIT 2
 		) s
 		WHERE b.organization_id = @org`,
+		// The Team's app registrations are managed, and most of their client
+		// secrets too, so random expiries may leave it none that has expired
+		// unmanaged: ten of their unmanaged client secrets expired yesterday,
+		// so its summary always counts some.
+		`UPDATE client_secrets SET end_at = now() - interval '1 day'
+		WHERE (app_registration_id, key_id) IN (
+			SELECT s.app_registration_id, s.key_id
+			FROM claims c JOIN client_secrets s ON s.app_registration_id = c.app_registration_id
+			WHERE c.organization_id = @org AND NOT s.superseded AND NOT EXISTS (
+				SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id)
+			ORDER BY s.app_registration_id, s.key_id
+			LIMIT 10)`,
 		// Every fifth binding is paused and every sixth Broken, and every
 		// eleventh unclaimed app registration has an orphaned client
 		// secret, so the filters for what needs attention time lists that
