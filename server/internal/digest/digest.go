@@ -24,9 +24,9 @@
 // left in Entra or deleted from it, from the recorded notification events,
 // once each however many events there were about the same thing. Each
 // count links to where they're listed: the Team's Activity in a Team
-// digest, the audit log filtered to the action and period in an
-// Organization admin's Organization digest, and otherwise the master list,
-// filtered as near as it can be. "Coming up before the next digest" counts
+// digest, or the audit log in an Organization admin's Organization digest,
+// filtered to the count's action and exactly the period (since and until,
+// in UTC), and otherwise the master list, filtered as near as it can be. "Coming up before the next digest" counts
 // the scheduled rotations (a current client secret crossing its rotation
 // threshold), cleanups (a superseded client secret expiring) and expiries
 // of unmanaged client secrets due before the next digest, each linking to

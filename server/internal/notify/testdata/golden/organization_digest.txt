@@ -30,19 +30,19 @@ Rotations 1 · Expired client secrets 1 · Broken bindings 1 · Deleted in
 Entra 1
 
 Rotations:
-https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.rotated&from=2026-11-15&to=2026-11-16
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.rotated&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
 
 Expired client secrets:
 https://lookout.contoso.example/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry
 
 Broken bindings:
-https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.broken&from=2026-11-15&to=2026-11-16
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.broken&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
 
 Deleted in Entra:
-https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.paused&from=2026-11-15&to=2026-11-16
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.paused&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
 
 See the audit log:
-https://lookout.contoso.example/o/contoso/audit?from=2026-11-15&to=2026-11-16
+https://lookout.contoso.example/o/contoso/audit?since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
 
 Lookout couldn’t read 1 more event, so it’s left out. Check the audit
 log:

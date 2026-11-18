@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -130,6 +131,17 @@ func attentionOf(d notify.DigestData) []string {
 		out[i] = it.What + ": " + it.Name + " (" + it.Detail + ")"
 	}
 	return out
+}
+
+// periodQuery is the filters a digest's count of action links to: the
+// action, and exactly the digest's period.
+func periodQuery(d notify.DigestData, action string) string {
+	const ms = "2006-01-02T15:04:05.000Z07:00"
+	return url.Values{
+		"action": {action},
+		"since":  {d.PeriodStart.UTC().Truncate(time.Millisecond).Format(ms)},
+		"until":  {d.PeriodEnd.UTC().Truncate(time.Millisecond).Format(ms)},
+	}.Encode()
 }
 
 // teamActivity is a Team's Activity, where a Team digest links.
@@ -462,8 +474,12 @@ func TestTeamDigestContents(t *testing.T) {
 	// registrations with expired client secrets; coming up, the Team's
 	// app registrations filtered to match.
 	activity := h.teamActivity(payments)
+	actions := map[string]string{
+		"Rotations": "rotation_binding.rotated", "Cleanups": "rotation_binding.cleaned_up", "Rotation failures": "rotation_binding.rotation_failed",
+		"Broken bindings": "rotation_binding.broken", "Deleted in Entra": "rotation_binding.paused",
+	}
 	for _, c := range d.Since.Counts {
-		want := activity
+		want := activity + "&" + periodQuery(d, actions[c.Label])
 		if c.Label == "Expired client secrets" {
 			want = h.base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry&teamId=" + payments.String()
 		}
@@ -933,7 +949,8 @@ func TestTeamDigestFollowsClaims(t *testing.T) {
 	}
 	// Each links to its own Team's Activity.
 	ops := byTeam["Operations"].Since
-	if activity := h.teamActivity(o.ops.Id); ops.ListURL != activity || len(ops.Counts) != 1 || ops.Counts[0].URL != activity {
+	if activity := h.teamActivity(o.ops.Id); ops.ListURL != activity || len(ops.Counts) != 1 ||
+		ops.Counts[0].URL != activity+"&"+periodQuery(byTeam["Operations"], "rotation_binding.rotated") {
 		t.Errorf("Operations' digest links to %q, %+v", ops.ListURL, ops.Counts)
 	}
 }
@@ -1256,4 +1273,60 @@ func TestDigestAttentionRanksConnections(t *testing.T) {
 			t.Errorf("a connection's client secret expiring: %+v", it)
 		}
 	}
+}
+
+// TestTeamDigestCountLinksOpenFilteredActivity follows a Team digest's
+// Rotations count to the Team's Activity, as the page asks the API for it:
+// the count's action, and exactly the digest's period. It lists that
+// count's entries, the rotation in the period, and only them.
+func TestTeamDigestCountLinksOpenFilteredActivity(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	sc.clock.Set(sc.sendAt.Add(3 * time.Minute))
+	if n := h.sendDigests(h.digests); n != 1 {
+		t.Fatalf("sent %d digests", n)
+	}
+	d := h.lastDigest(notify.KindTeamDigest)
+	var link string
+	for _, c := range d.Since.Counts {
+		if c.Label == "Rotations" {
+			link = c.URL
+		}
+	}
+	u, err := url.Parse(link)
+	if err != nil || link == "" {
+		t.Fatalf("the Rotations count links to %q: %v", link, err)
+	}
+	if u.Path != "/o/contoso/teams/"+o.payments.Id.String() || u.Query().Get("tab") != "activity" {
+		t.Fatalf("the Rotations count links to %q, want the Team's Activity", link)
+	}
+	// The page asks for since and until as the API's from and to.
+	q := u.Query()
+	filters := url.Values{"action": {q.Get("action")}, "from": {q.Get("since")}, "to": {q.Get("until")}}
+	res := h.call(o.blake, http.MethodGet, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/activity?"+filters.Encode(), nil)
+	wantStatus(t, res, http.StatusOK)
+	page := decode[apiAuditPage](t, res)
+	if len(page.Entries) == 0 {
+		t.Fatal("the filtered Activity is empty, want the period's rotation")
+	}
+	for _, e := range page.Entries {
+		if e.Action != "rotation_binding.rotated" || e.At.Before(d.PeriodStart) || !e.At.Before(d.PeriodEnd) {
+			t.Errorf("the filtered Activity lists %s at %s, outside the count", e.Action, e.At)
+		}
+	}
+	// Without the filters, it lists more than the rotations.
+	res = h.call(o.blake, http.MethodGet, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/activity", nil)
+	wantStatus(t, res, http.StatusOK)
+	if all := decode[apiAuditPage](t, res); len(all.Entries) <= len(page.Entries) {
+		t.Errorf("the unfiltered Activity has %d entries, the filtered %d", len(all.Entries), len(page.Entries))
+	}
+}
+
+// apiAuditPage is the audit log's or an Activity's page of entries, as far
+// as these tests read it.
+type apiAuditPage struct {
+	Entries []struct {
+		Action string    `json:"action"`
+		At     time.Time `json:"at"`
+	} `json:"entries"`
 }
