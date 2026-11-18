@@ -389,8 +389,18 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 			"unmanaged_expiring_before", now.AddDate(0, 0, *f.UnmanagedExpiringWithinDays))
 	}
 	if f.HasOrphanedAttentionClientSecrets != nil {
+		// attention_orphaned_client_secret_view's definition, applied to
+		// this row: Postgres misjudges the view as a whole, joined to every
+		// app registration, as one row, and compares every pair. Its app
+		// registration conditions apply to a itself, and its orphaned
+		// client secrets are looked up per row, as for
+		// HasOrphanedClientSecrets. TestMasterListOpensWhatTheSummaryCounts
+		// holds the two to the summary, which reads the view.
 		q.add(either(*f.HasOrphanedAttentionClientSecrets, "", "NOT ") +
-			"EXISTS (SELECT 1 FROM attention_orphaned_client_secret_view o WHERE o.app_registration_id = a.id)")
+			"(a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection" +
+			" AND EXISTS (SELECT 1 FROM orphaned_client_secrets o JOIN client_secret_view x" +
+			" ON x.app_registration_id = o.app_registration_id AND x.key_id = o.key_id" +
+			" WHERE o.app_registration_id = a.id AND x.orphaned))")
 	}
 	if f.BindingState != "" {
 		q.add("EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id AND b.state = ANY (@binding_states::text[]))",

@@ -122,6 +122,25 @@ describe("turning the master list's filters into a Subscription", () => {
     ).toEqual(draft);
   });
 
+  it("lists the Overview's filters, which a rule can't express", () => {
+    const draft = draftFromMasterList({
+      hasExpiredUnmanagedClientSecrets: true,
+      unmanagedExpiringWithinDays: 30,
+      hasOrphanedAttentionClientSecrets: false,
+      bindingState: "attention",
+    });
+    expect(draft.unmapped).toEqual([
+      "hasExpiredUnmanagedClientSecrets",
+      "unmanagedExpiringWithinDays",
+      "hasOrphanedAttentionClientSecrets",
+      "bindingState",
+    ]);
+    // It survives the URL.
+    expect(
+      validateSubscriptionDraft(JSON.parse(JSON.stringify(draft)) as Record<string, unknown>),
+    ).toEqual(draft);
+  });
+
   it("says when the name's * or a disagreeing Team filter changes the meaning", () => {
     expect(draftFromMasterList({ name: "a*b", managed: false, claimed: true })).toEqual({
       subscribe: true,

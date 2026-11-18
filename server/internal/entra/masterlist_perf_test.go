@@ -93,6 +93,20 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 			ORDER BY x.end_at, x.key_id LIMIT 2
 		) s
 		WHERE b.organization_id = @org`,
+		// Every fifth binding is paused and every sixth Broken, and every
+		// eleventh unclaimed app registration has an orphaned client
+		// secret, so the filters for what needs attention time lists that
+		// hold some.
+		`UPDATE rotation_bindings SET
+			paused_at = CASE WHEN split_part(key_vault_secret_name, '-', 2)::integer % 5 = 0 THEN now() END,
+			broken_at = CASE WHEN split_part(key_vault_secret_name, '-', 2)::integer % 6 = 0 THEN now() END
+		WHERE organization_id = @org`,
+		`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id)
+		SELECT DISTINCT ON (s.app_registration_id) s.app_registration_id, @org, s.key_id
+		FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org) AS a
+		JOIN client_secrets s ON s.app_registration_id = a.id
+		WHERE a.n % 11 = 0 AND a.n % 7 <> 0
+		ORDER BY s.app_registration_id, s.key_id`,
 	} {
 		if _, err := pool.Exec(ctx, q, pgx.NamedArgs{
 			"org": orgID, "account": accountID, "tenant_wide": tenantWide, "owned_only": ownedOnly, "sp": sp,
@@ -137,6 +151,12 @@ func TestMasterListPerformance(t *testing.T) {
 	var team uuid.UUID
 	if err := pool.QueryRow(ctx, `SELECT id FROM teams WHERE organization_id = $1`, m.OrgID).Scan(&team); err != nil {
 		t.Fatal(err)
+	}
+	// The filters for what needs attention, which the seed gives some of
+	// each, so they time a list that isn't empty.
+	populated := map[string]bool{
+		"has expired unmanaged client secrets": true, "unmanaged expiring within 30 days": true,
+		"has orphaned client secrets needing attention": true, "bindings needing attention": true,
 	}
 	for _, tc := range []struct {
 		name string
@@ -186,6 +206,9 @@ func TestMasterListPerformance(t *testing.T) {
 				}
 			})
 			t.Logf("%d of %d in %s", len(page.Items), page.Total, elapsed)
+			if populated[tc.name] && page.Total == 0 {
+				t.Error("it lists nothing, so this times nothing")
+			}
 			if elapsed > perfBudget {
 				t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
 			}

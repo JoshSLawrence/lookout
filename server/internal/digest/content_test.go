@@ -154,7 +154,7 @@ func TestOrphanListURL(t *testing.T) {
 		want      string
 	}{
 		{"only orphans found", []notify.DigestCount{found}, true,
-			"https://lookout.contoso.example/o/contoso/app-registrations?hasOrphanedAttentionClientSecrets=true&sort=nextExpiry"},
+			"https://lookout.contoso.example/o/contoso/app-registrations?hasOrphanedClientSecrets=true&sort=nextExpiry"},
 		{"an orphan on a connection's app registration, and a rotation", []notify.DigestCount{rotated, found}, true,
 			"https://lookout.contoso.example/o/contoso/teams"},
 		{"an orphan on a claimed app registration, and a rotation", []notify.DigestCount{rotated, found}, false,
@@ -167,5 +167,32 @@ func TestOrphanListURL(t *testing.T) {
 		if got, _ := s.sinceListURL(org, c.counts, teams, c.unclaimed); got != c.want {
 			t.Errorf("%s: links to %q, want %q", c.what, got, c.want)
 		}
+	}
+}
+
+// TestConnectionOrphanSinceLinks: "Orphaned client secrets found" counts
+// orphan_reported events, which include those on a connection's app
+// registration, so a plain member's count and see-everything link open
+// every app registration with an orphaned client secret, not only those
+// Needs attention counts, which leave the connections out: one found on a
+// connection would otherwise open an empty list.
+func TestConnectionOrphanSinceLinks(t *testing.T) {
+	s := &Scheduler{baseURL: "https://lookout.contoso.example"}
+	member := target{orgSlug: "contoso"}
+	const want = "https://lookout.contoso.example/o/contoso/app-registrations?hasOrphanedClientSecrets=true&sort=nextExpiry"
+	var orphans sinceKind
+	for _, k := range sinceKinds {
+		if k.kind == notify.KindOrphanReported {
+			orphans = k
+		}
+	}
+	if got := s.sinceCountURL(member, orphans); got != want {
+		t.Errorf("a member's orphaned client secrets found link to %q, want %q", got, want)
+	}
+	// Found only on the Entra connection's app registration, which no Team
+	// claims.
+	found := []notify.DigestCount{{Label: orphanedCount, Count: 1}}
+	if got, _ := s.sinceListURL(member, found, map[uuid.UUID]bool{}, true); got != want {
+		t.Errorf("a member sees a connection's orphan at %q, want %q", got, want)
 	}
 }
