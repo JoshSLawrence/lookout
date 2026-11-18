@@ -213,12 +213,14 @@ type digestSectionView struct {
 	Heading, Aside string
 	// Any is whether the section has anything to report.
 	Any bool
-	// Pills are its counts, each a link where it has one, and CountLines
-	// the same for the text part, each with its URL.
-	Pills      []pillView
-	CountLines []string
-	// Counts is the counts as one line of text, for the preheader.
-	Counts string
+	// Pills are its counts, each a link where it has one.
+	Pills []pillView
+	// Counts is the counts as one line of text, for the text part and the
+	// preheader, and CountLinks, for the text part, the links of the
+	// counts that link elsewhere than SeeAll, each labelled, so the text
+	// doesn't repeat one URL for every count.
+	Counts     string
+	CountLinks []string
 	// SeeAll links to ListURL; SeeAllText says the same, with the URL, in
 	// the text part.
 	SeeAll     richText
@@ -448,11 +450,9 @@ func newDigestSection(s DigestSection, heading, aside, look string) (digestSecti
 		p.URL = c.URL
 		v.Pills = append(v.Pills, p)
 		counts = append(counts, text)
-		line := text
-		if c.URL != "" {
-			line += ":\n  " + c.URL
+		if c.URL != "" && c.URL != s.ListURL {
+			v.CountLinks = append(v.CountLinks, c.Label+":\n"+c.URL)
 		}
-		v.CountLines = append(v.CountLines, line)
 	}
 	v.Counts = strings.Join(counts, " · ")
 	if v.Any && s.ListURL != "" {

@@ -79,10 +79,16 @@ func TestDigestTemplates(t *testing.T) {
 			t.Errorf("the HTML doesn't have the pill %s", want)
 		}
 	}
-	for _, want := range []string{"Rotations 25:\n  " + activity, "Expired client secrets 1:\n  " + expired, "\nSomething new 1\n"} {
+	// The text part has the counts on one line, then a labelled link only
+	// for a count that links elsewhere than the section's link to see
+	// everything, so it doesn't repeat that one URL for every count.
+	for _, want := range []string{"\nRotations 25 · Expired client secrets 1 · Something new 1\n", "\nExpired client secrets:\n" + expired + "\n"} {
 		if !strings.Contains(msg.Text, want) {
-			t.Errorf("the text doesn't have the count %q:\n%s", want, msg.Text)
+			t.Errorf("the text doesn't have %q:\n%s", want, msg.Text)
 		}
+	}
+	if n := strings.Count(msg.Text, activity); n != 1 {
+		t.Errorf("the text has the Team's Activity link %d times, want once:\n%s", n, msg.Text)
 	}
 	// Then one link to see everything, naming where it goes.
 	if !strings.Contains(msg.HTML, `<a class="lo-link" href="`+activity+`" style="color:#b43b0a;text-decoration:underline;">See the Pay&lt;ments&gt; Team’s Activity</a>.`) ||

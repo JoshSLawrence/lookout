@@ -37,20 +37,12 @@ https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextEx
 Since the last digest
 ---------------------
 Mon 9 Nov – Mon 16 Nov, 09:46 GMT
-Rotations 480:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
-Cleanups 21:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
-Rotation failures 4:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
-Expired client secrets 3:
-  https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasExpiredClientSecrets=true&sort=nextExpiry
-Broken bindings 1:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
-Deleted in Entra 1:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
-Orphaned client secrets found 2:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
+Rotations 480 · Cleanups 21 · Rotation failures 4 · Expired client
+secrets 3 · Broken bindings 1 · Deleted in Entra 1 · Orphaned client
+secrets found 2
+
+Expired client secrets:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasExpiredClientSecrets=true&sort=nextExpiry
 
 See the Payments Team’s Activity:
 https://lookout.contoso.example/o/contoso/teams/1?tab=activity
@@ -62,12 +54,17 @@ https://lookout.contoso.example/o/contoso/teams/1?tab=activity
 Coming up before the next digest
 --------------------------------
 Until Mon 23 Nov, 09:46 GMT
-Scheduled rotations 60:
-  https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&managed=true&sort=nextExpiry
-Cleanups 20:
-  https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=7&managed=true&sort=nextExpiry
-Unmanaged client secrets expiring 6:
-  https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=7&hasUnmanagedClientSecrets=true&sort=nextExpiry
+Scheduled rotations 60 · Cleanups 20 · Unmanaged client secrets expiring
+6
+
+Scheduled rotations:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&managed=true&sort=nextExpiry
+
+Cleanups:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=7&managed=true&sort=nextExpiry
+
+Unmanaged client secrets expiring:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=7&hasUnmanagedClientSecrets=true&sort=nextExpiry
 
 Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&sort=nextExpiry

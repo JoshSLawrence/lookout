@@ -22,12 +22,7 @@ Expires Fri 20 Nov · Client secret expiring · Fabrikam Connector
 Since the last digest
 ---------------------
 Fri 13 Nov – Mon 16 Nov, 09:46 GMT
-Rotations 3:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
-Cleanups 1:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
-Rotation failures 1:
-  https://lookout.contoso.example/o/contoso/teams/1?tab=activity
+Rotations 3 · Cleanups 1 · Rotation failures 1
 
 See the Payments Team’s Activity:
 https://lookout.contoso.example/o/contoso/teams/1?tab=activity
@@ -35,10 +30,13 @@ https://lookout.contoso.example/o/contoso/teams/1?tab=activity
 Coming up before the next digest
 --------------------------------
 Until Mon 23 Nov, 09:46 GMT
-Scheduled rotations 1:
-  https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&managed=true&sort=nextExpiry
-Unmanaged client secrets expiring 1:
-  https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=5&hasUnmanagedClientSecrets=true&sort=nextExpiry
+Scheduled rotations 1 · Unmanaged client secrets expiring 1
+
+Scheduled rotations:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&managed=true&sort=nextExpiry
+
+Unmanaged client secrets expiring:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=5&hasUnmanagedClientSecrets=true&sort=nextExpiry
 
 Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&sort=nextExpiry

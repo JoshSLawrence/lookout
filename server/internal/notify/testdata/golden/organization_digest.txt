@@ -26,14 +26,20 @@ Expired Sun 15 Nov · Client secret expired · Legacy Reporting
 Since the last digest
 ---------------------
 Sun 15 Nov – Mon 16 Nov, 04:46 EST
-Rotations 1:
-  https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.rotated&from=2026-11-15&to=2026-11-16
-Expired client secrets 1:
-  https://lookout.contoso.example/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry
-Broken bindings 1:
-  https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.broken&from=2026-11-15&to=2026-11-16
-Deleted in Entra 1:
-  https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.paused&from=2026-11-15&to=2026-11-16
+Rotations 1 · Expired client secrets 1 · Broken bindings 1 · Deleted in
+Entra 1
+
+Rotations:
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.rotated&from=2026-11-15&to=2026-11-16
+
+Expired client secrets:
+https://lookout.contoso.example/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry
+
+Broken bindings:
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.broken&from=2026-11-15&to=2026-11-16
+
+Deleted in Entra:
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.paused&from=2026-11-15&to=2026-11-16
 
 See the audit log:
 https://lookout.contoso.example/o/contoso/audit?from=2026-11-15&to=2026-11-16
@@ -45,8 +51,10 @@ https://lookout.contoso.example/o/contoso/audit
 Coming up before the next digest
 --------------------------------
 Until Tue 17 Nov, 04:46 EST
-Cleanups 1:
-  https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&managed=true&sort=nextExpiry
+Cleanups 1
+
+Cleanups:
+https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&managed=true&sort=nextExpiry
 
 Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry
