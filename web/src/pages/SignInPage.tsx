@@ -4,7 +4,8 @@ import { LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { metaQuery } from "../api/queries";
-import { Callout, buttonStyles, cx } from "../components/ui";
+import { Callout, buttonStyles, cx, linkStyles } from "../components/ui";
+import { bugReportURL, projectLinks } from "../projectLinks";
 import { signInURL } from "../signIn";
 import { signInErrorMessage } from "../signInErrors";
 
@@ -64,9 +65,28 @@ export function SignInPage() {
       <a href={signInURL(returnTo)} className={cx(buttonStyles("primary"), "mt-6 w-full")}>
         Sign in with Microsoft
       </a>
-      {meta.isSuccess && (
-        <p className="mt-6 border-t border-border pt-4 text-xs text-fg-3">
-          Server version <span className="font-mono text-fg-2">{meta.data.version}</span>
+      {/* No version here: it's for signed-in people only, in the Help menu. */}
+      {meta.data?.projectLinks === true && (
+        // Flex items, so no link's underline runs on under the space before
+        // its hidden text.
+        <p className="mt-6 flex flex-wrap gap-1.5 border-t border-border pt-4 text-xs text-fg-3">
+          <a
+            href={projectLinks.source}
+            target="_blank"
+            rel="noreferrer noopener"
+            className={linkStyles}
+          >
+            Source code <span className="sr-only">(opens in a new tab)</span>
+          </a>
+          <span aria-hidden>·</span>
+          <a
+            href={bugReportURL(undefined)}
+            target="_blank"
+            rel="noreferrer noopener"
+            className={linkStyles}
+          >
+            Report a bug <span className="sr-only">(opens in a new tab)</span>
+          </a>
         </p>
       )}
     </Centred>

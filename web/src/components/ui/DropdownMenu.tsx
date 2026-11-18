@@ -1,6 +1,6 @@
-import { Check, type LucideIcon } from "lucide-react";
+import { Check, ExternalLink, type LucideIcon } from "lucide-react";
 import { DropdownMenu as RadixMenu } from "radix-ui";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { controlMotion, cx } from "./styles";
 
@@ -47,10 +47,12 @@ export function DropdownMenu({
   );
 }
 
-const itemStyles = cx(
-  "flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-1.5 outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-highlighted:bg-surface-2",
+const itemBaseStyles = cx(
+  "flex cursor-pointer gap-2.5 rounded-sm px-2.5 py-1.5 outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-highlighted:bg-surface-2",
   controlMotion,
 );
+
+const itemStyles = cx(itemBaseStyles, "items-center");
 
 /**
  * One item in a DropdownMenu. Danger is for an item that removes something.
@@ -88,6 +90,60 @@ export function DropdownMenuItem({
         </>
       )}
     </RadixMenu.Item>
+  );
+}
+
+/**
+ * An item that opens a page on another site in a new tab, such as the
+ * project's documentation. It sends no Referer, and the page it opens can't
+ * reach back to Lookout. A description, if given, is a second, quieter line
+ * that screen readers announce as the item's description.
+ */
+export function DropdownMenuExternalLink({
+  href,
+  icon: Icon,
+  description,
+  children,
+}: {
+  href: string;
+  icon: LucideIcon;
+  description?: string;
+  children: ReactNode;
+}) {
+  const descriptionId = useId();
+  return (
+    <RadixMenu.Item asChild className={cx(itemBaseStyles, "items-start text-fg")}>
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer noopener"
+        aria-describedby={description === undefined ? undefined : descriptionId}
+      >
+        <Icon aria-hidden size={15} className="mt-0.5 shrink-0 text-fg-3" />
+        <span className="min-w-0">
+          {children} <span className="sr-only">(opens in a new tab)</span>
+          {description !== undefined && (
+            <span id={descriptionId} aria-hidden className="block text-xs text-fg-3">
+              {description}
+            </span>
+          )}
+        </span>
+        <ExternalLink aria-hidden size={13} className="mt-[3px] ml-auto shrink-0 text-fg-3" />
+      </a>
+    </RadixMenu.Item>
+  );
+}
+
+/**
+ * A line of text in a menu that isn't an item, such as the running version:
+ * a label on the left and its value on the right.
+ */
+export function DropdownMenuText({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex justify-between gap-3 px-2.5 pt-1.5 pb-1 text-xs text-fg-3">
+      <span>{label}</span>
+      <span className="text-fg-2">{children}</span>
+    </div>
   );
 }
 

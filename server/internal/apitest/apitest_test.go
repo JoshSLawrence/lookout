@@ -35,7 +35,7 @@ func run(t *testing.T, h http.Handler, method, path string) *recorder {
 }
 
 func TestValidResponsePasses(t *testing.T) {
-	rec := run(t, respond(http.StatusOK, "application/json", `{"version":"1.2.3","publicBaseUrl":"https://lookout.contoso.example"}`), http.MethodGet, "/api/v1/meta")
+	rec := run(t, respond(http.StatusOK, "application/json", `{"publicBaseUrl":"https://lookout.contoso.example","projectLinks":true}`), http.MethodGet, "/api/v1/meta")
 	if len(rec.errs) != 0 {
 		t.Fatalf("valid response was rejected: %v", rec.errs)
 	}
@@ -49,11 +49,11 @@ func TestWrongResponsesFail(t *testing.T) {
 		body        string
 		want        string
 	}{
-		{"wrong type", http.StatusOK, "application/json", `{"version":42,"publicBaseUrl":"https://lookout.contoso.example"}`, "response 200"},
+		{"wrong type", http.StatusOK, "application/json", `{"publicBaseUrl":"https://lookout.contoso.example","projectLinks":"yes"}`, "response 200"},
 		{"missing required field", http.StatusOK, "application/json", `{}`, "response 200"},
-		{"undocumented field", http.StatusOK, "application/json", `{"version":"1","publicBaseUrl":"https://lookout.contoso.example","extra":true}`, "response 200"},
-		{"empty version", http.StatusOK, "application/json", `{"version":"","publicBaseUrl":"https://lookout.contoso.example"}`, "response 200"},
-		{"undocumented status", http.StatusCreated, "application/json", `{"version":"1","publicBaseUrl":"https://lookout.contoso.example"}`, "response 201"},
+		{"undocumented field", http.StatusOK, "application/json", `{"version":"1","publicBaseUrl":"https://lookout.contoso.example","projectLinks":true}`, "response 200"},
+		{"empty public base URL", http.StatusOK, "application/json", `{"publicBaseUrl":"","projectLinks":true}`, "response 200"},
+		{"undocumented status", http.StatusCreated, "application/json", `{"publicBaseUrl":"https://lookout.contoso.example","projectLinks":true}`, "response 201"},
 		{"wrong content type", http.StatusOK, "text/plain", `version 1`, "response 200"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestHTMLResponsesAreValidated(t *testing.T) {
 }
 
 func TestUndocumentedRequestFails(t *testing.T) {
-	ok := respond(http.StatusOK, "application/json", `{"version":"1","publicBaseUrl":"https://lookout.contoso.example"}`)
+	ok := respond(http.StatusOK, "application/json", `{"publicBaseUrl":"https://lookout.contoso.example","projectLinks":true}`)
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/nope"},
 		{http.MethodPost, "/api/v1/meta"},

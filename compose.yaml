@@ -21,6 +21,8 @@ x-server: &server
     # is true: only for a throwaway demo, since anyone can sign in.
     LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST: ${LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST:-}
     LOOKOUT_LOG_LEVEL: ${LOOKOUT_LOG_LEVEL:-info}
+    # false hides the web app's links to the Lookout project.
+    LOOKOUT_PROJECT_LINKS: ${LOOKOUT_PROJECT_LINKS:-true}
     # Where the browser opens Lookout: the web container's published port.
     LOOKOUT_PUBLIC_BASE_URL: ${LOOKOUT_PUBLIC_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT:-8080}}
     # Empty means the default: in fake mode, the seeded fake Platform operator.

@@ -89,3 +89,34 @@ func TestLoadNeverEchoesDatabaseURL(t *testing.T) {
 		t.Errorf("error leaks the database password: %v", err)
 	}
 }
+
+// LOOKOUT_PROJECT_LINKS hides the web app's links to the Lookout project.
+// They show by default, and every command checks the setting.
+func TestProjectLinks(t *testing.T) {
+	loaders := map[string]func(func(string) string) (config.Config, error){
+		"load": config.Load, "migrate": config.LoadMigrate, "api": config.LoadAPI, "worker": config.LoadWorker,
+	}
+	base := map[string]string{
+		config.EnvDatabaseURL:        validDB,
+		config.EnvMigrateDatabaseURL: validDB,
+		config.EnvAzure:              "fake",
+	}
+	for name, load := range loaders {
+		t.Run(name, func(t *testing.T) {
+			for value, want := range map[string]bool{"": true, "true": true, "TRUE": true, " false ": false, "False": false} {
+				cfg, err := load(env(with(base, config.EnvProjectLinks, value)))
+				if err != nil {
+					t.Fatalf("%s=%q: %v", config.EnvProjectLinks, value, err)
+				}
+				if cfg.ProjectLinks != want {
+					t.Errorf("%s=%q: ProjectLinks = %t, want %t", config.EnvProjectLinks, value, cfg.ProjectLinks, want)
+				}
+			}
+			_, err := load(env(with(base, config.EnvProjectLinks, "no")))
+			want := `LOOKOUT_PROJECT_LINKS must be true or false, got "no": set it to false to hide the links to the Lookout project, or unset it`
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s=no: %v, want an error saying %q", config.EnvProjectLinks, err, want)
+			}
+		})
+	}
+}

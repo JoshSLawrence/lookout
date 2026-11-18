@@ -42,6 +42,7 @@ func (s *Server) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetMe
 		Organizations:           orgs,
 		DefaultOrganizationSlug: defaultSlug,
 		CsrfToken:               sess.CSRFToken,
+		LookoutVersion:          s.Version,
 	}, nil
 }
 

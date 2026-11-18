@@ -24,6 +24,18 @@ func TestGetMeWithoutSessionIsUnauthorized(t *testing.T) {
 	}
 }
 
+// The running version is for signed-in Accounts only; GET /api/v1/meta,
+// which anyone may call, leaves it out.
+func TestGetMeReportsTheVersion(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	wantStatus(t, h.signIn(h.client, "operator"), http.StatusFound)
+	me, res := h.me(h.client)
+	wantStatus(t, res, http.StatusOK)
+	if me.LookoutVersion != "1.2.3" {
+		t.Errorf("lookoutVersion = %q, want 1.2.3", me.LookoutVersion)
+	}
+}
+
 func TestSignOutRequiresTheCSRFToken(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	wantStatus(t, h.signIn(h.client, "operator"), http.StatusFound)

@@ -193,6 +193,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	httpapi.Register(mux, &httpapi.Server{
 		Version:        version.Version,
+		ProjectLinks:   cfg.ProjectLinks,
 		Log:            log,
 		PublicBaseURL:  cfg.PublicBaseURL,
 		SignInClientID: signInClientID,

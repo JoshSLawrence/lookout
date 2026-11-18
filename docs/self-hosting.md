@@ -99,8 +99,9 @@ to anyone who reaches it, so never put one behind either, and never expose
 ### Server settings
 
 "Commands" says which of `api`, `worker` and `migrate` use a setting. Every
-command checks `LOOKOUT_AZURE`, `LOOKOUT_LOG_LEVEL`, both listen addresses
-and `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES`, even one it doesn't use, and ignores
+command checks `LOOKOUT_AZURE`, `LOOKOUT_LOG_LEVEL`, both listen addresses,
+`LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` and `LOOKOUT_PROJECT_LINKS`, even one it
+doesn't use, and ignores
 the settings it doesn't check. `migrate` reads `LOOKOUT_MIGRATE_DATABASE_URL`
 and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 
@@ -122,6 +123,7 @@ and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 | `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections and Mail connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR`      | `api`, `worker`        | No; fake mode only                               | `localhost:1025` (`mailpit:1025` in Compose)         | No      | The SMTP server, normally Mailpit, that fake mode delivers notification email to instead of Graph. Real mode ignores it: each Organization's Mail connection sends through Graph. |
 | `LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST` | `api`, `worker`       | No; fake mode only                               | `false`                                              | No      | `true` lets fake mode run with a `LOOKOUT_PUBLIC_BASE_URL` other than `localhost` or a loopback address, where anyone who reaches it can sign in. Only for a throwaway demo with no real data. |
+| `LOOKOUT_PROJECT_LINKS`            | `api`                  | No                                               | `true`                                               | No      | `false` hides the web app's links to the Lookout project: the Help menu's Documentation, Source code on GitHub, Report a bug and Report a security issue, and the sign-in page's Source code and Report a bug. Signed-in people still see the running version in the Help menu. The bug link carries only the Lookout version, never anything about your deployment. |
 
 **`_FILE` variants.** For the four settings that hold secrets, set either the
 variable or its `_FILE` variant, never both. A `_FILE` variant names a file
@@ -1091,7 +1093,9 @@ back, restore the backup from step 2.
 
 The old `api` and `worker` keep running while `migrate` runs, unless a
 release's notes, or a section below, say to stop them first. `api` and `worker` refuse to start
-until `migrate` has run. `GET /api/v1/meta` returns the running version.
+until `migrate` has run. Signed in, the Help menu at the top right shows the
+running version; each command also logs it as it starts. It isn't shown to
+anyone who isn't signed in.
 
 ### Upgrading to key check values
 

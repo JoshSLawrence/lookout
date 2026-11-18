@@ -46,6 +46,9 @@ config:
   # LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES: Key Vault DNS suffixes for sovereign
   # clouds, besides vault.azure.net.
   keyVaultExtraSuffixes: ""
+  # LOOKOUT_PROJECT_LINKS: false hides the web app's links to the Lookout
+  # project: its documentation, source code and issue tracker.
+  projectLinks: true
   # LOOKOUT_FAKE_MAIL_SMTP_ADDR: where fake mode delivers email, host:port.
   # Fake mode only; there, the NetworkPolicies let api and worker reach its
   # port.
