@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw/http";
 import { describe, expect, it } from "vitest";
 
 import type { AccountSummary, Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
-import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, fabrikam, handlers, summary, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -52,6 +53,7 @@ const everyone = { accounts: [account(avery), account(blake), account(dana)] };
 function teamPageExtras() {
   return [
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    handlers.appRegistrationSummary(summary()),
     handlers.teamDigest({
       cadence: "weekly",
       time: "08:00",
@@ -560,6 +562,117 @@ describe("Teams", () => {
     expect(apps).toHaveFocus();
     expect(apps).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("status")).toHaveTextContent("0 app registrations.");
+  });
+
+  /** Serves Payments' Team page, with its counts from the handler given. */
+  function serveTeamPage(counts: Parameters<typeof server.use>[number]) {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.entraTenants({ entraTenants: [] }),
+      ...teamPageExtras(),
+    );
+    // Used last, so it comes first.
+    server.use(counts);
+  }
+
+  /** The Team page's At a glance, as term and value pairs, once its counts load. */
+  async function atAGlance() {
+    const card = await screen.findByRole("region", { name: "At a glance" });
+    await waitFor(() => {
+      expect(within(card).queryByText("Loading…")).toBeNull();
+    });
+    return {
+      card,
+      rows: within(card)
+        .getAllByRole("term")
+        .map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),
+    };
+  }
+
+  it("shows the Team in numbers, from one count of its own", async () => {
+    const asked: URLSearchParams[] = [];
+    serveTeamPage(
+      handlers.appRegistrationSummary(
+        summary({
+          clientSecrets: {
+            total: 73,
+            expiredUnmanaged: 14,
+            expiringUnmanaged: 3,
+            unmanagedActive: 20,
+          },
+          appRegistrations: { total: 27, withExpiredUnmanaged: 9, withExpiringUnmanaged: 2 },
+        }),
+        (r) => asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+
+    const { card, rows } = await atAGlance();
+    expect(rows).toEqual([
+      ["Members", "2"],
+      ["Claimed app registrations", "27"],
+      ["Expired client secrets", "14 · 19% of 73 client secrets, many"],
+      ["Expiring within 30 days", "3"],
+      ["Unmanaged client secrets", "20"],
+      ["Created", expect.any(String)],
+    ]);
+    expect(asked.map(String)).toEqual([`teamId=${payments.id}&expiringWithinDays=30`]);
+
+    // 14 of 73 is 19%: Many, in red with the octagon, and the words say so too.
+    const expired = within(card).getByRole("link", { name: /^14 expired client secrets/ });
+    expect(expired).toHaveAccessibleName(
+      "14 expired client secrets, 19% of 73, many, on 9 app registrations",
+    );
+    expect(expired).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations?teamId=${payments.id}&hasExpiredUnmanagedClientSecrets=true`,
+    );
+    expect(expired.querySelector(".text-danger-soft-fg, .bg-danger-soft")).not.toBeNull();
+    expect(
+      within(card).getByRole("link", { name: /^3 client secrets expiring within 30 days/ }),
+    ).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations?teamId=${payments.id}&unmanagedExpiringWithinDays=30&sort=nextExpiry`,
+    );
+  });
+
+  it("shows a Team with nothing expired as a plain 0", async () => {
+    serveTeamPage(
+      handlers.appRegistrationSummary(
+        summary({ clientSecrets: { total: 44 }, appRegistrations: { total: 18 } }),
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const { card, rows } = await atAGlance();
+    expect(rows.slice(1, 5)).toEqual([
+      ["Claimed app registrations", "18"],
+      ["Expired client secrets", "0"],
+      ["Expiring within 30 days", "0"],
+      ["Unmanaged client secrets", "0"],
+    ]);
+    expect(within(card).queryByRole("link")).toBeNull();
+  });
+
+  it("shows a dash for each count it couldn't get", async () => {
+    serveTeamPage(
+      http.get("*/api/v1/orgs/:orgSlug/app-registration-summary", () =>
+        HttpResponse.json(
+          { code: "bad_request", message: "That Team isn't valid." },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const { rows } = await atAGlance();
+    expect(rows.slice(1, 5).map(([, value]) => value)).toEqual([
+      "–Couldn’t count them",
+      "–Couldn’t count them",
+      "–Couldn’t count them",
+      "–Couldn’t count them",
+    ]);
   });
 
   it("previews a Team ownership transfer, then applies it", async () => {

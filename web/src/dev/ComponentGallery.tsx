@@ -28,8 +28,10 @@ import {
   Radio,
   Section,
   Select,
+  SeverityCount,
   Skeleton,
   SkeletonRows,
+  StatCard,
   TabCount,
   TabNav,
   Table,
@@ -76,6 +78,7 @@ export function ComponentGallery() {
       <Overlays />
       <Layouts />
       <Cards />
+      <StatCards />
     </main>
   );
 }
@@ -530,6 +533,76 @@ function Cards() {
           <span className="text-sm text-fg-2">Avatars: md and sm</span>
         </div>
       </div>
+    </Section>
+  );
+}
+
+/** Where the stat cards link: the master list, as on the Overview. */
+const statLink = { to: "/o/$orgSlug/app-registrations", params: { orgSlug: "contoso" } } as const;
+
+function StatCards() {
+  return (
+    <Section
+      title="Stat cards"
+      description="A count linking to its list. Coloured by severity, an icon, a bar, a Pill and the total say it too. Plain, loading and failed."
+    >
+      <ul className="grid grid-cols-2 gap-3 min-[1180px]:grid-cols-4">
+        <StatCard
+          label="None"
+          count={0}
+          detail="of 1,012 client secrets"
+          tone={{ severity: "none", pill: "None", share: 0 }}
+          link={statLink}
+        />
+        <StatCard
+          label="Some"
+          count={10}
+          detail="of 1,012 client secrets, on 8 app registrations"
+          tone={{ severity: "some", pill: "Some · <1%", share: 10 / 1012 }}
+          link={statLink}
+        />
+        <StatCard
+          label="Many"
+          count={312}
+          detail="of 1,012 client secrets, on 97 app registrations"
+          tone={{ severity: "many", pill: "Many · 31%", share: 312 / 1012 }}
+          link={statLink}
+        />
+        <StatCard
+          label="Small total"
+          count={1}
+          detail="of 2 client secrets, on 1 app registration"
+          tone={{ severity: "some", pill: "Some · 50%", share: 1 / 2 }}
+          link={statLink}
+        />
+        <StatCard
+          label="Any is bad"
+          count={2}
+          detail="of 86 Rotation bindings, on 2 app registrations"
+          tone={{ severity: "many", pill: "1 Broken · 1 failing", share: 2 / 86 }}
+          link={statLink}
+        />
+        <StatCard label="No total" count={0} detail="No client secrets yet" link={statLink} />
+        <StatCard
+          label="Plain"
+          count={655}
+          detail="65% of 1,012. No Rotation binding"
+          link={statLink}
+        />
+        <StatCard
+          label="Plain, truncated"
+          count="100+"
+          detail="Waiting for your decision"
+          link={statLink}
+        />
+        <StatCard label="Loading" count={undefined} link={statLink} />
+        <StatCard label="Failed" count={undefined} failed link={statLink} />
+      </ul>
+      <Demo label="in a table">
+        <SeverityCount count={0} severity="none" share="0%" of="73 client secrets" />
+        <SeverityCount count={4} severity="some" share="5%" of="73 client secrets" />
+        <SeverityCount count={14} severity="many" share="19%" of="73 client secrets" />
+      </Demo>
     </Section>
   );
 }

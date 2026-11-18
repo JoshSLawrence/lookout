@@ -142,6 +142,41 @@ export const testMeWithOrgs: Me = {
   defaultOrganizationSlug: "contoso",
 };
 
+type AppRegistrationSummary = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/app-registration-summary",
+  "get",
+  200
+>;
+
+/** An app registration summary with nothing in it, and with what's given instead. */
+export function summary(
+  counts: {
+    [K in keyof AppRegistrationSummary]?: Partial<AppRegistrationSummary[K]>;
+  } = {},
+): AppRegistrationSummary {
+  return {
+    clientSecrets: {
+      total: 0,
+      expiredUnmanaged: 0,
+      expiringUnmanaged: 0,
+      unmanagedActive: 0,
+      orphaned: 0,
+      ...counts.clientSecrets,
+    },
+    appRegistrations: {
+      total: 0,
+      unmanaged: 0,
+      withExpiredUnmanaged: 0,
+      withExpiringUnmanaged: 0,
+      withOrphaned: 0,
+      withBindingAttention: 0,
+      ...counts.appRegistrations,
+    },
+    rotationBindings: { total: 0, broken: 0, failing: 0, paused: 0, ...counts.rotationBindings },
+    entraTenants: { total: 0, ...counts.entraTenants },
+  };
+}
+
 const unauthorized: ResponseBody<"/api/v1/me", "get", 401> = {
   code: "unauthorized",
   message: "You're not signed in, or your session has ended. Sign in and try again.",
@@ -507,6 +542,11 @@ export const handlers = {
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations", "get", 200>,
     onRequest?: (r: Request) => void,
   ) => json("get", "/api/v1/orgs/{orgSlug}/app-registrations", 200, body, onRequest),
+
+  appRegistrationSummary: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registration-summary", "get", 200>,
+    onRequest?: (r: Request) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/app-registration-summary", 200, body, onRequest),
 
   appRegistration: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", "get", 200>,

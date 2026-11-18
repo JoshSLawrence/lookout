@@ -826,6 +826,29 @@ export const appRegistrationCountQuery = (orgSlug: string, filters: AppRegistrat
     retry: retryTransient,
   });
 
+/** How many days ahead the Overview and the Team page count a client secret as expiring. */
+export const expiringWithinDays = 30;
+
+/**
+ * What the Overview counts, in the whole Organization or, with teamId, in
+ * the app registrations the Team claims: client secrets, app registrations
+ * and Rotation bindings, with expiring meaning within expiringWithinDays.
+ * Its key is under app-registrations, so whatever refreshes the master
+ * list's counts refreshes it too.
+ */
+export const appRegistrationSummaryQuery = (orgSlug: string, { teamId }: { teamId?: string }) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "app-registrations", "summary", { teamId }],
+    queryFn: async () =>
+      unwrap(
+        "Counting what needs attention",
+        await api.GET("/api/v1/orgs/{orgSlug}/app-registration-summary", {
+          params: { path: { orgSlug }, query: { teamId, expiringWithinDays } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
 export const appRegistrationQuery = (orgSlug: string, appRegistrationId: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "app-registrations", appRegistrationId],

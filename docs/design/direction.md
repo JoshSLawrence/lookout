@@ -52,7 +52,8 @@ Notes:
 
 - `--accent` light is orange-700, not the current orange-600: white text on orange-600 is 3.56:1 and fails AA. Dark mode flips to orange-400 with near-black text, which is both higher contrast (8.5:1) and reads as modern.
 - The brand mark keeps its own four colours (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`), only for the mark. In dark mode they're 10% less saturated (HSL), so the tile doesn't glow.
-- Red is reserved for "expires in < 7 days", destructive actions and errors. Amber for "< 30 days", pending, superseded-awaiting-cleanup. Green for Managed/Active/Sent. Blue for Lookout's own connections. Grey for Unmanaged and counts.
+- Red is reserved for "expires in < 7 days", a Many severity, destructive actions and errors. Amber for "< 30 days", a Some severity, pending, superseded-awaiting-cleanup. Green for Managed/Active/Sent and a None severity. Blue for Lookout's own connections. Grey for Unmanaged and counts.
+- A severity figure (a stat card's number, icon and bar, §3) uses `--success-soft-fg`, `--warning-soft-fg` or `--danger-soft-fg` straight on `--surface`, with no soft fill. On `--surface` / `--surface-2` (hover) they are 7.1 / 6.4 (success), 6.8 / 6.1 (warning) and 8.3 / 7.4 (danger) in light, and 12.6 / 11.5, 12.3 / 11.2 and 9.3 / 8.5 in dark; the bar against its `--surface-3` track is 5.6:1 or better.
 
 ### 2.2 Typography
 
@@ -148,6 +149,16 @@ Inline notice with tone (`info`, `warning`, `danger`, `success`), 16px icon, md 
 ### Empty states
 
 Dashed border, lg radius, centred: 28px icon, 14px/600 title, one sentence, optional primary-small action. Variants for "nothing yet" (with action) and "nothing matches" (with Clear filters).
+
+### Stat cards
+
+`StatCard`: one count that links to the list behind it, as on the Overview. A card is `--surface`, border, lg radius, 16px padding, `--surface-2` and `--border-strong` on hover: a 12px/500 `--fg-3` label, the count at 28/32 600 `tabular-nums`, and a 12px `--fg-2` detail line at the bottom. Four across from 1180px, two below.
+
+- **Plain** cards (coverage and workload: App registrations, Unmanaged app registrations, Unmanaged client secrets, Requests) are uncoloured, and give a share as text in the detail ("36% of 412. No Team has claimed them").
+- **Severity** cards (Needs attention) colour the count by the proportion rule in `web/src/severity.ts`: **None** at 0 (success, circle-check), **Many** at 10% or more of the total and at least 3 (danger, octagon), and **Some** otherwise (warning, triangle). With no total, nothing is coloured. Some cards set their own: any Broken or failing Rotation binding is Many, and orphaned client secrets are never more than Some. Under the count, a 4px bar of the share (`aria-hidden`, on a `--surface-3` track, at least 3% wide when above 0), then a dotted `Pill` with the word and the share ("Many · 31%", "<1%" under 1%, never "100%" unless it's all of them), then the total in the detail ("of 1,012 client secrets, on 97 app registrations"). Colour is never the only signal: the icon's shape, the word, the share and the total say it too, and the link's accessible name says it in one sentence, label first.
+- The count counts the unit its label names; where that differs from the list it opens, which has one row per app registration, the detail says how many app registrations that is.
+- Loading shows skeleton blocks; a count that failed shows a dash with "Couldn't count them" for screen readers, and the page says why once in an `ErrorAlert`, not on each card.
+- In a table or a definition list, `SeverityCount` shows the same severity as a `Pill` with the icon in place of the dot ("14 · 19%"), and 0 as a plain 0.
 
 ### Loading
 

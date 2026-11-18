@@ -14,7 +14,9 @@ import {
 import {
   addTeamMember,
   appRegistrationCountQuery,
+  appRegistrationSummaryQuery,
   deleteTeam,
+  expiringWithinDays,
   meQuery,
   orgQuery,
   removeTeamMember,
@@ -27,6 +29,7 @@ import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
+import { CountValue, ExpiredCount, ExpiringCount } from "../../components/TeamCounts";
 import {
   Avatar,
   Button,
@@ -45,7 +48,6 @@ import {
   PageHeader,
   Pill,
   Select,
-  Skeleton,
   SkeletonRows,
   Table,
   Tabs,
@@ -380,56 +382,32 @@ function TeamOwners({ team }: { team: Team }) {
   );
 }
 
-/** A count for At a glance, with a placeholder while it loads. */
-function GlanceCount({ count, failed }: { count: number | undefined; failed: boolean }) {
-  if (count !== undefined) return <>{count.toLocaleString()}</>;
-  if (failed) {
-    return (
-      <>
-        <span aria-hidden>–</span>
-        <span className="sr-only">Couldn’t count them</span>
-      </>
-    );
-  }
-  return (
-    <>
-      <span className="inline-flex align-middle">
-        <Skeleton className="h-3.5 w-6" />
-      </span>
-      <span className="sr-only">Loading…</span>
-    </>
-  );
-}
-
-/** The Team in numbers, for the rail. */
+/**
+ * The Team in numbers, for the rail: one count of its claimed app
+ * registrations, as Your Teams on the Overview shows it. Expired client
+ * secrets are toned by their share of all the Team's client secrets.
+ */
 function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
-  const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId: team.id }));
-  const expiring = useQuery(
-    appRegistrationCountQuery(orgSlug, { teamId: team.id, expiringWithinDays: 30 }),
-  );
-  const unmanaged = useQuery(
-    appRegistrationCountQuery(orgSlug, { teamId: team.id, hasUnmanagedClientSecrets: true }),
-  );
+  const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
+  const s = summary.data;
+  const failed = summary.isError;
   const rows: { term: string; detail: ReactNode }[] = [
     { term: "Members", detail: team.memberCount.toLocaleString() },
     {
       term: "Claimed app registrations",
-      detail: <GlanceCount count={claimed.data} failed={claimed.isError} />,
+      detail: <CountValue count={s?.appRegistrations.total} failed={failed} />,
     },
     {
-      term: "Expiring within 30 days",
-      detail:
-        expiring.data !== undefined && expiring.data > 0 ? (
-          <Pill tone="warning" dot>
-            {expiring.data.toLocaleString()}
-          </Pill>
-        ) : (
-          <GlanceCount count={expiring.data} failed={expiring.isError} />
-        ),
+      term: "Expired client secrets",
+      detail: <ExpiredCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
     },
     {
-      term: "With unmanaged client secrets",
-      detail: <GlanceCount count={unmanaged.data} failed={unmanaged.isError} />,
+      term: `Expiring within ${String(expiringWithinDays)} days`,
+      detail: <ExpiringCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
+    },
+    {
+      term: "Unmanaged client secrets",
+      detail: <CountValue count={s?.clientSecrets.unmanagedActive} failed={failed} />,
     },
     { term: "Created", detail: <Time at={team.createdAt} /> },
   ];

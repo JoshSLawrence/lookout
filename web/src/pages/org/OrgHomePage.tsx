@@ -3,14 +3,21 @@ import { Link, type LinkProps } from "@tanstack/react-router";
 import { Users } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { ClaimRequest, MembershipRequest, Team } from "../../api/client";
+import type {
+  AppRegistrationSummary,
+  ClaimRequest,
+  MembershipRequest,
+  Team,
+} from "../../api/client";
 import {
-  appRegistrationCountQuery,
+  appRegistrationSummaryQuery,
   claimRequestsQuery,
+  expiringWithinDays,
   membershipRequestsQuery,
   orgQuery,
   yourTeamsQuery,
 } from "../../api/queries";
+import { CountValue, ExpiredCount, ExpiringCount } from "../../components/TeamCounts";
 import {
   Cell,
   EmptyState,
@@ -18,8 +25,8 @@ import {
   PageHeader,
   Pill,
   Section,
-  Skeleton,
   SkeletonRows,
+  StatCard,
   Table,
   Tooltip,
   buttonStyles,
@@ -27,26 +34,32 @@ import {
   linkStyles,
   pageWidth,
   type Column,
+  type StatCardTone,
 } from "../../components/ui";
-import { teamRoleLabel } from "../../labels";
+import { counted, teamRoleLabel } from "../../labels";
 import { toDecideCount } from "../../requests";
+import { formatShare, severity, severityWord, type Severity } from "../../severity";
 import { useOrgSlug } from "./useOrgSlug";
 
 // The Requests lists load at most this many of each kind at once.
 const requestsLimit = 100;
 
+type Summary = UseQueryResult<AppRegistrationSummary>;
+
 /**
- * An Organization's overview, for every member. Your Teams: each of the
- * Account's Teams with its app registrations in numbers. Organization: how
- * many app registrations it has, how many are unmanaged or have a client
- * secret expiring soon, and the Requests waiting, each linking to the list
- * behind it. Members see their Teams first; Organization admins, whose
- * mandate is the Organization, see it first.
+ * An Organization's overview, for every member. Needs attention: what to
+ * act on now, as the Digest counts it, each coloured by its share of the
+ * total. Organization: how far Lookout manages it, and the Requests
+ * waiting. Your Teams: each of the Account's Teams in numbers. Every count
+ * links to the list behind it. Members see their Teams first; Organization
+ * admins, whose mandate is the Organization, see it first.
  */
 export function OrgHomePage() {
   const orgSlug = useOrgSlug();
   const org = useQuery(orgQuery(orgSlug));
   const teams = useQuery(yourTeamsQuery(orgSlug));
+  // One call counts both Organization sections.
+  const summary = useQuery(appRegistrationSummaryQuery(orgSlug, {}));
   if (!org.data) return null;
 
   const isAdmin = org.data.role === "admin";
@@ -58,8 +71,15 @@ export function OrgHomePage() {
       ? false
       : undefined;
   const yourTeams = <YourTeams key="teams" orgSlug={orgSlug} isAdmin={isAdmin} teams={teams} />;
+  const attention = <NeedsAttention key="attention" orgSlug={orgSlug} summary={summary} />;
   const organization = (
-    <Organization key="org" orgSlug={orgSlug} isAdmin={isAdmin} ownsATeam={ownsATeam} />
+    <Organization
+      key="org"
+      orgSlug={orgSlug}
+      isAdmin={isAdmin}
+      ownsATeam={ownsATeam}
+      summary={summary}
+    />
   );
 
   return (
@@ -68,38 +88,278 @@ export function OrgHomePage() {
         title={org.data.name}
         description="What needs attention in your Teams and across this Organization’s Entra tenants. Open a count for the list behind it."
       />
-      {isAdmin ? [organization, yourTeams] : [yourTeams, organization]}
+      {isAdmin ? [attention, organization, yourTeams] : [yourTeams, attention, organization]}
     </main>
   );
 }
 
-/** A count that may still be loading, or have failed. */
-function CountValue({
-  count,
-  failed,
-  skeleton,
+/** The four cards across from 1180px, and two below. */
+const cardGrid = "grid grid-cols-2 gap-3 min-[1180px]:grid-cols-4";
+
+/** The master list, filtered. */
+function masterList(orgSlug: string, search: LinkProps["search"] = {}): LinkProps {
+  return { to: "/o/$orgSlug/app-registrations", params: { orgSlug }, search };
+}
+
+// --- Needs attention --------------------------------------------------------
+
+/**
+ * A Needs attention card's tone and detail line: n of total, coloured by
+ * the proportion rule, and how many app registrations they're on, which is
+ * what the list it opens shows, one row each. capped keeps it from going
+ * red. With no total, there's nothing to colour.
+ */
+function shareOf(
+  n: number,
+  total: number,
+  unit: string,
+  apps: number,
+  { capped = false }: { capped?: boolean } = {},
+): { detail: string; tone?: StatCardTone } {
+  const level = severity(n, total);
+  if (level === undefined) return { detail: `No ${unit}s yet` };
+  const shown: Severity = capped && level === "many" ? "some" : level;
+  return {
+    detail: `of ${counted(total, unit)}${n > 0 ? `, on ${counted(apps, "app registration")}` : ""}`,
+    tone: {
+      severity: shown,
+      pill: n === 0 ? severityWord.none : `${severityWord[shown]} · ${formatShare(n, total)}`,
+      share: n / total,
+    },
+  };
+}
+
+/**
+ * The Rotation bindings that need attention: red if any is Broken or
+ * failing, whatever the share, as a client secret is about to stop working
+ * or already has; yellow if they're only paused. The Pill says which.
+ */
+function bindingsTone(s: AppRegistrationSummary): { detail: string; tone?: StatCardTone } {
+  const { total, broken, failing, paused } = s.rotationBindings;
+  if (total === 0) return { detail: "No Rotation bindings yet" };
+  const n = broken + failing + paused;
+  const states = [
+    broken > 0 && `${broken.toLocaleString()} Broken`,
+    failing > 0 && `${failing.toLocaleString()} failing`,
+    paused > 0 && `${paused.toLocaleString()} paused`,
+  ].filter(Boolean);
+  const apps = s.appRegistrations.withBindingAttention;
+  return {
+    detail: `of ${counted(total, "Rotation binding")}${n > 0 ? `, on ${counted(apps, "app registration")}` : ""}`,
+    tone: {
+      severity: n === 0 ? "none" : broken + failing > 0 ? "many" : "some",
+      pill: n === 0 ? "All active" : states.join(" · "),
+      share: n / total,
+    },
+  };
+}
+
+/**
+ * What to act on now, as the Digest's Needs attention counts it, each card
+ * coloured by its share of the total. If the counts don't load, every card
+ * shows a dash and the section says why once.
+ */
+function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summary }) {
+  const s = summary.data;
+  const failed = summary.isError;
+  const cs = s?.clientSecrets;
+  const apps = s?.appRegistrations;
+  const expired =
+    cs &&
+    apps &&
+    shareOf(cs.expiredUnmanaged, cs.total, "client secret", apps.withExpiredUnmanaged);
+  const expiring =
+    cs &&
+    apps &&
+    shareOf(cs.expiringUnmanaged, cs.total, "client secret", apps.withExpiringUnmanaged);
+  const bindings = s && bindingsTone(s);
+  const orphaned =
+    cs &&
+    apps &&
+    shareOf(cs.orphaned, cs.total, "client secret", apps.withOrphaned, { capped: true });
+
+  return (
+    <Section
+      title="Needs attention"
+      description="Coloured by share of the total"
+      className="first-of-type:mt-0"
+    >
+      <ul className={cardGrid}>
+        <StatCard
+          label="Expired client secrets"
+          count={cs?.expiredUnmanaged}
+          failed={failed}
+          {...expired}
+          link={masterList(orgSlug, { hasExpiredUnmanagedClientSecrets: true })}
+        />
+        <StatCard
+          label={`Expiring within ${String(expiringWithinDays)} days`}
+          count={cs?.expiringUnmanaged}
+          failed={failed}
+          {...expiring}
+          link={masterList(orgSlug, {
+            unmanagedExpiringWithinDays: expiringWithinDays,
+            sort: "nextExpiry",
+          })}
+        />
+        <StatCard
+          label="Bindings needing attention"
+          count={
+            s && s.rotationBindings.broken + s.rotationBindings.failing + s.rotationBindings.paused
+          }
+          failed={failed}
+          {...bindings}
+          link={masterList(orgSlug, { bindingState: "attention" })}
+        />
+        <StatCard
+          label="Orphaned client secrets"
+          count={cs?.orphaned}
+          failed={failed}
+          {...orphaned}
+          link={masterList(orgSlug, { hasOrphanedAttentionClientSecrets: true })}
+        />
+      </ul>
+      <ErrorAlert error={summary.error} />
+    </Section>
+  );
+}
+
+// --- Organization -----------------------------------------------------------
+
+/**
+ * How far Lookout manages the Organization, and the Requests waiting, each
+ * linking to the list behind it. Any member may browse the master list, so
+ * these are the numbers it shows them. Shares here are text, not colour:
+ * they measure adoption, not something wrong today.
+ */
+function Organization({
+  orgSlug,
+  isAdmin,
+  ownsATeam,
+  summary,
 }: {
-  count: number | string | undefined;
-  failed: boolean;
-  /** The placeholder's size. */
-  skeleton: string;
+  orgSlug: string;
+  isAdmin: boolean;
+  /** Whether the Account is a Team owner, or undefined until that's known. */
+  ownsATeam: boolean | undefined;
+  summary: Summary;
 }) {
-  if (count !== undefined) return <>{count.toLocaleString()}</>;
-  if (failed) {
+  const s = summary.data;
+  const failed = summary.isError;
+  const tenants = s?.entraTenants.total;
+  const apps = s?.appRegistrations;
+  const cs = s?.clientSecrets;
+
+  return (
+    <Section title="Organization" className="first-of-type:mt-0">
+      <ul className={cardGrid}>
+        <StatCard
+          label="App registrations"
+          count={apps?.total}
+          failed={failed}
+          detail={
+            tenants === undefined
+              ? failed
+                ? "In every Entra tenant"
+                : undefined
+              : tenants === 0
+                ? "No Entra tenants yet"
+                : `In ${counted(tenants, "Entra tenant")}`
+          }
+          link={masterList(orgSlug)}
+        />
+        <StatCard
+          label="Unmanaged app registrations"
+          count={apps?.unmanaged}
+          failed={failed}
+          detail={
+            apps === undefined
+              ? failed
+                ? "No Team has claimed them"
+                : undefined
+              : apps.total === 0
+                ? "No Team has claimed them"
+                : `${formatShare(apps.unmanaged, apps.total)} of ${apps.total.toLocaleString()}. No Team has claimed them`
+          }
+          link={masterList(orgSlug, { managed: false })}
+        />
+        <StatCard
+          label="Unmanaged client secrets"
+          count={cs?.unmanagedActive}
+          failed={failed}
+          detail={
+            cs === undefined
+              ? failed
+                ? "No Rotation binding"
+                : undefined
+              : cs.total === 0
+                ? "No client secrets yet"
+                : `${formatShare(cs.unmanagedActive, cs.total)} of ${cs.total.toLocaleString()}. No Rotation binding`
+          }
+          link={masterList(orgSlug, { hasUnmanagedClientSecrets: true })}
+        />
+        <RequestsCount orgSlug={orgSlug} isAdmin={isAdmin} ownsATeam={ownsATeam} />
+      </ul>
+    </Section>
+  );
+}
+
+/**
+ * Requests, for everyone. For an Account that decides something, as an
+ * Organization admin or a Team owner, the pending Requests it may decide;
+ * for anyone else, its own pending Requests. The server says which are
+ * which; these are the lists the sidebar's count loads.
+ */
+function RequestsCount({
+  orgSlug,
+  isAdmin,
+  ownsATeam,
+}: {
+  orgSlug: string;
+  isAdmin: boolean;
+  ownsATeam: boolean | undefined;
+}) {
+  const claims = useQuery(claimRequestsQuery(orgSlug, "pending"));
+  const memberships = useQuery(membershipRequestsQuery(orgSlug, "pending"));
+  const failed = claims.isError || memberships.isError;
+  const loaded = claims.data !== undefined && memberships.data !== undefined;
+
+  const toDecide = toDecideCount(claims.data, memberships.data);
+  // Whether it decides anything: an Organization admin, an owner of one of
+  // its Teams (of the ten the Overview lists), or anyone the server lets
+  // decide a pending Request.
+  const decider = isAdmin || toDecide > 0 || ownsATeam;
+  const truncated =
+    (claims.data?.length ?? 0) >= requestsLimit || (memberships.data?.length ?? 0) >= requestsLimit;
+  const show = (n: number) => (truncated ? `${n.toLocaleString()}+` : n);
+  const link: LinkProps = { to: "/o/$orgSlug/requests", params: { orgSlug } };
+
+  if (decider === true) {
     return (
-      <>
-        <span aria-hidden>–</span>
-        <span className="sr-only">Couldn’t count them</span>
-      </>
+      <StatCard
+        label="Requests to decide"
+        detail="Waiting for your decision"
+        count={loaded ? show(toDecide) : undefined}
+        failed={failed}
+        link={link}
+      />
     );
   }
+  const yours = (rs: readonly ClaimRequest[] | readonly MembershipRequest[] | undefined) =>
+    (rs ?? []).filter((r) => r.canCancel).length;
+  const yourCount = yours(claims.data) + yours(memberships.data);
+  // Until its Teams load, it's not yet known which the count is.
+  if (decider === undefined && !failed) {
+    return <StatCard label="Requests" detail="" count={undefined} failed={false} link={link} />;
+  }
   return (
-    <>
-      <span className="inline-flex align-middle">
-        <Skeleton className={skeleton} />
-      </span>
-      <span className="sr-only">Loading…</span>
-    </>
+    <StatCard
+      label="Your pending requests"
+      detail={loaded && yourCount === 0 ? "None waiting for a decision" : "Waiting for a decision"}
+      count={loaded ? show(yourCount) : undefined}
+      failed={failed}
+      link={{ ...link, search: { tab: "yours" } }}
+    />
   );
 }
 
@@ -129,7 +389,8 @@ function YourTeams({
     "Team",
     "Your role",
     { label: "App registrations", kind: "num" },
-    { label: "Expiring within 30 days", kind: "num" },
+    { label: "Expired", kind: "num" },
+    { label: `Expiring within ${String(expiringWithinDays)} days`, kind: "num" },
     { label: "Unmanaged client secrets", kind: "num" },
     ...(showToDecide ? [{ label: "To decide", kind: "num" as const }] : []),
   ];
@@ -208,8 +469,8 @@ function YourTeams({
 }
 
 /**
- * One of the Account's Teams in numbers. Its counts load one by one, and
- * one that fails says so in its own cell.
+ * One of the Account's Teams in numbers, from one count of the Team's. If
+ * it fails, its cells say so, and the rest of the table still shows.
  */
 function YourTeamRow({
   orgSlug,
@@ -224,15 +485,10 @@ function YourTeamRow({
    */
   toDecide: { requests: MembershipRequest[] | undefined; failed: boolean } | null | undefined;
 }) {
-  // The same counts, and so the same queries, as the Team page's At a glance.
-  const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId: team.id }));
-  const expiring = useQuery(
-    appRegistrationCountQuery(orgSlug, { teamId: team.id, expiringWithinDays: 30 }),
-  );
-  const unmanaged = useQuery(
-    appRegistrationCountQuery(orgSlug, { teamId: team.id, hasUnmanagedClientSecrets: true }),
-  );
-  const cellSkeleton = "h-3.5 w-6";
+  // The same counts, and so the same query, as the Team page's At a glance.
+  const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
+  const s = summary.data;
+  const failed = summary.isError;
 
   return (
     <tr>
@@ -257,19 +513,28 @@ function YourTeamRow({
         )}
       </Cell>
       <Cell num>
-        <CountValue count={claimed.data} failed={claimed.isError} skeleton={cellSkeleton} />
+        <CountValue count={s?.appRegistrations.total} failed={failed} />
       </Cell>
       <Cell num>
-        {expiring.data !== undefined && expiring.data > 0 ? (
-          <Pill tone="warning" dot>
-            {expiring.data.toLocaleString()}
-          </Pill>
-        ) : (
-          <CountValue count={expiring.data} failed={expiring.isError} skeleton={cellSkeleton} />
-        )}
+        <ExpiredCount
+          orgSlug={orgSlug}
+          teamId={team.id}
+          in={team.name}
+          summary={s}
+          failed={failed}
+        />
       </Cell>
       <Cell num>
-        <CountValue count={unmanaged.data} failed={unmanaged.isError} skeleton={cellSkeleton} />
+        <ExpiringCount
+          orgSlug={orgSlug}
+          teamId={team.id}
+          in={team.name}
+          summary={s}
+          failed={failed}
+        />
+      </Cell>
+      <Cell num>
+        <CountValue count={s?.clientSecrets.unmanagedActive} failed={failed} />
       </Cell>
       {toDecide !== undefined && (
         <Cell num>
@@ -301,7 +566,7 @@ function ToDecide({
   // Requests card says too.
   const truncated = (requests?.length ?? 0) >= requestsLimit;
   if (count === undefined || (count === 0 && !truncated)) {
-    return <CountValue count={count} failed={failed} skeleton="h-3.5 w-6" />;
+    return <CountValue count={count} failed={failed} />;
   }
   const shown = `${count.toLocaleString()}${truncated ? "+" : ""}`;
   return (
@@ -316,157 +581,5 @@ function ToDecide({
     >
       {shown}
     </Link>
-  );
-}
-
-// --- Organization -----------------------------------------------------------
-
-/**
- * The Organization in four counts, each linking to the list behind it. Any
- * member may browse the master list, so these are the numbers it shows them.
- */
-function Organization({
-  orgSlug,
-  isAdmin,
-  ownsATeam,
-}: {
-  orgSlug: string;
-  isAdmin: boolean;
-  /** Whether the Account is a Team owner, or undefined until that's known. */
-  ownsATeam: boolean | undefined;
-}) {
-  const all = useQuery(appRegistrationCountQuery(orgSlug, {}));
-  const unmanaged = useQuery(appRegistrationCountQuery(orgSlug, { managed: false }));
-  const expiring = useQuery(appRegistrationCountQuery(orgSlug, { expiringWithinDays: 30 }));
-  const error = [all, unmanaged, expiring].find((q) => q.isError)?.error ?? null;
-
-  return (
-    <Section title="Organization" className="first-of-type:mt-0">
-      <ul className="grid grid-cols-2 gap-3 min-[1180px]:grid-cols-4">
-        <Count
-          label="App registrations"
-          detail="In every Entra tenant"
-          count={all.data}
-          failed={all.isError}
-          link={{ to: "/o/$orgSlug/app-registrations", params: { orgSlug } }}
-        />
-        <Count
-          label="Unmanaged"
-          detail="No Team has claimed them"
-          count={unmanaged.data}
-          failed={unmanaged.isError}
-          link={{
-            to: "/o/$orgSlug/app-registrations",
-            params: { orgSlug },
-            search: { managed: false },
-          }}
-        />
-        <Count
-          label="Expiring within 30 days"
-          detail="A client secret expires soon"
-          count={expiring.data}
-          failed={expiring.isError}
-          link={{
-            to: "/o/$orgSlug/app-registrations",
-            params: { orgSlug },
-            search: { expiringWithinDays: 30, sort: "nextExpiry" },
-          }}
-        />
-        <RequestsCount orgSlug={orgSlug} isAdmin={isAdmin} ownsATeam={ownsATeam} />
-      </ul>
-      <ErrorAlert error={error} />
-    </Section>
-  );
-}
-
-/**
- * Requests, for everyone. For an Account that decides something, as an
- * Organization admin or a Team owner, the pending Requests it may decide;
- * for anyone else, its own pending Requests. The server says which are
- * which; these are the lists the sidebar's count loads.
- */
-function RequestsCount({
-  orgSlug,
-  isAdmin,
-  ownsATeam,
-}: {
-  orgSlug: string;
-  isAdmin: boolean;
-  ownsATeam: boolean | undefined;
-}) {
-  const claims = useQuery(claimRequestsQuery(orgSlug, "pending"));
-  const memberships = useQuery(membershipRequestsQuery(orgSlug, "pending"));
-  const failed = claims.isError || memberships.isError;
-  const loaded = claims.data !== undefined && memberships.data !== undefined;
-
-  const toDecide = toDecideCount(claims.data, memberships.data);
-  // Whether it decides anything: an Organization admin, an owner of one of
-  // its Teams (of the ten the Overview lists), or anyone the server lets
-  // decide a pending Request.
-  const decider = isAdmin || toDecide > 0 || ownsATeam;
-  const truncated =
-    (claims.data?.length ?? 0) >= requestsLimit || (memberships.data?.length ?? 0) >= requestsLimit;
-  const show = (n: number) => (truncated ? `${n.toLocaleString()}+` : n);
-  const link: LinkProps = { to: "/o/$orgSlug/requests", params: { orgSlug } };
-
-  if (decider === true) {
-    return (
-      <Count
-        label="Requests to decide"
-        detail="Waiting for your decision"
-        count={loaded ? show(toDecide) : undefined}
-        failed={failed}
-        link={link}
-      />
-    );
-  }
-  const yours = (rs: readonly ClaimRequest[] | readonly MembershipRequest[] | undefined) =>
-    (rs ?? []).filter((r) => r.canCancel).length;
-  const yourCount = yours(claims.data) + yours(memberships.data);
-  // Until its Teams load, it's not yet known which the count is.
-  if (decider === undefined && !failed) {
-    return <Count label="Requests" detail="" count={undefined} failed={false} link={link} />;
-  }
-  return (
-    <Count
-      label="Your pending requests"
-      detail={loaded && yourCount === 0 ? "None waiting for a decision" : "Waiting for a decision"}
-      count={loaded ? show(yourCount) : undefined}
-      failed={failed}
-      link={{ ...link, search: { tab: "yours" } }}
-    />
-  );
-}
-
-/** One count on the overview, linking to its list. */
-function Count({
-  label,
-  detail,
-  count,
-  failed,
-  link,
-}: {
-  label: string;
-  detail: ReactNode;
-  count: number | string | undefined;
-  failed: boolean;
-  link: LinkProps;
-}) {
-  return (
-    <li>
-      <Link
-        {...link}
-        className={cx(
-          "block h-full rounded-lg border border-border bg-surface p-4 shadow-sm",
-          "transition-colors duration-[120ms] ease-out hover:border-border-strong hover:bg-surface-2",
-        )}
-      >
-        <span className="block text-xs font-medium text-fg-3">{label}</span>
-        <span className="mt-1 block h-8 text-[28px] leading-8 font-semibold tracking-[-0.01em] text-fg tabular-nums">
-          <CountValue count={count} failed={failed} skeleton="mt-1.5 h-6 w-12" />
-        </span>
-        <span className="mt-1 block min-h-4 text-xs text-fg-2">{detail}</span>
-      </Link>
-    </li>
   );
 }

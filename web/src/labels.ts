@@ -648,6 +648,11 @@ export function plural(n: number, unit: string): string {
   return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
 }
 
+/** Like plural, with thousands separators: "1 client secret", "1,012 client secrets". */
+export function counted(n: number, unit: string): string {
+  return `${n.toLocaleString()} ${unit}${n === 1 ? "" : "s"}`;
+}
+
 /** A sync lag, such as "45 s" or "3 min". */
 export function formatLag(seconds: number): string {
   if (seconds < 120) return `${String(seconds)} s`;
