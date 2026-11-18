@@ -62,3 +62,6 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=release-${{ matrix.image }}
           cache-to: type=gha,scope=release-${{ matrix.image }},mode=max
+          # The web image's runtime stage upgrades its Alpine packages, so
+          # a release never ships the packages of an older cached build.
+          no-cache-filters: ${{ matrix.image == 'web' && 'runtime' || '' }}
