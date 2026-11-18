@@ -578,7 +578,15 @@ describe("Teams", () => {
     server.use(counts);
   }
 
-  /** The Team page's At a glance, as term and value pairs, once its counts load. */
+  /** What an element shows on screen, leaving out what only screen readers get. */
+  function visibleText(el: Element | null): string {
+    if (!el) return "";
+    const copy = el.cloneNode(true) as HTMLElement;
+    for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove();
+    return copy.textContent;
+  }
+
+  /** The Team page's At a glance, as term and value pairs as they show, once its counts load. */
   async function atAGlance() {
     const card = await screen.findByRole("region", { name: "At a glance" });
     await waitFor(() => {
@@ -588,7 +596,7 @@ describe("Teams", () => {
       card,
       rows: within(card)
         .getAllByRole("term")
-        .map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),
+        .map((dt) => [dt.textContent, visibleText(dt.nextElementSibling)]),
     };
   }
 
@@ -614,7 +622,7 @@ describe("Teams", () => {
     expect(rows).toEqual([
       ["Members", "2"],
       ["Claimed app registrations", "27"],
-      ["Expired client secrets", "14 · 19% of 73 client secrets, many"],
+      ["Expired client secrets", "14 · 19%"],
       ["Expiring within 30 days", "3"],
       ["Unmanaged client secrets", "20"],
       ["Created", expect.any(String)],
@@ -666,13 +674,9 @@ describe("Teams", () => {
       ),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const { rows } = await atAGlance();
-    expect(rows.slice(1, 5).map(([, value]) => value)).toEqual([
-      "–Couldn’t count them",
-      "–Couldn’t count them",
-      "–Couldn’t count them",
-      "–Couldn’t count them",
-    ]);
+    const { card, rows } = await atAGlance();
+    expect(rows.slice(1, 5).map(([, value]) => value)).toEqual(["–", "–", "–", "–"]);
+    expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(4);
   });
 
   it("previews a Team ownership transfer, then applies it", async () => {

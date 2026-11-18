@@ -62,26 +62,24 @@ export function StatCard({
   const loaded = count !== undefined;
   const shown = typeof count === "number" ? count.toLocaleString() : count;
   const colour = loaded ? tone : undefined;
-  // One sentence, in the order it shows: the label first, as it reads.
-  const name = [
-    `${label}: ${loaded ? String(shown) : failed ? "couldn’t count them" : "loading"}`,
-    colour?.pill.replaceAll(" · ", ", "),
-    detail,
-  ]
-    .filter(Boolean)
-    .join(", ");
 
+  // Its name is its text, so it says what it shows, read as one sentence in
+  // the order it shows: "Expired client secrets: 312, Many, 31%, of 1,012
+  // client secrets". Screen readers get the punctuation, and words for the
+  // dash and the Pill's dot.
   return (
     <li>
       <Link
         {...link}
-        aria-label={name}
         className={cx(
           "flex h-full flex-col gap-1 rounded-lg border border-border bg-surface p-4 shadow-sm",
           "transition-colors duration-[120ms] ease-out hover:border-border-strong hover:bg-surface-2",
         )}
       >
-        <span className="text-xs font-medium text-fg-3">{label}</span>
+        <span className="text-xs font-medium text-fg-3">
+          {label}
+          <span className="sr-only">:</span>
+        </span>{" "}
         <span className="flex min-h-8 items-center justify-between gap-2">
           <span
             className={cx(
@@ -89,7 +87,19 @@ export function StatCard({
               colour ? severityText[colour.severity] : "text-fg",
             )}
           >
-            {loaded ? shown : failed ? "–" : <Skeleton className="h-6 w-12" />}
+            {loaded ? (
+              shown
+            ) : failed ? (
+              <>
+                <span aria-hidden>–</span>
+                <span className="sr-only">couldn’t count them</span>
+              </>
+            ) : (
+              <>
+                <Skeleton className="h-6 w-12" />
+                <span className="sr-only">loading</span>
+              </>
+            )}
           </span>
           {colour && (
             <SeverityIcon
@@ -109,13 +119,21 @@ export function StatCard({
                 style={{ width: `${String(barWidth(colour.share))}%` }}
               />
             </span>
+            <span className="sr-only">,</span>{" "}
             <Pill tone={severityTone[colour.severity]} dot className="mb-0.5 self-start">
-              {colour.pill}
+              <span aria-hidden>{colour.pill}</span>
+              <span className="sr-only">{colour.pill.replaceAll(" · ", ", ")}</span>
             </Pill>
           </>
         )}
         <span className="mt-auto min-h-4 pt-0.5 text-xs text-fg-2">
-          {detail ?? (!loaded && !failed && <Skeleton className="mt-0.5 h-3 w-24" />)}
+          {detail ? (
+            <>
+              <span className="sr-only">,</span> {detail}
+            </>
+          ) : (
+            !loaded && !failed && <Skeleton className="mt-0.5 h-3 w-24" />
+          )}
         </span>
       </Link>
     </li>
@@ -137,23 +155,28 @@ export function SeverityCount({
   count,
   severity,
   share,
-  of,
+  spoken,
 }: {
   count: number;
   severity: Severity | undefined;
   /** The share, as formatShare writes it. */
   share: string;
-  /** What it's a share of, for a screen reader: "73 client secrets". */
-  of: string;
+  /**
+   * What a screen reader says in its place, as a sentence with the share,
+   * the total and the Severity's word: "14 expired client secrets, 19% of
+   * 73, many". By default, the count and share with the word.
+   */
+  spoken?: string;
 }) {
   if (severity === undefined || count === 0) return <>{count.toLocaleString()}</>;
   return (
     <Pill tone={severityTone[severity]}>
       <SeverityIcon severity={severity} className="size-3 shrink-0" />
-      {count.toLocaleString()} · {share}
+      <span aria-hidden>
+        {count.toLocaleString()} · {share}
+      </span>
       <span className="sr-only">
-        {" "}
-        of {of}, {severityWord[severity].toLowerCase()}
+        {spoken ?? `${count.toLocaleString()}, ${share}, ${severityWord[severity].toLowerCase()}`}
       </span>
     </Pill>
   );

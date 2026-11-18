@@ -192,7 +192,14 @@ async function card(label: string): Promise<HTMLElement> {
 function cardLabels(title: string) {
   return within(section(title))
     .getAllByRole("listitem")
-    .map((li) => li.querySelector("a > span")?.textContent);
+    .map((li) => li.querySelector("a > span")?.firstChild?.textContent);
+}
+
+/** What an element shows on screen, leaving out what only screen readers get. */
+function visibleText(el: HTMLElement): string {
+  const copy = el.cloneNode(true) as HTMLElement;
+  for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove();
+  return copy.textContent.replace(/\s+/g, " ").trim();
 }
 
 /** The severity a card is coloured with, from its Pill's tone, or none. */
@@ -274,7 +281,7 @@ describe("the Overview", () => {
 
     // A member who decides nothing sees its own pending requests.
     const requests = await requestsCard(/^Your pending requests/);
-    expect(requests).toHaveTextContent(/^Your pending requests1Waiting for a decision$/);
+    expect(requests).toHaveAccessibleName("Your pending requests: 1, Waiting for a decision");
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests?tab=yours");
   });
 
@@ -304,7 +311,7 @@ describe("the Overview", () => {
 
     const requests = await requestsCard(/^Requests to decide/);
     await waitFor(() => {
-      expect(requests).toHaveTextContent(/^Requests to decide2Waiting for your decision$/);
+      expect(requests).toHaveAccessibleName("Requests to decide: 2, Waiting for your decision");
     });
     expect(requests).toHaveAttribute("href", "/o/contoso/requests");
   });
@@ -318,9 +325,9 @@ describe("the Overview", () => {
     expect(expired).toHaveAccessibleName(
       "Expired client secrets: 312, Many, 31%, of 1,012 client secrets, on 97 app registrations",
     );
-    expect(expired).toHaveTextContent(
-      /^Expired client secrets312Many · 31%of 1,012 client secrets, on 97 app registrations$/,
-    );
+    // On screen, the Pill's word and share, and the icon's shape.
+    expect(visibleText(expired)).toContain("Many · 31%");
+    expect(expired.querySelector("svg")).not.toBeNull();
     expect(tone(expired)).toBe("danger");
     expect(expired).toHaveAttribute(
       "href",
@@ -480,8 +487,8 @@ describe("the Overview", () => {
       expect(tone(c)).toBe("none");
     }
     // The Requests card counts something else, and still shows.
-    expect(await requestsCard(/^Requests to decide/)).toHaveTextContent(
-      /^Requests to decide0Waiting for your decision$/,
+    expect(await requestsCard(/^Requests to decide/)).toHaveAccessibleName(
+      "Requests to decide: 0, Waiting for your decision",
     );
   });
 
@@ -498,7 +505,7 @@ describe("the Overview", () => {
     expect(expired).toHaveAccessibleName(
       "14 expired client secrets in Payments, 19% of 73, many, on 5 app registrations",
     );
-    expect(expired).toHaveTextContent(/^14 · 19%/);
+    expect(visibleText(expired)).toBe("14 · 19%");
     expect(expired.querySelector(".bg-danger-soft")).not.toBeNull();
     expect(expired).toHaveAttribute(
       "href",
@@ -533,7 +540,7 @@ describe("the Overview", () => {
     const paymentsRow = row(table, "Payments");
     // Payments' numbers, as its At a glance counts them, then the two asking to join.
     await waitFor(() => {
-      expect(paymentsRow).toHaveTextContent(/^PaymentsTeam owner1214 · 19%.*292$/);
+      expect(visibleText(paymentsRow)).toBe("PaymentsTeam owner1214 · 19%292");
     });
     const toDecide = within(paymentsRow).getByRole("link", { name: "2 to decide for Payments" });
     expect(toDecide).toHaveAttribute(
@@ -544,7 +551,7 @@ describe("the Overview", () => {
     expect(billingRow).toHaveTextContent(/—$/);
 
     const requests = await requestsCard(/^Requests to decide/);
-    expect(requests).toHaveTextContent(/^Requests to decide2Waiting for your decision$/);
+    expect(requests).toHaveAccessibleName("Requests to decide: 2, Waiting for your decision");
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests");
   });
 
@@ -563,7 +570,9 @@ describe("the Overview", () => {
 
     const requests = await requestsCard(/^Your pending requests/);
     await waitFor(() => {
-      expect(requests).toHaveTextContent(/^Your pending requests0None waiting for a decision$/);
+      expect(requests).toHaveAccessibleName(
+        "Your pending requests: 0, None waiting for a decision",
+      );
     });
     expect(requests).toHaveAttribute("href", "/o/fabrikam/requests?tab=yours");
     expect(summariesAsked.some((q) => q.has("teamId"))).toBe(false);

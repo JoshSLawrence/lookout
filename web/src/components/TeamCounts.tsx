@@ -41,25 +41,26 @@ export function CountValue({
   );
 }
 
-/** A Team's count that links to the master list behind it. */
-function CountLink({
-  label,
-  link,
-  children,
-}: {
-  label: string;
-  link: LinkProps;
-  children: ReactNode;
-}) {
+/**
+ * A Team's count that links to the master list behind it. Its name is its
+ * text, which says in words what the Pill shows. It's relative, so that
+ * text, positioned out of view, stays inside a table that scrolls rather
+ * than widening the page.
+ */
+function CountLink({ link, children }: { link: LinkProps; children: ReactNode }) {
   return (
     <Link
       {...link}
-      aria-label={label}
-      className="inline-flex rounded-pill underline-offset-2 hover:underline"
+      className="relative inline-flex rounded-pill underline-offset-2 hover:underline"
     >
       {children}
     </Link>
   );
+}
+
+/** " in Payments", where the row around a count doesn't name its Team. */
+function inTeam(teamName: string | undefined): string {
+  return teamName ? ` in ${teamName}` : "";
 }
 
 /**
@@ -88,12 +89,6 @@ export function ExpiredCount({
   const apps = counted(summary.appRegistrations.withExpiredUnmanaged, "app registration");
   return (
     <CountLink
-      label={[
-        `${counted(n, "expired client secret")}${teamName ? ` in ${teamName}` : ""}`,
-        `${share} of ${total.toLocaleString()}`,
-        severityWord[level].toLowerCase(),
-        `on ${apps}`,
-      ].join(", ")}
       link={{
         to: "/o/$orgSlug/app-registrations",
         params: { orgSlug },
@@ -104,7 +99,12 @@ export function ExpiredCount({
         count={n}
         severity={level}
         share={share}
-        of={counted(total, "client secret")}
+        spoken={[
+          `${counted(n, "expired client secret")}${inTeam(teamName)}`,
+          `${share} of ${total.toLocaleString()}`,
+          severityWord[level].toLowerCase(),
+          `on ${apps}`,
+        ].join(", ")}
       />
     </CountLink>
   );
@@ -133,7 +133,6 @@ export function ExpiringCount({
   const apps = counted(summary.appRegistrations.withExpiringUnmanaged, "app registration");
   return (
     <CountLink
-      label={`${counted(n, "client secret")} expiring within ${String(expiringWithinDays)} days${teamName ? ` in ${teamName}` : ""}, on ${apps}`}
       link={{
         to: "/o/$orgSlug/app-registrations",
         params: { orgSlug },
@@ -141,7 +140,10 @@ export function ExpiringCount({
       }}
     >
       <Pill tone="warning" dot>
-        {n.toLocaleString()}
+        <span aria-hidden>{n.toLocaleString()}</span>
+        <span className="sr-only">
+          {`${counted(n, "client secret")} expiring within ${String(expiringWithinDays)} days${inTeam(teamName)}, on ${apps}`}
+        </span>
       </Pill>
     </CountLink>
   );

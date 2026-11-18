@@ -599,9 +599,9 @@ function StatCards() {
         <StatCard label="Failed" count={undefined} failed link={statLink} />
       </ul>
       <Demo label="in a table">
-        <SeverityCount count={0} severity="none" share="0%" of="73 client secrets" />
-        <SeverityCount count={4} severity="some" share="5%" of="73 client secrets" />
-        <SeverityCount count={14} severity="many" share="19%" of="73 client secrets" />
+        <SeverityCount count={0} severity="none" share="0%" />
+        <SeverityCount count={4} severity="some" share="5%" />
+        <SeverityCount count={14} severity="many" share="19%" />
       </Demo>
     </Section>
   );
