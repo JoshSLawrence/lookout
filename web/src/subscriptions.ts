@@ -179,8 +179,16 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
   if (s.teamId) out.teamIds = [s.teamId];
   const name = s.name?.trim();
   if (name) {
-    // Contains: a pattern with a * either side.
-    out.appRegistrationNamePattern = `*${name}*`.slice(0, MAX_APP_REGISTRATION_NAME_PATTERN);
+    // Contains: a pattern with a * either side. The name is cut to fit
+    // first, so a long one keeps its closing *. It's measured as the
+    // form's field measures it, in UTF-16 code units, and never cut
+    // inside a character.
+    let fits = "";
+    for (const ch of name) {
+      if (fits.length + ch.length > MAX_APP_REGISTRATION_NAME_PATTERN - 2) break;
+      fits += ch;
+    }
+    out.appRegistrationNamePattern = `*${fits}*`;
     if (name.includes("*")) unmapped.push("nameWildcard");
   }
   // A managed app registration is one a Team claims.

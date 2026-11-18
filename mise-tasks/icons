@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Render the PNG icons in web/public from assets/icon.svg and web/public/favicon.svg"
+#MISE description="Render the PNG icons in web/public, and the email brand mark, from assets/icon.svg and web/public/favicon.svg"
 set -euo pipefail
 
 # The SVGs are the sources; the PNGs are committed so the build needs no
@@ -29,5 +29,8 @@ render assets/icon.svg 192 web/public/icon-192.png
 # iOS rounds the corners of touch icons itself, so this one is full-bleed.
 sed 's/ rx="14"//' assets/icon.svg >"$work/icon-square.svg"
 render "$work/icon-square.svg" 180 web/public/apple-touch-icon.png
+# The emails' brand mark: 2x of its 28 px slot, sent as an inline (CID)
+# image (docs/design/email.md §3.4). The notify package embeds it.
+render assets/icon.svg 56 server/internal/notify/templates/mark-56.png
 
-log_ok "Rendered the icons into web/public. Commit them with the SVGs."
+log_ok "Rendered the icons into web/public and server/internal/notify/templates. Commit them with the SVGs."

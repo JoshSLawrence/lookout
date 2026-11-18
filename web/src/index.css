@@ -40,6 +40,10 @@
   --neutral-soft: #efede9;
   --neutral-soft-fg: #4a443e;
   --scrim: rgba(28, 25, 23, 0.45);
+  --mark-sky-1: #ea580c;
+  --mark-sky-2: #f59e0b;
+  --mark-sun: #fcd34d;
+  --mark-ink: #3b1a35;
   --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.06);
   --shadow-md: 0 4px 12px -2px rgba(28, 25, 23, 0.1), 0 1px 3px rgba(28, 25, 23, 0.06);
   --shadow-lg: 0 20px 40px -12px rgba(28, 25, 23, 0.25);
@@ -78,6 +82,10 @@
     --neutral-soft: #2c2824;
     --neutral-soft-fg: #d6d0c8;
     --scrim: rgba(0, 0, 0, 0.6);
+    --mark-sky-1: #df5b17;
+    --mark-sky-2: #e99b17;
+    --mark-sun: #f3ce56;
+    --mark-ink: #391c34;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
     --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
@@ -116,6 +124,10 @@
   --neutral-soft: #2c2824;
   --neutral-soft-fg: #d6d0c8;
   --scrim: rgba(0, 0, 0, 0.6);
+  --mark-sky-1: #df5b17;
+  --mark-sky-2: #e99b17;
+  --mark-sun: #f3ce56;
+  --mark-ink: #391c34;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
@@ -170,6 +182,10 @@
   --color-neutral-soft: var(--neutral-soft);
   --color-neutral-soft-fg: var(--neutral-soft-fg);
   --color-scrim: var(--scrim);
+  --color-mark-sky-1: var(--mark-sky-1);
+  --color-mark-sky-2: var(--mark-sky-2);
+  --color-mark-sun: var(--mark-sun);
+  --color-mark-ink: var(--mark-ink);
 
   /* Same names as Tailwind's own, so shadow-sm and the rest follow the theme. */
   --shadow-sm: var(--shadow-sm);
@@ -270,59 +286,6 @@
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
-    }
-  }
-}
-
-/*
- * Until each page moves to the tokens (#64–#69), its raw palette classes,
- * such as text-stone-900 and bg-orange-600, follow the tokens in dark mode,
- * so unmigrated pages stay legible. Light mode keeps the palette, except
- * where --bg would break it: stone-100, the fill of pills and hovers, would
- * vanish into it, and stone-400 and stone-500 text would fall below AA.
- * Delete this block once ESLint's raw palette rule is an error (#71).
- */
-:root {
-  --color-stone-100: var(--neutral-soft);
-  --color-stone-400: var(--fg-3);
-  --color-stone-500: var(--fg-3);
-  @variant dark {
-    --color-white: var(--surface);
-    --color-stone-50: var(--surface-2);
-    --color-stone-200: var(--border);
-    --color-stone-300: var(--border-strong);
-    --color-stone-600: var(--fg-2);
-    --color-stone-700: var(--fg-2);
-    --color-stone-800: var(--fg);
-    --color-stone-900: var(--fg);
-    --color-orange-500: var(--ring);
-    --color-orange-600: var(--accent);
-    --color-orange-700: var(--link);
-    --color-red-50: var(--danger-soft);
-    --color-red-100: var(--danger-soft);
-    --color-red-200: color-mix(in srgb, var(--danger-soft-fg) 30%, transparent);
-    --color-red-300: color-mix(in srgb, var(--danger-soft-fg) 40%, transparent);
-    --color-red-700: var(--danger-soft-fg);
-    --color-red-800: var(--danger-soft-fg);
-    --color-amber-50: var(--warning-soft);
-    --color-amber-200: color-mix(in srgb, var(--warning-soft-fg) 30%, transparent);
-    --color-amber-700: var(--warning-soft-fg);
-    --color-amber-800: var(--warning-soft-fg);
-    --color-amber-900: var(--warning-soft-fg);
-    --color-green-50: var(--success-soft);
-    --color-green-200: color-mix(in srgb, var(--success-soft-fg) 30%, transparent);
-    --color-green-700: var(--success-soft-fg);
-    --color-green-800: var(--success-soft-fg);
-    --color-green-900: var(--success-soft-fg);
-  }
-}
-/* In the base layer, so a ring-offset-* utility still wins. */
-@layer base {
-  *,
-  ::before,
-  ::after {
-    @variant dark {
-      --tw-ring-offset-color: var(--bg);
     }
   }
 }

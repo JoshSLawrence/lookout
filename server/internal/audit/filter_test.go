@@ -109,6 +109,10 @@ func TestListOrganizationFilters(t *testing.T) {
 		},
 		"system, app registration and date": {System: true, AppRegistration: pick(6).app, From: &from},
 		"no such Team":                      {Team: new(uuid.New())},
+		"action and its group":              {Action: audit.BindingRotated, Group: audit.GroupRotation},
+		// Nothing matches an action outside the group chosen, rather than
+		// the group being ignored.
+		"action outside the group": {Action: audit.BindingRotated, Group: audit.GroupClaims},
 	}
 	for name, f := range filters {
 		t.Run(name, func(t *testing.T) {
@@ -142,7 +146,7 @@ func TestListOrganizationFilters(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Errorf("got %v, want %v", got, want)
 			}
-			if name != "no such Team" && name != "everything" && len(want) == 0 {
+			if name != "no such Team" && name != "everything" && name != "action outside the group" && len(want) == 0 {
 				t.Errorf("the seed has nothing this filter keeps, so it tests nothing")
 			}
 		})
@@ -157,9 +161,29 @@ func TestListOrganizationRejectsInvalidFilters(t *testing.T) {
 		"Account and system": {Actor: new(uuid.New()), System: true},
 		"unknown action":     {Action: "nothing.happened"},
 		"unknown group":      {Group: "nonsense"},
+		"malformed actor":    malformedActor(),
 	} {
 		if _, err := audit.ListOrganization(t.Context(), pool, uuid.New(), f, 0, 10); !errors.Is(err, audit.ErrInvalidFilter) {
 			t.Errorf("%s: %v, want ErrInvalidFilter", name, err)
 		}
+	}
+}
+
+func malformedActor() audit.Filter {
+	var f audit.Filter
+	f.SetActor("nobody")
+	return f
+}
+
+func TestSetActor(t *testing.T) {
+	id := uuid.New()
+	var f audit.Filter
+	f.SetActor(audit.SystemActor)
+	if !f.System || f.Actor != nil {
+		t.Errorf("SetActor(system) = %+v, want the system", f)
+	}
+	f.SetActor(id.String())
+	if f.System || f.Actor == nil || *f.Actor != id {
+		t.Errorf("SetActor(%s) = %+v, want that Account alone", id, f)
 	}
 }

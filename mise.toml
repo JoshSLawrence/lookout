@@ -15,8 +15,17 @@ gitleaks = "8.30.1"
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
 shfmt = "3.14.1"
+helm = "4.3.1"
+kubeconform = "0.8.0"
+yq = "4.54.1"
 "npm:@redocly/cli" = "2.78.0"
 "pypi:schemathesis" = "4.33.4"
+# Security scanners: known vulnerabilities in Go modules, GitHub Actions
+# workflow security, and the built images' packages.
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
+zizmor = "1.32.0"
+trivy = "0.76.2"
+jq = "1.8.1"
 
 # --- Dependencies -----------------------------------------------------------
 
@@ -109,6 +118,27 @@ run = "redocly lint openapi.yaml"
 description = "Lint GitHub Actions workflows"
 run = "actionlint"
 
+# --- Security audits --------------------------------------------------------
+# Known vulnerabilities in what Lookout ships. They need the network, so
+# `mise run lint` doesn't run them; CI does. audit:images is a file task.
+
+[tasks.audit]
+description = "Run every vulnerability audit: Go modules, web dependencies and the built images"
+depends = ["audit:*"]
+
+[tasks."audit:go"]
+description = "Check the Go modules for known vulnerabilities that the code reaches (govulncheck)"
+dir = "server"
+run = "govulncheck ./..."
+
+[tasks."audit:web"]
+description = "Check the web app's production dependencies for known high or critical vulnerabilities (pnpm audit)"
+dir = "web"
+# Production dependencies only: the web image ships just the static build,
+# so dev tooling (Vite, Vitest, ESLint) never reaches a deployment, and an
+# advisory with no fix in a dev-only package would fail every pull request.
+run = "pnpm audit --prod --audit-level=high"
+
 [tasks.secret-scan]
 description = "Scan the whole commit history for secrets"
 run = "gitleaks git --redact --verbose --no-banner ."
@@ -116,8 +146,8 @@ run = "gitleaks git --redact --verbose --no-banner ."
 # --- Tests ------------------------------------------------------------------
 
 [tasks.test]
-description = "Run the Go, web and shell helper tests"
-depends = ["test:go", "test:web", "test:shell"]
+description = "Run the Go, web and shell helper tests, and the Compose hardening checks"
+depends = ["test:go", "test:web", "test:shell", "test:compose"]
 
 # The baselines render in the pinned Playwright container that
 # `mise run test:e2e` compares them in (mise-tasks/.lib/lookout.sh).

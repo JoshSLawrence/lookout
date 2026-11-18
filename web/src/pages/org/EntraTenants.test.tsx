@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
@@ -200,6 +200,91 @@ describe("Entra tenants", () => {
     await waitFor(() => {
       expect(removed).toEqual([{ tenantId: synced.tenantId, confirm: "Contoso production" }]);
     });
+  });
+
+  it("shows Organization admins each Entra tenant's sign-in approval and admin-consent link", async () => {
+    const adminConsentUrl =
+      "https://login.microsoftonline.com/aaaaaaaa-1111-4111-8111-111111111111/v2.0/adminconsent?client_id=dddddddd-4444-4444-8444-444444444444&redirect_uri=https%3A%2F%2Flookout.contoso.example%2Fapi%2Fv1%2Fauth%2Fcallback&scope=openid%20profile%20email";
+    const approval = {
+      checkedAt: "2026-11-15T12:00:00Z",
+      signInClientId: "dddddddd-4444-4444-8444-444444444444",
+      adminConsentUrl,
+    };
+    const approved: EntraTenant = {
+      ...synced,
+      signInApproval: { ...approval, status: "approved" },
+    };
+    const notApproved: EntraTenant = {
+      ...failing,
+      signInApproval: { ...approval, status: "not_approved" },
+    };
+    const unknown: EntraTenant = {
+      ...synced,
+      tenantId: "eeeeeeee-5555-4555-8555-555555555555",
+      displayName: "Tailspin Toys",
+      signInApproval: { ...approval, status: "unknown", checkedAt: null },
+    };
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [approved, notApproved, unknown] }),
+    );
+    renderApp("/o/contoso/entra-tenants");
+
+    const group = await screen.findByRole("group", {
+      name: "Sign-in approval of Contoso production",
+    });
+    expect(within(group).getByText("Sign-in approved")).toBeInTheDocument();
+    expect(group).toHaveTextContent(
+      "People from this tenant may need an admin to approve Lookout’s sign-in first.",
+    );
+    expect(within(group).getByRole("link", { name: adminConsentUrl })).toHaveAttribute(
+      "href",
+      adminConsentUrl,
+    );
+    expect(within(group).getByText(approval.signInClientId)).toBeInTheDocument();
+    await userEvent.click(
+      within(group).getByRole("button", {
+        name: "Copy the admin-consent link for Contoso production",
+      }),
+    );
+    expect(writeText).toHaveBeenCalledWith(adminConsentUrl);
+    expect(await screen.findByText("Copied the admin-consent link")).toBeInTheDocument();
+
+    const fabrikamGroup = screen.getByRole("group", { name: "Sign-in approval of Fabrikam" });
+    expect(within(fabrikamGroup).getByText("Not yet approved")).toBeInTheDocument();
+    expect(fabrikamGroup).toHaveTextContent("Need admin approval");
+
+    const tailspinGroup = screen.getByRole("group", { name: "Sign-in approval of Tailspin Toys" });
+    expect(within(tailspinGroup).getByText("Unknown")).toBeInTheDocument();
+    expect(within(tailspinGroup).getByText("Not checked yet")).toBeInTheDocument();
+    expect(within(tailspinGroup).getByRole("link", { name: adminConsentUrl })).toBeInTheDocument();
+  });
+
+  it("shows no sign-in approval to members who aren't Organization admins", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.entraTenants({
+        entraTenants: [
+          {
+            ...synced,
+            signInApproval: {
+              status: "approved",
+              checkedAt: null,
+              signInClientId: "dddddddd-4444-4444-8444-444444444444",
+              adminConsentUrl: "https://login.microsoftonline.com/x/v2.0/adminconsent",
+            },
+          },
+        ],
+      }),
+    );
+    renderApp("/o/fabrikam/entra-tenants");
+    await screen.findByRole("region", { name: "Contoso production" });
+    expect(screen.queryByRole("group", { name: /Sign-in approval/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/admin-consent/)).not.toBeInTheDocument();
   });
 
   it("shows the tab to Organization admins only", async () => {

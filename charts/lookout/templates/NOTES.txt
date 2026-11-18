@@ -1,0 +1,28 @@
+Lookout {{ .Chart.AppVersion }} is installed as {{ include "lookout.fullname" . }} in {{ .Release.Namespace }}.
+{{- if .Values.ingress.enabled }}
+
+Open {{ .Values.config.publicBaseUrl | default (printf "https://%s" (include "lookout.ingressHost" .)) }}.
+{{- else }}
+
+Route {{ .Values.config.publicBaseUrl | default "Lookout's address" }} to the {{ include "lookout.fullname" . }}-web Service on
+port 8080, with TLS, keeping the browser's Host header. To try it from here:
+
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "lookout.fullname" . }}-web 8080
+{{- end }}
+{{- if eq .Values.config.azure "fake" }}
+
+WARNING: config.azure is "fake". Anyone can sign in, and nothing reaches
+Azure. Never run a real deployment in fake mode.
+{{- end }}
+{{- if not .Values.config.trustedProxies }}
+
+WARNING: config.trustedProxies is empty, so api sees every request as coming
+from web, and all clients share one sign-in rate limit. Set it to the
+cluster's pod CIDR, plus any proxy in front of web.
+{{- end }}
+{{- if .Values.database.roleSetup.enabled }}
+
+The database roles are set up. Set database.roleSetup.enabled to false for
+the next upgrade, and delete the administrator's Secret,
+{{ .Values.database.roleSetup.adminServiceFile.name }}, if nothing else needs it.
+{{- end }}

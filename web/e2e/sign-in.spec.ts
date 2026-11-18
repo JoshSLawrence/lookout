@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 
-import { actAsNewClient, openAccountMenu, openAccountPage } from "./helpers";
+import {
+  actAsNewClient,
+  createOrganization,
+  openAccountMenu,
+  openAccountPage,
+  signIn,
+  unique,
+} from "./helpers";
 
 // These run against the Compose stack in fake mode, whose fake sign-in page
 // stands in for Entra. Everything after it is the real code path.
@@ -15,11 +22,10 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
   await page.getByRole("link", { name: /Avery Operator/ }).click();
 
-  // Sign-in lands on the home page, or in the Default Organization once the
-  // operator has one (other tests create them).
-  await expect(page).toHaveURL(/\/($|o\/[a-z0-9-]+$)/);
-  await openAccountPage(page);
+  // Sign-in returns to the page it started from.
+  await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await openAccountPage(page);
   const account = page.getByRole("main");
   await expect(account).toContainText("Avery Operator");
   await expect(account).toContainText("avery@contoso.example");
@@ -50,14 +56,80 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
 
   // The session is gone, and this tab signed out: opening a page shows the
   // signed-out page rather than signing straight back in, until the person
-  // signs in themselves.
+  // signs in themselves, which returns to the page.
   await page.goto("/account");
-  await expect(page).toHaveURL(/\/sign-in\?signedOut=true$/);
+  await expect(page).toHaveURL(/\/sign-in\?signedOut=true&returnTo=%2Faccount$/);
   await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
   await page.getByRole("link", { name: /Avery Operator/ }).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(page).toHaveURL(/\/account$/);
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+});
+
+test("a deep link opened signed out returns there once signed in", async ({ page, browser }) => {
+  const org = unique("E2E Return");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+
+  // In a browser with no session, the link starts sign-in by itself, and
+  // returns to the page, query and all, rather than the Default
+  // Organization.
+  const context = await browser.newContext();
+  const fresh = await context.newPage();
+  await actAsNewClient(fresh);
+  const deepLink = `/o/${org.slug}/app-registrations?name=payments`;
+  await fresh.goto(deepLink);
+  await expect(fresh.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
+  await fresh.getByRole("link", { name: /Avery Operator/ }).click();
+  await expect(fresh.getByRole("heading", { name: "App registrations" })).toBeVisible();
+  const landed = new URL(fresh.url());
+  expect(landed.pathname + landed.search).toBe(deepLink);
+  await context.close();
+});
+
+test("a deep link to an Organization someone can't see is not found once signed in", async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await actAsNewClient(page);
+  const deepLink = `/o/${unique("E2E Hidden").slug}/teams`;
+  await page.goto(deepLink);
+  await page.getByRole("link", { name: /Avery Operator/ }).click();
+  await expect(page.getByRole("heading", { name: "Organization not found" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(deepLink);
+  await context.close();
+});
+
+// Whether the web app or the API gets it, a return-to page that isn't a
+// page of the app is dropped, and sign-in stays on Lookout's own origin.
+test("sign-in never returns to another site", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL ?? "http://unset.invalid").origin;
+  const unsafe = [
+    "//evil.example/",
+    "/%2F%2Fevil.example",
+    "/\\evil.example",
+    "https://evil.example/",
+  ];
+  for (const start of ["/sign-in", "/api/v1/auth/login"]) {
+    for (const returnTo of unsafe) {
+      await actAsNewClient(page);
+      await page.context().clearCookies();
+      await page.goto(`${start}?returnTo=${encodeURIComponent(returnTo)}`);
+      await page.getByRole("link", { name: /Avery Operator/ }).click();
+      await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+      const landed = new URL(page.url());
+      expect(landed.origin).toBe(origin);
+      // The home page, or the Default Organization once the operator has
+      // one (other tests create them).
+      expect(landed.pathname).toMatch(/^\/($|o\/[a-z0-9-]+$)/);
+      // Let the next round start sign-in by itself again.
+      await page.evaluate(() => {
+        sessionStorage.clear();
+      });
+    }
+  }
 });
 
 test("opening Lookout at another address signs in at the public URL", async ({ page, baseURL }) => {
@@ -75,7 +147,7 @@ test("opening Lookout at another address signs in at the public URL", async ({ p
   await page.getByRole("link", { name: /Avery Operator/ }).click();
 
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
-  expect(new URL(page.url()).origin).toBe(publicURL.origin);
+  expect(page.url()).toBe(new URL("/account", publicURL).href);
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   // With a session at the public URL, the other address goes straight in.
@@ -161,4 +233,60 @@ test("someone who starts signing in too often is told how long to wait", async (
   await actAsNewClient(page);
   await page.getByRole("link", { name: "Sign in with Microsoft" }).click();
   await expect(page.getByRole("heading", { name: "Fake sign-in" })).toBeVisible();
+});
+
+test("sign-in starts are rate-limited through nginx without help from the client", async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  // Unlike every other test, this client sends no X-Forwarded-For of its
+  // own, as a browser doesn't: nginx's address for it, the Compose
+  // network's gateway, is all the API has. Its budget is that address's.
+  const publicURL = new URL(baseURL ?? "http://unset.invalid");
+  const client = await playwright.request.newContext({ baseURL: publicURL.origin });
+  const tooMany = /\/sign-in\?error=too_many_attempts&retryAfter=\d+$/;
+  const start = (url: string, accept: string) =>
+    client.get(url, { headers: { Accept: accept }, maxRedirects: 0 });
+  const html = "text/html,application/xhtml+xml,*/*;q=0.8";
+
+  // A browser that's refused is redirected, like any sign-in start, but to
+  // the sign-in page with an error rather than to the identity provider.
+  // The burst is 20, and a token comes back every 6 seconds, so the 22nd
+  // start at the latest is refused. A run less than 2 minutes after the
+  // last one finds part of the budget already spent.
+  let allowed = 0;
+  for (; allowed <= 22; allowed++) {
+    const res = await start("/api/v1/auth/login", html);
+    expect(res.status()).toBe(302);
+    if (tooMany.test(res.headers()["location"] ?? "")) break;
+  }
+  expect(allowed).toBeLessThanOrEqual(21);
+
+  // An API client that asks for JSON gets a 429 instead.
+  const refused = await start("/api/v1/auth/login", "application/json");
+  expect(refused.status()).toBe(429);
+  expect(Number(refused.headers()["retry-after"])).toBeGreaterThan(0);
+  expect(await refused.json()).toMatchObject({ code: "too_many_attempts" });
+
+  // The move to the public URL, and its moved=1 loop breaker, count
+  // against the same budget.
+  if (publicURL.hostname === "localhost") {
+    const other = new URL(publicURL.href);
+    other.hostname = "127.0.0.1";
+    for (const path of ["/api/v1/auth/login", "/api/v1/auth/login?moved=1"]) {
+      const res = await start(new URL(path, other).href, html);
+      expect(res.status()).toBe(302);
+      expect(res.headers()["location"]).toMatch(tooMany);
+    }
+  }
+
+  // A browser opening the app is told how long to wait.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page).toHaveURL(tooMany);
+  await expect(page.getByRole("alert")).toContainText("Too many sign-in attempts");
+  await context.close();
+  await client.dispose();
 });

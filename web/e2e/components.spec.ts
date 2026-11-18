@@ -84,6 +84,18 @@ test("a loading button keeps its width", async ({ page }) => {
   expect(during?.height).toBe(before?.height);
 });
 
+test("an icon-only button is a square with no side padding, at every size", async ({ page }) => {
+  await openGallery(page);
+  const buttons = page.getByTestId("icon-button");
+  await expect(buttons).toHaveCount(3);
+  for (const button of await buttons.all()) {
+    await expect(button).toHaveCSS("padding-left", "0px");
+    await expect(button).toHaveCSS("padding-right", "0px");
+    const box = await button.boundingBox();
+    expect(box?.width).toBe(box?.height);
+  }
+});
+
 test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });

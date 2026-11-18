@@ -1,0 +1,147 @@
+package notify
+
+import (
+	"html"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// footerPattern is the HTML footer's first sentence, up to its links.
+var footerPattern = regexp.MustCompile(`(?s)(Lookout sent this to .*?)(?:<br>|</td>)`)
+
+// htmlFooter is the HTML footer's first sentence, as text.
+func htmlFooter(t *testing.T, h string) string {
+	t.Helper()
+	m := footerPattern.FindStringSubmatch(h)
+	if m == nil {
+		t.Fatalf("the HTML has no footer:\n%s", h)
+	}
+	return flatText(html.UnescapeString(m[1]))
+}
+
+// textFooter is the text footer's first sentence.
+func textFooter(t *testing.T, text string) string {
+	t.Helper()
+	_, footer, ok := strings.Cut(text, "\n-- \n")
+	if !ok {
+		t.Fatalf("the text has no footer:\n%s", text)
+	}
+	footer = flatText(footer)
+	if i := strings.Index(footer, " Manage your notifications"); i >= 0 {
+		footer = footer[:i]
+	}
+	if i := strings.Index(footer, " Change this digest"); i >= 0 {
+		footer = footer[:i]
+	}
+	return footer
+}
+
+// TestFootersSayWhy: for every reason, both footers say the same sentence,
+// which names the Team the reason names, escaped in HTML only.
+func TestFootersSayWhy(t *testing.T) {
+	const team = `Pay <ments> & "Co"`
+	raw := []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`)
+	for _, kind := range Reasons {
+		t.Run(string(kind), func(t *testing.T) {
+			msg, err := render(KindMailConnectionTest, raw, sampleTo, Reason{Kind: kind, TeamName: team}, sampleBaseURL, sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := Reason{Kind: kind, TeamName: team}.view("Contoso")
+			if v.Because == "" {
+				t.Fatalf("reason %s says nothing", kind)
+			}
+			h, txt := htmlFooter(t, msg.HTML), textFooter(t, msg.Text)
+			if h != txt {
+				t.Errorf("the footers differ:\n  HTML: %s\n  text: %s", h, txt)
+			}
+			if !strings.Contains(txt, "Mail connection "+v.Because+".") {
+				t.Errorf("the footer = %q, want it to say %q", txt, v.Because)
+			}
+			if strings.Contains(msg.HTML, team) {
+				t.Errorf("the HTML has the Team's name unescaped")
+			}
+		})
+	}
+}
+
+// TestReasonsNameNoSubscription: a Subscription reason says only that one
+// matched, whoever's it is, never its rules; a Team's says which Team, and
+// that the recipient is on it.
+func TestReasonsNameNoSubscription(t *testing.T) {
+	own := Reason{Kind: ReasonSubscription}.view("Contoso")
+	if own.Because != "because one of your Subscriptions matched it" || own.Advice != "" {
+		t.Errorf("own Subscription: %+v", own)
+	}
+	team := Reason{Kind: ReasonSubscription, TeamName: "Ledger"}.view("Contoso")
+	if team.Because != "because a Subscription of the Ledger Team, which you’re a member of, matched it" {
+		t.Errorf("Team Subscription: %+v", team)
+	}
+	if none := (Reason{}).view("Contoso"); none != (reasonView{}) {
+		t.Errorf("no reason: %+v, want nothing", none)
+	}
+}
+
+// TestFooterWithoutReason: a delivery with no reason, recorded before
+// deliveries had them, says only who the email went to.
+func TestFooterWithoutReason(t *testing.T) {
+	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, Reason{}, sampleBaseURL, sampleNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Lookout sent this to " + sampleTo + " through Contoso’s Mail connection."
+	if h, txt := htmlFooter(t, msg.HTML), textFooter(t, msg.Text); h != want || txt != want {
+		t.Errorf("footers = %q and %q, want %q", h, txt, want)
+	}
+}
+
+// TestExplicitReasons: every kind an event names addresses for has a
+// reason for them.
+func TestExplicitReasons(t *testing.T) {
+	for k, want := range map[Kind]ReasonKind{
+		KindInvitation:               ReasonInvitee,
+		KindMembershipRequestDecided: ReasonRequester,
+		KindMailConnectionTest:       ReasonTest,
+		KindOrganizationDigest:       ReasonOrganizationDigest,
+		KindRotated:                  ReasonTeamRecipient,
+		KindRotationFailed:           ReasonTeamRecipient,
+		KindDeleted:                  ReasonTeamRecipient,
+		KindBrokenBinding:            ReasonTeamRecipient,
+		KindDeletedInEntra:           ReasonTeamRecipient,
+		KindHeadsUp:                  ReasonTeamRecipient,
+		KindDeletionWarning:          ReasonTeamRecipient,
+	} {
+		if got := explicitReason(k); got != want {
+			t.Errorf("explicitReason(%s) = %q, want %q", k, got, want)
+		}
+	}
+}
+
+// TestSamplesCoverEveryReason: the sample set's footers show every reason,
+// so each has golden files.
+func TestSamplesCoverEveryReason(t *testing.T) {
+	var shown []ReasonKind
+	for _, s := range samples() {
+		shown = append(shown, sampleReason(s).Kind)
+	}
+	for _, r := range Reasons {
+		if !slices.Contains(shown, r) {
+			t.Errorf("no sample's footer gives the reason %s: add one to sampleReasons, then run `go test ./internal/notify -update`", r)
+		}
+	}
+}
+
+// TestSampleFootersMatch: every sample's HTML and text footers say the
+// same.
+func TestSampleFootersMatch(t *testing.T) {
+	for _, s := range samples() {
+		t.Run(s.name, func(t *testing.T) {
+			msg := renderSample(t, s)
+			if h, txt := htmlFooter(t, msg.HTML), textFooter(t, msg.Text); h != txt {
+				t.Errorf("the footers differ:\n  HTML: %s\n  text: %s", h, txt)
+			}
+		})
+	}
+}

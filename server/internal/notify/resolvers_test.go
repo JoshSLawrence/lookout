@@ -1,6 +1,7 @@
 package notify_test
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -116,5 +117,189 @@ func TestOrganizationAdminAndTeamOwnerRecipients(t *testing.T) {
 	// Neither resolver adds anyone to an event that doesn't ask.
 	if got := deliver(notify.Event{Addresses: []string{"x@contoso.example"}}); !slices.Equal(got, []string{"x@contoso.example"}) {
 		t.Errorf("explicit only: %v", got)
+	}
+}
+
+// member adds account to team as a Team member.
+func (e *env) member(team, account uuid.UUID) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(e.t.Context(), `INSERT INTO team_members (team_id, organization_id, account_id, role) VALUES ($1, $2, $3, 'member')`,
+		team, e.admin.OrgID, account); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// teamName is a Team's name.
+func (e *env) teamName(team uuid.UUID) string {
+	e.t.Helper()
+	var name string
+	if err := e.pool.QueryRow(e.t.Context(), `SELECT name FROM teams WHERE id = $1`, team).Scan(&name); err != nil {
+		e.t.Fatal(err)
+	}
+	return name
+}
+
+// reasons are an event's deliveries' reasons, by recipient: the reason,
+// and "/" and its Team, if it names one.
+func (e *env) reasons(id uuid.UUID) map[string]string {
+	e.t.Helper()
+	rows, err := e.pool.Query(e.t.Context(), `SELECT lower(recipient), coalesce(reason, ''), coalesce('/' || reason_team, '')
+		FROM notification_deliveries WHERE event_id = $1`, id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var to, reason, team string
+		if err := rows.Scan(&to, &reason, &team); err != nil {
+			e.t.Fatal(err)
+		}
+		out[to] = reason + team
+	}
+	if err := rows.Err(); err != nil {
+		e.t.Fatal(err)
+	}
+	return out
+}
+
+// TestRecipientReasons: each recipient path records why it reached the
+// person, and a person reached by several gets the first path's reason, in
+// Resolvers' order: explicit addresses, Organization admins, Team owners,
+// Team members, then Subscribers, their own Subscription before a Team's.
+// The email's footer says it, in both parts, and never what a
+// Subscription matches.
+func TestRecipientReasons(t *testing.T) {
+	e := newEnv(t)
+	e.setMailConnection()
+	ctx := t.Context()
+	org := e.admin.OrgID
+	if _, err := e.pool.Exec(ctx, `UPDATE accounts SET email = 'avery@contoso.example' WHERE id = $1`, e.admin.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	blake := e.account(org, "member", "blake@contoso.example", "")
+	dana := e.account(org, "member", "dana@contoso.example", "")
+	frank := e.account(org, "member", "frank@contoso.example", "")
+	gina := e.account(org, "member", "gina@contoso.example", "")
+	payments := e.team(org, blake)
+	e.member(payments, dana)
+	ledger := e.team(org, frank)
+	e.member(ledger, gina)
+	paymentsName, ledgerName := e.teamName(payments), e.teamName(ledger)
+
+	// An app registration Payments claims, which Dana's and Gina's own
+	// Subscriptions match, and Ledger's.
+	tenant := uuid.New()
+	if _, err := e.pool.Exec(ctx, `INSERT INTO entra_tenants (tenant_id, organization_id, display_name, client_id, client_secret_key_version, client_secret_ciphertext)
+		VALUES ($1, $2, 'Contoso', gen_random_uuid(), 1, '\x00')`, tenant, org); err != nil {
+		t.Fatal(err)
+	}
+	var app uuid.UUID
+	if err := e.pool.QueryRow(ctx, `INSERT INTO app_registrations (organization_id, entra_tenant_id, object_id, app_id, display_name)
+		VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), 'Payroll API') RETURNING id`, org, tenant).Scan(&app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `INSERT INTO claims (app_registration_id, organization_id, team_id, method) VALUES ($1, $2, $3, 'organization_admin')`,
+		app, org, payments); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []struct{ account, team *uuid.UUID }{{account: &dana}, {account: &gina}, {team: &ledger}} {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO subscriptions (organization_id, account_id, team_id, event_kinds, app_registration_name_pattern)
+			VALUES ($1, $2, $3, ARRAY['rotation_failed'], 'Payroll*')`, org, sub.account, sub.team); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d := e.deliverer(notify.Resolvers(e.pool)...)
+	deliver := func(ev notify.Event) map[string]string {
+		t.Helper()
+		id := e.record(ev)
+		if err := d.Deliver(t.Context(), id, false); err != nil {
+			t.Fatal(err)
+		}
+		return e.reasons(id)
+	}
+
+	// Every path at once. Blake is a named address and a Team member: the
+	// address comes first. Dana is a Team member with a Subscription; Gina
+	// is on a subscribing Team, with a Subscription of her own; Frank only
+	// on the subscribing Team.
+	got := deliver(notify.Event{
+		Kind: notify.KindRotationFailed, Addresses: []string{"erin@fabrikam.example", "BLAKE@contoso.example"},
+		OrganizationAdmins: true, TeamMembersOf: &payments, AppRegistrationID: &app,
+		Data: notify.RotationFailedData{OrganizationName: "Contoso", TeamName: paymentsName, AppRegistrationName: "Payroll API", Failures: 5, Error: "x"},
+	})
+	want := map[string]string{
+		"erin@fabrikam.example": "team_recipient/" + paymentsName,
+		"blake@contoso.example": "team_recipient/" + paymentsName,
+		"avery@contoso.example": "organization_admin",
+		"dana@contoso.example":  "team_member/" + paymentsName,
+		"gina@contoso.example":  "subscription",
+		"frank@contoso.example": "subscription/" + ledgerName,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("reasons = %v, want %v", got, want)
+	}
+
+	// The footers say each recipient's reason, in both parts, and never
+	// what a Subscription matches.
+	footers := map[string]string{}
+	for _, s := range e.mailer.Sent() {
+		text := strings.Join(strings.Fields(s.Message.Text), " ")
+		_, footer, ok := strings.Cut(text, " -- ")
+		if !ok {
+			t.Fatalf("the email to %s has no footer:\n%s", s.Message.To, s.Message.Text)
+		}
+		footers[strings.ToLower(s.Message.To)] = footer
+		sentence, _, _ := strings.Cut(footer, " Manage your")
+		if !strings.Contains(strings.Join(strings.Fields(s.Message.HTML), " "), sentence) {
+			t.Errorf("the HTML footer to %s doesn't say what the text's does: %q", s.Message.To, sentence)
+		}
+		if strings.Contains(footer, "Payroll") {
+			t.Errorf("the footer to %s says what a Subscription matches: %q", s.Message.To, footer)
+		}
+	}
+	for to, says := range map[string]string{
+		"dana@contoso.example":  "because you’re a member of the " + paymentsName + " Team. Ask a Team owner to change the " + paymentsName + " Team’s Recipients.",
+		"gina@contoso.example":  "because one of your Subscriptions matched it.",
+		"frank@contoso.example": "because a Subscription of the " + ledgerName + " Team, which you’re a member of, matched it.",
+		"erin@fabrikam.example": "because a Team owner of the " + paymentsName + " Team added this address to its Recipients.",
+		"avery@contoso.example": "because you’re an Organization admin of Contoso.",
+	} {
+		if !strings.Contains(footers[to], says) {
+			t.Errorf("the footer to %s = %q, want it to say %q", to, footers[to], says)
+		}
+	}
+
+	// The paths that only some kinds take.
+	for _, c := range []struct {
+		name string
+		ev   notify.Event
+		want map[string]string
+	}{
+		{"Team owners", notify.Event{
+			Kind: notify.KindMembershipRequestSubmitted, TeamOwnersOf: &payments, TeamMembersOf: &payments,
+			Data: notify.MembershipRequestSubmittedData{OrganizationName: "Contoso", TeamName: paymentsName, RequestedBy: "Sam"},
+		}, map[string]string{"blake@contoso.example": "team_owner/" + paymentsName, "dana@contoso.example": "team_member/" + paymentsName}},
+		{"invitee", notify.Event{
+			Kind: notify.KindInvitation, Addresses: []string{"ines@fabrikam.example"}, Data: notify.InvitationData{OrganizationName: "Contoso"},
+		}, map[string]string{"ines@fabrikam.example": "invitee"}},
+		{"requester", notify.Event{
+			Kind: notify.KindMembershipRequestDecided, Addresses: []string{"dana@contoso.example"},
+			Data: notify.MembershipRequestDecidedData{OrganizationName: "Contoso", TeamName: paymentsName, Approved: true},
+		}, map[string]string{"dana@contoso.example": "requester/" + paymentsName}},
+		{"test", notify.Event{
+			Kind: notify.KindMailConnectionTest, Addresses: []string{"avery@contoso.example"}, Data: notify.TestData{OrganizationName: "Contoso"},
+		}, map[string]string{"avery@contoso.example": "test"}},
+		{"Organization digest", notify.Event{
+			Kind: notify.KindOrganizationDigest, Addresses: []string{"gina@contoso.example"},
+			Data: notify.DigestData{OrganizationName: "Contoso", Cadence: "daily", TimeZone: "UTC"},
+		}, map[string]string{"gina@contoso.example": "organization_digest"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := deliver(c.ev); !maps.Equal(got, c.want) {
+				t.Errorf("reasons = %v, want %v", got, c.want)
+			}
+		})
 	}
 }

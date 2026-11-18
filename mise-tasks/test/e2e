@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-#MISE description="Run the Playwright tests against the Compose stack in fake mode"
+#MISE description="Run the Playwright tests against the Compose stack in fake mode, then check the email samples (test:emails)"
 #MISE depends=["deps:web"]
+#MISE depends_post=["test:emails"]
 #USAGE flag "--no-build" help="Use existing images instead of building them"
 #USAGE flag "--update-snapshots" help="Run only the screenshot tests, and rewrite the baselines that changed"
 set -euo pipefail

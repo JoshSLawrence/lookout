@@ -1,0 +1,62 @@
+{{- $ctx := dict "ctx" $ "component" "worker" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "lookout.fullname" . }}-worker
+  labels:
+    {{- include "lookout.componentLabels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "lookout.componentSelectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "lookout.componentLabels" $ctx | nindent 8 }}
+      {{- with .Values.worker.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "lookout.podSpec" (dict "ctx" $ "uid" 65532) | nindent 6 }}
+      containers:
+        - name: worker
+          image: {{ include "lookout.image" (dict "image" .Values.image.server "ctx" $) }}
+          imagePullPolicy: {{ .Values.image.server.pullPolicy }}
+          args: [worker]
+          env:
+            {{- include "lookout.runtimeEnv" . | nindent 12 }}
+            - name: LOOKOUT_WORKER_LISTEN_ADDR
+              value: ":8082"
+          # Health checks and metrics only.
+          ports:
+            - name: http
+              containerPort: 8082
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          {{- include "lookout.containerSecurityContext" . | nindent 10 }}
+          volumeMounts:
+            - name: secrets
+              mountPath: /etc/lookout
+              readOnly: true
+      volumes:
+        # Only the secrets worker uses: not the sign-in client secret.
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- include "lookout.secretSource" (dict "ref" .Values.secrets.databaseUrl "path" "database-url") | nindent 14 }}
+              {{- if .Values.secrets.masterKey.name }}
+              {{- include "lookout.secretSource" (dict "ref" .Values.secrets.masterKey "path" "master-key") | nindent 14 }}
+              {{- end }}

@@ -268,3 +268,52 @@ func TestBuiltinIsValid(t *testing.T) {
 		t.Error("Builtin shares its slices")
 	}
 }
+
+// TestResolveUnderLocks covers Resolve with every default Locked but the
+// deletion-warning offset: an override that differs from a Locked default
+// is refused, one that equals it changes nothing, and WithoutLocked drops
+// exactly the overrides of Locked defaults, so what it keeps resolves.
+func TestResolveUnderLocks(t *testing.T) {
+	d := rotationpolicy.Builtin()
+	d.Lifetime.Locked = true
+	d.RotationThreshold = rotationpolicy.DaysDefault{Days: 30, Locked: true}
+	d.HeadsUpOffset = rotationpolicy.DaysDefault{Days: 40, Locked: true}
+	locked := rotationpolicy.Effective{LifetimeDays: 180, RotationThresholdDays: 30, HeadsUpOffsetDays: 40, DeletionWarningOffsetDays: 15}
+
+	stale := rotationpolicy.Overrides{
+		LifetimeDays: new(90), RotationThresholdDays: new(21), HeadsUpOffsetDays: new(35), DeletionWarningOffsetDays: new(10),
+	}
+	_, err := rotationpolicy.Resolve(d, stale, rotationpolicy.TenantPolicy{})
+	var v rotationpolicy.Violations
+	if !errors.As(err, &v) {
+		t.Fatalf("Resolve(stale) err = %v, want Violations", err)
+	}
+	var fields []string
+	for _, x := range v {
+		if x.Rule == rotationpolicy.RuleLocked {
+			fields = append(fields, x.Field)
+		}
+	}
+	slices.Sort(fields)
+	if want := []string{"headsUpOffsetDays", "lifetimeDays", "rotationThresholdDays"}; !slices.Equal(fields, want) {
+		t.Errorf("locked violations on %q, want %q", fields, want)
+	}
+
+	same := rotationpolicy.Overrides{LifetimeDays: new(180), RotationThresholdDays: new(30), HeadsUpOffsetDays: new(40)}
+	if got, err := rotationpolicy.Resolve(d, same, rotationpolicy.TenantPolicy{}); err != nil || got != locked {
+		t.Errorf("Resolve(same) = %+v, %v; want %+v", got, err, locked)
+	}
+
+	kept := stale.WithoutLocked(d)
+	if kept != (rotationpolicy.Overrides{DeletionWarningOffsetDays: stale.DeletionWarningOffsetDays}) {
+		t.Errorf("WithoutLocked = %+v, want only the deletion-warning offset", kept)
+	}
+	want := locked
+	want.DeletionWarningOffsetDays = 10
+	if got, err := rotationpolicy.Resolve(d, kept, rotationpolicy.TenantPolicy{}); err != nil || got != want {
+		t.Errorf("Resolve(WithoutLocked) = %+v, %v; want %+v", got, err, want)
+	}
+	if got := stale.WithoutLocked(rotationpolicy.Builtin()); got != stale {
+		t.Errorf("WithoutLocked with nothing Locked = %+v, want %+v", got, stale)
+	}
+}
