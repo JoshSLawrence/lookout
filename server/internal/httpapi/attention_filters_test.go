@@ -63,7 +63,11 @@ func (sc *summaryScene) addActiveBinding(appID uuid.UUID, name string) {
 //     Entra; and the Entra connection's, expired.
 //   - orphaned, still in Entra: Website's, and Build Pipeline's "orphan".
 //     Data Export's and the Entra connection's are orphaned too, but on an
-//     app registration deleted in Entra and a connection's.
+//     app registration deleted in Entra and a connection's. Payroll API's
+//     "old-self-rotated" was found orphaned but is superseded, which no
+//     binding tracks, as an old self-rotated client secret is once its
+//     connection is released: superseded, so not orphaned, and nothing
+//     counts it.
 //   - Rotation bindings: HR Portal's failing and a second one Broken,
 //     Build Pipeline's Broken, Payroll API's and Data Export's paused, and
 //     Fabrikam Orders' active. HR Portal's two make the summary's count of
@@ -89,6 +93,9 @@ func (sc *summaryScene) seedAttention(until time.Time) {
 	sc.orphan(o.build.Id, sc.addClientSecret(o.build.Id, "orphan", now.AddDate(1, 0, 0)))
 	sc.orphan(o.export.Id, o.export.ClientSecrets[0].KeyId)
 	sc.orphan(o.conn.Id, o.conn.ClientSecrets[0].KeyId)
+	old := sc.addClientSecret(o.payroll.Id, "old-self-rotated", now.Add(-time.Hour))
+	h.exec(`UPDATE client_secrets SET superseded = true WHERE app_registration_id = $1 AND key_id = $2`, o.payroll.Id, old)
+	sc.orphan(o.payroll.Id, old)
 
 	h.exec(`UPDATE rotation_bindings SET failing_since = now() WHERE id = $1`, sc.binding.Id)
 	sc.addBinding(o.hr.Id, "hr-portal-legacy-client-secret", "broken_at")
