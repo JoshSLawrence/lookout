@@ -105,7 +105,12 @@ paths:
     get:
       operationId: getMeta
       summary: Get deployment metadata
-      description: Returns information about the running Lookout deployment, such as its version and public base URL.
+      description: |
+        Returns what the web app needs before anyone signs in: the public
+        base URL, and whether to show links to the Lookout project. It
+        doesn't return the running version, which would help someone
+        looking for deployments of a vulnerable release; signed-in Accounts
+        get it from `GET /api/v1/me`.
       tags:
         - meta
       security: []
@@ -4384,19 +4389,17 @@ components:
       type: object
       additionalProperties: false
       required:
-        - version
         - publicBaseUrl
+        - projectLinks
       properties:
-        version:
-          type: string
-          minLength: 1
-          description: The version of the Lookout server, or `dev` for a local build.
-          example: 0.1.0
         publicBaseUrl:
           type: string
           minLength: 1
           description: The origin people open Lookout on (`LOOKOUT_PUBLIC_BASE_URL`), with no path. The web app moves to it when it's loaded at any other origin, because sign-in only works there.
           example: https://lookout.contoso.example
+        projectLinks:
+          type: boolean
+          description: "Whether the web app shows links to the Lookout project: its documentation, source code and issue tracker (`LOOKOUT_PROJECT_LINKS`)."
     Error:
       type: object
       additionalProperties: false
@@ -4423,6 +4426,7 @@ components:
         - organizations
         - defaultOrganizationSlug
         - csrfToken
+        - lookoutVersion
       properties:
         account:
           $ref: "#/components/schemas/Account"
@@ -4448,6 +4452,13 @@ components:
             The session's CSRF token. Send it in the `X-Lookout-CSRF` header
             on every request that isn't GET, HEAD or OPTIONS. Keep it in
             memory only.
+        lookoutVersion:
+          type: string
+          minLength: 1
+          description: |
+            The version of the running Lookout server, or `dev` for a local
+            build. Only signed-in Accounts see it.
+          example: 0.1.0
     Account:
       type: object
       additionalProperties: false

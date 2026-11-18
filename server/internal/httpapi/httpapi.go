@@ -36,8 +36,12 @@ import (
 
 // Server implements api.StrictServerInterface.
 type Server struct {
-	// Version is reported by GET /api/v1/meta.
+	// Version is the running Lookout version, which GET /api/v1/me reports
+	// to signed-in Accounts. GET /api/v1/meta never reports it.
 	Version string
+	// ProjectLinks is whether the web app shows links to the Lookout
+	// project, which GET /api/v1/meta reports.
+	ProjectLinks bool
 	// Log receives errors the generated handlers can't return to the client.
 	Log *slog.Logger
 	// PublicBaseURL is where redirects back into the web app point.
@@ -96,9 +100,11 @@ type Server struct {
 
 var _ api.StrictServerInterface = (*Server)(nil)
 
-// GetMeta implements GET /api/v1/meta.
+// GetMeta implements GET /api/v1/meta. Anyone may call it, signed in or
+// not, so it leaves out the version: that would help someone looking for
+// deployments of a vulnerable release.
 func (s *Server) GetMeta(context.Context, api.GetMetaRequestObject) (api.GetMetaResponseObject, error) {
-	return api.GetMeta200JSONResponse{Version: s.Version, PublicBaseUrl: s.PublicBaseURL}, nil
+	return api.GetMeta200JSONResponse{PublicBaseUrl: s.PublicBaseURL, ProjectLinks: s.ProjectLinks}, nil
 }
 
 // Register mounts every API route on mux, behind the session and CSRF

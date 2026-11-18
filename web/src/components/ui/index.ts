@@ -7,11 +7,13 @@ export { Card } from "./Card";
 export { ConfirmDialog, Dialog, DialogClose, DialogFooter } from "./Dialog";
 export {
   DropdownMenu,
+  DropdownMenuExternalLink,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuText,
 } from "./DropdownMenu";
 export { EmptyState } from "./EmptyState";
 export { Checkbox, Field, Input, Radio, Select, Textarea } from "./Field";

@@ -101,6 +101,7 @@
         "platformOperators": { "type": "string" },
         "trustedProxies": { "type": "string" },
         "keyVaultExtraSuffixes": { "type": "string" },
+        "projectLinks": { "type": "boolean" },
         "fakeMailSmtpAddr": { "type": "string" }
       }
     },

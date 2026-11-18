@@ -1890,6 +1890,13 @@ type Me struct {
 	// IsPlatformOperator Whether the Account holds the Platform operator role, from deployment config or a grant in the app.
 	IsPlatformOperator bool `json:"isPlatformOperator"`
 
+	// LookoutVersion The version of the running Lookout server, or `dev` for a local
+	// build. Only signed-in Accounts see it.
+	//
+	//
+	// Example: 0.1.0
+	LookoutVersion string `json:"lookoutVersion"`
+
 	// Organizations The Account's Organizations, oldest membership first.
 	Organizations []MyOrganization `json:"organizations"`
 }
@@ -1973,15 +1980,13 @@ type MembershipRequestList struct {
 
 // Meta defines model for Meta.
 type Meta struct {
+	// ProjectLinks Whether the web app shows links to the Lookout project: its documentation, source code and issue tracker (`LOOKOUT_PROJECT_LINKS`).
+	ProjectLinks bool `json:"projectLinks"`
+
 	// PublicBaseUrl The origin people open Lookout on (`LOOKOUT_PUBLIC_BASE_URL`), with no path. The web app moves to it when it's loaded at any other origin, because sign-in only works there.
 	//
 	// Example: https://lookout.contoso.example
 	PublicBaseUrl string `json:"publicBaseUrl"`
-
-	// Version The version of the Lookout server, or `dev` for a local build.
-	//
-	// Example: 0.1.0
-	Version string `json:"version"`
 }
 
 // MyInvitation A pending Invitation addressed to the signed-in Account.

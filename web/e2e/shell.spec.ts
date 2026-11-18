@@ -190,5 +190,46 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(orgTab(page, "Requests, 1 to decide")).toBeVisible();
       expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
     });
+
+    test("the Help menu opens from the keyboard, with no accessibility violations", async ({
+      page,
+    }) => {
+      const org = unique("E2E Help");
+      await signIn(page, /Avery Operator/);
+      await createOrganization(page, org);
+      const version = await page.evaluate(async () => {
+        const res = await fetch("/api/v1/me");
+        return ((await res.json()) as { lookoutVersion: string }).lookoutVersion;
+      });
+
+      for (const width of [1280, 390]) {
+        await test.step(`${String(width)}px wide`, async () => {
+          await page.setViewportSize({ width, height: 844 });
+          const help = page.getByRole("banner").getByRole("button", { name: "Help" });
+          await help.focus();
+          await page.keyboard.press("Enter");
+          const menu = page.getByRole("menu", { name: "Help" });
+          await expect(menu).toBeVisible();
+          await expect(menu.getByRole("menuitem", { name: /^Report a bug/ })).toHaveAttribute(
+            "href",
+            `https://github.com/JoshSLawrence/lookout-v3/issues/new?template=bug_report.yml&version=${encodeURIComponent(version)}`,
+          );
+          expect(await scrollWidth(page)).toBe(width);
+          expect(await axeViolations(page, '[role="menu"]')).toEqual([]);
+
+          // The arrow keys reach the version, so a screen reader reads it,
+          // highlighted with no loss of contrast.
+          await page.keyboard.press("End");
+          await expect(
+            menu.getByRole("menuitem", { name: `Lookout version ${version}` }),
+          ).toBeFocused();
+          expect(await axeViolations(page, '[role="menu"]')).toEqual([]);
+
+          await page.keyboard.press("Escape");
+          await expect(menu).toBeHidden();
+          await expect(help).toBeFocused();
+        });
+      }
+    });
   });
 }

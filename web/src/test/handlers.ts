@@ -133,6 +133,7 @@ export const testMe: Me = {
   organizations: [],
   defaultOrganizationSlug: null,
   csrfToken: "test-csrf-token",
+  lookoutVersion: "1.2.3",
 };
 
 /** testMe as an Organization admin of Contoso and a member of Fabrikam. */
@@ -151,8 +152,8 @@ const unauthorized: ResponseBody<"/api/v1/me", "get", 401> = {
 export const handlers = {
   getMeta: (
     body: ResponseBody<"/api/v1/meta", "get", 200> = {
-      version: "1.2.3",
       publicBaseUrl: "http://localhost:3000",
+      projectLinks: true,
     },
   ) => json("get", "/api/v1/meta", 200, body),
 

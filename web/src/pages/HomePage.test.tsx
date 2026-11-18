@@ -1,15 +1,15 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { handlers } from "../test/handlers";
+import { handlers, testMe } from "../test/handlers";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
 
 describe("HomePage", () => {
   it("shows the server version from the API", async () => {
     server.use(
-      handlers.getMe(),
-      handlers.getMeta({ version: "9.8.7", publicBaseUrl: "http://localhost:3000" }),
+      handlers.getMe({ ...testMe, lookoutVersion: "9.8.7" }),
+      handlers.getMeta({ publicBaseUrl: "http://localhost:3000", projectLinks: true }),
     );
     renderApp();
     expect(await screen.findByText("9.8.7")).toBeInTheDocument();

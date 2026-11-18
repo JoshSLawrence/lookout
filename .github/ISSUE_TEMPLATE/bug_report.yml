@@ -1,0 +1,100 @@
+# The web app's Report a bug link opens this form with ?version=<version>,
+# which fills in the input whose id is version (web/src/projectLinks.ts).
+name: Bug report
+description: Something in Lookout doesn't work as it should.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Lookout holds details about your organization. Before you submit, remove or replace:
+
+        - Organization and Team names
+        - tenant IDs, client IDs and object IDs
+        - app registration names
+        - email addresses, host names and URLs
+        - anything from a client secret, a key or a token
+
+        Use placeholders such as `contoso` and `00000000-0000-0000-0000-000000000000`.
+
+        Found a security problem? Don't file it here. [Report it privately](https://github.com/JoshSLawrence/lookout-v3/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Lookout version
+      description: Shown in the Help menu, at the top right once you're signed in. Lookout fills this in when you start from Report a bug.
+      placeholder: "0.4.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where in Lookout?
+      options:
+        - App registrations and client secrets
+        - Sign-in and Accounts
+        - Claims, Teams and requests
+        - Rotation and Key Vault
+        - Notifications, digests and email
+        - Entra tenants and sync
+        - Administration and audit log
+        - Platform operator console
+        - Installing or upgrading
+        - Somewhere else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, including the exact text of any error. Don't paste a page address.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open an app registration with a superseded client secret
+        2. Choose Clean up, then confirm
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How is Lookout deployed?
+      options:
+        - Docker Compose
+        - Helm chart
+        - Something else
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser
+      multiple: true
+      options:
+        - Chrome
+        - Edge
+        - Firefox
+        - Safari
+        - Other
+        - Not a browser problem
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error text
+      description: Lookout redacts secrets in its logs, but they still contain IDs, names and addresses. Paste only the lines that matter, and redact them.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed names, IDs, email addresses, URLs and secrets that identify my organization.
+          required: true
+        - label: This isn't a security vulnerability.
+          required: true

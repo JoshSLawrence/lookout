@@ -13,7 +13,11 @@ export interface paths {
         };
         /**
          * Get deployment metadata
-         * @description Returns information about the running Lookout deployment, such as its version and public base URL.
+         * @description Returns what the web app needs before anyone signs in: the public
+         *     base URL, and whether to show links to the Lookout project. It
+         *     doesn't return the running version, which would help someone
+         *     looking for deployments of a vulnerable release; signed-in Accounts
+         *     get it from `GET /api/v1/me`.
          */
         get: operations["getMeta"];
         put?: never;
@@ -2256,15 +2260,12 @@ export interface components {
     schemas: {
         Meta: {
             /**
-             * @description The version of the Lookout server, or `dev` for a local build.
-             * @example 0.1.0
-             */
-            version: string;
-            /**
              * @description The origin people open Lookout on (`LOOKOUT_PUBLIC_BASE_URL`), with no path. The web app moves to it when it's loaded at any other origin, because sign-in only works there.
              * @example https://lookout.contoso.example
              */
             publicBaseUrl: string;
+            /** @description Whether the web app shows links to the Lookout project: its documentation, source code and issue tracker (`LOOKOUT_PROJECT_LINKS`). */
+            projectLinks: boolean;
         };
         Error: {
             /**
@@ -2296,6 +2297,12 @@ export interface components {
              *     memory only.
              */
             csrfToken: string;
+            /**
+             * @description The version of the running Lookout server, or `dev` for a local
+             *     build. Only signed-in Accounts see it.
+             * @example 0.1.0
+             */
+            lookoutVersion: string;
         };
         /** @description One person's Lookout identity, keyed on their home Entra tenant ID and object ID. */
         Account: {

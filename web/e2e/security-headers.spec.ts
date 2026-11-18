@@ -118,6 +118,9 @@ test("the app's pages and assets carry the security headers", async ({ request, 
   ]) {
     const res = await request.get(path, { maxRedirects: 0 });
     expectSecurityHeaders(res, `GET ${path} (${String(res.status())})`, https);
+    // Lookout's own policy is stricter than any a proxy may set: links
+    // out of it, such as the Help menu's, carry no Referer.
+    expect(res.headers()["referrer-policy"], `GET ${path}: Referrer-Policy`).toBe("no-referrer");
   }
 });
 

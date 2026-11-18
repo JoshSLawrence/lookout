@@ -1,6 +1,6 @@
-import { Check, type LucideIcon } from "lucide-react";
+import { Check, ExternalLink, type LucideIcon } from "lucide-react";
 import { DropdownMenu as RadixMenu } from "radix-ui";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { controlMotion, cx } from "./styles";
 
@@ -47,10 +47,15 @@ export function DropdownMenu({
   );
 }
 
-const itemStyles = cx(
-  "flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-1.5 outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-highlighted:bg-surface-2",
+/** An item's box and highlight, with no cursor: not every item does something. */
+const itemBoxStyles = cx(
+  "flex gap-2.5 rounded-sm px-2.5 py-1.5 outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-highlighted:bg-surface-2",
   controlMotion,
 );
+
+const itemBaseStyles = cx(itemBoxStyles, "cursor-pointer");
+
+const itemStyles = cx(itemBaseStyles, "items-center");
 
 /**
  * One item in a DropdownMenu. Danger is for an item that removes something.
@@ -87,6 +92,68 @@ export function DropdownMenuItem({
           {children}
         </>
       )}
+    </RadixMenu.Item>
+  );
+}
+
+/**
+ * An item that opens a page on another site in a new tab, such as the
+ * project's documentation. It sends no Referer, and the page it opens can't
+ * reach back to Lookout. A description, if given, is a second, quieter line
+ * that screen readers announce as the item's description.
+ */
+export function DropdownMenuExternalLink({
+  href,
+  icon: Icon,
+  description,
+  children,
+}: {
+  href: string;
+  icon: LucideIcon;
+  description?: string;
+  children: ReactNode;
+}) {
+  const descriptionId = useId();
+  return (
+    <RadixMenu.Item asChild className={cx(itemBaseStyles, "items-start text-fg")}>
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer noopener"
+        aria-describedby={description === undefined ? undefined : descriptionId}
+      >
+        <Icon aria-hidden size={15} className="mt-0.5 shrink-0 text-fg-3" />
+        <span className="min-w-0">
+          {children} <span className="sr-only">(opens in a new tab)</span>
+          {description !== undefined && (
+            <span id={descriptionId} aria-hidden className="block text-xs text-fg-3">
+              {description}
+            </span>
+          )}
+        </span>
+        <ExternalLink aria-hidden size={13} className="mt-[3px] ml-auto shrink-0 text-fg-3" />
+      </a>
+    </RadixMenu.Item>
+  );
+}
+
+/**
+ * A line of information in a menu, such as the running version: a label on
+ * the left and its value on the right. It's an item that does nothing, so
+ * the arrow keys reach it and a screen reader reads it, "Lookout version
+ * 0.4.1"; choosing it leaves the menu open.
+ */
+export function DropdownMenuText({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <RadixMenu.Item
+      onSelect={(e) => {
+        e.preventDefault();
+      }}
+      className={cx(itemBoxStyles, "cursor-default items-center justify-between text-xs text-fg-3")}
+    >
+      {/* The space between them is only for the accessible name: flex
+          items ignore it. */}
+      <span>{label}</span> <span className="text-fg-2">{children}</span>
     </RadixMenu.Item>
   );
 }
