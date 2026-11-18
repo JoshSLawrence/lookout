@@ -1,0 +1,48 @@
+# The Dockerfiles and compose.yaml pin each image by tag and digest. An
+# image's security fixes arrive as a new build of its tag, so Dependabot
+# proposes the new digest each week: one pull request for the Dockerfiles'
+# base images, one for the Compose services'. Major versions are left to a
+# person. A golang or node bump should move mise.toml's version with it.
+#
+# Dependabot can't see the Postgres service image in
+# .github/workflows/ci.yml or charts/lookout/values.yaml: when it bumps
+# compose.yaml's Postgres, move those two to the same tag and digest.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories:
+      - /server
+      - /web
+    schedule:
+      interval: weekly
+      day: monday
+    # Supply-chain cooldown, as web/pnpm-workspace.yaml has: propose a
+    # digest only once it's a week old.
+    cooldown:
+      default-days: 7
+    groups:
+      base-images:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "chore(deps)"
+
+  # Postgres and Mailpit. Lookout's own images are built here, not pulled.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      compose-images:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "ghcr.io/joshslawrence/*"
+    commit-message:
+      prefix: "chore(deps)"
