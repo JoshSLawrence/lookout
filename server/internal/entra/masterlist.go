@@ -92,6 +92,27 @@ type Filter struct {
 	// HasOrphanedClientSecrets keeps those with (true) or without (false)
 	// an orphaned client secret Lookout found and left in Entra.
 	HasOrphanedClientSecrets *bool
+	// HasExpiredUnmanagedClientSecrets keeps those with (true) or without
+	// (false) an expired client secret: one attention_client_secret_view
+	// holds, unmanaged and neither superseded nor orphaned, on an app
+	// registration still in Entra that isn't a connection's, whose end_at
+	// is at or before now. The summary's WithExpiredUnmanaged counts the
+	// same app registrations.
+	HasExpiredUnmanagedClientSecrets *bool
+	// HasOrphanedAttentionClientSecrets keeps those with (true) or without
+	// (false) an orphaned client secret attention_orphaned_client_secret_view
+	// holds: still in Entra, on an app registration still in Entra that
+	// isn't a connection's. Unlike HasOrphanedClientSecrets, it leaves out
+	// those two, as the summary's WithOrphaned does.
+	HasOrphanedAttentionClientSecrets *bool
+	// UnmanagedExpiringWithinDays keeps those with a client secret
+	// attention_client_secret_view holds whose end_at is after now and at
+	// or before this many days on. The summary's WithExpiringUnmanaged
+	// counts the same app registrations for the same days.
+	UnmanagedExpiringWithinDays *int
+	// BindingState keeps those with a Rotation binding in this state, or,
+	// for BindingStateAttention, in any state that needs attention.
+	BindingState BindingState
 	// WriteAccess keeps those Lookout can (true) or can't (false) rotate
 	// client secrets on. In an Owned-only Entra tenant that's whether
 	// Lookout is one of its Entra owners.
@@ -122,6 +143,27 @@ type Filter struct {
 	// client secrets itself, and emails about them go to Organization
 	// admins, never to Subscriptions.
 	WithoutConnectionApps bool
+}
+
+// BindingState is the master list's Rotation binding state filter.
+type BindingState string
+
+// Rotation binding states the master list filters by.
+const (
+	// BindingStateAttention is Broken, failing or paused: the states a
+	// Digest's Needs attention lists and the summary counts.
+	BindingStateAttention BindingState = "attention"
+	BindingStateBroken    BindingState = "broken"
+	BindingStateFailing   BindingState = "failing"
+	BindingStatePaused    BindingState = "paused"
+)
+
+// bindingStates are the rotation_bindings states each BindingState keeps.
+var bindingStates = map[BindingState][]string{
+	BindingStateAttention: {"broken", "failing", "paused"},
+	BindingStateBroken:    {"broken"},
+	BindingStateFailing:   {"failing"},
+	BindingStatePaused:    {"paused"},
 }
 
 // ClientSecretRef names one client secret: its app registration's ID in
@@ -267,8 +309,11 @@ func (f Filter) validate() error {
 	case f.MinClientSecrets != nil && (*f.MinClientSecrets < 0 || *f.MinClientSecrets > MaxClientSecretsArg),
 		f.MaxClientSecrets != nil && (*f.MaxClientSecrets < 0 || *f.MaxClientSecrets > MaxClientSecretsArg):
 		return fmt.Errorf("%w: client secret counts run from 0 to %d", ErrInvalidFilter, MaxClientSecretsArg)
-	case f.ExpiringWithinDays != nil && (*f.ExpiringWithinDays < 1 || *f.ExpiringWithinDays > MaxExpiryDays):
+	case f.ExpiringWithinDays != nil && (*f.ExpiringWithinDays < 1 || *f.ExpiringWithinDays > MaxExpiryDays),
+		f.UnmanagedExpiringWithinDays != nil && (*f.UnmanagedExpiringWithinDays < 1 || *f.UnmanagedExpiringWithinDays > MaxExpiryDays):
 		return fmt.Errorf("%w: expiring within runs from 1 to %d days", ErrInvalidFilter, MaxExpiryDays)
+	case f.BindingState != "" && bindingStates[f.BindingState] == nil:
+		return fmt.Errorf("%w: binding state is attention, broken, failing or paused", ErrInvalidFilter)
 	}
 	return nil
 }
@@ -330,6 +375,32 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 			"EXISTS (SELECT 1 FROM orphaned_client_secrets o JOIN client_secret_view x" +
 			" ON x.app_registration_id = o.app_registration_id AND x.key_id = o.key_id" +
 			" WHERE o.app_registration_id = a.id AND x.orphaned)")
+	}
+	// The unmanaged client secrets that need attention, read through the
+	// view the summary and the Digest read too, with the same times, so
+	// the list and their counts agree.
+	if f.HasExpiredUnmanagedClientSecrets != nil {
+		q.add(either(*f.HasExpiredUnmanagedClientSecrets, "", "NOT ") +
+			"EXISTS (SELECT 1 FROM attention_client_secret_view x WHERE x.app_registration_id = a.id AND x.end_at <= @now)")
+	}
+	if f.UnmanagedExpiringWithinDays != nil {
+		q.add(`EXISTS (SELECT 1 FROM attention_client_secret_view x WHERE x.app_registration_id = a.id
+			AND x.end_at > @now AND x.end_at <= @unmanaged_expiring_before)`,
+			"unmanaged_expiring_before", now.AddDate(0, 0, *f.UnmanagedExpiringWithinDays))
+	}
+	if f.HasOrphanedAttentionClientSecrets != nil {
+		// OFFSET 0 keeps Postgres from turning the EXISTS into a join with
+		// the whole view, whose rows it can't estimate (it matches client
+		// secrets by app registration and key ID together), and so judges at
+		// about one: it would then compare every app registration with
+		// every orphaned client secret. As it is, it looks up each app
+		// registration's orphaned client secrets through their primary key.
+		q.add(either(*f.HasOrphanedAttentionClientSecrets, "", "NOT ") +
+			"EXISTS (SELECT 1 FROM attention_orphaned_client_secret_view o WHERE o.app_registration_id = a.id OFFSET 0)")
+	}
+	if f.BindingState != "" {
+		q.add("EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id AND b.state = ANY (@binding_states::text[]))",
+			"binding_states", bindingStates[f.BindingState])
 	}
 	if f.WriteAccess != nil {
 		q.add(either(*f.WriteAccess, "a.write_access", "NOT a.write_access"))

@@ -392,7 +392,7 @@ func sampleDigest() DigestData {
 		Total: 2,
 		Counts: []DigestCount{
 			{Label: "Scheduled rotations", Count: 1, URL: sampleTeamListURL + "&expiringWithinDays=17&managed=true&sort=nextExpiry"},
-			{Label: "Unmanaged client secrets expiring", Count: 1, URL: sampleTeamListURL + "&expiringWithinDays=5&hasUnmanagedClientSecrets=true&sort=nextExpiry"},
+			{Label: "Unmanaged client secrets expiring", Count: 1, URL: sampleTeamListURL + "&sort=nextExpiry&unmanagedExpiringWithinDays=5"},
 		},
 		ListURL: sampleTeamListURL + "&expiringWithinDays=17&sort=nextExpiry", ListLabel: "Open the master list",
 	}
@@ -435,7 +435,7 @@ func busyDigest() DigestData {
 		{Label: "Rotations", Count: 480, URL: sampleTeamCountURL("rotation_binding.rotated")},
 		{Label: "Cleanups", Count: 21, URL: sampleTeamCountURL("rotation_binding.cleaned_up")},
 		{Label: "Rotation failures", Count: 4, URL: sampleTeamCountURL("rotation_binding.rotation_failed")},
-		{Label: "Expired client secrets", Count: 3, URL: sampleTeamListURL + "&hasExpiredClientSecrets=true&sort=nextExpiry"},
+		{Label: "Expired client secrets", Count: 3, URL: sampleTeamListURL + "&hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry"},
 		{Label: "Broken bindings", Count: 1, URL: sampleTeamCountURL("rotation_binding.broken")},
 		{Label: "Deleted in Entra", Count: 1, URL: sampleTeamCountURL("rotation_binding.paused")},
 		{Label: "Orphaned client secrets found", Count: 2, URL: sampleTeamCountURL("client_secret.orphan_reported")},
@@ -444,7 +444,7 @@ func busyDigest() DigestData {
 	d.Upcoming.Counts = []DigestCount{
 		{Label: "Scheduled rotations", Count: 60, URL: sampleTeamListURL + "&expiringWithinDays=17&managed=true&sort=nextExpiry"},
 		{Label: "Cleanups", Count: 20, URL: sampleTeamListURL + "&expiringWithinDays=7&managed=true&sort=nextExpiry"},
-		{Label: "Unmanaged client secrets expiring", Count: 6, URL: sampleTeamListURL + "&expiringWithinDays=7&hasUnmanagedClientSecrets=true&sort=nextExpiry"},
+		{Label: "Unmanaged client secrets expiring", Count: 6, URL: sampleTeamListURL + "&sort=nextExpiry&unmanagedExpiringWithinDays=7"},
 	}
 	return d
 }
@@ -472,7 +472,7 @@ func organizationDigest() DigestData {
 		Total: 4,
 		Counts: []DigestCount{
 			{Label: "Rotations", Count: 1, URL: audit("rotation_binding.rotated")},
-			{Label: "Expired client secrets", Count: 1, URL: sampleMasterListURL + "?hasExpiredClientSecrets=true&sort=nextExpiry"},
+			{Label: "Expired client secrets", Count: 1, URL: sampleMasterListURL + "?hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry"},
 			{Label: "Broken bindings", Count: 1, URL: audit("rotation_binding.broken")},
 			{Label: "Deleted in Entra", Count: 1, URL: audit("rotation_binding.paused")},
 		},

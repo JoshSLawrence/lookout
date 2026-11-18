@@ -33,7 +33,7 @@ Rotations:
 https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.rotated&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
 
 Expired client secrets:
-https://lookout.contoso.example/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry
+https://lookout.contoso.example/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry
 
 Broken bindings:
 https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.broken&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z

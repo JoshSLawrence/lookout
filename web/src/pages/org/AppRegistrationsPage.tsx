@@ -40,7 +40,12 @@ import { controlFocus, controlMotion, toneStyles } from "../../components/ui/sty
 import { isConnection, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { useWidth } from "../../useWidth";
-import { isFiltered, validateMasterListSearch, type MasterListSearch } from "./masterListSearch";
+import {
+  bindingStates,
+  isFiltered,
+  validateMasterListSearch,
+  type MasterListSearch,
+} from "./masterListSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** How long the name filter waits for typing to pause. */
@@ -392,6 +397,24 @@ function activeFilters(
       { hasExpiredClientSecrets: undefined },
     );
   }
+  if (search.hasExpiredUnmanagedClientSecrets !== undefined) {
+    add(
+      "hasExpiredUnmanagedClientSecrets",
+      yesNo(
+        search.hasExpiredUnmanagedClientSecrets,
+        "Has expired unmanaged client secrets",
+        "No expired unmanaged client secrets",
+      ),
+      { hasExpiredUnmanagedClientSecrets: undefined },
+    );
+  }
+  if (search.unmanagedExpiringWithinDays !== undefined) {
+    add(
+      "unmanagedExpiringWithinDays",
+      `Unmanaged expiring within ${plural(search.unmanagedExpiringWithinDays, "day")}`,
+      { unmanagedExpiringWithinDays: undefined },
+    );
+  }
   if (search.hasOrphanedClientSecrets !== undefined) {
     add(
       "hasOrphanedClientSecrets",
@@ -403,6 +426,20 @@ function activeFilters(
       { hasOrphanedClientSecrets: undefined },
     );
   }
+  if (search.hasOrphanedAttentionClientSecrets !== undefined) {
+    add(
+      "hasOrphanedAttentionClientSecrets",
+      yesNo(
+        search.hasOrphanedAttentionClientSecrets,
+        "Has orphaned client secrets needing attention",
+        "No orphaned client secrets needing attention",
+      ),
+      { hasOrphanedAttentionClientSecrets: undefined },
+    );
+  }
+  if (search.bindingState !== undefined) {
+    add("bindingState", bindingStateLabels[search.bindingState], { bindingState: undefined });
+  }
   if (search.writeAccess !== undefined) {
     add("writeAccess", yesNo(search.writeAccess, "Lookout can rotate", "Lookout can’t rotate"), {
       writeAccess: undefined,
@@ -410,6 +447,14 @@ function activeFilters(
   }
   return out;
 }
+
+/** What each Rotation binding state filter keeps, as its chip says it. */
+const bindingStateLabels: Record<NonNullable<MasterListSearch["bindingState"]>, string> = {
+  attention: "Bindings needing attention",
+  broken: "Broken bindings",
+  failing: "Failing bindings",
+  paused: "Paused bindings",
+};
 
 function plural(n: number, unit: string): string {
   return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
@@ -545,7 +590,11 @@ const moreFilterKeys = [
   "minClientSecrets",
   "maxClientSecrets",
   "hasExpiredClientSecrets",
+  "hasExpiredUnmanagedClientSecrets",
+  "unmanagedExpiringWithinDays",
   "hasOrphanedClientSecrets",
+  "hasOrphanedAttentionClientSecrets",
+  "bindingState",
   "writeAccess",
 ] as const;
 
@@ -782,6 +831,25 @@ function Filters({
           }}
         />
         <YesNoFilter
+          label="Expired unmanaged client secrets"
+          value={search.hasExpiredUnmanagedClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasExpiredUnmanagedClientSecrets) => {
+            set({ hasExpiredUnmanagedClientSecrets });
+          }}
+        />
+        <NumberFilter
+          label="Unmanaged expiring within, days"
+          value={search.unmanagedExpiringWithinDays}
+          min={1}
+          max={3650}
+          placeholder="Any"
+          onChange={(unmanagedExpiringWithinDays) => {
+            set({ unmanagedExpiringWithinDays });
+          }}
+        />
+        <YesNoFilter
           label="Orphaned client secrets"
           value={search.hasOrphanedClientSecrets}
           yes="Has some"
@@ -790,6 +858,29 @@ function Filters({
             set({ hasOrphanedClientSecrets });
           }}
         />
+        <YesNoFilter
+          label="Orphaned client secrets needing attention"
+          value={search.hasOrphanedAttentionClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasOrphanedAttentionClientSecrets) => {
+            set({ hasOrphanedAttentionClientSecrets });
+          }}
+        />
+        <Field label="Rotation bindings">
+          <Select
+            value={search.bindingState ?? ""}
+            onChange={(e) => {
+              set({ bindingState: bindingStates.find((s) => s === e.target.value) });
+            }}
+          >
+            <option value="">Any</option>
+            <option value="attention">Needing attention</option>
+            <option value="broken">Broken</option>
+            <option value="failing">Failing</option>
+            <option value="paused">Paused</option>
+          </Select>
+        </Field>
         <YesNoFilter
           label="Write access"
           value={search.writeAccess}
