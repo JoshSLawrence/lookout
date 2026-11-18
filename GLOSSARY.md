@@ -126,6 +126,10 @@ _Avoid_: Leaked secret, stray secret, untracked secret
 **Orphan handling**:
 An Organization's choice of what Lookout does with an orphaned client secret it finds: **Delete** it, the default, or **Report only**. Only Organization admins set it, and Teams can't override it.
 
+**Expired client secret**:
+An unmanaged client secret whose expiry has passed, however long ago, and that is still on its app registration in Entra. Superseded and orphaned client secrets, and those of a connection's app registration, are never counted as expired.
+_Avoid_: Stale secret, dead secret
+
 **Rotation**:
 Replacing a Rotation binding's current client secret with a newly generated one and writing that value to the binding's Key Vault secret. It happens on schedule when the rotation threshold trips, or on demand as a **Forced rotation**.
 
@@ -177,6 +181,9 @@ A Digest that covers one Team's claimed app registrations. Team owners configure
 
 **Organization digest**:
 A Digest that covers the whole Organization. Each Organization member chooses whether to receive it. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it.
+
+**Needs attention**:
+What someone has to act on now: Broken, failing and paused Rotation bindings, expired client secrets, unmanaged client secrets about to expire, and orphaned client secrets still in Entra, whether left there under Report only or not yet deleted under Delete. The Digest and the Overview's counts define it the same way.
 
 ## Deployment
 

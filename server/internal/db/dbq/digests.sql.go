@@ -412,33 +412,43 @@ func (q *Queries) GetTeamDigestTarget(ctx context.Context, arg GetTeamDigestTarg
 
 const listConnectionAttention = `-- name: ListConnectionAttention :many
 SELECT 'entra'::text AS connection, t.display_name::text AS name, 'sync_failed'::text AS problem,
-    t.last_sync_error_at::timestamptz AS at
+    t.last_sync_error_at::timestamptz AS at, ''::text AS subject
 FROM entra_tenants t
 WHERE t.organization_id = $1 AND t.last_sync_error_at IS NOT NULL
   AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at)
 UNION ALL
-SELECT 'entra', t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at)
+SELECT 'entra', t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), ''
 FROM entra_tenants t
 WHERE t.organization_id = $1 AND t.write_mode = 'insufficient'
 UNION ALL
-SELECT 'entra', t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at
+SELECT 'entra', t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at, ''
 FROM entra_tenants t
 WHERE t.organization_id = $1 AND t.client_secret_unreadable_at IS NOT NULL
 UNION ALL
-SELECT 'mail', '', 'client_secret_unreadable', m.client_secret_unreadable_at
+SELECT 'mail', '', 'client_secret_unreadable', m.client_secret_unreadable_at, ''
 FROM mail_connections m
 WHERE m.organization_id = $1 AND m.client_secret_unreadable_at IS NOT NULL
 UNION ALL
-SELECT r.connection, coalesce(t.display_name, ''), 'self_rotation_failing', r.failing_since
+SELECT r.connection, coalesce(t.display_name, ''), 'self_rotation_failing', r.failing_since, ''
 FROM connection_self_rotations r
 LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
 WHERE r.organization_id = $1 AND r.failing_since IS NOT NULL
 UNION ALL
 SELECT r.connection, coalesce(t.display_name, ''),
-    CASE WHEN r.end_at < $2::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at
+    CASE WHEN r.end_at < $2::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at, ''
 FROM connection_self_rotations r
 LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
 WHERE r.organization_id = $1 AND r.end_at IS NOT NULL AND r.end_at < $3::timestamptz
+UNION ALL
+SELECT CASE WHEN a.is_mail_connection THEN 'mail' ELSE 'entra' END,
+    CASE WHEN a.is_mail_connection THEN '' ELSE t.display_name END, 'orphaned_client_secret', o.found_at,
+    coalesce(s.display_name, s.key_id::text)
+FROM orphaned_client_secrets o
+JOIN client_secret_view s ON s.app_registration_id = o.app_registration_id AND s.key_id = o.key_id
+JOIN app_registration_view a ON a.id = o.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id AND t.organization_id = a.organization_id
+WHERE o.organization_id = $1 AND a.organization_id = $1
+  AND s.orphaned AND a.deleted_in_entra_at IS NULL AND (a.is_entra_connection OR a.is_mail_connection)
 ORDER BY 4, 1, 2
 `
 
@@ -453,6 +463,7 @@ type ListConnectionAttentionRow struct {
 	Name       string
 	Problem    string
 	At         time.Time
+	Subject    string
 }
 
 // What's wrong with an Organization's Entra connections and Mail
@@ -460,8 +471,13 @@ type ListConnectionAttentionRow struct {
 // failed, or whose Entra connection may write too little to rotate
 // anything, a connection whose client secret Lookout can't read, whose
 // self-rotation is failing, or whose client secret has expired or expires
-// before a time (until). name is the Entra tenant's display name, empty
-// for the Mail connection; at is since when, or when it expires.
+// before a time (until); and, under either Orphan handling, each orphaned
+// client secret still on a connection's app registration in Entra, which
+// attention_orphaned_client_secret_view leaves out with the rest of the
+// connections' client secrets. name is the Entra tenant's display name,
+// empty for the Mail connection; at is since when, or when it expires;
+// subject is an orphaned client secret's display name, or its key ID, and
+// empty for every other problem.
 func (q *Queries) ListConnectionAttention(ctx context.Context, arg ListConnectionAttentionParams) ([]ListConnectionAttentionRow, error) {
 	rows, err := q.db.Query(ctx, listConnectionAttention, arg.OrganizationID, arg.Now, arg.Until)
 	if err != nil {
@@ -476,6 +492,7 @@ func (q *Queries) ListConnectionAttention(ctx context.Context, arg ListConnectio
 			&i.Name,
 			&i.Problem,
 			&i.At,
+			&i.Subject,
 		); err != nil {
 			return nil, err
 		}
@@ -498,24 +515,19 @@ WITH items AS (
       AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
       AND b.state IN ('broken', 'failing', 'paused')
     UNION ALL
-    SELECT CASE WHEN s.end_at < $4::timestamptz THEN 3 ELSE 6 END,
-        CASE WHEN s.end_at < $4::timestamptz THEN 'expired' ELSE 'expiring' END,
-        a.id, a.display_name, a.team_name, s.end_at, coalesce(s.display_name, s.key_id::text)
-    FROM client_secret_view s
-    JOIN app_registration_view a ON a.id = s.app_registration_id
-    WHERE a.organization_id = $2
-      AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
-      AND s.end_at IS NOT NULL AND s.end_at < $5::timestamptz
-      AND NOT s.managed AND NOT s.superseded AND NOT s.orphaned
-      AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
+    SELECT CASE WHEN s.end_at <= $4::timestamptz THEN 3 ELSE 6 END,
+        CASE WHEN s.end_at <= $4::timestamptz THEN 'expired' ELSE 'expiring' END,
+        s.app_registration_id, s.app_registration_name, s.team_name, s.end_at, coalesce(s.display_name, s.key_id::text)
+    FROM attention_client_secret_view s
+    WHERE s.organization_id = $2
+      AND ($3::uuid IS NULL OR s.team_id = $3::uuid)
+      AND s.end_at <= $5::timestamptz
     UNION ALL
-    SELECT 5, 'orphaned', a.id, a.display_name, a.team_name, o.found_at, coalesce(o.display_name, o.key_id::text)
-    FROM orphaned_client_secrets o
-    JOIN organizations org ON org.id = o.organization_id
-    JOIN app_registration_view a ON a.id = o.app_registration_id
-    WHERE o.organization_id = $2 AND a.organization_id = $2
-      AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
-      AND org.orphan_handling = 'report_only'
+    SELECT 5, 'orphaned', o.app_registration_id, o.app_registration_name, o.team_name, o.found_at,
+        coalesce(o.display_name, o.key_id::text)
+    FROM attention_orphaned_client_secret_view o
+    WHERE o.organization_id = $2
+      AND ($3::uuid IS NULL OR o.team_id = $3::uuid)
 )
 SELECT i.severity::integer AS severity, i.kind::text AS kind, i.app_registration_id::uuid AS app_registration_id,
     i.app_registration_name::text AS app_registration_name, i.team_name AS team_name,
@@ -548,9 +560,10 @@ type ListDigestAttentionRow struct {
 // What needs someone now, in an Organization or, when team_id isn't NULL,
 // one Team's claimed app registrations, as the state is: Broken, failing
 // and paused Rotation bindings; unmanaged client secrets that have expired
-// or expire before a time (until), leaving out connections' app
-// registrations, those deleted in Entra and orphaned client secrets; and,
-// under Report only, orphaned client secrets left in Entra. Most severe
+// or expire by a time (until), as attention_client_secret_view defines
+// them; and orphaned client secrets still in Entra, under either Orphan
+// handling, as attention_orphaned_client_secret_view defines them.
+// GetAppRegistrationSummary counts the same. Most severe
 // first (severity: 1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned,
 // 6 expiring), then soonest, up to max_rows, with how many there are in
 // all. at is since when (a binding's state, an orphan's finding) or when
@@ -859,7 +872,7 @@ WHERE b.organization_id = $1 AND a.organization_id = $1
   AND ($2::uuid IS NULL OR a.team_id = $2::uuid)
   AND c.role = 'superseded' AND c.end_at IS NOT NULL
   AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at < $3::timestamptz
+  AND c.end_at <= $3::timestamptz
 ORDER BY c.end_at, c.key_id
 LIMIT $4::integer
 `
@@ -884,8 +897,9 @@ type ListUpcomingCleanupsRow struct {
 	LatestEndAt         time.Time
 }
 
-// The superseded client secrets that expire before a time, so cleanup
-// deletes them, soonest first, as for ListUpcomingRotations. Not those of
+// The superseded client secrets that expire by a time (until, inclusive),
+// so cleanup deletes them, soonest first, as for ListUpcomingRotations.
+// Not those of
 // paused or Broken bindings, whose cleanups wait.
 func (q *Queries) ListUpcomingCleanups(ctx context.Context, arg ListUpcomingCleanupsParams) ([]ListUpcomingCleanupsRow, error) {
 	rows, err := q.db.Query(ctx, listUpcomingCleanups,
@@ -924,23 +938,14 @@ func (q *Queries) ListUpcomingCleanups(ctx context.Context, arg ListUpcomingClea
 }
 
 const listUpcomingExpiries = `-- name: ListUpcomingExpiries :many
-SELECT a.id AS app_registration_id, a.display_name AS app_registration_name, a.team_name,
+SELECT s.app_registration_id, s.app_registration_name, s.team_name,
     s.key_id, s.display_name, s.end_at::timestamptz AS end_at,
     count(*) OVER ()::integer AS total,
     max(s.end_at) OVER ()::timestamptz AS latest_end_at
-FROM client_secrets s
-JOIN app_registration_view a ON a.id = s.app_registration_id
-WHERE a.organization_id = $1
-  AND ($2::uuid IS NULL OR a.team_id = $2::uuid)
-  AND s.end_at IS NOT NULL
-  AND s.end_at >= $3::timestamptz AND s.end_at < $4::timestamptz
-  AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
-  AND NOT EXISTS (
-      SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM rotation_pending_client_secrets p WHERE p.app_registration_id = s.app_registration_id AND p.key_id = s.key_id
-  )
+FROM attention_client_secret_view s
+WHERE s.organization_id = $1
+  AND ($2::uuid IS NULL OR s.team_id = $2::uuid)
+  AND s.end_at > $3::timestamptz AND s.end_at <= $4::timestamptz
 ORDER BY s.end_at, s.key_id
 LIMIT $5::integer
 `
@@ -964,11 +969,10 @@ type ListUpcomingExpiriesRow struct {
 	LatestEndAt         time.Time
 }
 
-// The unmanaged client secrets that haven't expired by now but will before
-// a time, soonest first, as for ListUpcomingRotations. Unmanaged means no
-// binding tracks them as current, superseded or pending. As for Expiry
-// warnings, connections' app registrations and those deleted in Entra are
-// left out.
+// The unmanaged client secrets that haven't expired by now but will by a
+// time, soonest first, as for ListUpcomingRotations: those
+// attention_client_secret_view defines, which ListDigestAttention and
+// GetAppRegistrationSummary count as expiring too.
 func (q *Queries) ListUpcomingExpiries(ctx context.Context, arg ListUpcomingExpiriesParams) ([]ListUpcomingExpiriesRow, error) {
 	rows, err := q.db.Query(ctx, listUpcomingExpiries,
 		arg.OrganizationID,
@@ -1024,7 +1028,7 @@ CROSS JOIN LATERAL (SELECT
 WHERE b.organization_id = $2 AND a.organization_id = $2
   AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
   AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at - make_interval(hours => e.threshold_days * 24) < $4::timestamptz
+  AND c.end_at - make_interval(hours => e.threshold_days * 24) <= $4::timestamptz
 ORDER BY due_at, c.key_id
 LIMIT $5::integer
 `
@@ -1052,8 +1056,9 @@ type ListUpcomingRotationsRow struct {
 }
 
 // The Rotation bindings whose current client secret crosses its rotation
-// threshold before a time, soonest first, up to max_rows, with how many
-// there are in all and the latest expiry among them. Not paused or Broken
+// threshold by a time (until, inclusive, as for ListUpcomingExpiries),
+// soonest first, up to max_rows, with how many there are in all and the
+// latest expiry among them. Not paused or Broken
 // bindings, which don't rotate on schedule. The threshold resolves as
 // rotation does.
 func (q *Queries) ListUpcomingRotations(ctx context.Context, arg ListUpcomingRotationsParams) ([]ListUpcomingRotationsRow, error) {

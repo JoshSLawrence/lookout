@@ -111,8 +111,9 @@ func needsAttention(data notify.DigestData) bool {
 
 // attention is what needs someone now, as the state is: Broken, failing
 // and paused Rotation bindings, unmanaged client secrets that have expired
-// or expire before the next digest, and orphaned client secrets left in
-// Entra under Report only, in t's Team or Organization; and, in an
+// or expire by the next digest, and orphaned client secrets still in
+// Entra, under either Orphan handling, in t's Team or Organization (as
+// GetAppRegistrationSummary counts them all); and, in an
 // Organization admin's Organization digest, problems with its Entra
 // connections and Mail connection. All of them rank on one scale
 // (connectionSeverity), most severe first, then soonest; it lists up to
@@ -213,10 +214,15 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 // scale (1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned, 6
 // expiring): a connection that can't sync, write, be read or
 // authenticate, or whose self-rotation is failing, stops what depends on
-// it, alongside a Broken binding; one whose client secret only expires
-// soon is with the other expiring client secrets.
+// it, alongside a Broken binding; an orphaned client secret on its app
+// registration is with the other orphaned client secrets; and one whose
+// client secret only expires soon is with the other expiring client
+// secrets.
 func connectionSeverity(problem string) int32 {
-	if problem == "client_secret_expiring" {
+	switch problem {
+	case "orphaned_client_secret":
+		return 5
+	case "client_secret_expiring":
 		return 6
 	}
 	return 1
@@ -273,6 +279,15 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 		it.What, it.AtIs = "Client secret expired", notify.AttentionExpired
 	case "client_secret_expiring":
 		it.What, it.AtIs, it.Danger = "Client secret expiring", notify.AttentionExpires, false
+	case "orphaned_client_secret":
+		// As for an app registration's orphaned client secret, naming it,
+		// so several on one connection read apart.
+		it.What, it.Danger = "Orphaned client secret", false
+		if it.Detail == "" {
+			it.Detail = c.Subject + ", still in Entra"
+		} else {
+			it.Detail += ", " + c.Subject + ", still in Entra"
+		}
 	default:
 		it.What = c.Problem
 	}
