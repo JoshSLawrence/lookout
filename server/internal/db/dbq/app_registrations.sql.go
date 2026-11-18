@@ -269,17 +269,16 @@ WITH apps AS (
     JOIN apps a ON a.id = s.app_registration_id
     WHERE a.in_entra AND NOT s.superseded
 ), attention AS (
-    SELECT c.app_registration_id, c.end_at < $1::timestamptz AS expired
+    SELECT c.app_registration_id, c.end_at <= $1::timestamptz AS expired
     FROM attention_client_secret_view c
     WHERE c.organization_id = $3
       AND ($2::uuid IS NULL OR c.team_id = $2::uuid)
-      AND c.end_at < $4::timestamptz
+      AND c.end_at <= $4::timestamptz
 ), orphans AS (
     SELECT o.app_registration_id
-    FROM orphaned_client_secrets o
-    JOIN organizations org ON org.id = o.organization_id
-    JOIN apps a ON a.id = o.app_registration_id
-    WHERE o.organization_id = $3 AND org.orphan_handling = 'report_only'
+    FROM attention_orphaned_client_secret_view o
+    WHERE o.organization_id = $3
+      AND ($2::uuid IS NULL OR o.team_id = $2::uuid)
 ), bindings AS (
     SELECT b.state
     FROM rotation_bindings b
@@ -291,7 +290,7 @@ SELECT
     (SELECT count(*) FROM attention WHERE expired)::integer AS expired_unmanaged,
     (SELECT count(*) FROM attention WHERE NOT expired)::integer AS expiring_unmanaged,
     (SELECT count(*) FROM secrets
-        WHERE NOT managed AND (end_at IS NULL OR end_at >= $1::timestamptz))::integer AS unmanaged_active,
+        WHERE NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz))::integer AS unmanaged_active,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
     (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
@@ -339,11 +338,11 @@ type GetAppRegistrationSummaryRow struct {
 //   - Client secrets: those on app registrations that still exist in Entra
 //     and aren't a connection's, superseded ones left out. Of them, the
 //     unmanaged ones attention_client_secret_view defines that have expired
-//     (end_at before now) or are expiring (from now until until), as
-//     ListDigestAttention counts them; and the active unmanaged ones, which
-//     haven't expired.
-//   - Orphaned client secrets left in Entra under Report only, as
-//     ListDigestAttention counts them.
+//     (end_at at or before now) or are expiring (after now, at or before
+//     until), as ListDigestAttention counts them; the active unmanaged
+//     ones, which haven't expired; and the orphaned ones still in Entra,
+//     as attention_orphaned_client_secret_view defines them. Each time
+//     compares as the master list's filters do.
 //   - App registrations: all of them, as the master list counts them, those
 //     no Team claims, and those with each kind of client secret above.
 //   - Rotation bindings, and those Broken, failing and paused, as

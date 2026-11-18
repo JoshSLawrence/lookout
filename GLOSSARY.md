@@ -183,7 +183,7 @@ A Digest that covers one Team's claimed app registrations. Team owners configure
 A Digest that covers the whole Organization. Each Organization member chooses whether to receive it. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it.
 
 **Needs attention**:
-What someone has to act on now: Broken, failing and paused Rotation bindings, expired client secrets, unmanaged client secrets about to expire, and orphaned client secrets left in Entra under Report only. The Digest and the Overview's counts define it the same way.
+What someone has to act on now: Broken, failing and paused Rotation bindings, expired client secrets, unmanaged client secrets about to expire, and orphaned client secrets still in Entra, whether left there under Report only or not yet deleted under Delete. The Digest and the Overview's counts define it the same way.
 
 ## Deployment
 

@@ -498,21 +498,19 @@ WITH items AS (
       AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
       AND b.state IN ('broken', 'failing', 'paused')
     UNION ALL
-    SELECT CASE WHEN s.end_at < $4::timestamptz THEN 3 ELSE 6 END,
-        CASE WHEN s.end_at < $4::timestamptz THEN 'expired' ELSE 'expiring' END,
+    SELECT CASE WHEN s.end_at <= $4::timestamptz THEN 3 ELSE 6 END,
+        CASE WHEN s.end_at <= $4::timestamptz THEN 'expired' ELSE 'expiring' END,
         s.app_registration_id, s.app_registration_name, s.team_name, s.end_at, coalesce(s.display_name, s.key_id::text)
     FROM attention_client_secret_view s
     WHERE s.organization_id = $2
       AND ($3::uuid IS NULL OR s.team_id = $3::uuid)
-      AND s.end_at < $5::timestamptz
+      AND s.end_at <= $5::timestamptz
     UNION ALL
-    SELECT 5, 'orphaned', a.id, a.display_name, a.team_name, o.found_at, coalesce(o.display_name, o.key_id::text)
-    FROM orphaned_client_secrets o
-    JOIN organizations org ON org.id = o.organization_id
-    JOIN app_registration_view a ON a.id = o.app_registration_id
-    WHERE o.organization_id = $2 AND a.organization_id = $2
-      AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
-      AND org.orphan_handling = 'report_only'
+    SELECT 5, 'orphaned', o.app_registration_id, o.app_registration_name, o.team_name, o.found_at,
+        coalesce(o.display_name, o.key_id::text)
+    FROM attention_orphaned_client_secret_view o
+    WHERE o.organization_id = $2
+      AND ($3::uuid IS NULL OR o.team_id = $3::uuid)
 )
 SELECT i.severity::integer AS severity, i.kind::text AS kind, i.app_registration_id::uuid AS app_registration_id,
     i.app_registration_name::text AS app_registration_name, i.team_name AS team_name,
@@ -545,8 +543,9 @@ type ListDigestAttentionRow struct {
 // What needs someone now, in an Organization or, when team_id isn't NULL,
 // one Team's claimed app registrations, as the state is: Broken, failing
 // and paused Rotation bindings; unmanaged client secrets that have expired
-// or expire before a time (until), as attention_client_secret_view defines
-// them; and, under Report only, orphaned client secrets left in Entra.
+// or expire by a time (until), as attention_client_secret_view defines
+// them; and orphaned client secrets still in Entra, under either Orphan
+// handling, as attention_orphaned_client_secret_view defines them.
 // GetAppRegistrationSummary counts the same. Most severe
 // first (severity: 1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned,
 // 6 expiring), then soonest, up to max_rows, with how many there are in
@@ -928,7 +927,7 @@ SELECT s.app_registration_id, s.app_registration_name, s.team_name,
 FROM attention_client_secret_view s
 WHERE s.organization_id = $1
   AND ($2::uuid IS NULL OR s.team_id = $2::uuid)
-  AND s.end_at >= $3::timestamptz AND s.end_at < $4::timestamptz
+  AND s.end_at > $3::timestamptz AND s.end_at <= $4::timestamptz
 ORDER BY s.end_at, s.key_id
 LIMIT $5::integer
 `
@@ -952,8 +951,8 @@ type ListUpcomingExpiriesRow struct {
 	LatestEndAt         time.Time
 }
 
-// The unmanaged client secrets that haven't expired by now but will before
-// a time, soonest first, as for ListUpcomingRotations: those
+// The unmanaged client secrets that haven't expired by now but will by a
+// time, soonest first, as for ListUpcomingRotations: those
 // attention_client_secret_view defines, which ListDigestAttention and
 // GetAppRegistrationSummary count as expiring too.
 func (q *Queries) ListUpcomingExpiries(ctx context.Context, arg ListUpcomingExpiriesParams) ([]ListUpcomingExpiriesRow, error) {

@@ -111,8 +111,9 @@ func needsAttention(data notify.DigestData) bool {
 
 // attention is what needs someone now, as the state is: Broken, failing
 // and paused Rotation bindings, unmanaged client secrets that have expired
-// or expire before the next digest, and orphaned client secrets left in
-// Entra under Report only, in t's Team or Organization; and, in an
+// or expire by the next digest, and orphaned client secrets still in
+// Entra, under either Orphan handling, in t's Team or Organization (as
+// GetAppRegistrationSummary counts them all); and, in an
 // Organization admin's Organization digest, problems with its Entra
 // connections and Mail connection. All of them rank on one scale
 // (connectionSeverity), most severe first, then soonest; it lists up to

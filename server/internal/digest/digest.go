@@ -14,8 +14,9 @@
 // "Needs attention" comes first: what needs someone now, as the state is
 // when the digest is built rather than as events: Broken, failing and
 // paused Rotation bindings, unmanaged client secrets that have expired or
-// expire before the next digest, orphaned client secrets left in Entra
-// under Report only, and, in an Organization admin's Organization digest,
+// expire by the next digest, orphaned client secrets still in Entra
+// (left there under Report only, or that Lookout couldn't delete under
+// Delete), and, in an Organization admin's Organization digest,
 // problems with its connections. It lists notify.MaxAttentionItems, most
 // severe first, then soonest, and links to the rest; or says nothing
 // does. "Since the last digest" counts the period's rotations, cleanups,

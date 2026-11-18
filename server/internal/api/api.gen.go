@@ -1421,13 +1421,13 @@ type ClientSecretCounts struct {
 	// their app registrations in Entra.
 	ExpiredUnmanaged int `json:"expiredUnmanaged"`
 
-	// ExpiringUnmanaged Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days.
+	// ExpiringUnmanaged Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then.
 	ExpiringUnmanaged int `json:"expiringUnmanaged"`
 
-	// Orphaned Orphaned client secrets that Lookout found and left in Entra
-	// under Orphan handling Report only, on any of the app
-	// registrations, as a Digest's Needs attention lists them. Always
-	// 0 under Delete.
+	// Orphaned Of `total`, the orphaned client secrets still in Entra (`orphaned`
+	// on the client secret), whatever the Orphan handling: under
+	// Report only Lookout leaves them there, and under Delete these are
+	// the ones it couldn't delete.
 	Orphaned int `json:"orphaned"`
 
 	// Total Client secrets on app registrations that still exist in Entra

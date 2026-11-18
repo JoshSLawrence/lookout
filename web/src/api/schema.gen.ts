@@ -1307,8 +1307,10 @@ export interface paths {
          *     Rotation binding manages, that aren't superseded or orphaned, on
          *     app registrations that still exist in Entra and aren't an Entra
          *     connection's or the Mail connection's. A client secret has expired
-         *     if its expiry is before now, and is expiring if it's from now until
-         *     `expiringWithinDays` days on. With the Broken, failing and paused
+         *     if its expiry is at or before now, and is expiring if it's after
+         *     now and at most `expiringWithinDays` days on, as the master list's
+         *     `hasExpiredClientSecrets` and `expiringWithinDays` filters compare
+         *     them. With the Broken, failing and paused
          *     Rotation bindings and the orphaned client secrets, they are what a
          *     Digest's Needs attention lists for the same app registrations and
          *     horizon. Certificates aren't counted.
@@ -3352,15 +3354,15 @@ export interface components {
              *     their app registrations in Entra.
              */
             expiredUnmanaged: number;
-            /** @description Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days. */
+            /** @description Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. */
             expiringUnmanaged: number;
             /** @description Of `total`, those no Rotation binding manages that haven't expired, orphaned ones included. */
             unmanagedActive: number;
             /**
-             * @description Orphaned client secrets that Lookout found and left in Entra
-             *     under Orphan handling Report only, on any of the app
-             *     registrations, as a Digest's Needs attention lists them. Always
-             *     0 under Delete.
+             * @description Of `total`, the orphaned client secrets still in Entra (`orphaned`
+             *     on the client secret), whatever the Orphan handling: under
+             *     Report only Lookout leaves them there, and under Delete these are
+             *     the ones it couldn't delete.
              */
             orphaned: number;
         };

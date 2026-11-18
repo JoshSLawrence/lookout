@@ -210,6 +210,30 @@ func TestMasterListPerformance(t *testing.T) {
 			}
 		})
 	}
+
+	// The Overview's summary, which counts every client secret, of the
+	// Organization and of its Team, answers within the same budget.
+	for _, tc := range []struct {
+		name string
+		team *uuid.UUID
+	}{{"summary", nil}, {"summary of a Team", &team}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sum entra.Summary
+			elapsed := bestOf(3, func() {
+				var err error
+				if sum, err = svc.Summary(ctx, m, tc.team, entra.DefaultSummaryExpiryDays); err != nil {
+					t.Fatal(err)
+				}
+			})
+			t.Logf("%+v in %s", sum, elapsed)
+			if sum.ClientSecrets.Total == 0 || sum.ClientSecrets.ExpiredUnmanaged == 0 || sum.RotationBindings.Total == 0 {
+				t.Errorf("the summary counts nothing, so this checks nothing: %+v", sum)
+			}
+			if elapsed > perfBudget {
+				t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
+			}
+		})
+	}
 }
 
 func firstTenant(t *testing.T, pool *pgxpool.Pool, m tenancy.Membership) uuid.UUID {
