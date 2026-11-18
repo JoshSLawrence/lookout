@@ -212,6 +212,10 @@ func (o *matrixOrg) populate() {
 	o.mail.ClientSecret = nil
 	o.memberSubscriptionID = o.freshSubscription(o.s.browserFor(o.memberID)).Id
 	o.teamSubscriptionID = o.freshTeamSubscription().Id
+	// The plain member receives the Organization digest, so an
+	// Organization admin has someone to send it to.
+	wantStatus(h.t, h.call(o.s.browserFor(o.memberID), http.MethodPut, o.path("/organization-digest"),
+		api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday, TimeZone: "UTC"}), http.StatusOK)
 }
 
 // account adds an Account, as if it had signed in, and returns its ID.
@@ -717,6 +721,10 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/orphan-handling": orgStatic(http.MethodGet, "/orphan-handling", nil),
 	"PUT /api/v1/orgs/{orgSlug}/orphan-handling": orgStatic(http.MethodPut, "/orphan-handling", func(*matrixOrg) any {
 		return api.OrphanHandling{Handling: api.ReportOnly}
+	}),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send": sendTeamDigestTo(api.Self),
+	"POST /api/v1/orgs/{orgSlug}/organization-digest/send": orgStatic(http.MethodPost, "/organization-digest/send", func(*matrixOrg) any {
+		return api.SendDigestRequest{To: api.Self}
 	}),
 	"GET /api/v1/orgs/{orgSlug}/organization-digest": orgStatic(http.MethodGet, "/organization-digest", nil),
 	"PUT /api/v1/orgs/{orgSlug}/organization-digest": orgStatic(http.MethodPut, "/organization-digest", func(*matrixOrg) any {

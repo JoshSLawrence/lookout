@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"encoding/json"
 	"html"
 	"regexp"
 	"slices"
@@ -94,6 +95,62 @@ func TestFooterWithoutReason(t *testing.T) {
 	const want = "Lookout sent this to " + sampleTo + " through Contoso’s Mail connection."
 	if h, txt := htmlFooter(t, msg.HTML), textFooter(t, msg.Text); h != want || txt != want {
 		t.Errorf("footers = %q and %q, want %q", h, txt, want)
+	}
+}
+
+// TestOnDemandDigestFooters: a digest sent on demand says so in both
+// footers, and who sent it: after the recipient's own reason when it went
+// to all its recipients, and only that they sent it themselves when it
+// went to them alone. A digest on its schedule says only the reason.
+func TestOnDemandDigestFooters(t *testing.T) {
+	const sender = `Alex <Morgan> & co`
+	const via = "Lookout sent this to " + sampleTo + " through Contoso’s Mail connection "
+	for _, tc := range []struct {
+		name     string
+		kind     Kind
+		reason   Reason
+		onDemand *DigestOnDemand
+		want     string
+	}{
+		{"scheduled Team digest", KindTeamDigest, Reason{Kind: ReasonTeamMember, TeamName: "Payments"}, nil,
+			via + "because you’re a member of the Payments Team. Ask a Team owner to change the Payments Team’s Recipients."},
+		{"Team digest to its recipients", KindTeamDigest, Reason{Kind: ReasonTeamMember, TeamName: "Payments"},
+			&DigestOnDemand{SentBy: sender, To: DigestToRecipients},
+			via + "because you’re a member of the Payments Team, and " + sender + " sent this digest on demand. " +
+				"Ask a Team owner to change the Payments Team’s Recipients."},
+		{"Team digest to its sender", KindTeamDigest, Reason{}, &DigestOnDemand{SentBy: sender, To: DigestToSelf},
+			via + "because you sent this digest to yourself on demand."},
+		{"Organization digest to its recipients", KindOrganizationDigest, Reason{Kind: ReasonOrganizationDigest},
+			&DigestOnDemand{SentBy: sender, To: DigestToRecipients},
+			via + "because you chose to receive the Organization digest, and " + sender + " sent this digest on demand."},
+		{"Organization digest to its sender", KindOrganizationDigest, Reason{Kind: ReasonOrganizationDigest},
+			&DigestOnDemand{SentBy: sender, To: DigestToSelf},
+			via + "because you sent this digest to yourself on demand."},
+		{"with no reason recorded", KindTeamDigest, Reason{}, &DigestOnDemand{SentBy: sender, To: DigestToRecipients},
+			via + "because " + sender + " sent this digest on demand."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := emptyDigest()
+			if tc.kind == KindOrganizationDigest {
+				d.TeamName = ""
+			}
+			d.OnDemand = tc.onDemand
+			raw, err := json.Marshal(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(tc.kind, raw, sampleTo, tc.reason, sampleBaseURL, sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, txt := htmlFooter(t, msg.HTML), textFooter(t, msg.Text)
+			if h != tc.want || txt != tc.want {
+				t.Errorf("footers:\n  HTML: %s\n  text: %s\nwant:   %s", h, txt, tc.want)
+			}
+			if strings.Contains(msg.HTML, sender) {
+				t.Errorf("the HTML has the sender's name unescaped")
+			}
+		})
 	}
 }
 

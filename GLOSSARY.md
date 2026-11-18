@@ -169,14 +169,14 @@ _Avoid_: Watch, follow, alert rule
 An Account or Team that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
 
 **Digest**:
-A scheduled summary email covering what happened since the last one and what is due before the next. It is always complete, so it lists events even if people were already emailed about them, and it is separate from Subscriptions.
+A scheduled summary email covering what happened since the last one and what is due before the next. It is always complete, so it lists events even if people were already emailed about them, and it is separate from Subscriptions. It can also be sent on demand, to its recipients or only to the person sending it, without moving its schedule: the next scheduled one still covers everything since the last scheduled one.
 _Avoid_: Report, newsletter
 
 **Team digest**:
-A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients.
+A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients. The Team's Team owners and Organization admins can send it on demand.
 
 **Organization digest**:
-A Digest that covers the whole Organization. Each Organization member chooses whether to receive it.
+A Digest that covers the whole Organization. Each Organization member chooses whether to receive it. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it.
 
 ## Deployment
 

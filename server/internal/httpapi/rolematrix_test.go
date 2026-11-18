@@ -162,6 +162,11 @@ var roleMatrix = []matrixRow{
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/activity", expect: inOrg(activityNotFound, allowed, allowed, allowed)},
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/digest", expect: anyMember},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest", expect: teamOwners},
+	// Sending the Team digest now, to its recipients or the sender alone,
+	// is for those who manage it (#177).
+	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", variant: "to self", expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", variant: "to its recipients", build: sendTeamDigestTo(api.Recipients),
+		expect: teamOwners},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/invitations", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/invitations", expect: adminOnly},
@@ -184,6 +189,12 @@ var roleMatrix = []matrixRow{
 	// Each member's own.
 	{op: "GET /api/v1/orgs/{orgSlug}/organization-digest", expect: anyMember},
 	{op: "PUT /api/v1/orgs/{orgSlug}/organization-digest", expect: anyMember},
+	// Any member sends the Organization digest now to themselves; only
+	// Organization admins to everyone who receives it (#177).
+	{op: "POST /api/v1/orgs/{orgSlug}/organization-digest/send", variant: "to self", expect: anyMember},
+	{op: "POST /api/v1/orgs/{orgSlug}/organization-digest/send", variant: "to its recipients",
+		build:  orgStatic(http.MethodPost, "/organization-digest/send", func(*matrixOrg) any { return api.SendDigestRequest{To: api.Recipients} }),
+		expect: inOrg(forbidden, forbidden, forbidden, allowed)},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/entra-tenants", expect: anyMember},
 	{op: "POST /api/v1/orgs/{orgSlug}/entra-tenants", expect: adminOnly},
@@ -317,6 +328,13 @@ func everyAccountGets(o outcome) expect {
 		e[p] = o
 	}
 	return e
+}
+
+// sendTeamDigestTo sends the Team digest of the scene's Team now, to.
+func sendTeamDigestTo(to api.DigestAudience) requestBuilder {
+	return func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/teams/"+tg.o.team.Id.String()+"/digest/send", api.SendDigestRequest{To: to})
+	}
 }
 
 // othersSubscription is a request on the personal Subscription of the

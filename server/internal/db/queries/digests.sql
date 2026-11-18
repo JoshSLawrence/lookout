@@ -84,6 +84,107 @@ JOIN organization_members m ON m.organization_id = s.organization_id AND m.accou
 WHERE s.cadence <> 'off' AND coalesce(a.email, a.upn) IS NOT NULL
 ORDER BY s.organization_id, s.account_id;
 
+-- name: GetTeamDigestTarget :one
+-- One of the Organization's Teams' Team digest, as ListTeamDigestTargets
+-- lists it, whether it's on or off, for sending it on demand.
+SELECT t.id AS team_id, t.name AS team_name, t.organization_id, o.name AS organization_name, o.slug AS organization_slug,
+    o.time_zone,
+    coalesce(s.cadence, 'weekly')::text AS cadence,
+    coalesce(s.send_minute, 480)::integer AS send_minute,
+    coalesce(s.weekday, 1)::integer AS weekday,
+    greatest(coalesce(s.enabled_at, t.created_at),
+        (SELECT max(r.period_end) FROM digest_runs r WHERE r.team_id = t.id))::timestamptz AS period_start
+FROM teams t
+JOIN organizations o ON o.id = t.organization_id
+LEFT JOIN team_digest_settings s ON s.team_id = t.id
+WHERE t.organization_id = @organization_id AND t.id = @team_id;
+
+-- name: CountTeamDigestRecipients :one
+-- How many people a Team's Team digest goes to: its Team members with an
+-- address, as ListTeamMemberRecipients resolves them.
+SELECT count(*)::integer
+FROM team_members
+JOIN accounts ON accounts.id = team_members.account_id
+WHERE team_members.organization_id = @organization_id AND team_members.team_id = @team_id
+  AND coalesce(accounts.email, accounts.upn) IS NOT NULL;
+
+-- name: GetOrganizationDigestTarget :one
+-- An Organization member's Organization digest, as
+-- ListOrganizationDigestTargets lists it, whether they've opted in or not,
+-- for sending it to them on demand. Until they opt in, it's off, in the
+-- Organization's time zone, and its period has no start: the epoch.
+-- address is NULL for an Account with neither an email nor a UPN.
+SELECT m.organization_id, m.account_id, o.name AS organization_name, o.slug AS organization_slug,
+    coalesce(a.email, a.upn) AS address, m.role,
+    coalesce(s.cadence, 'off')::text AS cadence,
+    coalesce(s.send_minute, 480)::integer AS send_minute,
+    coalesce(s.weekday, 1)::integer AS weekday,
+    coalesce(s.time_zone, o.time_zone)::text AS time_zone,
+    coalesce(greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
+        WHERE r.organization_id = m.organization_id AND r.account_id = m.account_id)), 'epoch')::timestamptz AS period_start
+FROM organization_members m
+JOIN organizations o ON o.id = m.organization_id
+JOIN accounts a ON a.id = m.account_id
+LEFT JOIN organization_digest_settings s ON s.organization_id = m.organization_id AND s.account_id = m.account_id
+WHERE m.organization_id = @organization_id AND m.account_id = @account_id;
+
+-- name: ListOrganizationDigestRecipients :many
+-- ListOrganizationDigestTargets in one Organization: everyone who receives
+-- its Organization digest, for sending it to all of them on demand.
+SELECT s.organization_id, s.account_id, o.name AS organization_name, o.slug AS organization_slug,
+    coalesce(a.email, a.upn)::text AS address, m.role,
+    s.cadence, s.send_minute, s.weekday, s.time_zone,
+    greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
+        WHERE r.organization_id = s.organization_id AND r.account_id = s.account_id))::timestamptz AS period_start
+FROM organization_digest_settings s
+JOIN organizations o ON o.id = s.organization_id
+JOIN accounts a ON a.id = s.account_id
+JOIN organization_members m ON m.organization_id = s.organization_id AND m.account_id = s.account_id
+WHERE s.organization_id = @organization_id AND s.cadence <> 'off' AND coalesce(a.email, a.upn) IS NOT NULL
+ORDER BY s.account_id;
+
+-- name: CountOrganizationDigestRecipients :one
+-- How many people receive the Organization's Organization digest, as
+-- ListOrganizationDigestRecipients lists them.
+SELECT count(*)::integer
+FROM organization_digest_settings s
+JOIN accounts a ON a.id = s.account_id
+JOIN organization_members m ON m.organization_id = s.organization_id AND m.account_id = s.account_id
+WHERE s.organization_id = @organization_id AND s.cadence <> 'off' AND coalesce(a.email, a.upn) IS NOT NULL;
+
+-- name: GetRecentDigestSends :one
+-- The digests sent on demand recently, as the audit log records them: how
+-- many the Account sent in the Organization in the last window_secs
+-- seconds, of any digest and to anyone, and how many anyone sent of one
+-- digest (action, target_type and target_id) to all its recipients. Each
+-- comes with how many whole seconds until the oldest of them leaves the
+-- window. The caller holds the Organization's lock, so the counts hold
+-- until it records its own.
+WITH mine AS (
+    SELECT e.created_at FROM audit_entries e
+    WHERE e.organization_id = sqlc.arg(organization_id)::uuid AND e.action = ANY(sqlc.arg(actions)::text[])
+      AND e.actor_account_id = sqlc.arg(account_id)::uuid
+      AND e.created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
+), everyones AS (
+    SELECT e.created_at FROM audit_entries e
+    WHERE e.organization_id = sqlc.arg(organization_id)::uuid AND e.action = sqlc.arg(action)::text
+      AND e.target_type = sqlc.arg(target_type)::text AND e.target_id = sqlc.arg(target_id)::text
+      AND e.details->>'to' = 'recipients'
+      AND e.created_at > now() - make_interval(secs => sqlc.arg(window_secs)::integer)
+)
+SELECT
+    (SELECT count(*) FROM mine)::integer AS by_account,
+    greatest(ceil(extract(epoch FROM coalesce((SELECT min(created_at) FROM mine), now())
+        + make_interval(secs => sqlc.arg(window_secs)::integer) - now())), 1)::integer AS account_retry_after_seconds,
+    (SELECT count(*) FROM everyones)::integer AS to_recipients,
+    greatest(ceil(extract(epoch FROM coalesce((SELECT min(created_at) FROM everyones), now())
+        + make_interval(secs => sqlc.arg(window_secs)::integer) - now())), 1)::integer AS digest_retry_after_seconds;
+
+-- name: GetAccountAddress :one
+-- Where Lookout emails an Account: its email, or its UPN if it has none.
+-- NULL if it has neither.
+SELECT coalesce(email, upn) AS address FROM accounts WHERE id = @id;
+
 -- name: ClaimTeamDigestRun :one
 -- Records a Team's digest period, unless it already has been: the unique
 -- index refuses a second, and a concurrent insert waits for the first to

@@ -15,4 +15,15 @@ const (
 	// targets their Account. details.from and details.to are the old and new
 	// settings; from is null when they had never opted in.
 	OrganizationDigestChanged Action = "organization_digest.changed"
+	// TeamDigestSent is a Team owner, or an Organization admin, sending
+	// the Team's Team digest on demand. details.to is "recipients", the
+	// Team's members, or "self", the sender alone; details.recipients is
+	// how many people that is.
+	TeamDigestSent Action = "team.digest_sent"
+	// OrganizationDigestSent is an Organization member sending the
+	// Organization digest on demand to themselves (details.to "self"), or
+	// an Organization admin sending it to everyone who receives it
+	// ("recipients"). It targets the Organization; details.recipients is
+	// how many people it went to.
+	OrganizationDigestSent Action = "organization_digest.sent"
 )

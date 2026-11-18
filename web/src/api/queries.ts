@@ -11,6 +11,7 @@ import {
   type AuditPage,
   type AuditQuery,
   type CreateRotationBindingRequest,
+  type DigestAudience,
   type Note,
   type SetAppRegistrationDefaultRequest,
   type SetOrganizationDigestRequest,
@@ -1353,6 +1354,34 @@ export async function setOrganizationDigest(orgSlug: string, body: SetOrganizati
     await api.PUT("/api/v1/orgs/{orgSlug}/organization-digest", {
       params: { path: { orgSlug } },
       body,
+    }),
+  );
+}
+
+/**
+ * Sends a Team's Team digest now, to its recipients or only to the signed-in
+ * Account. Team owners and Organization admins only.
+ */
+export async function sendTeamDigest(orgSlug: string, teamId: string, to: DigestAudience) {
+  return unwrap(
+    "Sending the Team digest",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", {
+      params: { path: { orgSlug, teamId } },
+      body: { to },
+    }),
+  );
+}
+
+/**
+ * Sends the Organization digest now: to the signed-in Account, or, for an
+ * Organization admin, to everyone who receives it.
+ */
+export async function sendOrganizationDigest(orgSlug: string, to: DigestAudience) {
+  return unwrap(
+    "Sending the Organization digest",
+    await api.POST("/api/v1/orgs/{orgSlug}/organization-digest/send", {
+      params: { path: { orgSlug } },
+      body: { to },
     }),
   );
 }

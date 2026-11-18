@@ -175,6 +175,24 @@ func (e ConnectionProblem) Valid() bool {
 	}
 }
 
+// Defines values for DigestAudience.
+const (
+	Recipients DigestAudience = "recipients"
+	Self       DigestAudience = "self"
+)
+
+// Valid indicates whether the value is a known member of the DigestAudience enum.
+func (e DigestAudience) Valid() bool {
+	switch e {
+	case Recipients:
+		return true
+	case Self:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DigestCadence.
 const (
 	Daily  DigestCadence = "daily"
@@ -1553,8 +1571,22 @@ type DeleteTeamRequest struct {
 	ConfirmName string `json:"confirmName"`
 }
 
+// DigestAudience Who a digest sent now goes to: `recipients`, everyone the scheduled
+// digest goes to, or `self`, only the signed-in Account.
+type DigestAudience string
+
 // DigestCadence How often a digest goes out, if at all.
 type DigestCadence string
+
+// DigestSent A digest sent now, on its way.
+type DigestSent struct {
+	// Recipients How many people it's going to.
+	Recipients int `json:"recipients"`
+
+	// To Who a digest sent now goes to: `recipients`, everyone the scheduled
+	// digest goes to, or `self`, only the signed-in Account.
+	To DigestAudience `json:"to"`
+}
 
 // DigestWeekday The day of the week a weekly digest goes out. A daily one ignores it.
 type DigestWeekday string
@@ -2098,6 +2130,11 @@ type OrganizationDigest struct {
 	// NextDigestAt When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
+	// Recipients For an Organization admin, who can send it now to all of them,
+	// how many members receive the Organization digest. Null for
+	// everyone else.
+	Recipients *int `json:"recipients"`
+
 	// Time A time of day, as 24-hour HH:MM.
 	//
 	// Example: 08:00
@@ -2481,6 +2518,13 @@ type SelfRotationExpiryStatus string
 //     why. The stored client secret works until it expires.
 type SelfRotationStatus string
 
+// SendDigestRequest defines model for SendDigestRequest.
+type SendDigestRequest struct {
+	// To Who a digest sent now goes to: `recipients`, everyone the scheduled
+	// digest goes to, or `self`, only the signed-in Account.
+	To DigestAudience `json:"to"`
+}
+
 // SendTestEmailRequest defines model for SendTestEmailRequest.
 type SendTestEmailRequest struct {
 	// To The address to send the test email to.
@@ -2776,11 +2820,14 @@ type TeamDigest struct {
 	// Cadence How often a digest goes out, if at all.
 	Cadence DigestCadence `json:"cadence"`
 
-	// CanManage Whether the signed-in Account can change it, as a Team owner or an Organization admin.
+	// CanManage Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin.
 	CanManage bool `json:"canManage"`
 
 	// NextDigestAt When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
+
+	// Recipients How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address.
+	Recipients int `json:"recipients"`
 
 	// Time A time of day, as 24-hour HH:MM.
 	//
@@ -3490,6 +3537,9 @@ type DenyMembershipRequestJSONRequestBody = DecideMembershipRequestRequest
 // SetOrganizationDigestJSONRequestBody defines body for SetOrganizationDigest for application/json ContentType.
 type SetOrganizationDigestJSONRequestBody = SetOrganizationDigestRequest
 
+// SendOrganizationDigestJSONRequestBody defines body for SendOrganizationDigest for application/json ContentType.
+type SendOrganizationDigestJSONRequestBody = SendDigestRequest
+
 // SetOrphanHandlingJSONRequestBody defines body for SetOrphanHandling for application/json ContentType.
 type SetOrphanHandlingJSONRequestBody = OrphanHandling
 
@@ -3510,6 +3560,9 @@ type DeleteTeamJSONRequestBody = DeleteTeamRequest
 
 // SetTeamDigestJSONRequestBody defines body for SetTeamDigest for application/json ContentType.
 type SetTeamDigestJSONRequestBody = SetTeamDigestRequest
+
+// SendTeamDigestJSONRequestBody defines body for SendTeamDigest for application/json ContentType.
+type SendTeamDigestJSONRequestBody = SendDigestRequest
 
 // AddTeamMemberJSONRequestBody defines body for AddTeamMember for application/json ContentType.
 type AddTeamMemberJSONRequestBody = AddTeamMemberRequest
@@ -3738,6 +3791,9 @@ type ServerInterface interface {
 	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
 	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
 	SetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SendOrganizationDigest Send the Organization digest now
+	// (POST /api/v1/orgs/{orgSlug}/organization-digest/send)
+	SendOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// GetOrphanHandling Get the Organization's Orphan handling
 	// (GET /api/v1/orgs/{orgSlug}/orphan-handling)
 	GetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -3780,6 +3836,9 @@ type ServerInterface interface {
 	// SetTeamDigest Change a Team's Team digest settings
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest)
 	SetTeamDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// SendTeamDigest Send a Team's Team digest now
+	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send)
+	SendTeamDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
@@ -6757,6 +6816,32 @@ func (siw *ServerInterfaceWrapper) SetOrganizationDigest(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// SendOrganizationDigest operation middleware
+func (siw *ServerInterfaceWrapper) SendOrganizationDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendOrganizationDigest(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOrphanHandling operation middleware
 func (siw *ServerInterfaceWrapper) GetOrphanHandling(w http.ResponseWriter, r *http.Request) {
 
@@ -7337,6 +7422,41 @@ func (siw *ServerInterfaceWrapper) SetTeamDigest(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetTeamDigest(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SendTeamDigest operation middleware
+func (siw *ServerInterfaceWrapper) SendTeamDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendTeamDigest(w, r, orgSlug, teamId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8044,6 +8164,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests", wrapper.CreateMembershipRequest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", wrapper.GetTeamDigest)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", wrapper.SetTeamDigest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", wrapper.SendTeamDigest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
@@ -8060,6 +8181,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/orphan-handling", wrapper.SetOrphanHandling)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.GetOrganizationDigest)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.SetOrganizationDigest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/send", wrapper.SendOrganizationDigest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.ListEntraTenants)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.RegisterEntraTenant)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.RemoveEntraTenant)
@@ -14070,6 +14192,130 @@ func (response SetOrganizationDigest413JSONResponse) VisitSetOrganizationDigestR
 	return err
 }
 
+type SendOrganizationDigestRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SendOrganizationDigestJSONRequestBody
+}
+
+type SendOrganizationDigestResponseObject interface {
+	VisitSendOrganizationDigestResponse(w http.ResponseWriter) error
+}
+
+type SendOrganizationDigest200JSONResponse DigestSent
+
+func (response SendOrganizationDigest200JSONResponse) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendOrganizationDigest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SendOrganizationDigest400JSONResponse) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendOrganizationDigest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SendOrganizationDigest401JSONResponse) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendOrganizationDigest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SendOrganizationDigest403JSONResponse) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendOrganizationDigest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SendOrganizationDigest404JSONResponse) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendOrganizationDigest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SendOrganizationDigest409JSONResponse) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendOrganizationDigest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SendOrganizationDigest413JSONResponse) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendOrganizationDigest429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response SendOrganizationDigest429JSONResponse) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOrphanHandlingRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -15204,6 +15450,131 @@ func (response SetTeamDigest413JSONResponse) VisitSetTeamDigestResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTeamDigestRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+	Body    *SendTeamDigestJSONRequestBody
+}
+
+type SendTeamDigestResponseObject interface {
+	VisitSendTeamDigestResponse(w http.ResponseWriter) error
+}
+
+type SendTeamDigest200JSONResponse DigestSent
+
+func (response SendTeamDigest200JSONResponse) VisitSendTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTeamDigest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SendTeamDigest400JSONResponse) VisitSendTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTeamDigest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SendTeamDigest401JSONResponse) VisitSendTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTeamDigest403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SendTeamDigest403JSONResponse) VisitSendTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTeamDigest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SendTeamDigest404JSONResponse) VisitSendTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTeamDigest409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SendTeamDigest409JSONResponse) VisitSendTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTeamDigest413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SendTeamDigest413JSONResponse) VisitSendTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTeamDigest429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response SendTeamDigest429JSONResponse) VisitSendTeamDigestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -16908,6 +17279,9 @@ type StrictServerInterface interface {
 	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
 	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
 	SetOrganizationDigest(ctx context.Context, request SetOrganizationDigestRequestObject) (SetOrganizationDigestResponseObject, error)
+	// SendOrganizationDigest Send the Organization digest now
+	// (POST /api/v1/orgs/{orgSlug}/organization-digest/send)
+	SendOrganizationDigest(ctx context.Context, request SendOrganizationDigestRequestObject) (SendOrganizationDigestResponseObject, error)
 	// GetOrphanHandling Get the Organization's Orphan handling
 	// (GET /api/v1/orgs/{orgSlug}/orphan-handling)
 	GetOrphanHandling(ctx context.Context, request GetOrphanHandlingRequestObject) (GetOrphanHandlingResponseObject, error)
@@ -16950,6 +17324,9 @@ type StrictServerInterface interface {
 	// SetTeamDigest Change a Team's Team digest settings
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest)
 	SetTeamDigest(ctx context.Context, request SetTeamDigestRequestObject) (SetTeamDigestResponseObject, error)
+	// SendTeamDigest Send a Team's Team digest now
+	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send)
+	SendTeamDigest(ctx context.Context, request SendTeamDigestRequestObject) (SendTeamDigestResponseObject, error)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	ListTeamMembers(ctx context.Context, request ListTeamMembersRequestObject) (ListTeamMembersResponseObject, error)
@@ -19004,6 +19381,39 @@ func (sh *strictHandler) SetOrganizationDigest(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// SendOrganizationDigest operation middleware
+func (sh *strictHandler) SendOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SendOrganizationDigestRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SendOrganizationDigestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SendOrganizationDigest(ctx, request.(SendOrganizationDigestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SendOrganizationDigest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SendOrganizationDigestResponseObject); ok {
+		if err := validResponse.VisitSendOrganizationDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetOrphanHandling operation middleware
 func (sh *strictHandler) GetOrphanHandling(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
 	var request GetOrphanHandlingRequestObject
@@ -19419,6 +19829,40 @@ func (sh *strictHandler) SetTeamDigest(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetTeamDigestResponseObject); ok {
 		if err := validResponse.VisitSetTeamDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SendTeamDigest operation middleware
+func (sh *strictHandler) SendTeamDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request SendTeamDigestRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	var body SendTeamDigestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SendTeamDigest(ctx, request.(SendTeamDigestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SendTeamDigest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SendTeamDigestResponseObject); ok {
+		if err := validResponse.VisitSendTeamDigestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

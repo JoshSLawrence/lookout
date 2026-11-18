@@ -328,6 +328,7 @@ describe("a Team's Subscriptions", () => {
         timeZone: "UTC",
         nextDigestAt: null,
         canManage,
+        recipients: 3,
       }),
     );
   }

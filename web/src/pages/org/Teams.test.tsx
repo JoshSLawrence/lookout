@@ -59,6 +59,7 @@ function teamPageExtras() {
       timeZone: "Europe/London",
       nextDigestAt: "2026-11-23T08:00:00Z",
       canManage: true,
+      recipients: 3,
     }),
     handlers.teamSubscriptions({ subscriptions: [] }),
   ];
