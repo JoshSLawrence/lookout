@@ -142,13 +142,14 @@ function bindingsTone(s: AppRegistrationSummary): { detail: string; tone?: StatC
     broken > 0 && `${broken.toLocaleString()} Broken`,
     failing > 0 && `${failing.toLocaleString()} failing`,
     paused > 0 && `${paused.toLocaleString()} paused`,
-  ].filter(Boolean);
+  ].filter((state) => state !== false);
   const apps = s.appRegistrations.withBindingAttention;
   return {
     detail: `of ${counted(total, "Rotation binding")}${n > 0 ? `, on ${counted(apps, "app registration")}` : ""}`,
     tone: {
       severity: n === 0 ? "none" : broken + failing > 0 ? "many" : "some",
-      pill: n === 0 ? "All active" : states.join(" · "),
+      // A Pill for each state, so they wrap in a narrow card.
+      pill: n === 0 ? "All active" : states,
       share: n / total,
     },
   };

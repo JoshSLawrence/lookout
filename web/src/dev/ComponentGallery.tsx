@@ -579,7 +579,18 @@ function StatCards() {
           label="Any is bad"
           count={2}
           detail="of 86 Rotation bindings, on 2 app registrations"
-          tone={{ severity: "many", pill: "1 Broken · 1 failing", share: 2 / 86 }}
+          tone={{ severity: "many", pill: ["1 Broken", "1 failing"], share: 2 / 86 }}
+          link={statLink}
+        />
+        <StatCard
+          label="Every state, large counts"
+          count={12412}
+          detail="of 40,000 Rotation bindings, on 9,870 app registrations"
+          tone={{
+            severity: "many",
+            pill: ["1,204 Broken", "3,118 failing", "8,090 paused"],
+            share: 12412 / 40000,
+          }}
           link={statLink}
         />
         <StatCard label="No total" count={0} detail="No client secrets yet" link={statLink} />

@@ -29,8 +29,11 @@ const severityBar: Record<Severity, string> = {
 /** What colours a StatCard: how bad its count is, and its share of the total. */
 export interface StatCardTone {
   severity: Severity;
-  /** The Pill's text: the Severity's word and the share ("Some · 4%"), or what's wrong ("1 Broken"). */
-  pill: string;
+  /**
+   * The Pill's text: the Severity's word and the share ("Some · 4%"), or
+   * what's wrong, one Pill each (["1 Broken", "1 failing"]).
+   */
+  pill: string | readonly string[];
   /** The count's share of its total, from 0 to 1, for the bar. */
   share: number;
 }
@@ -62,6 +65,7 @@ export function StatCard({
   const loaded = count !== undefined;
   const shown = typeof count === "number" ? count.toLocaleString() : count;
   const colour = loaded ? tone : undefined;
+  const pills = typeof colour?.pill === "string" ? [colour.pill] : (colour?.pill ?? []);
 
   // Its name is its text, so it says what it shows, read as one sentence in
   // the order it shows: "Expired client secrets: 312, Many, 31%, of 1,012
@@ -120,10 +124,26 @@ export function StatCard({
               />
             </span>
             <span className="sr-only">,</span>{" "}
-            <Pill tone={severityTone[colour.severity]} dot className="mb-0.5 self-start">
-              <span aria-hidden>{colour.pill}</span>
-              <span className="sr-only">{colour.pill.replaceAll(" · ", ", ")}</span>
-            </Pill>
+            {/* One Pill per part, wrapping onto more lines as the card
+                narrows; one that's still too wide is cut short, so none
+                ever runs past the card. */}
+            <span className="mb-0.5 flex min-w-0 flex-wrap gap-1">
+              {pills.map((p) => (
+                <Pill
+                  key={p}
+                  tone={severityTone[colour.severity]}
+                  dot
+                  className="max-w-full min-w-0"
+                >
+                  <span aria-hidden className="min-w-0 truncate">
+                    {p}
+                  </span>
+                </Pill>
+              ))}
+              <span className="sr-only">
+                {pills.map((p) => p.replaceAll(" · ", ", ")).join(", ")}
+              </span>
+            </span>
           </>
         )}
         <span className="mt-auto min-h-4 pt-0.5 text-xs text-fg-2">
