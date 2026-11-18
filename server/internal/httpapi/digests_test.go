@@ -711,6 +711,17 @@ func TestOrganizationDigestContents(t *testing.T) {
 	if err := h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = 'northwind'`).Scan(&northwind); err != nil {
 		t.Fatal(err)
 	}
+	// Northwind's Entra connection has an orphaned client secret, which
+	// its own Organization admins hear about and Contoso's never do.
+	tailspin := azure.FakeTenants[2]
+	h.registerFakeTenant(o.avery, "northwind", tailspin, "Tailspin Toys")
+	h.sync(tailspin.TenantID)
+	northwindOrphan := uuid.New()
+	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, display_name, end_at)
+		SELECT id, $3, 'Lookout: northwind-connection', now() + interval '180 days'
+		FROM app_registrations WHERE organization_id = $1 AND app_id = $2`, northwind, tailspin.ClientID, northwindOrphan)
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id)
+		SELECT app_registration_id, $1, key_id FROM client_secrets WHERE key_id = $2`, northwind, northwindOrphan)
 
 	beforeKey := uuid.NewString()
 	before := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
@@ -790,6 +801,20 @@ func TestOrganizationDigestContents(t *testing.T) {
 		}
 	}
 	wantMentions(t, msgs[0], "Asia/Tokyo", "JST", "Contoso Data Export")
+	// Avery, an Organization admin of both, hears of the connection
+	// problems only of the Organization whose digest it is.
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Self), http.StatusOK)
+	if got := attentionOf(h.lastDigest(notify.KindOrganizationDigest)); slices.ContainsFunc(got, func(s string) bool {
+		return strings.Contains(s, "Tailspin") || strings.Contains(s, "northwind")
+	}) {
+		t.Errorf("Avery's Organization digest for Contoso needs attention for Northwind's connection: %v", got)
+	}
+	wantStatus(t, h.call(o.avery, http.MethodPost, "/api/v1/orgs/northwind/organization-digest/send", api.SendDigestRequest{To: api.Self}),
+		http.StatusOK)
+	if got := attentionOf(h.lastDigest(notify.KindOrganizationDigest)); !slices.Contains(got,
+		"Orphaned client secret: Tailspin Toys (Entra connection, Lookout: northwind-connection, still in Entra)") {
+		t.Errorf("Avery's Organization digest for Northwind needs attention for %v, want its connection's orphan", got)
+	}
 	// And the Team digest still counts only Payments' events, and needs
 	// attention only for its app registrations.
 	for _, td := range h.digestData(notify.KindTeamDigest) {

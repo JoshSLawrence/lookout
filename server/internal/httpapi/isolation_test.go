@@ -192,6 +192,17 @@ var isolationEndpoints = []isolationEndpoint{
 			}
 		},
 	},
+	{
+		// Counting another Organization's Team is as if it didn't exist.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/app-registration-summary",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/app-registration-summary", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/app-registration-summary?teamId=" + to.teamID.String(), want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/app-registration-summary"},
+			}
+		},
+	},
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note", func(*orgFixture) any {

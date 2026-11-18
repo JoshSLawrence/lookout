@@ -93,6 +93,38 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 	return api.ListAppRegistrations200JSONResponse(out), nil
 }
 
+// GetAppRegistrationSummary implements GET /api/v1/orgs/{orgSlug}/app-registration-summary.
+func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRegistrationSummaryRequestObject) (api.GetAppRegistrationSummaryResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	days := entra.DefaultSummaryExpiryDays
+	if req.Params.ExpiringWithinDays != nil {
+		days = *req.Params.ExpiringWithinDays
+	}
+	sum, err := s.Entra.Summary(ctx, m, req.Params.TeamId, days)
+	if errors.Is(err, entra.ErrInvalidFilter) {
+		return badRequest(err.Error() + ". Check the parameters against openapi.yaml."), nil
+	}
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	c, a, b := sum.ClientSecrets, sum.AppRegistrations, sum.RotationBindings
+	return api.GetAppRegistrationSummary200JSONResponse{
+		ClientSecrets: api.ClientSecretCounts{
+			Total: c.Total, ExpiredUnmanaged: c.ExpiredUnmanaged, ExpiringUnmanaged: c.ExpiringUnmanaged,
+			UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned,
+		},
+		AppRegistrations: api.AppRegistrationCounts{
+			Total: a.Total, Unmanaged: a.Unmanaged, WithExpiredUnmanaged: a.WithExpiredUnmanaged,
+			WithExpiringUnmanaged: a.WithExpiringUnmanaged, WithOrphaned: a.WithOrphaned,
+		},
+		RotationBindings: api.RotationBindingCounts{Total: b.Total, Broken: b.Broken, Failing: b.Failing, Paused: b.Paused},
+		EntraTenants:     api.EntraTenantCounts{Total: sum.EntraTenants},
+	}, nil
+}
+
 // GetAppRegistration implements GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}.
 func (s *Server) GetAppRegistration(ctx context.Context, req api.GetAppRegistrationRequestObject) (api.GetAppRegistrationResponseObject, error) {
 	m, err := membershipFrom(ctx)

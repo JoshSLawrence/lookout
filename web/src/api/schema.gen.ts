@@ -1288,6 +1288,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/app-registration-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count what the Overview shows
+         * @description Counts of the Organization's app registrations, client secrets and
+         *     Rotation bindings, as Lookout last mirrored them, as of now: in the
+         *     whole Organization or, with `teamId`, in the app registrations that
+         *     Team claims, as the master list's `teamId` filter keeps them. Any
+         *     member can read it, for any of the Organization's Teams.
+         *
+         *     Expired and expiring client secrets are unmanaged only: those no
+         *     Rotation binding manages, that aren't superseded or orphaned, on
+         *     app registrations that still exist in Entra and aren't an Entra
+         *     connection's or the Mail connection's. A client secret has expired
+         *     if its expiry is at or before now, and is expiring if it's after
+         *     now and at most `expiringWithinDays` days on, as the master list's
+         *     `hasExpiredClientSecrets` and `expiringWithinDays` filters compare
+         *     them. With the Broken, failing and paused
+         *     Rotation bindings and the orphaned client secrets, they are what a
+         *     Digest's Needs attention lists for the same app registrations and
+         *     horizon. Certificates aren't counted.
+         */
+        get: operations["getAppRegistrationSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}": {
         parameters: {
             query?: never;
@@ -3244,6 +3280,64 @@ export interface components {
             /** @description Pass it as `cursor` to get the next page. Null on the last page. */
             nextCursor: string | null;
             /** @description How many app registrations match the filters, on all pages together. */
+            total: number;
+        };
+        /** @description What the Overview counts, in the Organization or one Team's claimed app registrations. */
+        AppRegistrationSummary: {
+            clientSecrets: components["schemas"]["ClientSecretCounts"];
+            appRegistrations: components["schemas"]["AppRegistrationCounts"];
+            rotationBindings: components["schemas"]["RotationBindingCounts"];
+            entraTenants: components["schemas"]["EntraTenantCounts"];
+        };
+        ClientSecretCounts: {
+            /**
+             * @description Client secrets on app registrations that still exist in Entra
+             *     and aren't an Entra connection's or the Mail connection's,
+             *     superseded ones left out: what the other counts are a share of.
+             */
+            total: number;
+            /**
+             * @description Unmanaged client secrets, not superseded or orphaned, that have
+             *     expired, however long ago: expired client secrets still on
+             *     their app registrations in Entra.
+             */
+            expiredUnmanaged: number;
+            /** @description Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. */
+            expiringUnmanaged: number;
+            /** @description Of `total`, those no Rotation binding manages that haven't expired, orphaned ones included. */
+            unmanagedActive: number;
+            /**
+             * @description Of `total`, the orphaned client secrets still in Entra (`orphaned`
+             *     on the client secret), whatever the Orphan handling: under
+             *     Report only Lookout leaves them there, and under Delete these are
+             *     the ones it couldn't delete.
+             */
+            orphaned: number;
+        };
+        AppRegistrationCounts: {
+            /** @description Every app registration, as the master list counts them, including those deleted in Entra and the connections'. */
+            total: number;
+            /** @description Those no Team claims. Always 0 for a Team. */
+            unmanaged: number;
+            /** @description Those with a client secret counted in `clientSecrets.expiredUnmanaged`. */
+            withExpiredUnmanaged: number;
+            /** @description Those with a client secret counted in `clientSecrets.expiringUnmanaged`. */
+            withExpiringUnmanaged: number;
+            /** @description Those with a client secret counted in `clientSecrets.orphaned`. */
+            withOrphaned: number;
+        };
+        RotationBindingCounts: {
+            /** @description Every Rotation binding. */
+            total: number;
+            /** @description Broken bindings. */
+            broken: number;
+            /** @description Failing bindings. */
+            failing: number;
+            /** @description Bindings paused because their app registration was deleted in Entra. */
+            paused: number;
+        };
+        EntraTenantCounts: {
+            /** @description The Entra tenants the counted app registrations are in. */
             total: number;
         };
         AppRegistrationDetail: {
@@ -5862,6 +5956,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppRegistrationPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAppRegistrationSummary: {
+        parameters: {
+            query?: {
+                /** @description Count only the app registrations this Team claims. */
+                teamId?: string;
+                /** @description How many days ahead a client secret counts as expiring. */
+                expiringWithinDays?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppRegistrationSummary"];
                 };
             };
             400: components["responses"]["BadRequest"];

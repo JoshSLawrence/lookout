@@ -1,0 +1,134 @@
+package httpapi_test
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+)
+
+// TestDigestNeedsAttentionForConnectionOrphans: an orphaned client secret
+// on a connection's app registration, such as a self-rotation leaves, is
+// no app registration's line in Needs attention, so an Organization
+// admin's Organization digest lists it with the connection's problems,
+// under either Orphan handling, while it's still orphaned and in Entra. A
+// member's Organization digest doesn't.
+func TestDigestNeedsAttentionForConnectionOrphans(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	key := uuid.New()
+	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, display_name, end_at)
+		VALUES ($1, $2, 'Lookout: contoso-connection 2026-11-14', now() + interval '180 days')`, o.conn.Id, key)
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
+		VALUES ($1, $2, $3, now() - interval '1 day')`, o.conn.Id, o.orgID, key)
+	const line = "Orphaned client secret: Contoso (Entra connection, Lookout: contoso-connection 2026-11-14, still in Entra)"
+	orgAttention := func(b *browser) notify.DigestData {
+		t.Helper()
+		wantStatus(t, h.sendOrganizationDigest(b, api.Self), http.StatusOK)
+		return h.lastDigest(notify.KindOrganizationDigest)
+	}
+	isOrphan := func(s string) bool { return strings.HasPrefix(s, "Orphaned client secret") }
+
+	for _, handling := range []api.OrphanHandlingHandling{api.Delete, api.ReportOnly} {
+		h.setOrphanHandling(o.avery, handling)
+		d := orgAttention(o.avery)
+		got := attentionOf(d)
+		if !slices.Contains(got, line) {
+			t.Errorf("under %s, Avery's Organization digest needs attention for %v, want %q", handling, got, line)
+		}
+		for _, it := range d.Attention.Items {
+			if isOrphan(it.What) && (it.Danger || it.URL != h.base+"/o/contoso/entra-tenants") {
+				t.Errorf("under %s, the connection's orphan: %+v", handling, it)
+			}
+		}
+		if got := attentionOf(orgAttention(o.dana)); slices.ContainsFunc(got, isOrphan) {
+			t.Errorf("under %s, Dana's Organization digest has the connection's orphan: %v", handling, got)
+		}
+	}
+
+	// A second on the same connection reads apart, by its key ID when it
+	// has no display name.
+	nameless := uuid.New()
+	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, end_at) VALUES ($1, $2, now() + interval '180 days')`, o.conn.Id, nameless)
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id) VALUES ($1, $2, $3)`, o.conn.Id, o.orgID, nameless)
+	second := "Orphaned client secret: Contoso (Entra connection, " + nameless.String() + ", still in Entra)"
+	if got := attentionOf(orgAttention(o.avery)); !slices.Contains(got, line) || !slices.Contains(got, second) {
+		t.Errorf("with two orphans on the connection, Avery's needs attention for %v, want %q and %q", got, line, second)
+	}
+	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, nameless)
+
+	// Once it's no longer orphaned, as once a self-rotation has superseded
+	// it, it isn't listed.
+	h.exec(`UPDATE client_secrets SET superseded = true WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, key)
+	if got := attentionOf(orgAttention(o.avery)); slices.ContainsFunc(got, isOrphan) {
+		t.Errorf("no longer orphaned, it's still listed: %v", got)
+	}
+	// Nor once it's gone from Entra, though Lookout hasn't forgotten it.
+	h.exec(`UPDATE client_secrets SET superseded = false WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, key)
+	if got := attentionOf(orgAttention(o.avery)); !slices.Contains(got, line) {
+		t.Fatalf("orphaned again, it isn't listed: %v", got)
+	}
+	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, key)
+	if got := attentionOf(orgAttention(o.avery)); slices.ContainsFunc(got, isOrphan) {
+		t.Errorf("gone from Entra, it's still listed: %v", got)
+	}
+}
+
+// TestDigestComingUpIncludesItsEnd: "Coming up before the next digest"
+// counts scheduled rotations and cleanups due exactly at the next digest,
+// as it does unmanaged client secrets expiring then.
+func TestDigestComingUpIncludesItsEnd(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	q := dbq.New(h.pool)
+	far := time.Now().AddDate(10, 0, 0)
+
+	rotations := func(until time.Time) []dbq.ListUpcomingRotationsRow {
+		t.Helper()
+		rows, err := q.ListUpcomingRotations(t.Context(), dbq.ListUpcomingRotationsParams{
+			OrganizationID: o.orgID, Until: until, BuiltinThresholdDays: 30, MaxRows: 10,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	all := rotations(far)
+	if len(all) != 1 {
+		t.Fatalf("%d scheduled rotations, want 1", len(all))
+	}
+	due := all[0].DueAt
+	if n := len(rotations(due)); n != 1 {
+		t.Errorf("a rotation due exactly at the next digest: %d coming up, want 1", n)
+	}
+	if n := len(rotations(due.Add(-time.Microsecond))); n != 0 {
+		t.Errorf("a rotation due just after the next digest: %d coming up, want 0", n)
+	}
+
+	cleanups := func(until time.Time) []dbq.ListUpcomingCleanupsRow {
+		t.Helper()
+		rows, err := q.ListUpcomingCleanups(t.Context(), dbq.ListUpcomingCleanupsParams{OrganizationID: o.orgID, Until: until, MaxRows: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	all2 := cleanups(far)
+	if len(all2) != 1 {
+		t.Fatalf("%d scheduled cleanups, want 1", len(all2))
+	}
+	end := all2[0].EndAt
+	if n := len(cleanups(end)); n != 1 {
+		t.Errorf("a cleanup due exactly at the next digest: %d coming up, want 1", n)
+	}
+	if n := len(cleanups(end.Add(-time.Microsecond))); n != 0 {
+		t.Errorf("a cleanup due just after the next digest: %d coming up, want 0", n)
+	}
+}
