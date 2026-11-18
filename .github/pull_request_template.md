@@ -1,0 +1,19 @@
+## What and why
+
+<!-- What this changes, and why. Link the issue it closes, such as "Closes #123". -->
+
+## How it was tested
+
+<!-- The commands you ran and what you checked by hand. -->
+
+## Checklist
+
+- [ ] The title is a [Conventional Commit](https://www.conventionalcommits.org/), such as `feat(web): …` or `fix(api): …`
+- [ ] `mise run lint` and `mise run test` pass, and `mise run test:e2e` for UI or API changes
+- [ ] Tests cover the change, and none were skipped or loosened to pass
+- [ ] Generated code is up to date (`mise run gen`) if `openapi.yaml` or a SQL query changed
+- [ ] UI changes use the design tokens and `web/src/components/ui/` components ([`docs/design/direction.md`](../docs/design/direction.md)), and new or changed components are on `/dev/components`
+- [ ] Docs are updated where the change affects them
+- [ ] No secrets, real organization names or tenant IDs
+
+See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for details.

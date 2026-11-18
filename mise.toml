@@ -9,6 +9,9 @@ uv = "0.13.8"
 sqlc = "1.31.1"
 "aqua:pressly/goose" = "3.30.1"
 "go:github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen" = "2.8.2"
+# Third-party notices for the server image (mise run notices). The server
+# Dockerfile installs the same version; `mise run lint` checks they match.
+"go:github.com/google/go-licenses/v2" = "2.0.1"
 golangci-lint = "2.15.0"
 lefthook = "2.2.2"
 gitleaks = "8.30.1"
@@ -91,7 +94,7 @@ depends = ["deps:web"]
 run = [
   "cd server && golangci-lint fmt ./...",
   "cd web && pnpm format",
-  "shfmt -w mise-tasks compose",
+  "shfmt -w mise-tasks compose server/notices",
 ]
 
 [tasks.lint]
