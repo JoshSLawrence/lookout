@@ -73,8 +73,7 @@ var upcomingCounts = []struct {
 
 // build gathers what t's digest says, as of now, through q.
 func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestData, error) {
-	loc, err := LoadTimeZone(t.timeZone)
-	if err != nil {
+	if _, err := LoadTimeZone(t.timeZone); err != nil {
 		return notify.DigestData{}, err
 	}
 	data := notify.DigestData{
@@ -93,7 +92,7 @@ func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now tim
 		return notify.DigestData{}, err
 	}
 	data.Attention = &attention
-	if data.Since, err = s.since(ctx, q, t, loc); err != nil {
+	if data.Since, err = s.since(ctx, q, t); err != nil {
 		return notify.DigestData{}, err
 	}
 	if data.Since.Skipped > 0 {
@@ -282,9 +281,8 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 
 // since is the "Since the last digest" section: how many of each kind of
 // event happened in the period, once each however many events there were
-// about the same thing, each count linking to where they're listed. loc is
-// the digest's time zone, which the audit log's period filter is in.
-func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target, loc *time.Location) (notify.DigestSection, error) {
+// about the same thing, each count linking to where they're listed.
+func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify.DigestSection, error) {
 	kinds := make([]string, len(sinceKinds))
 	for i, k := range sinceKinds {
 		kinds[i] = string(k.kind)
@@ -334,28 +332,28 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target, loc *ti
 	for _, k := range sinceKinds {
 		if n := byKind[k.kind]; n > 0 {
 			sec.Total += n
-			sec.Counts = append(sec.Counts, notify.DigestCount{Label: k.count, Count: n, URL: s.sinceCountURL(t, k, loc)})
+			sec.Counts = append(sec.Counts, notify.DigestCount{Label: k.count, Count: n, URL: s.sinceCountURL(t, k)})
 		}
 	}
 	if sec.Total > 0 {
-		sec.ListURL, sec.ListLabel = s.sinceListURL(t, sec.Counts, teams, unclaimed, loc)
+		sec.ListURL, sec.ListLabel = s.sinceListURL(t, sec.Counts, teams, unclaimed)
 	}
 	return sec, nil
 }
 
 // sinceCountURL is where a count of kind k in "Since the last digest"
-// links: the Team's Activity, for a Team digest, or the audit log filtered
-// to its action and the period, for an Organization admin's Organization
-// digest; otherwise, and for what the audit log doesn't record, the master
-// list filtered as near as it can be.
-func (s *Scheduler) sinceCountURL(t target, k sinceKind, loc *time.Location) string {
+// links: the Team's Activity, for a Team digest, or the audit log, for an
+// Organization admin's Organization digest, filtered to its action and
+// exactly the period; otherwise, and for what the audit log doesn't
+// record, the master list filtered as near as it can be.
+func (s *Scheduler) sinceCountURL(t target, k sinceKind) string {
 	switch {
 	case s.baseURL == "":
 		return ""
 	case k.action != "" && t.teamID != nil:
-		return s.teamActivityURL(t)
+		return s.teamActivityURL(t) + "&" + periodFilters(t, url.Values{"action": {string(k.action)}}).Encode()
 	case k.action != "" && t.admin:
-		return s.auditURL(t, loc, url.Values{"action": {string(k.action)}})
+		return s.auditURL(t, url.Values{"action": {string(k.action)}})
 	}
 	filters := url.Values{"sort": {"nextExpiry"}}
 	for key, v := range k.filter {
@@ -374,14 +372,14 @@ func (s *Scheduler) sinceCountURL(t target, k sinceKind, loc *time.Location) str
 // client secrets when that's all it counts, and those with orphaned client
 // secrets when every count is of those found and left in Entra. When
 // neither narrows it at all, the Teams page.
-func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool, loc *time.Location) (link, label string) {
+func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool) (link, label string) {
 	switch {
 	case s.baseURL == "":
 		return "", ""
 	case t.teamID != nil:
 		return s.teamActivityURL(t), "See the " + t.teamName + " Team’s Activity"
 	case t.admin:
-		return s.auditURL(t, loc, url.Values{}), "See the audit log"
+		return s.auditURL(t, url.Values{}), "See the audit log"
 	}
 	expired, orphaned := 0, 0
 	for _, c := range counts {
@@ -424,22 +422,43 @@ func (s *Scheduler) teamURL(t target) string {
 	return s.baseURL + "/o/" + t.orgSlug + "/teams/" + t.teamID.String()
 }
 
-// teamActivityURL is t's Team's Activity. It has no filters to narrow it
-// to an action or a period.
+// teamActivityURL is t's Team's Activity, unfiltered.
 func (s *Scheduler) teamActivityURL(t target) string {
 	return s.teamURL(t) + "?tab=activity"
 }
 
 // auditURL is the Organization's audit log, filtered by filters and to
-// t's period: its days, in the digest's time zone, both included.
-func (s *Scheduler) auditURL(t target, loc *time.Location, filters url.Values) string {
+// exactly t's period.
+func (s *Scheduler) auditURL(t target, filters url.Values) string {
+	return s.baseURL + "/o/" + t.orgSlug + "/audit?" + periodFilters(t, filters).Encode()
+}
+
+// momentFormat is how a link writes an exact moment for the audit log's and
+// Activity's since and until: UTC, to the millisecond, which browsers parse.
+const momentFormat = "2006-01-02T15:04:05.000Z07:00"
+
+// periodFilters is filters and t's period, exactly, whatever the reader's
+// time zone: since its start, included, until its end, not. The audit log
+// and Activity take them ahead of their whole days, from and to.
+func periodFilters(t target, filters url.Values) url.Values {
 	v := url.Values{}
 	for k, vs := range filters {
 		v[k] = vs
 	}
-	v.Set("from", t.periodStart.In(loc).Format(time.DateOnly))
-	v.Set("to", t.periodEnd.In(loc).Format(time.DateOnly))
-	return s.baseURL + "/o/" + t.orgSlug + "/audit?" + v.Encode()
+	// The link's moments are to the millisecond, and the period's to the
+	// microsecond, as an on-demand digest's ends now: since rounds down and
+	// until up, so the link never leaves out what the digest counted.
+	v.Set("since", t.periodStart.UTC().Truncate(time.Millisecond).Format(momentFormat))
+	v.Set("until", ceilMillisecond(t.periodEnd.UTC()).Format(momentFormat))
+	return v
+}
+
+// ceilMillisecond is t rounded up to the millisecond.
+func ceilMillisecond(t time.Time) time.Time {
+	if down := t.Truncate(time.Millisecond); down.Before(t) {
+		return down.Add(time.Millisecond)
+	}
+	return t
 }
 
 // skippedURL is where the people t goes to can see the events it couldn't

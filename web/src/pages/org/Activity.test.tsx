@@ -213,6 +213,65 @@ describe("a Team's Activity", () => {
     expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("keeps its filters in the URL: a link opens it filtered, and clearing or leaving the tab drops them", async () => {
+    const asked: URLSearchParams[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage(payments),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }], (url) =>
+        asked.push(url.searchParams),
+      ),
+    );
+    // As a Team digest's count links: an action, and its exact period.
+    renderApp(
+      `/o/fabrikam/teams/${payments.id}?tab=activity&action=app_registration.claimed&since=2026-11-16T08:00:00Z&until=2026-11-23T08:00:00Z`,
+    );
+    await screen.findByRole("table", { name: "Activity of Payments" });
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("action")).toBe("app_registration.claimed");
+    });
+    expect(asked.at(-1)?.get("from")).toBe("2026-11-16T08:00:00.000Z");
+    expect(asked.at(-1)?.get("to")).toBe("2026-11-23T08:00:00.000Z");
+    const filters = screen.getByRole("search", { name: "Filter the Activity of Payments" });
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(within(chips).getByText(/^Since /)).toBeInTheDocument();
+    expect(within(chips).getByText(/^Until /)).toBeInTheDocument();
+
+    // Changing a filter changes the URL, so a reload keeps it.
+    await userEvent.selectOptions(
+      within(filters).getByRole("combobox", { name: "Action" }),
+      "group:claims",
+    );
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("group")).toBe("claims");
+    });
+    expect(new URLSearchParams(window.location.search).get("action")).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("since")).toBe(
+      "2026-11-16T08:00:00.000Z",
+    );
+
+    // Clearing them clears the URL, but for the tab.
+    await userEvent.click(within(filters).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=activity");
+    });
+
+    // Another tab drops them.
+    await userEvent.selectOptions(
+      within(filters).getByRole("combobox", { name: "Action" }),
+      "group:claims",
+    );
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("group")).toBe("claims");
+    });
+    await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=members");
+    });
+  });
+
   it("opens Members instead for a link to Activity someone can't see", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),

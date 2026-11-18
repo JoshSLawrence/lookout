@@ -3,12 +3,17 @@ import type { AuditQuery } from "./api/client";
 /**
  * The audit log's filters, as they live in the URL so a filtered log can be
  * shared. from and to are days, YYYY-MM-DD in the browser's time zone, both
- * included; the rest are named as the API names them. An action and an
- * action group don't combine: the action wins.
+ * included, which the date pickers set. since and until are exact moments,
+ * ISO 8601 timestamps, since included and until not, which links set, such
+ * as a digest's to its period, whatever the reader's time zone: since wins
+ * over from, and until over to. The rest are named as the API names them.
+ * An action and an action group don't combine: the action wins.
  */
 export interface AuditFilters {
   from?: string;
   to?: string;
+  since?: string;
+  until?: string;
   /** An Account's ID, or system. */
   actor?: string;
   group?: string;
@@ -43,6 +48,15 @@ function asDay(v: unknown): string | undefined {
   return typeof v === "string" && startOfDay(v) ? v : undefined;
 }
 
+const momentPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** An ISO 8601 timestamp with its offset, as an exact UTC one, or undefined. */
+function asMoment(v: unknown): string | undefined {
+  if (typeof v !== "string" || !momentPattern.test(v)) return undefined;
+  const ms = Date.parse(v);
+  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+}
+
 /**
  * Keeps only the audit filters in a URL's search that the API would
  * accept, and drops the rest, so a mistyped link shows the whole log
@@ -54,6 +68,10 @@ export function validateAuditSearch(search: Record<string, unknown>): AuditFilte
   if (from) out.from = from;
   const to = asDay(search.to);
   if (to) out.to = to;
+  const since = asMoment(search.since);
+  if (since) out.since = since;
+  const until = asMoment(search.until);
+  if (until) out.until = until;
   if (search.actor === "system") out.actor = "system";
   else {
     const actor = asUUID(search.actor);
@@ -78,7 +96,25 @@ export function isFiltered(f: AuditFilters): boolean {
 
 /** Why the date range can't be asked for, if it can't. */
 export function auditRangeError(f: AuditFilters): string | null {
-  return f.from && f.to && f.to < f.from ? "Choose a To date on or after the From date." : null;
+  // The bounds the API is asked for, however they were set: a link's exact
+  // moments, the date pickers' days, or one of each.
+  const q = toAuditQuery(f);
+  if (!q.from || !q.to || q.to > q.from) return null;
+  return f.since || f.until
+    ? "The period ends before it starts. Clear it, or choose dates."
+    : "Choose a To date on or after the From date.";
+}
+
+/**
+ * The first day the To picker may offer: the From date, or the day, in
+ * the browser's time zone, that a link's since falls on.
+ */
+export function earliestToDay(f: AuditFilters): string | undefined {
+  if (f.from) return f.from;
+  if (!f.since) return undefined;
+  const d = new Date(f.since);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /**
@@ -88,9 +124,11 @@ export function auditRangeError(f: AuditFilters): string | null {
 export function toAuditQuery(f: AuditFilters): AuditQuery {
   const q: AuditQuery = {};
   const from = f.from ? startOfDay(f.from) : undefined;
-  if (from) q.from = from.toISOString();
+  if (f.since) q.from = f.since;
+  else if (from) q.from = from.toISOString();
   const to = f.to ? startOfDay(f.to) : undefined;
-  if (to) {
+  if (f.until) q.to = f.until;
+  else if (to) {
     to.setDate(to.getDate() + 1);
     q.to = to.toISOString();
   }

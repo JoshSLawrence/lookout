@@ -4,7 +4,7 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "
 
 import type { AuditActionGroup } from "../api/client";
 import { appRegistrationQuery, appRegistrationSearchQuery, teamQuery } from "../api/queries";
-import { auditRangeError, type AuditFilters } from "../auditFilters";
+import { auditRangeError, earliestToDay, type AuditFilters } from "../auditFilters";
 import { auditActionLabel, auditGroupLabel } from "../labels";
 import { TeamSearch } from "./TeamSearch";
 import { Button, Field, Input, cx, linkStyles } from "./ui";
@@ -68,6 +68,8 @@ export function AuditFilterBar({
     () =>
       filters.from !== undefined ||
       filters.to !== undefined ||
+      filters.since !== undefined ||
+      filters.until !== undefined ||
       (teams && filters.teamId !== undefined) ||
       filters.appRegistrationId !== undefined,
   );
@@ -168,7 +170,8 @@ export function AuditFilterBar({
             value={filters.from ?? ""}
             max={filters.to}
             onChange={(e) => {
-              set({ from: e.target.value || undefined });
+              // A date chosen here replaces a link's exact start.
+              set({ from: e.target.value || undefined, since: undefined });
             }}
           />
         </Field>
@@ -176,9 +179,9 @@ export function AuditFilterBar({
           <Input
             type="date"
             value={filters.to ?? ""}
-            min={filters.from}
+            min={earliestToDay(filters)}
             onChange={(e) => {
-              set({ to: e.target.value || undefined });
+              set({ to: e.target.value || undefined, until: undefined });
             }}
           />
         </Field>
@@ -264,6 +267,16 @@ function formatDay(day: string): string {
   return dayFormat.format(new Date(y ?? 0, (m ?? 1) - 1, d ?? 1));
 }
 
+const momentFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+/** An exact moment, such as since or until, in the browser's time zone. */
+function formatMoment(iso: string): string {
+  return momentFormat.format(new Date(iso));
+}
+
 /** The name of an option, or of what it is when it's no longer listed. */
 function nameOf(options: FilterOption[] | undefined, value: string, otherwise: string): string {
   return options?.find((o) => o.value === value)?.label ?? otherwise;
@@ -335,6 +348,18 @@ function useChips({
   if (f.from)
     chips.push({ key: "from", label: `From ${formatDay(f.from)}`, clear: { from: undefined } });
   if (f.to) chips.push({ key: "to", label: `To ${formatDay(f.to)}`, clear: { to: undefined } });
+  if (f.since)
+    chips.push({
+      key: "since",
+      label: `Since ${formatMoment(f.since)}`,
+      clear: { since: undefined },
+    });
+  if (f.until)
+    chips.push({
+      key: "until",
+      label: `Until ${formatMoment(f.until)}`,
+      clear: { until: undefined },
+    });
   return chips;
 }
 

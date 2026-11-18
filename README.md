@@ -231,8 +231,9 @@ registrations deleted in Entra and orphaned client secrets, once each
 however many events there were, even if people were already emailed about
 them; and "coming up before the next digest" counts scheduled rotations,
 cleanups and expiries of unmanaged client secrets. Each count links to what
-it counts: the Team's Activity, the audit log filtered to the action and
-period for an Organization admin, or the master list filtered to match. A
+it counts: the Team's Activity, or the audit log for an Organization admin,
+filtered to the count's action and the digest's exact period, or the master
+list filtered to match. A
 Team digest counts an event for the Team that claimed its app registration
 when it happened. Every 5 minutes the worker sends the digests that are
 due, once their period has been over for 2 minutes, so events that commit

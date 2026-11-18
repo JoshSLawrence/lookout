@@ -41,8 +41,26 @@ Rotations 480 · Cleanups 21 · Rotation failures 4 · Expired client
 secrets 3 · Broken bindings 1 · Deleted in Entra 1 · Orphaned client
 secrets found 2
 
+Rotations:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.rotated&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Cleanups:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.cleaned_up&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Rotation failures:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.rotation_failed&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
 Expired client secrets:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasExpiredClientSecrets=true&sort=nextExpiry
+
+Broken bindings:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.broken&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Deleted in Entra:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.paused&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Orphaned client secrets found:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=client_secret.orphan_reported&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
 
 See the Payments Team’s Activity:
 https://lookout.contoso.example/o/contoso/teams/1?tab=activity

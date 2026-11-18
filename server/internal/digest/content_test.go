@@ -53,53 +53,73 @@ func TestOrphanKeys(t *testing.T) {
 }
 
 // TestSinceLinks covers where "Since the last digest" links, for each
-// count and to see everything: a Team digest to the Team's Activity, an
-// Organization admin's to the audit log filtered to the action and the
-// period's days in the digest's time zone, and both to the master list
-// for expiries, which the audit log doesn't record; a plain member's to
-// the master list, filtered as closely as fits.
+// count and to see everything: a Team digest's counts to the Team's
+// Activity, and an Organization admin's to the audit log, each filtered to
+// the count's action and exactly the period, whatever the reader's time
+// zone; both to the master list for expiries, which the audit log doesn't
+// record; a plain member's to the master list, filtered as closely as
+// fits. A Team digest's link to see everything is its unfiltered Activity.
 func TestSinceLinks(t *testing.T) {
 	const base = "https://lookout.contoso.example"
 	s := &Scheduler{baseURL: base}
 	team := uuid.New()
-	tokyo, err := time.LoadLocation("Asia/Tokyo")
-	if err != nil {
-		t.Fatal(err)
-	}
 	period := func(tg target) target {
-		tg.periodStart = time.Date(2026, 11, 15, 20, 0, 0, 0, time.UTC) // 16 Nov in Tokyo
-		tg.periodEnd = time.Date(2026, 11, 16, 20, 0, 0, 0, time.UTC)   // 17 Nov in Tokyo
+		tg.periodStart = time.Date(2026, 11, 15, 20, 0, 0, 123456000, time.UTC)
+		tg.periodEnd = time.Date(2026, 11, 16, 20, 0, 0, 0, time.FixedZone("JST", 9*3600)).Add(9 * time.Hour)
 		return tg
 	}
+	const exactly = "since=2026-11-15T20%3A00%3A00.123Z&until=2026-11-16T20%3A00%3A00.000Z"
 	teamDigest := period(target{orgSlug: "contoso", teamID: &team, teamName: "Payments"})
 	admin := period(target{orgSlug: "contoso", admin: true})
 	member := period(target{orgSlug: "contoso"})
-	rotations, expired := sinceKinds[0], sinceKinds[3]
+	rotations, failures, expired := sinceKinds[0], sinceKinds[2], sinceKinds[3]
 	activity := base + "/o/contoso/teams/" + team.String() + "?tab=activity"
 	for _, c := range []struct {
 		what string
 		got  string
 		want string
 	}{
-		{"a Team digest's rotations", s.sinceCountURL(teamDigest, rotations, tokyo), activity},
-		{"a Team digest's expiries", s.sinceCountURL(teamDigest, expired, tokyo),
+		{"a Team digest's rotations", s.sinceCountURL(teamDigest, rotations), activity + "&action=rotation_binding.rotated&" + exactly},
+		{"a Team digest's rotation failures", s.sinceCountURL(teamDigest, failures), activity + "&action=rotation_binding.rotation_failed&" + exactly},
+		{"a Team digest's expiries", s.sinceCountURL(teamDigest, expired),
 			base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry&teamId=" + team.String()},
-		{"an admin's rotations", s.sinceCountURL(admin, rotations, tokyo),
-			base + "/o/contoso/audit?action=rotation_binding.rotated&from=2026-11-16&to=2026-11-17"},
-		{"an admin's expiries", s.sinceCountURL(admin, expired, tokyo),
+		{"an admin's rotations", s.sinceCountURL(admin, rotations),
+			base + "/o/contoso/audit?action=rotation_binding.rotated&" + exactly},
+		{"an admin's expiries", s.sinceCountURL(admin, expired),
 			base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry"},
-		{"a member's rotations", s.sinceCountURL(member, rotations, tokyo),
+		{"a member's rotations", s.sinceCountURL(member, rotations),
 			base + "/o/contoso/app-registrations?managed=true&sort=nextExpiry"},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: links to %q, want %q", c.what, c.got, c.want)
 		}
 	}
-	if got, label := s.sinceListURL(teamDigest, nil, nil, false, tokyo); got != activity || label != "See the Payments Team’s Activity" {
+	if got, label := s.sinceListURL(teamDigest, nil, nil, false); got != activity || label != "See the Payments Team’s Activity" {
 		t.Errorf("a Team digest sees everything at %q, %q", got, label)
 	}
-	if got, label := s.sinceListURL(admin, nil, nil, false, tokyo); got != base+"/o/contoso/audit?from=2026-11-16&to=2026-11-17" || label != "See the audit log" {
+	if got, label := s.sinceListURL(admin, nil, nil, false); got != base+"/o/contoso/audit?"+exactly || label != "See the audit log" {
 		t.Errorf("an admin sees everything at %q, %q", got, label)
+	}
+}
+
+// TestPeriodFiltersCoverThePeriod: a link's period, to the millisecond,
+// covers the digest's, to the microsecond, as an on-demand digest's is:
+// since rounds down and until up, and an exact millisecond stays as it is.
+func TestPeriodFiltersCoverThePeriod(t *testing.T) {
+	tg := target{
+		periodStart: time.Date(2026, 11, 16, 8, 0, 0, 123_456_000, time.UTC),
+		periodEnd:   time.Date(2026, 11, 17, 9, 30, 15, 987_654_321, time.UTC),
+	}
+	v := periodFilters(tg, nil)
+	if got, want := v.Get("since"), "2026-11-16T08:00:00.123Z"; got != want {
+		t.Errorf("since %q, want %q", got, want)
+	}
+	if got, want := v.Get("until"), "2026-11-17T09:30:15.988Z"; got != want {
+		t.Errorf("until %q, want %q", got, want)
+	}
+	tg.periodEnd = time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
+	if got, want := periodFilters(tg, nil).Get("until"), "2026-11-17T09:30:00.000Z"; got != want {
+		t.Errorf("until %q, want %q", got, want)
 	}
 }
 
@@ -131,7 +151,7 @@ func TestOrphanListURL(t *testing.T) {
 		if !c.unclaimed {
 			teams[team] = true
 		}
-		if got, _ := s.sinceListURL(org, c.counts, teams, c.unclaimed, time.UTC); got != c.want {
+		if got, _ := s.sinceListURL(org, c.counts, teams, c.unclaimed); got != c.want {
 			t.Errorf("%s: links to %q, want %q", c.what, got, c.want)
 		}
 	}

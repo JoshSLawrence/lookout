@@ -351,6 +351,13 @@ const (
 	sampleMasterListURL   = sampleBaseURL + "/o/contoso/app-registrations"
 )
 
+// sampleTeamCountURL is where a sample Team digest's count of action
+// links: the Team's Activity, filtered to the action and exactly the
+// digest's period.
+func sampleTeamCountURL(action string) string {
+	return sampleTeamActivityURL + "&action=" + action + "&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z"
+}
+
 // attentionItem is a line of a sample digest's Needs attention, about an
 // app registration claimed by team, which only an Organization digest
 // names.
@@ -376,9 +383,9 @@ func sampleDigest() DigestData {
 	d.Since = DigestSection{
 		Total: 5,
 		Counts: []DigestCount{
-			{Label: "Rotations", Count: 3, URL: sampleTeamActivityURL},
-			{Label: "Cleanups", Count: 1, URL: sampleTeamActivityURL},
-			{Label: "Rotation failures", Count: 1, URL: sampleTeamActivityURL},
+			{Label: "Rotations", Count: 3, URL: sampleTeamCountURL("rotation_binding.rotated")},
+			{Label: "Cleanups", Count: 1, URL: sampleTeamCountURL("rotation_binding.cleaned_up")},
+			{Label: "Rotation failures", Count: 1, URL: sampleTeamCountURL("rotation_binding.rotation_failed")},
 		},
 		ListURL: sampleTeamActivityURL, ListLabel: "See the Payments Team’s Activity",
 	}
@@ -426,13 +433,13 @@ func busyDigest() DigestData {
 	}
 	d.Since.Total, d.Since.Skipped, d.Since.SkippedURL = 512, 2, sampleTeamActivityURL
 	d.Since.Counts = []DigestCount{
-		{Label: "Rotations", Count: 480, URL: sampleTeamActivityURL},
-		{Label: "Cleanups", Count: 21, URL: sampleTeamActivityURL},
-		{Label: "Rotation failures", Count: 4, URL: sampleTeamActivityURL},
+		{Label: "Rotations", Count: 480, URL: sampleTeamCountURL("rotation_binding.rotated")},
+		{Label: "Cleanups", Count: 21, URL: sampleTeamCountURL("rotation_binding.cleaned_up")},
+		{Label: "Rotation failures", Count: 4, URL: sampleTeamCountURL("rotation_binding.rotation_failed")},
 		{Label: "Expired client secrets", Count: 3, URL: sampleTeamListURL + "&hasExpiredClientSecrets=true&sort=nextExpiry"},
-		{Label: "Broken bindings", Count: 1, URL: sampleTeamActivityURL},
-		{Label: "Deleted in Entra", Count: 1, URL: sampleTeamActivityURL},
-		{Label: "Orphaned client secrets found", Count: 2, URL: sampleTeamActivityURL},
+		{Label: "Broken bindings", Count: 1, URL: sampleTeamCountURL("rotation_binding.broken")},
+		{Label: "Deleted in Entra", Count: 1, URL: sampleTeamCountURL("rotation_binding.paused")},
+		{Label: "Orphaned client secrets found", Count: 2, URL: sampleTeamCountURL("client_secret.orphan_reported")},
 	}
 	d.Upcoming.Total = 86
 	d.Upcoming.Counts = []DigestCount{
@@ -460,7 +467,7 @@ func organizationDigest() DigestData {
 		attentionItem("Client secret expired", "Legacy Reporting", "", "reporting-2025, unmanaged", at(0, -9), AttentionExpired, true),
 	}}
 	audit := func(action string) string {
-		return sampleAuditURL + "?action=" + action + "&from=2026-11-15&to=2026-11-16"
+		return sampleAuditURL + "?action=" + action + "&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z"
 	}
 	d.Since = DigestSection{
 		Total: 4,
@@ -470,7 +477,7 @@ func organizationDigest() DigestData {
 			{Label: "Broken bindings", Count: 1, URL: audit("rotation_binding.broken")},
 			{Label: "Deleted in Entra", Count: 1, URL: audit("rotation_binding.paused")},
 		},
-		ListURL: sampleAuditURL + "?from=2026-11-15&to=2026-11-16", ListLabel: "See the audit log",
+		ListURL: sampleAuditURL + "?since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z", ListLabel: "See the audit log",
 		Skipped:    1,
 		SkippedURL: sampleAuditURL,
 	}
