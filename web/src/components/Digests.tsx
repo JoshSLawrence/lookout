@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import type {
   DigestAudience,
@@ -190,6 +190,7 @@ function SendDigestNow({
   const [open, setOpen] = useState(false);
   const canSendToAll = recipients !== null && recipients > 0;
   const [to, setTo] = useState<DigestAudience>("self");
+  const group = useId();
   const sendNow = useMutation({
     mutationFn: send,
     onSuccess: (sent) => {
@@ -247,7 +248,7 @@ function SendDigestNow({
         <legend className="mb-2 text-xs font-medium text-fg-2">Send to</legend>
         {recipients !== null && (
           <Radio
-            name="send-digest-to"
+            name={group}
             label="All recipients"
             help={
               recipients === 0
@@ -262,7 +263,7 @@ function SendDigestNow({
           />
         )}
         <Radio
-          name="send-digest-to"
+          name={group}
           label="Just me"
           help="Only you get it."
           checked={to === "self"}
