@@ -10,18 +10,28 @@
 //     an Organization member opts in, with their own cadence, time and IANA
 //     time zone, and goes to that member alone.
 //
-// Each digest has two sections. "Since the last digest" lists the period's
-// rotations, cleanups, rotation failures, client secrets that expired,
-// Broken bindings, app registrations deleted in Entra, and orphaned client
-// secrets found and left in Entra or deleted from it, from the
-// recorded notification events, once each however many events there were
-// about the same thing. "Coming up before the next digest" lists the
-// scheduled rotations (a current client secret crossing its rotation
+// A digest summarises, so it's the same size however busy the period was.
+// "Needs attention" comes first: what needs someone now, as the state is
+// when the digest is built rather than as events: Broken, failing and
+// paused Rotation bindings, unmanaged client secrets that have expired or
+// expire before the next digest, orphaned client secrets left in Entra
+// under Report only, and, in an Organization admin's Organization digest,
+// problems with its connections. It lists notify.MaxAttentionItems, most
+// severe first, then soonest, and links to the rest; or says nothing
+// does. "Since the last digest" counts the period's rotations, cleanups,
+// rotation failures, client secrets that expired, Broken bindings, app
+// registrations deleted in Entra, and orphaned client secrets found and
+// left in Entra or deleted from it, from the recorded notification events,
+// once each however many events there were about the same thing. Each
+// count links to where they're listed: the Team's Activity in a Team
+// digest, the audit log filtered to the action and period in an
+// Organization admin's Organization digest, and otherwise the master list,
+// filtered as near as it can be. "Coming up before the next digest" counts
+// the scheduled rotations (a current client secret crossing its rotation
 // threshold), cleanups (a superseded client secret expiring) and expiries
-// of unmanaged client secrets due before the next digest. Each section
-// shows a count of each kind and up to notify.MaxDigestItems items, and
-// links to the master list, filtered, for the rest. A digest with nothing
-// in either section isn't sent, unless it left out events it couldn't
+// of unmanaged client secrets due before the next digest, each linking to
+// the master list filtered to match. A scheduled digest with nothing in
+// either count section isn't sent, unless it left out events it couldn't
 // read: then it's sent to say so.
 //
 // Periods. A digest is due at each send time of its Schedule. Its period

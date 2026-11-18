@@ -5,8 +5,12 @@ Team digest for Payments
 
 Weekly digest · Payments Team · times in Europe/London
 
-What happened to the Payments Team’s claimed app registrations in
-Contoso, and what’s due before the next digest.
+What needs attention in the Payments Team’s claimed app registrations in
+Contoso, what happened to them, and what’s due before the next digest.
+
+Needs attention
+---------------
+Nothing needs attention.
 
 Since the last digest
 ---------------------

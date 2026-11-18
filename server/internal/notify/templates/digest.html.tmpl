@@ -5,14 +5,22 @@
 {{template "eyebrow" $d.Eyebrow}}
 {{template "title" $d.Title}}
 {{template "lede" $d.Lede}}
+{{- with $d.Attention}}
+{{template "section-heading" (sectionHeading .Heading "")}}
+{{- with .Table}}
+{{template "item-table" .}}
+{{- else}}
+{{template "muted" .None}}
+{{- end}}
+{{- if .More.Parts}}
+{{template "detail" .More}}
+{{- end}}
+{{- end}}
 {{- range $d.Sections}}
 {{template "section-heading" (sectionHeading .Heading .Aside)}}
 {{- if .Any}}
 {{- if .Pills}}
 {{template "pill-row" .Pills}}
-{{- end}}
-{{- with .Table}}
-{{template "item-table" .}}
 {{- end}}
 {{- if .SeeAll.Parts}}
 {{template "detail" .SeeAll}}

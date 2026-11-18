@@ -304,3 +304,85 @@ WHERE a.organization_id = @organization_id
   )
 ORDER BY s.end_at, s.key_id
 LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListDigestAttention :many
+-- What needs someone now, in an Organization or, when team_id isn't NULL,
+-- one Team's claimed app registrations, as the state is: Broken, failing
+-- and paused Rotation bindings; unmanaged client secrets that have expired
+-- or expire before a time (until), leaving out connections' app
+-- registrations, those deleted in Entra and orphaned client secrets; and,
+-- under Report only, orphaned client secrets left in Entra. Most severe
+-- first (severity: 1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned,
+-- 6 expiring), then soonest, up to max_rows, with how many there are in
+-- all. at is since when (a binding's state, an orphan's finding) or when
+-- the client secret expires; subject is the binding's Key Vault secret
+-- name or the client secret's display name, or its key ID.
+WITH items AS (
+    SELECT CASE b.state WHEN 'broken' THEN 1 WHEN 'failing' THEN 2 ELSE 4 END AS severity,
+        b.state AS kind, a.id AS app_registration_id, a.display_name AS app_registration_name, a.team_name,
+        coalesce(b.paused_at, b.broken_at, b.failing_since) AS at, b.key_vault_secret_name AS subject
+    FROM rotation_bindings b
+    JOIN app_registration_view a ON a.id = b.app_registration_id
+    WHERE b.organization_id = @organization_id AND a.organization_id = @organization_id
+      AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
+      AND b.state IN ('broken', 'failing', 'paused')
+    UNION ALL
+    SELECT CASE WHEN s.end_at < sqlc.arg(now)::timestamptz THEN 3 ELSE 6 END,
+        CASE WHEN s.end_at < sqlc.arg(now)::timestamptz THEN 'expired' ELSE 'expiring' END,
+        a.id, a.display_name, a.team_name, s.end_at, coalesce(s.display_name, s.key_id::text)
+    FROM client_secret_view s
+    JOIN app_registration_view a ON a.id = s.app_registration_id
+    WHERE a.organization_id = @organization_id
+      AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
+      AND s.end_at IS NOT NULL AND s.end_at < sqlc.arg(until)::timestamptz
+      AND NOT s.managed AND NOT s.superseded AND NOT s.orphaned
+      AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
+    UNION ALL
+    SELECT 5, 'orphaned', a.id, a.display_name, a.team_name, o.found_at, coalesce(o.display_name, o.key_id::text)
+    FROM orphaned_client_secrets o
+    JOIN organizations org ON org.id = o.organization_id
+    JOIN app_registration_view a ON a.id = o.app_registration_id
+    WHERE o.organization_id = @organization_id AND a.organization_id = @organization_id
+      AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
+      AND org.orphan_handling = 'report_only'
+)
+SELECT i.severity::integer AS severity, i.kind::text AS kind, i.app_registration_id::uuid AS app_registration_id,
+    i.app_registration_name::text AS app_registration_name, i.team_name AS team_name,
+    i.at::timestamptz AS at, i.subject::text AS subject,
+    count(*) OVER ()::integer AS total
+FROM items i
+ORDER BY i.severity, i.at, i.app_registration_name, i.subject
+LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListConnectionAttention :many
+-- What's wrong with an Organization's Entra connections and Mail
+-- connection, for its Organization admins: an Entra tenant whose last sync
+-- failed, a connection whose client secret Lookout can't read, whose
+-- self-rotation is failing, or whose client secret has expired or expires
+-- before a time (until). name is the Entra tenant's display name, empty
+-- for the Mail connection; at is since when, or when it expires.
+SELECT 'entra'::text AS connection, t.display_name::text AS name, 'sync_failed'::text AS problem,
+    t.last_sync_error_at::timestamptz AS at
+FROM entra_tenants t
+WHERE t.organization_id = @organization_id AND t.last_sync_error_at IS NOT NULL
+  AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at)
+UNION ALL
+SELECT 'entra', t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at
+FROM entra_tenants t
+WHERE t.organization_id = @organization_id AND t.client_secret_unreadable_at IS NOT NULL
+UNION ALL
+SELECT 'mail', '', 'client_secret_unreadable', m.client_secret_unreadable_at
+FROM mail_connections m
+WHERE m.organization_id = @organization_id AND m.client_secret_unreadable_at IS NOT NULL
+UNION ALL
+SELECT r.connection, coalesce(t.display_name, ''), 'self_rotation_failing', r.failing_since
+FROM connection_self_rotations r
+LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id
+WHERE r.organization_id = @organization_id AND r.failing_since IS NOT NULL
+UNION ALL
+SELECT r.connection, coalesce(t.display_name, ''),
+    CASE WHEN r.end_at < sqlc.arg(now)::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at
+FROM connection_self_rotations r
+LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id
+WHERE r.organization_id = @organization_id AND r.end_at IS NOT NULL AND r.end_at < sqlc.arg(until)::timestamptz
+ORDER BY 4, 1, 2;

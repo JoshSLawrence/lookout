@@ -5,12 +5,10 @@
 {{$d.Cadence}} · {{$d.Context}}
 
 {{$d.Lede}}
-{{- range $d.Sections}}
+{{- with $d.Attention}}
 
 {{h2 .Heading}}
-{{.Aside}}
-{{- if .Any}}
-{{- with .Counts}}
+{{- with .None}}
 {{.}}
 {{- end}}
 {{- range .TextRows}}
@@ -22,6 +20,19 @@
 {{- with .URL}}
   {{.}}
 {{- end}}
+{{- end}}
+{{- with .MoreText}}
+
+{{.}}
+{{- end}}
+{{- end}}
+{{- range $d.Sections}}
+
+{{h2 .Heading}}
+{{.Aside}}
+{{- if .Any}}
+{{- range .CountLines}}
+{{.}}
 {{- end}}
 {{- with .SeeAllText}}
 

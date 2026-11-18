@@ -126,7 +126,7 @@ above, on an element with the class whose dark rule switches it.
 {{- end}}
 
 {{- define "pill-td" -}}
-<td class="{{.Class}}" style="background-color:{{.Bg}};color:{{.Fg}};border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="{{.Bg}}">{{.Text}}</td>
+<td class="{{.Class}}" style="background-color:{{.Bg}};color:{{.Fg}};border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="{{.Bg}}">{{if .URL}}<a class="{{.Class}}" href="{{.URL}}" style="color:{{.Fg}};text-decoration:underline;">{{.Text}}</a>{{else}}{{.Text}}{{end}}</td>
 {{- end}}
 
 {{- define "pill" -}}

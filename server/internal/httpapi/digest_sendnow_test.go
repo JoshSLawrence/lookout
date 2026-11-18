@@ -96,8 +96,9 @@ func TestSendTeamDigestNow(t *testing.T) {
 		t.Errorf("period %s to %s, next %s; want the scheduled one's, from %s, until now, %s, next %s",
 			d.PeriodStart, d.PeriodEnd, d.NextDigestAt, o.payments.CreatedAt, mid, sc.sendAt)
 	}
-	if got := itemsOf(d.Since); !slices.Contains(got, "Rotated: Contoso HR Portal") {
-		t.Errorf("since the last digest: %v", got)
+	// The scene's rotation, and this one.
+	if got := countsOf(d.Since)["Rotations"]; got != 2 {
+		t.Errorf("since the last digest: %d rotations, want 2", got)
 	}
 	msgs := h.mailSince(sent, "Daily Team digest for Payments")
 	if got := recipients(msgs); !slices.Equal(got, []string{blakeAddr, danaAddr}) {
@@ -164,8 +165,8 @@ func TestSendTeamDigestNow(t *testing.T) {
 		t.Errorf("the scheduled digest: on demand %+v, period %s to %s; want from %s to %s",
 			d.OnDemand, d.PeriodStart, d.PeriodEnd, o.payments.CreatedAt, sc.sendAt)
 	}
-	if got := itemsOf(d.Since); !slices.Contains(got, "Rotated: Contoso HR Portal") {
-		t.Errorf("the scheduled digest left out what the on-demand one listed: %v", got)
+	if got := countsOf(d.Since)["Rotations"]; got != 2 {
+		t.Errorf("the scheduled digest counts %d rotations, want the 2 the on-demand one counted", got)
 	}
 	want := []string{o.payments.CreatedAt.UTC().Format(time.RFC3339) + " → " + sc.sendAt.UTC().Format(time.RFC3339) + " sent"}
 	if got := h.digestRuns(payments); !slices.Equal(got, want) {
@@ -384,7 +385,7 @@ func TestSendOrganizationDigestNowLinksByRole(t *testing.T) {
 		t.Fatalf("sent %d Organization digests, want Avery's and Dana's", len(byAddress))
 	}
 	admin, member := byAddress[averyAddr], byAddress[danaAddr]
-	if !strings.HasSuffix(admin.Since.ListURL, "/o/contoso/audit") || !strings.HasSuffix(admin.Since.SkippedURL, "/o/contoso/audit") {
+	if !strings.Contains(admin.Since.ListURL, "/o/contoso/audit?") || !strings.HasSuffix(admin.Since.SkippedURL, "/o/contoso/audit") {
 		t.Errorf("Avery's links: %q, %q; want the audit log", admin.Since.ListURL, admin.Since.SkippedURL)
 	}
 	if !strings.HasSuffix(member.Since.ListURL, "/o/contoso/teams") || member.Since.SkippedURL != "" || member.Since.Skipped != 1 {

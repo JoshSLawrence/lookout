@@ -7,34 +7,49 @@ import (
 	"fmt"
 	"math"
 	"net/url"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 // sinceKind is a kind of notification event that "Since the last digest"
-// lists.
+// counts.
 type sinceKind struct {
 	kind notify.Kind
-	// what names one item, and count the section's count of them.
-	what, count string
+	// count is the section's count of them.
+	count string
+	// action is the audit action that records the same, which the count
+	// links to in the Team's Activity or the audit log, or empty if the
+	// audit log doesn't record it.
+	action audit.Action
+	// filter is the master list filter nearest to what's counted, where
+	// the count can't link to the audit log: for an Organization member
+	// who isn't an Organization admin, or a kind it doesn't record.
+	filter url.Values
 }
 
+var (
+	managedApps  = url.Values{"managed": {"true"}}
+	expiredApps  = url.Values{"hasExpiredClientSecrets": {"true"}}
+	orphanedApps = url.Values{"hasOrphanedClientSecrets": {"true"}}
+)
+
 var sinceKinds = []sinceKind{
-	{notify.KindRotated, "Rotated", "Rotations"},
-	{notify.KindDeleted, "Cleaned up", "Cleanups"},
-	{notify.KindRotationFailed, "Rotation failed", "Rotation failures"},
-	{notify.KindExpired, "Expired", expiredCount},
-	{notify.KindBrokenBinding, "Broken binding", "Broken bindings"},
-	{notify.KindDeletedInEntra, "Deleted in Entra", "Deleted in Entra"},
-	{notify.KindOrphanReported, "Orphaned client secret", orphanedCount},
-	{notify.KindOrphanDeleted, "Orphan deleted", "Orphaned client secrets deleted"},
+	{notify.KindRotated, "Rotations", audit.BindingRotated, managedApps},
+	{notify.KindDeleted, "Cleanups", audit.ClientSecretCleanedUp, managedApps},
+	{notify.KindRotationFailed, "Rotation failures", audit.RotationFailed, managedApps},
+	// Expiries aren't audited.
+	{notify.KindExpired, expiredCount, "", expiredApps},
+	{notify.KindBrokenBinding, "Broken bindings", audit.BindingBroken, managedApps},
+	{notify.KindDeletedInEntra, "Deleted in Entra", audit.BindingPaused, managedApps},
+	{notify.KindOrphanReported, orphanedCount, audit.OrphanReported, orphanedApps},
+	// Deleted orphans are gone: no filter of the master list finds them.
+	{notify.KindOrphanDeleted, "Orphaned client secrets deleted", audit.OrphanDeleted, nil},
 }
 
 // orphanedCount counts the orphaned client secrets found and left in Entra.
@@ -43,23 +58,17 @@ const orphanedCount = "Orphaned client secrets found"
 // expiredCount counts the client secrets that expired.
 const expiredCount = "Expired client secrets"
 
-// The kinds of item "Coming up before the next digest" lists, and their
-// counts.
-const (
-	whatRotation = "Rotation"
-	whatCleanup  = "Cleanup"
-	whatExpiry   = "Expiry"
-)
-
-var upcomingCounts = []struct{ what, count string }{
-	{whatRotation, "Scheduled rotations"},
-	{whatCleanup, "Cleanups"},
-	{whatExpiry, "Unmanaged client secrets expiring"},
+// The kinds of thing "Coming up before the next digest" counts, and the
+// master list filter each count links to, with the days until the last of
+// them expires.
+var upcomingCounts = []struct {
+	count  string
+	filter url.Values
+}{
+	{"Scheduled rotations", managedApps},
+	{"Cleanups", managedApps},
+	{"Unmanaged client secrets expiring", url.Values{"hasUnmanagedClientSecrets": {"true"}}},
 }
-
-// maxErrorLength is how much of a rotation failure's error a digest
-// quotes.
-const maxErrorLength = 300
 
 // build gathers what t's digest says, as of now, through q.
 func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestData, error) {
@@ -73,26 +82,133 @@ func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now tim
 	}
 	if s.baseURL != "" {
 		if t.teamID != nil {
-			data.SettingsURL = s.baseURL + "/o/" + t.orgSlug + "/teams/" + t.teamID.String()
+			data.SettingsURL = s.teamURL(t)
 		} else {
 			data.SettingsURL = s.baseURL + "/account"
 		}
 	}
-	if data.Since, err = s.since(ctx, q, t); err != nil {
+	attention, err := s.attention(ctx, q, t, now)
+	if err != nil {
+		return notify.DigestData{}, err
+	}
+	data.Attention = &attention
+	if data.Since, err = s.since(ctx, q, t, loc); err != nil {
 		return notify.DigestData{}, err
 	}
 	if data.Since.Skipped > 0 {
 		data.Since.SkippedURL = s.skippedURL(t)
 	}
-	if data.Upcoming, err = s.upcoming(ctx, q, t, loc, now); err != nil {
+	if data.Upcoming, err = s.upcoming(ctx, q, t, now); err != nil {
 		return notify.DigestData{}, err
 	}
 	return data, nil
 }
 
-// since is the "Since the last digest" section: the period's events, once
-// each, newest first.
-func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify.DigestSection, error) {
+// attention is what needs someone now, as the state is: Broken, failing
+// and paused Rotation bindings, unmanaged client secrets that have expired
+// or expire before the next digest, and orphaned client secrets left in
+// Entra under Report only, in t's Team or Organization; and, in an
+// Organization admin's Organization digest, problems with its Entra
+// connections and Mail connection, first. It lists the most severe and
+// soonest, up to notify.MaxAttentionItems, and counts the rest.
+func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestAttention, error) {
+	out := notify.DigestAttention{Items: []notify.DigestAttentionItem{}}
+	total := 0
+	if t.teamID == nil && t.admin {
+		conns, err := q.ListConnectionAttention(ctx, dbq.ListConnectionAttentionParams{OrganizationID: t.orgID, Now: now, Until: t.nextAt})
+		if err != nil {
+			return notify.DigestAttention{}, fmt.Errorf("list connection problems: %w", err)
+		}
+		total += len(conns)
+		for _, c := range conns[:min(len(conns), notify.MaxAttentionItems)] {
+			out.Items = append(out.Items, s.connectionItem(t, c))
+		}
+	}
+	rows, err := q.ListDigestAttention(ctx, dbq.ListDigestAttentionParams{
+		OrganizationID: t.orgID, TeamID: t.teamID, Now: now, Until: t.nextAt, MaxRows: notify.MaxAttentionItems,
+	})
+	if err != nil {
+		return notify.DigestAttention{}, fmt.Errorf("list what needs attention: %w", err)
+	}
+	if len(rows) > 0 {
+		total += int(rows[0].Total)
+	}
+	for _, r := range rows {
+		if len(out.Items) == notify.MaxAttentionItems {
+			break
+		}
+		out.Items = append(out.Items, s.attentionItem(t, r))
+	}
+	if out.More = total - len(out.Items); out.More > 0 && s.baseURL != "" {
+		out.MoreURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"sort": {"nextExpiry"}})
+		out.MoreLabel = masterListLabel
+		if t.teamID != nil {
+			out.MoreLabel = "Open the " + t.teamName + " Team’s app registrations"
+		}
+	}
+	return out, nil
+}
+
+// attentionItem is the line of Needs attention about r.
+func (s *Scheduler) attentionItem(t target, r dbq.ListDigestAttentionRow) notify.DigestAttentionItem {
+	it := notify.DigestAttentionItem{
+		Name: r.AppRegistrationName, At: r.At, AtIs: notify.AttentionSince, URL: s.appURL(t, r.AppRegistrationID),
+	}
+	if r.TeamName != nil {
+		it.TeamName = *r.TeamName
+	}
+	switch r.Kind {
+	case "broken":
+		it.What, it.Detail, it.Danger = "Broken binding", "Key Vault secret "+r.Subject, true
+	case "failing":
+		it.What, it.Detail, it.Danger = "Rotation failing", "Key Vault secret "+r.Subject, true
+	case "paused":
+		it.What, it.Detail = "Deleted in Entra", "Key Vault secret "+r.Subject+", paused"
+	case "expired":
+		it.What, it.Detail, it.AtIs, it.Danger = "Client secret expired", r.Subject+", unmanaged", notify.AttentionExpired, true
+	case "expiring":
+		it.What, it.Detail, it.AtIs = "Client secret expiring", r.Subject+", unmanaged", notify.AttentionExpires
+	case "orphaned":
+		it.What, it.Detail = "Orphaned client secret", r.Subject+", still in Entra"
+	default:
+		it.What = r.Kind
+	}
+	return it
+}
+
+// connectionItem is the line of Needs attention about a connection's
+// problem.
+func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) notify.DigestAttentionItem {
+	it := notify.DigestAttentionItem{Name: c.Name, Detail: "Entra connection", At: c.At, AtIs: notify.AttentionSince, Danger: true}
+	page := "/entra-tenants"
+	if c.Connection == "mail" {
+		it.Name, it.Detail, page = "Mail connection", "", "/mail"
+	}
+	if s.baseURL != "" {
+		it.URL = s.baseURL + "/o/" + t.orgSlug + page
+	}
+	switch c.Problem {
+	case "sync_failed":
+		it.What = "Sync failing"
+	case "client_secret_unreadable":
+		it.What = "Client secret unreadable"
+	case "self_rotation_failing":
+		it.What = "Self-rotation failing"
+	case "client_secret_expired":
+		it.What, it.AtIs = "Client secret expired", notify.AttentionExpired
+	case "client_secret_expiring":
+		it.What, it.AtIs, it.Danger = "Client secret expiring", notify.AttentionExpires, false
+	default:
+		it.What = c.Problem
+	}
+	return it
+}
+
+// since is the "Since the last digest" section: how many of each kind of
+// event happened in the period, once each however many events there were
+// about the same thing, each count linking to where they're listed. loc is
+// the digest's time zone, which the audit log's period filter is in.
+func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target, loc *time.Location) (notify.DigestSection, error) {
 	kinds := make([]string, len(sinceKinds))
 	for i, k := range sinceKinds {
 		kinds[i] = string(k.kind)
@@ -104,13 +220,13 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 		return notify.DigestSection{}, fmt.Errorf("list the period's events: %w", err)
 	}
 	// Several events about the same thing, such as a binding failing to
-	// rotate again, are one item: the latest.
-	byKey := map[string]int{}
-	var items []notify.DigestItem
+	// rotate again, count once.
+	seen := map[string]bool{}
+	byKind := map[notify.Kind]int{}
 	teams := map[uuid.UUID]bool{}
 	unclaimed, skipped := false, 0
 	for _, r := range rows {
-		disc, item, err := sinceItem(notify.Kind(r.Kind), r.Data)
+		appKey, disc, err := sinceKey(notify.Kind(r.Kind), r.Data)
 		if err != nil {
 			// One event Lookout can't read mustn't hold up every digest
 			// after it: leave it out, and say so.
@@ -119,19 +235,11 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 			skipped++
 			continue
 		}
-		item.At = r.CreatedAt
 		// The event's own columns name the app registration exactly; the
 		// data's name and link are a fallback for events recorded before
 		// it had them.
-		appKey := cmp.Or(item.URL, item.AppRegistrationName)
 		if r.AppRegistrationID != nil {
-			appKey, item.URL = r.AppRegistrationID.String(), s.appURL(t, *r.AppRegistrationID)
-		}
-		if r.AppRegistrationName != nil && *r.AppRegistrationName != "" {
-			item.AppRegistrationName = *r.AppRegistrationName
-		}
-		if t.teamID != nil {
-			item.TeamName = ""
+			appKey = r.AppRegistrationID.String()
 		}
 		if r.TeamID != nil {
 			teams[*r.TeamID] = true
@@ -139,50 +247,65 @@ func (s *Scheduler) since(ctx context.Context, q *dbq.Queries, t target) (notify
 			unclaimed = true
 		}
 		key := r.Kind + "|" + appKey + "|" + disc
-		if i, ok := byKey[key]; ok {
-			items[i] = item
+		if seen[key] {
 			continue
 		}
-		byKey[key] = len(items)
-		items = append(items, item)
+		seen[key] = true
+		byKind[notify.Kind(r.Kind)]++
 	}
-	slices.SortStableFunc(items, func(a, b notify.DigestItem) int { return b.At.Compare(a.At) })
 
-	sec := notify.DigestSection{Total: len(items), Counts: []notify.DigestCount{}, Items: []notify.DigestItem{}}
+	sec := notify.DigestSection{Counts: []notify.DigestCount{}, Skipped: skipped}
 	for _, k := range sinceKinds {
-		n := 0
-		for _, it := range items {
-			if it.What == k.what {
-				n++
-			}
-		}
-		if n > 0 {
-			sec.Counts = append(sec.Counts, notify.DigestCount{Label: k.count, Count: n})
+		if n := byKind[k.kind]; n > 0 {
+			sec.Total += n
+			sec.Counts = append(sec.Counts, notify.DigestCount{Label: k.count, Count: n, URL: s.sinceCountURL(t, k, loc)})
 		}
 	}
-	sec.Items = items[:min(len(items), notify.MaxDigestItems)]
-	sec.More = sec.Total - len(sec.Items)
-	sec.Skipped = skipped
 	if sec.Total > 0 {
-		sec.ListURL, sec.ListLabel = s.sinceListURL(t, sec.Counts, teams, unclaimed)
+		sec.ListURL, sec.ListLabel = s.sinceListURL(t, sec.Counts, teams, unclaimed, loc)
 	}
 	return sec, nil
 }
 
-// sinceListURL is where "Since the last digest" links for the rest: the
-// master list filtered as closely as its filters fit the section. That's
-// by Team, for a Team digest or an Organization digest whose events are
-// all about one Team's app registrations, and by kind: managed app
-// registrations when every item is about a claimed app registration and
-// none is an expiry, those with expired client secrets when every item is
-// one expiring, and those with orphaned client secrets when every item is
-// one found and left in Entra. When neither
-// narrows an Organization digest at all, it links to the audit log for an
-// Organization admin, which records every one of these but expiries, and
-// otherwise to the Teams page. The label names where it links.
-func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool) (link, label string) {
-	if s.baseURL == "" {
+// sinceCountURL is where a count of kind k in "Since the last digest"
+// links: the Team's Activity, for a Team digest, or the audit log filtered
+// to its action and the period, for an Organization admin's Organization
+// digest; otherwise, and for what the audit log doesn't record, the master
+// list filtered as near as it can be.
+func (s *Scheduler) sinceCountURL(t target, k sinceKind, loc *time.Location) string {
+	switch {
+	case s.baseURL == "":
+		return ""
+	case k.action != "" && t.teamID != nil:
+		return s.teamActivityURL(t)
+	case k.action != "" && t.admin:
+		return s.auditURL(t, loc, url.Values{"action": {string(k.action)}})
+	}
+	filters := url.Values{"sort": {"nextExpiry"}}
+	for key, v := range k.filter {
+		filters[key] = v
+	}
+	return s.masterListURL(t.orgSlug, t.teamID, filters)
+}
+
+// sinceListURL is where "Since the last digest" links to see everything
+// it counts, and the link's label: the Team's Activity, for a Team digest;
+// the audit log for the period, for an Organization admin's Organization
+// digest. Otherwise the master list, filtered as closely as its filters
+// fit the section: by Team, when all of the section is about one Team's
+// app registrations, and by kind: managed app registrations when every
+// count is about claimed ones and none is of expiries, those with expired
+// client secrets when that's all it counts, and those with orphaned client
+// secrets when every count is of those found and left in Entra. When
+// neither narrows it at all, the Teams page.
+func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams map[uuid.UUID]bool, unclaimed bool, loc *time.Location) (link, label string) {
+	switch {
+	case s.baseURL == "":
 		return "", ""
+	case t.teamID != nil:
+		return s.teamActivityURL(t), "See the " + t.teamName + " Team’s Activity"
+	case t.admin:
+		return s.auditURL(t, loc, url.Values{}), "See the audit log"
 	}
 	expired, orphaned := 0, 0
 	for _, c := range counts {
@@ -204,16 +327,13 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 		// which no Team can claim, isn't managed.
 		filters.Set("managed", "true")
 	}
-	teamID := t.teamID
-	if teamID == nil && len(teams) == 1 && !unclaimed {
+	var teamID *uuid.UUID
+	if len(teams) == 1 && !unclaimed {
 		for id := range teams {
 			teamID = &id
 		}
 	}
 	if teamID == nil && len(filters) == 0 {
-		if t.admin {
-			return s.baseURL + "/o/" + t.orgSlug + "/audit", "Open the audit log"
-		}
 		return s.baseURL + "/o/" + t.orgSlug + "/teams", "Open the Teams page"
 	}
 	filters.Set("sort", "nextExpiry")
@@ -222,6 +342,29 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 
 // masterListLabel is the link to the master list.
 const masterListLabel = "Open the master list"
+
+// teamURL is t's Team's page.
+func (s *Scheduler) teamURL(t target) string {
+	return s.baseURL + "/o/" + t.orgSlug + "/teams/" + t.teamID.String()
+}
+
+// teamActivityURL is t's Team's Activity. It has no filters to narrow it
+// to an action or a period.
+func (s *Scheduler) teamActivityURL(t target) string {
+	return s.teamURL(t) + "?tab=activity"
+}
+
+// auditURL is the Organization's audit log, filtered by filters and to
+// t's period: its days, in the digest's time zone, both included.
+func (s *Scheduler) auditURL(t target, loc *time.Location, filters url.Values) string {
+	v := url.Values{}
+	for k, vs := range filters {
+		v[k] = vs
+	}
+	v.Set("from", t.periodStart.In(loc).Format(time.DateOnly))
+	v.Set("to", t.periodEnd.In(loc).Format(time.DateOnly))
+	return s.baseURL + "/o/" + t.orgSlug + "/audit?" + v.Encode()
+}
 
 // skippedURL is where the people t goes to can see the events it couldn't
 // read: a Team digest's Team members, the Team's Activity; an Organization
@@ -232,197 +375,132 @@ func (s *Scheduler) skippedURL(t target) string {
 	case s.baseURL == "":
 		return ""
 	case t.teamID != nil:
-		return s.baseURL + "/o/" + t.orgSlug + "/teams/" + t.teamID.String() + "?tab=activity"
+		return s.teamActivityURL(t)
 	case t.admin:
 		return s.baseURL + "/o/" + t.orgSlug + "/audit"
 	}
 	return ""
 }
 
-// sinceItem is the digest item an event of kind k, with data raw, makes,
-// with the app registration as the event's data names it, and what
-// identifies what it's about within its app registration, so the digest
-// lists it once.
-func sinceItem(k notify.Kind, raw []byte) (string, notify.DigestItem, error) {
-	var what string
-	for _, sk := range sinceKinds {
-		if sk.kind == k {
-			what = sk.what
-		}
-	}
-	item := notify.DigestItem{What: what}
-	app := func(name, url string) string {
-		item.AppRegistrationName, item.URL = name, url
-		return ""
-	}
+// sinceKey is what identifies what an event of kind k, with data raw, is
+// about, so a digest counts it once: its app registration, as the event's
+// data names it, and what within it.
+func sinceKey(k notify.Kind, raw []byte) (app, disc string, err error) {
+	appKey := func(name, url string) string { return cmp.Or(url, name) }
 	switch k {
 	case notify.KindRotated:
 		var d notify.RotatedData
 		if err := json.Unmarshal(raw, &d); err != nil {
-			return "", item, err
+			return "", "", err
 		}
-		item.TeamName = d.TeamName
-		how := "Rotated"
-		if d.Forced {
-			how = "Rotated, as someone asked,"
-		}
-		item.Detail = fmt.Sprintf("%s into the Key Vault secret %s in %s. The new client secret has key ID %s.",
-			how, d.KeyVaultSecretName, d.VaultURI, d.NewKeyID)
-		return app(d.AppRegistrationName, d.AppRegistrationURL) + "|" + d.NewKeyID, item, nil
+		return appKey(d.AppRegistrationName, d.AppRegistrationURL), d.NewKeyID, nil
 	case notify.KindDeleted:
 		var d notify.DeletedData
 		if err := json.Unmarshal(raw, &d); err != nil {
-			return "", item, err
+			return "", "", err
 		}
-		item.TeamName = d.TeamName
-		switch {
-		case d.AlreadyGone:
-			item.Detail = fmt.Sprintf("Stopped tracking the superseded client secret %s of the Key Vault secret %s: it was already gone from Entra.",
-				clientSecretName(d.DisplayName, d.KeyID), d.KeyVaultSecretName)
-		case d.Forced:
-			item.Detail = fmt.Sprintf("Deleted the superseded client secret %s of the Key Vault secret %s from Entra before it expired, as someone asked.",
-				clientSecretName(d.DisplayName, d.KeyID), d.KeyVaultSecretName)
-		default:
-			item.Detail = fmt.Sprintf("Deleted the superseded client secret %s of the Key Vault secret %s from Entra once it expired.",
-				clientSecretName(d.DisplayName, d.KeyID), d.KeyVaultSecretName)
-		}
-		return app(d.AppRegistrationName, d.AppRegistrationURL) + "|" + d.KeyID, item, nil
+		return appKey(d.AppRegistrationName, d.AppRegistrationURL), d.KeyID, nil
 	case notify.KindRotationFailed:
 		var d notify.RotationFailedData
 		if err := json.Unmarshal(raw, &d); err != nil {
-			return "", item, err
+			return "", "", err
 		}
-		item.TeamName = d.TeamName
-		item.Detail = fmt.Sprintf("Rotation into the Key Vault secret %s in %s has failed %d times in a row, so the Rotation binding is failing: %s",
-			d.KeyVaultSecretName, d.VaultURI, d.Failures, truncate(d.Error, maxErrorLength))
-		return app(d.AppRegistrationName, d.AppRegistrationURL) + "|" + d.VaultURI + "|" + d.KeyVaultSecretName, item, nil
+		return appKey(d.AppRegistrationName, d.AppRegistrationURL), d.VaultURI + "|" + d.KeyVaultSecretName, nil
 	case notify.KindExpired:
 		var d notify.UnmanagedClientSecretData
 		if err := json.Unmarshal(raw, &d); err != nil {
-			return "", item, err
+			return "", "", err
 		}
-		item.TeamName = d.TeamName
-		item.Detail = fmt.Sprintf("The unmanaged client secret %s expired.", clientSecretName(d.DisplayName, d.KeyID))
-		return app(d.AppRegistrationName, d.AppRegistrationURL) + "|" + d.KeyID, item, nil
+		return appKey(d.AppRegistrationName, d.AppRegistrationURL), d.KeyID, nil
 	case notify.KindBrokenBinding:
 		var d notify.BrokenBindingData
 		if err := json.Unmarshal(raw, &d); err != nil {
-			return "", item, err
+			return "", "", err
 		}
-		item.TeamName = d.TeamName
-		item.Detail = fmt.Sprintf("The current client secret (key ID %s) of the Key Vault secret %s is gone from Entra, so the Rotation binding is broken.",
-			d.MissingKeyID, d.KeyVaultSecretName)
-		return app(d.AppRegistrationName, d.AppRegistrationURL) + "|" + d.MissingKeyID, item, nil
+		return appKey(d.AppRegistrationName, d.AppRegistrationURL), d.MissingKeyID, nil
 	case notify.KindDeletedInEntra:
 		var d notify.DeletedInEntraData
 		if err := json.Unmarshal(raw, &d); err != nil {
-			return "", item, err
+			return "", "", err
 		}
-		item.TeamName = d.TeamName
-		item.Detail = fmt.Sprintf("Deleted in Entra, so its Rotation bindings are paused: %s. Unless it's restored, Lookout drops it on %s.",
-			strings.Join(d.Bindings, ", "), d.RestoreBy.UTC().Format("2 Jan 2006"))
-		return app(d.AppRegistrationName, d.AppRegistrationURL), item, nil
+		return appKey(d.AppRegistrationName, d.AppRegistrationURL), "", nil
 	case notify.KindOrphanReported, notify.KindOrphanDeleted:
 		var d notify.OrphanData
 		if err := json.Unmarshal(raw, &d); err != nil {
-			return "", item, err
+			return "", "", err
 		}
-		item.TeamName = d.TeamName
-		if k == notify.KindOrphanReported {
-			item.Detail = fmt.Sprintf("Found the orphaned client secret %s: Lookout created it but never received its value. "+
-				"Orphan handling is Report only, so it's still in Entra: delete it there.", clientSecretName(d.DisplayName, d.KeyID))
-		} else {
-			item.Detail = fmt.Sprintf("Deleted the orphaned client secret %s from Entra: Lookout created it but never received its value.",
-				clientSecretName(d.DisplayName, d.KeyID))
-		}
-		return app(d.AppRegistrationName, d.AppRegistrationURL) + "|" + d.KeyID, item, nil
+		return appKey(d.AppRegistrationName, d.AppRegistrationURL), d.KeyID, nil
 	}
-	return "", item, fmt.Errorf("a digest doesn't list %s events", k)
+	return "", "", fmt.Errorf("a digest doesn't count %s events", k)
 }
 
-// upcoming is the "Coming up before the next digest" section: what's due
-// before t's next send time, soonest first.
-func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, loc *time.Location, now time.Time) (notify.DigestSection, error) {
+// upcoming is the "Coming up before the next digest" section: how many
+// scheduled rotations, cleanups and unmanaged expiries are due before t's
+// next send time, each linking to the master list filtered to match.
+func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestSection, error) {
 	threshold, err := builtinThresholdDays()
 	if err != nil {
 		return notify.DigestSection{}, err
 	}
-	day := func(at time.Time) string { return at.In(loc).Format("2 Jan 2006") }
-	team := func(name *string) string {
-		if t.teamID != nil || name == nil {
-			return ""
-		}
-		return *name
+	// Each query returns its first row only: with how many there are in
+	// all, and the latest expiry among them.
+	type found struct {
+		total  int
+		latest time.Time
 	}
-	totals := map[string]int{}
-	var items []notify.DigestItem
-	var latest time.Time
-
+	var counts [3]found
 	rotations, err := q.ListUpcomingRotations(ctx, dbq.ListUpcomingRotationsParams{
-		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, BuiltinThresholdDays: threshold, MaxRows: notify.MaxDigestItems,
+		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, BuiltinThresholdDays: threshold, MaxRows: 1,
 	})
 	if err != nil {
 		return notify.DigestSection{}, fmt.Errorf("list upcoming rotations: %w", err)
 	}
-	for _, r := range rotations {
-		totals[whatRotation], latest = int(r.Total), later(latest, r.LatestEndAt)
-		items = append(items, notify.DigestItem{
-			What: whatRotation, At: r.DueAt, AppRegistrationName: r.AppRegistrationName, TeamName: team(r.TeamName),
-			Detail: fmt.Sprintf("Lookout rotates the Key Vault secret %s in %s: its current client secret %s expires on %s.",
-				r.KeyVaultSecretName, r.VaultUri, clientSecretName(deref(r.DisplayName), r.KeyID.String()), day(r.EndAt)),
-			URL: s.appURL(t, r.AppRegistrationID),
-		})
+	if len(rotations) > 0 {
+		counts[0] = found{int(rotations[0].Total), rotations[0].LatestEndAt}
 	}
-
 	cleanups, err := q.ListUpcomingCleanups(ctx, dbq.ListUpcomingCleanupsParams{
-		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, MaxRows: notify.MaxDigestItems,
+		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, MaxRows: 1,
 	})
 	if err != nil {
 		return notify.DigestSection{}, fmt.Errorf("list upcoming cleanups: %w", err)
 	}
-	for _, r := range cleanups {
-		totals[whatCleanup], latest = int(r.Total), later(latest, r.LatestEndAt)
-		items = append(items, notify.DigestItem{
-			What: whatCleanup, At: r.EndAt, AppRegistrationName: r.AppRegistrationName, TeamName: team(r.TeamName),
-			Detail: fmt.Sprintf("Cleanup deletes the superseded client secret %s of the Key Vault secret %s from Entra when it expires.",
-				clientSecretName(deref(r.DisplayName), r.KeyID.String()), r.KeyVaultSecretName),
-			URL: s.appURL(t, r.AppRegistrationID),
-		})
+	if len(cleanups) > 0 {
+		counts[1] = found{int(cleanups[0].Total), cleanups[0].LatestEndAt}
 	}
-
 	expiries, err := q.ListUpcomingExpiries(ctx, dbq.ListUpcomingExpiriesParams{
-		OrganizationID: t.orgID, TeamID: t.teamID, Now: now, Until: t.nextAt, MaxRows: notify.MaxDigestItems,
+		OrganizationID: t.orgID, TeamID: t.teamID, Now: now, Until: t.nextAt, MaxRows: 1,
 	})
 	if err != nil {
 		return notify.DigestSection{}, fmt.Errorf("list upcoming expiries: %w", err)
 	}
-	for _, r := range expiries {
-		totals[whatExpiry], latest = int(r.Total), later(latest, r.LatestEndAt)
-		items = append(items, notify.DigestItem{
-			What: whatExpiry, At: r.EndAt, AppRegistrationName: r.AppRegistrationName, TeamName: team(r.TeamName),
-			Detail: fmt.Sprintf("The unmanaged client secret %s expires. No Rotation binding manages it.",
-				clientSecretName(deref(r.DisplayName), r.KeyID.String())),
-			URL: s.appURL(t, r.AppRegistrationID),
-		})
+	if len(expiries) > 0 {
+		counts[2] = found{int(expiries[0].Total), expiries[0].LatestEndAt}
 	}
 
-	slices.SortStableFunc(items, func(a, b notify.DigestItem) int { return a.At.Compare(b.At) })
-	sec := notify.DigestSection{Counts: []notify.DigestCount{}, Items: []notify.DigestItem{}}
-	for _, c := range upcomingCounts {
-		if n := totals[c.what]; n > 0 {
-			sec.Total += n
-			sec.Counts = append(sec.Counts, notify.DigestCount{Label: c.count, Count: n})
-		}
-	}
-	sec.Items = items[:min(len(items), notify.MaxDigestItems)]
-	sec.More = sec.Total - len(sec.Items)
-	if sec.Total > 0 {
-		// The master list of app registrations with a client secret that
-		// expires by the latest of these: each item's client secret expires
-		// by then.
+	// The master list of app registrations with a client secret that
+	// expires by the latest of these: each one's client secret expires by
+	// then.
+	within := func(latest time.Time) string {
 		days := int(math.Ceil(latest.Sub(now).Hours() / 24))
-		days = max(1, min(days, 3650))
-		sec.ListURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"expiringWithinDays": {strconv.Itoa(days)}, "sort": {"nextExpiry"}})
+		return strconv.Itoa(max(1, min(days, 3650)))
+	}
+	sec := notify.DigestSection{Counts: []notify.DigestCount{}}
+	var latest time.Time
+	for i, c := range upcomingCounts {
+		f := counts[i]
+		if f.total == 0 {
+			continue
+		}
+		sec.Total += f.total
+		latest = later(latest, f.latest)
+		filters := url.Values{"expiringWithinDays": {within(f.latest)}, "sort": {"nextExpiry"}}
+		for k, v := range c.filter {
+			filters[k] = v
+		}
+		sec.Counts = append(sec.Counts, notify.DigestCount{Label: c.count, Count: f.total, URL: s.masterListURL(t.orgSlug, t.teamID, filters)})
+	}
+	if sec.Total > 0 {
+		sec.ListURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"expiringWithinDays": {within(latest)}, "sort": {"nextExpiry"}})
 		sec.ListLabel = masterListLabel
 	}
 	return sec, nil
@@ -456,32 +534,9 @@ func (s *Scheduler) appURL(t target, appID uuid.UUID) string {
 	return s.baseURL + "/o/" + t.orgSlug + "/app-registrations/" + appID.String()
 }
 
-// clientSecretName names a client secret by its display name and key ID.
-func clientSecretName(displayName, keyID string) string {
-	if displayName == "" {
-		return "with key ID " + keyID
-	}
-	return displayName + " (key ID " + keyID + ")"
-}
-
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
-}
-
 func later(a, b time.Time) time.Time {
 	if b.After(a) {
 		return b
 	}
 	return a
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

@@ -119,14 +119,22 @@ func (h *harness) digestRuns(teamID uuid.UUID) []string {
 	return out
 }
 
-// itemsOf names a digest section's items as "What: app registration".
-func itemsOf(s notify.DigestSection) []string {
-	out := make([]string, len(s.Items))
-	for i, it := range s.Items {
-		out[i] = it.What + ": " + it.AppRegistrationName
+// attentionOf names what a digest's Needs attention lists, as "What:
+// app registration (detail)", in order.
+func attentionOf(d notify.DigestData) []string {
+	if d.Attention == nil {
+		return nil
 	}
-	slices.Sort(out)
+	out := make([]string, len(d.Attention.Items))
+	for i, it := range d.Attention.Items {
+		out[i] = it.What + ": " + it.Name + " (" + it.Detail + ")"
+	}
 	return out
+}
+
+// teamActivity is a Team's Activity, where a Team digest links.
+func (h *harness) teamActivity(teamID uuid.UUID) string {
+	return h.base + "/o/contoso/teams/" + teamID.String() + "?tab=activity"
 }
 
 func countsOf(s notify.DigestSection) map[string]int {
@@ -438,31 +446,44 @@ func TestTeamDigestContents(t *testing.T) {
 		t.Errorf("period %s to %s, next %s; want from the Team's creation, %s, to %s, next %s",
 			d.PeriodStart, d.PeriodEnd, d.NextDigestAt, o.payments.CreatedAt, x, x.Add(day))
 	}
-	wantSince := []string{
-		"Broken binding: Contoso HR Portal", "Cleaned up: Contoso HR Portal", "Deleted in Entra: Contoso Build Pipeline",
-		"Expired: Contoso Build Pipeline", "Rotated: Contoso HR Portal", "Rotation failed: Contoso HR Portal",
+	// Each kind once, however many events there were about the same
+	// thing: the binding failed to rotate twice, which is one.
+	wantSince := map[string]int{
+		"Broken bindings": 1, "Cleanups": 1, "Deleted in Entra": 1, "Expired client secrets": 1, "Rotations": 1, "Rotation failures": 1,
 	}
-	if got := itemsOf(d.Since); !slices.Equal(got, wantSince) {
-		t.Errorf("since the last digest:\n got %v\nwant %v", got, wantSince)
-	}
-	if d.Since.Total != 6 || d.Since.More != 0 || countsOf(d.Since)["Rotation failures"] != 1 || countsOf(d.Since)["Rotations"] != 1 {
-		t.Errorf("since the last digest: %+v", d.Since)
-	}
-	for _, it := range d.Since.Items {
-		if it.What == "Rotation failed" && !strings.Contains(it.Detail, "6 times") {
-			t.Errorf("the rotation failure isn't the latest: %q", it.Detail)
-		}
-	}
-	wantUpcoming := []string{"Cleanup: Contoso HR Portal", "Expiry: Contoso Build Pipeline", "Rotation: Contoso HR Portal"}
-	if got := itemsOf(d.Upcoming); !slices.Equal(got, wantUpcoming) {
-		t.Errorf("coming up:\n got %v\nwant %v", got, wantUpcoming)
+	if got := countsOf(d.Since); d.Since.Total != 6 || !mapsEqual(got, wantSince) {
+		t.Errorf("since the last digest: total %d, counts %v, want %v", d.Since.Total, got, wantSince)
 	}
 	if want := map[string]int{"Scheduled rotations": 1, "Cleanups": 1, "Unmanaged client secrets expiring": 1}; !mapsEqual(countsOf(d.Upcoming), want) {
 		t.Errorf("coming up counts %v, want %v", countsOf(d.Upcoming), want)
 	}
-	if !strings.Contains(d.Upcoming.ListURL, "teamId="+payments.String()) || !strings.Contains(d.Upcoming.ListURL, "expiringWithinDays=") ||
-		!strings.Contains(d.Since.ListURL, "teamId="+payments.String()) {
-		t.Errorf("master list links: %q, %q", d.Since.ListURL, d.Upcoming.ListURL)
+	// Each count links to where it's listed: the Team's Activity, or, for
+	// expiries, which the audit log doesn't record, the Team's app
+	// registrations with expired client secrets; coming up, the Team's
+	// app registrations filtered to match.
+	activity := h.teamActivity(payments)
+	for _, c := range d.Since.Counts {
+		want := activity
+		if c.Label == "Expired client secrets" {
+			want = h.base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry&teamId=" + payments.String()
+		}
+		if c.URL != want {
+			t.Errorf("%s links to %q, want %q", c.Label, c.URL, want)
+		}
+	}
+	for _, c := range d.Upcoming.Counts {
+		if !strings.Contains(c.URL, "teamId="+payments.String()) || !strings.Contains(c.URL, "expiringWithinDays=") {
+			t.Errorf("%s links to %q", c.Label, c.URL)
+		}
+	}
+	if d.Since.ListURL != activity || d.Since.ListLabel != "See the Payments Team’s Activity" ||
+		!strings.Contains(d.Upcoming.ListURL, "teamId="+payments.String()) || !strings.Contains(d.Upcoming.ListURL, "expiringWithinDays=") {
+		t.Errorf("see everything: %q, %q", d.Since.ListURL, d.Upcoming.ListURL)
+	}
+	// Needs attention: ci expires before the next digest, and no binding
+	// manages it. Operations' Payroll API's doesn't show.
+	if got := attentionOf(d); !slices.Contains(got, "Client secret expiring: Contoso Build Pipeline (ci, unmanaged)") {
+		t.Errorf("needs attention: %v", got)
 	}
 
 	// It goes to Payments' members, Blake and Dana, and says what it lists.
@@ -474,8 +495,8 @@ func TestTeamDigestContents(t *testing.T) {
 	if m.Subject != "Daily Team digest for Payments: 6 since the last digest, 3 coming up" {
 		t.Errorf("subject %q", m.Subject)
 	}
-	wantMentions(t, m, "Since the last digest", "Contoso HR Portal", "Contoso Build Pipeline", "Rotation failed", "Broken binding",
-		"Deleted in Entra", "hr-portal-client-secret", "Scheduled rotations")
+	wantMentions(t, m, "Needs attention", "Contoso Build Pipeline", "Since the last digest", "Rotation failures 1", "Broken bindings 1",
+		"Deleted in Entra 1", "Scheduled rotations 1", "See the Payments Team’s Activity")
 	for _, never := range []string{opsKey, earlyKey, lateKey, headsUpKey, "Contoso Payroll API"} {
 		if strings.Contains(m.Text, never) || strings.Contains(m.HTML, never) {
 			t.Errorf("the Team digest mentions %q", never)
@@ -502,7 +523,7 @@ func TestTeamDigestContents(t *testing.T) {
 		t.Fatalf("day three: sent %d digests", n)
 	}
 	digests = h.digestData(notify.KindTeamDigest)
-	if got := digests[len(digests)-1].Since.Items; len(got) != 1 || !strings.Contains(got[0].Detail, lateKey) {
+	if got := digests[len(digests)-1].Since; got.Total != 1 || countsOf(got)["Rotations"] != 1 {
 		t.Errorf("day three: %+v", got)
 	}
 	start := o.payments.CreatedAt.UTC().Format(time.RFC3339)
@@ -579,8 +600,10 @@ func TestTeamDigestFirstCoversFromEnabling(t *testing.T) {
 	if !d.PeriodStart.Equal(enabled) {
 		t.Errorf("the first period starts %s, want when it was turned on, %s", d.PeriodStart, enabled)
 	}
-	if got := d.Since.Items; len(got) != 1 || !strings.Contains(got[0].Detail, afterKey) {
-		t.Errorf("since the last digest: %+v", got)
+	// Only the rotation after: the scene's, and the one while it was off,
+	// were before.
+	if got := countsOf(d.Since); d.Since.Total != 1 || got["Rotations"] != 1 {
+		t.Errorf("since the last digest: %+v", d.Since)
 	}
 }
 
@@ -717,17 +740,23 @@ func TestOrganizationDigestContents(t *testing.T) {
 	if d.TeamName != "" || d.TimeZone != "Asia/Tokyo" || !d.PeriodStart.Equal(optedIn) {
 		t.Errorf("the Organization digest: %+v", d)
 	}
-	want := []string{"Expired: Contoso Data Export", "Expired: Contoso HR Portal", "Expired: Contoso Payroll API"}
-	if got := itemsOf(d.Since); !slices.Equal(got, want) {
-		t.Errorf("since the last digest:\n got %v\nwant %v", got, want)
+	// Payments', Operations' and the unclaimed app registration's, once
+	// each, and not Northwind's.
+	if got := countsOf(d.Since); d.Since.Total != 3 || !mapsEqual(got, map[string]int{"Expired client secrets": 3}) {
+		t.Errorf("since the last digest: total %d, counts %v", d.Since.Total, got)
 	}
 	// Only expiries, across Teams and none: the master list of app
 	// registrations with expired client secrets, for any Team.
 	if u := d.Since.ListURL; !strings.Contains(u, "hasExpiredClientSecrets=true") || strings.Contains(u, "teamId") {
 		t.Errorf("since the last digest links to %q", u)
 	}
-	if got := itemsOf(d.Upcoming); !slices.Contains(got, "Expiry: Contoso Data Export") {
-		t.Errorf("coming up: %v, want the unclaimed Data Export's client secret", got)
+	// The unclaimed Data Export's client secret expires before the next
+	// digest: counted, and listed as needing attention.
+	if countsOf(d.Upcoming)["Unmanaged client secrets expiring"] < 1 {
+		t.Errorf("coming up: %v, want the unclaimed Data Export's client secret", d.Upcoming.Counts)
+	}
+	if got := attentionOf(d); !slices.Contains(got, "Client secret expiring: Contoso Data Export (export, unmanaged)") {
+		t.Errorf("needs attention: %v", got)
 	}
 	msgs := h.mailSince(sent, "Daily Organization digest for Contoso")
 	if got := recipients(msgs); !slices.Equal(got, []string{"dana@fabrikam.example"}) {
@@ -739,28 +768,31 @@ func TestOrganizationDigestContents(t *testing.T) {
 		}
 	}
 	wantMentions(t, msgs[0], "Asia/Tokyo", "JST", "Contoso Data Export")
-	// And the Team digest still has only Payments' events.
+	// And the Team digest still counts only Payments' events, and needs
+	// attention only for its app registrations.
 	for _, td := range h.digestData(notify.KindTeamDigest) {
-		for _, it := range append(td.Since.Items, td.Upcoming.Items...) {
-			if it.AppRegistrationName == o.payroll.DisplayName || it.AppRegistrationName == o.export.DisplayName {
-				t.Errorf("Payments' Team digest lists %q", it.AppRegistrationName)
+		if got := countsOf(td.Since)["Expired client secrets"]; got != 1 {
+			t.Errorf("Payments' Team digest counts %d expiries, want its own", got)
+		}
+		for _, it := range td.Attention.Items {
+			if it.Name == o.payroll.DisplayName || it.Name == o.export.DisplayName {
+				t.Errorf("Payments' Team digest needs attention for %q", it.Name)
 			}
 		}
 	}
 }
 
-// TestDigestSectionsListUpTo25 fills both sections of a digest with more
-// than they list: each counts them all, lists 25, the newest or soonest
-// first, and links to the master list for the rest.
-func TestDigestSectionsListUpTo25(t *testing.T) {
+// TestDigestSummarisesBusyPeriods fills a digest with more than it can
+// list: it counts every event and everything coming up, and lists only
+// the MaxAttentionItems that need attention most, most severe first, then
+// soonest, linking to the rest.
+func TestDigestSummarisesBusyPeriods(t *testing.T) {
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments, buildID := o.payments.Id, o.build.Id
-	keys := make([]string, 30)
-	for i := range keys {
-		keys[i] = uuid.NewString()
+	for i := range 30 {
 		id := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindExpired, AppRegistrationID: &buildID, Data: notify.UnmanagedClientSecretData{
-			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.build.DisplayName, KeyID: keys[i],
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.build.DisplayName, KeyID: uuid.NewString(),
 		}})
 		h.eventAt(id, nowMicro().Add(time.Duration(i)*time.Second))
 	}
@@ -772,6 +804,8 @@ func TestDigestSectionsListUpTo25(t *testing.T) {
 		})
 	}
 	h.sync(o.contoso)
+	// And the binding is Broken, the most severe of all.
+	h.exec(`UPDATE rotation_bindings SET broken_at = now() WHERE id = $1`, sc.binding.Id)
 
 	sc.clock.Set(sc.sendAt.Add(3 * time.Minute))
 	if n := h.sendDigests(h.digests); n != 1 {
@@ -779,24 +813,83 @@ func TestDigestSectionsListUpTo25(t *testing.T) {
 	}
 	d := h.digestData(notify.KindTeamDigest)[0]
 	// 30 expired, and the binding's rotation.
-	if d.Since.Total != 31 || len(d.Since.Items) != notify.MaxDigestItems || d.Since.More != 6 || countsOf(d.Since)["Expired client secrets"] != 30 {
-		t.Errorf("since the last digest: total %d, %d items, %d more, counts %v", d.Since.Total, len(d.Since.Items), d.Since.More, d.Since.Counts)
+	if d.Since.Total != 31 || countsOf(d.Since)["Expired client secrets"] != 30 {
+		t.Errorf("since the last digest: total %d, counts %v", d.Since.Total, d.Since.Counts)
 	}
-	if !strings.Contains(d.Since.Items[0].Detail, keys[29]) {
-		t.Errorf("the newest item first: %+v", d.Since.Items[0])
+	if up := d.Upcoming; countsOf(up)["Unmanaged client secrets expiring"] < 30 {
+		t.Errorf("coming up: total %d, counts %v", up.Total, up.Counts)
 	}
-	up := d.Upcoming
-	if up.Total != 30 || len(up.Items) != notify.MaxDigestItems || up.More != 5 || countsOf(up)["Unmanaged client secrets expiring"] != 30 {
-		t.Errorf("coming up: total %d, %d items, %d more, counts %v", up.Total, len(up.Items), up.More, up.Counts)
+	a := d.Attention
+	got := attentionOf(d)
+	if len(a.Items) != notify.MaxAttentionItems || a.More < 26 {
+		t.Fatalf("needs attention: %d listed, %d more: %v", len(a.Items), a.More, got)
 	}
-	if !strings.Contains(up.Items[0].Detail, "soon-00") || !strings.Contains(up.Items[24].Detail, "soon-24") {
-		t.Errorf("coming up isn't soonest first: %q … %q", up.Items[0].Detail, up.Items[24].Detail)
+	if !strings.HasPrefix(got[0], "Broken binding: Contoso HR Portal") {
+		t.Errorf("the most severe isn't first: %v", got)
+	}
+	var soon []string
+	for _, g := range got {
+		if strings.Contains(g, "soon-") {
+			soon = append(soon, g)
+		}
+	}
+	for i, g := range soon {
+		if !strings.Contains(g, fmt.Sprintf("soon-%02d", i)) {
+			t.Errorf("what expires isn't soonest first: %v", soon)
+			break
+		}
+	}
+	if want := h.base + "/o/contoso/app-registrations?sort=nextExpiry&teamId=" + payments.String(); a.MoreURL != want ||
+		a.MoreLabel != "Open the Payments Team’s app registrations" {
+		t.Errorf("the rest link to %q, %q; want %q", a.MoreURL, a.MoreLabel, want)
 	}
 	msgs := h.mailSince(0, "Daily Team digest")
 	if len(msgs) == 0 {
 		t.Fatal("no digest email")
 	}
-	wantMentions(t, msgs[0], "6 more aren’t listed here.", "5 more aren’t listed here.", "Open the master list", "teamId="+payments.String(), "expiringWithinDays=")
+	wantMentions(t, msgs[0], fmt.Sprintf("And %d more.", a.More), "Expired client secrets 30", "Open the Payments Team’s app registrations",
+		"teamId="+payments.String(), "expiringWithinDays=")
+	if strings.Contains(msgs[0].Text, "soon-29") {
+		t.Error("the digest lists everything that expires")
+	}
+}
+
+// TestDigestSizeDoesNotGrowWithEvents: a Team digest of a period with 500
+// events is about the size of one with 5, since it counts them rather than
+// listing them.
+func TestDigestSizeDoesNotGrowWithEvents(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	hrID := o.hr.Id
+	record := func(n int) {
+		for range n {
+			h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
+				OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, NewKeyID: uuid.NewString(),
+				VaultURI: testVault, KeyVaultSecretName: "hr-portal-client-secret",
+			}})
+		}
+	}
+	size := func(n int) int {
+		t.Helper()
+		record(n)
+		sc.clock.Set(nowMicro().Add(time.Minute))
+		sent := len(h.mail.Sent())
+		wantStatus(t, h.sendTeamDigest(o.blake, o.payments.Id, api.Self), http.StatusOK)
+		msgs := h.mailSince(sent, "Daily Team digest for Payments")
+		if len(msgs) != 1 {
+			t.Fatalf("%d digests", len(msgs))
+		}
+		return len(msgs[0].HTML) + len(msgs[0].Text)
+	}
+	small := size(5)
+	big := size(495)
+	if d := h.lastDigest(notify.KindTeamDigest); countsOf(d.Since)["Rotations"] < 500 {
+		t.Fatalf("the second digest counts %v, want at least 500 rotations", d.Since.Counts)
+	}
+	t.Logf("5 events: %d bytes; 500: %d bytes", small, big)
+	if big > small+small/20 {
+		t.Errorf("a digest of 500 events is %d bytes, more than 5%% over one of 5, %d bytes", big, small)
+	}
 }
 
 // TestTeamDigestFollowsClaims releases an app registration from one Team
@@ -831,19 +924,16 @@ func TestTeamDigestFollowsClaims(t *testing.T) {
 		byTeam[d.TeamName] = d
 	}
 	for team, secret := range map[string]string{"Payments": "contoso-hr-portal-client-secret", "Operations": opsVaultName} {
+		// One rotation each: its own, while it had HR Portal.
 		d := byTeam[team]
-		if len(d.Since.Items) != 1 || d.Since.Items[0].What != "Rotated" || !strings.Contains(d.Since.Items[0].Detail, "Key Vault secret "+secret+" ") {
-			t.Errorf("%s's digest: %+v", team, d.Since.Items)
-			continue
-		}
-		if want := h.base + "/o/contoso/app-registrations/" + o.hr.Id.String(); d.Since.Items[0].URL != want {
-			t.Errorf("%s's digest links to %q, want %q", team, d.Since.Items[0].URL, want)
+		if got := countsOf(d.Since); d.Since.Total != 1 || got["Rotations"] != 1 {
+			t.Errorf("%s's digest (%s): %+v", team, secret, d.Since)
 		}
 	}
-	// Only rotations, of one Team's app registrations: the master list of
-	// that Team's managed ones.
-	if u := byTeam["Operations"].Since.ListURL; !strings.Contains(u, "managed=true") || !strings.Contains(u, "teamId="+o.ops.Id.String()) {
-		t.Errorf("Operations' digest links to %q", u)
+	// Each links to its own Team's Activity.
+	ops := byTeam["Operations"].Since
+	if activity := h.teamActivity(o.ops.Id); ops.ListURL != activity || len(ops.Counts) != 1 || ops.Counts[0].URL != activity {
+		t.Errorf("Operations' digest links to %q, %+v", ops.ListURL, ops.Counts)
 	}
 }
 
@@ -876,14 +966,10 @@ func TestDigestCatchesUpAfterMissedSendTimes(t *testing.T) {
 	if !d.PeriodEnd.Equal(x.Add(3*day)) || !d.NextDigestAt.Equal(x.Add(4*day)) {
 		t.Errorf("period ends %s, next %s", d.PeriodEnd, d.NextDigestAt)
 	}
-	for _, k := range keys {
-		found := false
-		for _, it := range d.Since.Items {
-			found = found || strings.Contains(it.Detail, k)
-		}
-		if !found {
-			t.Errorf("the catch-up digest leaves out the rotation to %s", k)
-		}
+	// Every rotation of the time it was down, and the scene's, from
+	// before the first missed send time.
+	if got := countsOf(d.Since)["Rotations"]; got != len(keys)+1 {
+		t.Errorf("the catch-up digest counts %d rotations, want %d", got, len(keys)+1)
 	}
 	if d.Since.Skipped != 1 {
 		t.Errorf("skipped %d events, want the one it can't read", d.Since.Skipped)
@@ -961,6 +1047,91 @@ func TestDigestOfOnlyUnreadableEvents(t *testing.T) {
 		admin := strings.EqualFold(m.To, averys)
 		if got := strings.Contains(flatText(m.Text), "Check the audit log"); got != admin {
 			t.Errorf("the Organization digest to %s points to the audit log: %t, want %t", m.To, got, admin)
+		}
+	}
+}
+
+// TestDigestNeedsAttention: Needs attention is the state as the digest is
+// built, not events: a failing Rotation binding, then the same binding
+// paused once its app registration is deleted in Entra. It's scoped as the
+// rest of the digest is, to the Team's claimed app registrations, and
+// only an Organization admin's Organization digest has the Organization's
+// connection problems.
+func TestDigestNeedsAttention(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	payments, ops := o.payments.Id, o.ops.Id
+	secret := sc.binding.KeyVaultSecretName
+	_, averyAddr := h.accountOf(o.avery)
+	_, danaAddr := h.accountOf(o.dana)
+	teamAttention := func(teamID uuid.UUID, b *browser) []string {
+		t.Helper()
+		wantStatus(t, h.sendTeamDigest(b, teamID, api.Self), http.StatusOK)
+		return attentionOf(h.lastDigest(notify.KindTeamDigest))
+	}
+
+	h.exec(`UPDATE rotation_bindings SET failing_since = now() - interval '1 hour' WHERE id = $1`, sc.binding.Id)
+	if got := teamAttention(payments, o.blake); !slices.Contains(got, "Rotation failing: Contoso HR Portal (Key Vault secret "+secret+")") {
+		t.Errorf("Payments needs attention: %v", got)
+	}
+	// Operations claims none of it.
+	if got := teamAttention(ops, o.dana); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "HR Portal") }) {
+		t.Errorf("Operations needs attention for Payments' binding: %v", got)
+	}
+	h.exec(`UPDATE rotation_bindings SET paused_at = now() WHERE id = $1`, sc.binding.Id)
+	got := teamAttention(payments, o.blake)
+	if !slices.Contains(got, "Deleted in Entra: Contoso HR Portal (Key Vault secret "+secret+", paused)") ||
+		slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "Rotation failing") }) {
+		t.Errorf("Payments needs attention: %v, want the binding paused", got)
+	}
+
+	// The Entra tenant's last sync failed: Avery's Organization digest
+	// says so first; Dana's, and the Team digest, don't.
+	h.exec(`UPDATE entra_tenants SET last_sync_error = 'Entra refused the token', last_sync_error_at = now() WHERE organization_id = $1`, o.orgID)
+	for _, b := range []*browser{o.avery, o.dana} {
+		wantStatus(t, h.call(b, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
+			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",
+		}), http.StatusOK)
+	}
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Recipients), http.StatusOK)
+	byAddress := map[string]notify.DigestData{}
+	rows, err := h.pool.Query(t.Context(), `SELECT addresses[1], data FROM notification_events WHERE kind = $1`, string(notify.KindOrganizationDigest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var addr string
+		var raw []byte
+		if err := rows.Scan(&addr, &raw); err != nil {
+			t.Fatal(err)
+		}
+		var d notify.DigestData
+		if err := json.Unmarshal(raw, &d); err != nil {
+			t.Fatal(err)
+		}
+		byAddress[strings.ToLower(addr)] = d
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	admin, member := byAddress[averyAddr], byAddress[danaAddr]
+	if a := admin.Attention; a == nil || len(a.Items) == 0 || a.Items[0].What != "Sync failing" || a.Items[0].Detail != "Entra connection" ||
+		a.Items[0].URL != h.base+"/o/contoso/entra-tenants" {
+		t.Errorf("Avery's Organization digest needs attention: %v", attentionOf(admin))
+	}
+	for _, d := range []notify.DigestData{member, h.lastDigest(notify.KindTeamDigest)} {
+		if slices.ContainsFunc(attentionOf(d), func(s string) bool { return strings.HasPrefix(s, "Sync failing") }) {
+			t.Errorf("a digest for someone who isn't an Organization admin has the connection problem: %v", attentionOf(d))
+		}
+	}
+	// Both have the paused binding, with its Team.
+	for _, d := range []notify.DigestData{admin, member} {
+		found := false
+		for _, it := range d.Attention.Items {
+			found = found || (it.What == "Deleted in Entra" && it.TeamName == "Payments")
+		}
+		if !found {
+			t.Errorf("an Organization digest doesn't need attention for the paused binding: %v", attentionOf(d))
 		}
 	}
 }

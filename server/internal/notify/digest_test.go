@@ -11,29 +11,35 @@ import (
 )
 
 // TestDigestTemplates renders a Team digest and an Organization digest:
-// each shows its period and times in its time zone, the counts of each
-// section as pills, its items in a data table, "Nothing to report." for an
-// empty one, how many more there are with a link to the master list, and
-// escapes what Entra or people chose in HTML.
+// each shows what needs attention, a line each, then its period and times
+// in its time zone, and the counts of each section as pills that link to
+// what they count, a link to see all of it, "Nothing to report." for an
+// empty section, and escapes what Entra or people chose in HTML. It lists
+// no event on its own.
 func TestDigestTemplates(t *testing.T) {
 	end := time.Date(2026, 11, 16, 13, 0, 0, 0, time.UTC)
-	const list = "https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry"
+	const activity = "https://lookout.contoso.example/o/contoso/teams/1?tab=activity"
+	const expired = "https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasExpiredClientSecrets=true"
 	data := DigestData{
 		OrganizationName: "Contoso", TeamName: "Pay<ments>", Cadence: "weekly", TimeZone: "America/New_York",
 		PeriodStart: end.Add(-7 * 24 * time.Hour), PeriodEnd: end, NextDigestAt: end.Add(7 * 24 * time.Hour),
+		Attention: &DigestAttention{Items: []DigestAttentionItem{{
+			What: "Rotation failing", Name: "Payroll <API>", Detail: `Key Vault secret "payroll" & more`,
+			At: end.Add(-26 * time.Hour), AtIs: AttentionSince, URL: "javascript:alert(1)", Danger: true,
+		}, {
+			What: "Client secret expiring", Name: "Ledger Export", Detail: "ledger-2026, unmanaged",
+			At: end.Add(48 * time.Hour), AtIs: AttentionExpires,
+		}}},
 		Since: DigestSection{
-			Total: 27, More: 26, ListURL: list, ListLabel: "Open the master list",
-			Counts:  []DigestCount{{Label: "Rotations", Count: 25}, {Label: "Rotation failures", Count: 1}, {Label: "Something new", Count: 1}},
+			Total: 27, ListURL: activity, ListLabel: "See the Pay<ments> Team’s Activity",
+			Counts: []DigestCount{
+				{Label: "Rotations", Count: 25, URL: activity},
+				{Label: "Expired client secrets", Count: 1, URL: expired},
+				{Label: "Something new", Count: 1},
+			},
 			Skipped: 2,
-			Items: []DigestItem{{
-				What: "Rotated", At: end.Add(-time.Hour), AppRegistrationName: "Payroll <API>",
-				Detail: `Rotated into the Key Vault secret "payroll" & more.`, URL: "javascript:alert(1)",
-			}, {
-				What: "Rotation failed", At: end.Add(-2 * time.Hour), AppRegistrationName: "Ledger Export",
-				Detail: "Key Vault answered 403.",
-			}},
 		},
-		Upcoming:    DigestSection{Counts: []DigestCount{}, Items: []DigestItem{}},
+		Upcoming:    DigestSection{Counts: []DigestCount{}},
 		SettingsURL: "https://lookout.contoso.example/o/contoso/teams/1",
 	}
 	raw, err := json.Marshal(data)
@@ -49,25 +55,23 @@ func TestDigestTemplates(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Weekly digest", "Team · times in America/New_York", "Mon 9 Nov – Mon 16 Nov, 08:00 EST", "Until Mon 23 Nov, 08:00 EST",
-		"Mon 16 Nov, 07:00", "Rotations 25", "Rotation failures 1", "Nothing to report.",
-		"26 more aren’t listed here.", "Open the master list",
+		"Needs attention", "Since Sun 15 Nov", "Rotation failing", "Expires Wed 18 Nov", "Client secret expiring", "Ledger Export",
+		"ledger-2026, unmanaged", "Rotations 25", "Expired client secrets 1", "Something new 1", "Nothing to report.",
 		"read 2 more events, so they’re left out", "Since the last digest", "Coming up before the next digest",
 	} {
-		if !strings.Contains(flatText(msg.Text), want) || !strings.Contains(msg.HTML, want) {
+		if !strings.Contains(flatText(msg.Text), want) || !strings.Contains(msg.HTML, strings.ReplaceAll(want, "<", "&lt;")) {
 			t.Errorf("the digest doesn't say %q:\n%s", want, msg.Text)
 		}
 	}
-	if !strings.Contains(msg.Text, list) || !strings.Contains(msg.HTML, "teamId=1&amp;sort=nextExpiry") {
-		t.Errorf("no link to the master list:\n%s", msg.HTML)
+	// Needs attention comes first.
+	if a, s := strings.Index(msg.Text, "Needs attention"), strings.Index(msg.Text, "Since the last digest"); a < 0 || a > s {
+		t.Errorf("Needs attention isn't first:\n%s", msg.Text)
 	}
-	if !strings.Contains(msg.HTML, `26 more aren’t listed here. <a class="lo-link" href="`+strings.ReplaceAll(list, "&", "&amp;")+`" style="color:#b43b0a;text-decoration:underline;">Open the master list</a>.`) {
-		t.Errorf("the section doesn't say how many more there are, then link to where it goes:\n%s", msg.HTML)
-	}
-	// Each count is a pill of its label's tone; a label without one is
-	// neutral.
+	// Each count is a pill of its label's tone, a link to what it counts
+	// where it has one; a label without a tone is neutral.
 	for _, want := range []string{
-		pillCell("success", "#e6f6ea", "#166534", "Rotations 25"),
-		pillCell("danger", "#fdecec", "#991b1b", "Rotation failures 1"),
+		linkedPillCell("success", "#e6f6ea", "#166534", "Rotations 25", activity),
+		linkedPillCell("danger", "#fdecec", "#991b1b", "Expired client secrets 1", expired),
 		pillCell("neutral", "#efede9", "#4a443e", "Something new 1"),
 		pillCell("neutral", "#efede9", "#4a443e", "Weekly digest"),
 	} {
@@ -75,13 +79,23 @@ func TestDigestTemplates(t *testing.T) {
 			t.Errorf("the HTML doesn't have the pill %s", want)
 		}
 	}
-	// The items are a data table, and a failure's What is in danger.
+	for _, want := range []string{"Rotations 25:\n  " + activity, "Expired client secrets 1:\n  " + expired, "\nSomething new 1\n"} {
+		if !strings.Contains(msg.Text, want) {
+			t.Errorf("the text doesn't have the count %q:\n%s", want, msg.Text)
+		}
+	}
+	// Then one link to see everything, naming where it goes.
+	if !strings.Contains(msg.HTML, `<a class="lo-link" href="`+activity+`" style="color:#b43b0a;text-decoration:underline;">See the Pay&lt;ments&gt; Team’s Activity</a>.`) ||
+		!strings.Contains(msg.Text, "See the Pay<ments> Team’s Activity:\n"+activity) {
+		t.Errorf("no link to see everything:\n%s", msg.Text)
+	}
+	// What needs attention is a data table, and a failure is in danger.
 	for _, want := range []string{
-		`<th scope="col" align="left"`, `>When</th>`, `>Event</th>`, `mso-hide:all;">Events since the last digest</caption>`,
-		`<strong class="lo-danger" style="color:#b91c1c;">Rotation failed</strong>`, "<strong>Rotated</strong>",
+		`mso-hide:all;">What needs attention</caption>`,
+		`<strong class="lo-danger" style="color:#b91c1c;">Rotation failing</strong>`, "<strong>Client secret expiring</strong>",
 	} {
 		if !strings.Contains(msg.HTML, want) {
-			t.Errorf("the item table doesn't have %q", want)
+			t.Errorf("Needs attention doesn't have %q", want)
 		}
 	}
 	// The digest's settings are in the footer.
@@ -96,10 +110,11 @@ func TestDigestTemplates(t *testing.T) {
 		t.Errorf("a javascript: link survived:\n%s", msg.HTML)
 	}
 
-	// An Organization digest names the Organization, not a Team, and
-	// leaves its settings to the footer's Account page link.
+	// An Organization digest names the Organization, not a Team, each
+	// line's Team, and leaves its settings to the footer's Account page
+	// link.
 	data.TeamName, data.Cadence = "", "daily"
-	data.Since.Items[0].TeamName = "Payments"
+	data.Attention.Items[0].TeamName = "Payments"
 	data.SettingsURL = sampleBaseURL + "/account"
 	raw, err = json.Marshal(data)
 	if err != nil {
@@ -112,13 +127,13 @@ func TestDigestTemplates(t *testing.T) {
 	if want := "Daily Organization digest for Contoso: 27 since the last digest, 0 coming up"; msg.Subject != want {
 		t.Errorf("subject = %q, want %q", msg.Subject, want)
 	}
-	for _, want := range []string{"What happened across Contoso", "Daily digest · Contoso · times in America/New_York", "Payroll <API> (Payments Team)"} {
+	for _, want := range []string{"What needs attention across Contoso", "Daily digest · Contoso · times in America/New_York", "Payroll <API> (Payments Team)"} {
 		if !strings.Contains(flatText(msg.Text), want) {
 			t.Errorf("the text doesn't say %q:\n%s", want, msg.Text)
 		}
 	}
 	if !strings.Contains(msg.HTML, `<span class="lo-fg2" style="color:#5c554e;">Payments Team</span>`) {
-		t.Errorf("an item doesn't name its Team:\n%s", msg.HTML)
+		t.Errorf("a line doesn't name its Team:\n%s", msg.HTML)
 	}
 	if strings.Contains(msg.HTML, "Change this digest’s settings") {
 		t.Errorf("an Organization digest's footer links to its settings twice:\n%s", msg.HTML)
@@ -127,9 +142,63 @@ func TestDigestTemplates(t *testing.T) {
 
 // pillCell is a pill as a cell, as the pill-td partial draws it.
 func pillCell(tone, bg, fg, text string) string {
+	return pillTD(tone, bg) + text + `</td>`
+}
+
+// linkedPillCell is a pill as a cell whose text links to url, in the
+// pill's own colour.
+func linkedPillCell(tone, bg, fg, text, url string) string {
+	return pillTD(tone, bg) + `<a class="lo-pill-` + tone + `" href="` + htmlEscape(url) + `" style="color:` + fg + `;text-decoration:underline;">` + text + `</a></td>`
+}
+
+func pillTD(tone, bg string) string {
+	fg := map[string]string{"success": "#166534", "danger": "#991b1b", "neutral": "#4a443e"}[tone]
 	return `<td class="lo-pill-` + tone + `" style="background-color:` + bg + `;color:` + fg +
 		`;border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="` +
-		bg + `">` + text + `</td>`
+		bg + `">`
+}
+
+// TestDigestAttention: Needs attention lists what it has, a line each,
+// then how many more there are, linking to them; says in one line when
+// nothing needs attention; and is left out of a digest recorded before
+// digests had it.
+func TestDigestAttention(t *testing.T) {
+	busy := renderSample(t, sample{"busy", KindTeamDigest, busyDigest()})
+	wantMentions(t, busy, "Broken binding", "Orphaned client secret", "Expired Fri 13 Nov", "And 3 more.", "Open the Payments Team’s app registrations")
+	if n := strings.Count(busy.HTML, `class="lo-when`); n != MaxAttentionItems {
+		t.Errorf("listed %d lines, want %d", n, MaxAttentionItems)
+	}
+	if !strings.Contains(busy.Text, "And 3 more. Open the Payments Team’s app registrations:\n"+sampleTeamListURL+"&sort=nextExpiry") {
+		t.Errorf("the text doesn't link the rest:\n%s", busy.Text)
+	}
+	if !strings.HasPrefix(htmlPreheader(t, busy.HTML), "Needs attention: 8. Since the last digest: Rotations 480") {
+		t.Errorf("preheader %q", htmlPreheader(t, busy.HTML))
+	}
+
+	clear := renderSample(t, sample{"clear", KindTeamDigest, allClearDigest()})
+	wantMentions(t, clear, "Needs attention", "Nothing needs attention.")
+	if strings.Contains(clear.HTML, `class="lo-when`) || strings.Contains(clear.Text, "more.") {
+		t.Errorf("an all-clear digest lists something:\n%s", clear.Text)
+	}
+
+	old := sampleDigest()
+	old.Attention = nil
+	before := renderSample(t, sample{"old", KindTeamDigest, old})
+	if strings.Contains(before.Text, "Needs attention") || strings.Contains(before.HTML, "Needs attention") {
+		t.Errorf("a digest recorded before Needs attention shows it:\n%s", before.Text)
+	}
+}
+
+// htmlPreheader is the HTML's hidden preview line.
+func htmlPreheader(t *testing.T, h string) string {
+	t.Helper()
+	for _, s := range []string{"Needs attention:", "Nothing needs attention.", "Since the last digest:"} {
+		if i := strings.Index(h, s); i >= 0 {
+			end := strings.Index(h[i:], "<")
+			return h[i : i+end]
+		}
+	}
+	return ""
 }
 
 // TestDigestSkippedHint: a digest that left out events it couldn't read
@@ -183,24 +252,21 @@ func wantMentions(t *testing.T, m mail.Message, want ...string) {
 
 func htmlEscape(s string) string { return strings.ReplaceAll(s, "&", "&amp;") }
 
-// TestDigestSeeAll: under a section's items, how many more there are, if
-// any, then a link that names where it goes, since no page lists exactly
-// the section's events.
+// TestDigestSeeAll: under a section's counts, one link that names where it
+// goes, or Open Lookout without a name, and none without a URL or anything
+// to report.
 func TestDigestSeeAll(t *testing.T) {
 	for _, c := range []struct {
 		s    DigestSection
 		want string
 	}{
 		{DigestSection{Total: 2, ListURL: "https://x.example/l", ListLabel: "Open the master list"}, "Open the master list:\nhttps://x.example/l"},
-		{DigestSection{Total: 28, More: 26, ListURL: "https://x.example/l", ListLabel: "Open the audit log"},
-			"26 more aren’t listed here.\nOpen the audit log:\nhttps://x.example/l"},
+		{DigestSection{Total: 28, ListURL: "https://x.example/l", ListLabel: "See the audit log"}, "See the audit log:\nhttps://x.example/l"},
 		{DigestSection{Total: 2, ListURL: "https://x.example/l"}, "Open Lookout:\nhttps://x.example/l"},
-		{DigestSection{Total: 26, More: 1}, "1 more isn’t listed here."},
-		{DigestSection{Total: 27, More: 2}, "2 more aren’t listed here."},
 		{DigestSection{Total: 2}, ""},
+		{DigestSection{ListURL: "https://x.example/l"}, ""},
 	} {
-		c.s.Items = []DigestItem{{What: "Rotation", AppRegistrationName: "Payroll API"}}
-		v, err := newDigestSection(c.s, digestClock{loc: time.UTC, year: 2026}, "h", "", "c", "Check the audit log")
+		v, err := newDigestSection(c.s, "h", "", "Check the audit log")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -287,19 +353,22 @@ func TestDigestClock(t *testing.T) {
 	}
 }
 
-// TestFullDigestFits: a digest listing MaxDigestItems items in each
-// section, each with a long detail, stays under 100 KB of HTML, so Gmail
-// doesn't clip it (at 102 KB).
+// TestFullDigestFits: a digest at its largest, MaxAttentionItems lines
+// with long names and details and every count there is, stays under 100 KB
+// of HTML, so Gmail doesn't clip it (at 102 KB), and is about the size of
+// a quiet one: it never grows with how much happened.
 func TestFullDigestFits(t *testing.T) {
-	d := sampleDigest()
+	d := busyDigest()
 	d.TeamName = ""
-	for _, s := range []*DigestSection{&d.Since, &d.Upcoming} {
-		s.Items = nil
-		for i := range MaxDigestItems {
-			s.Items = append(s.Items, digestItem("Rotation failed", at(-i, 0), fmt.Sprintf("Payroll API %02d with a long display name", i), "Payments",
-				strings.Repeat("Rotation into the Key Vault secret payroll-client-secret failed. ", 5)))
-		}
-		s.Total, s.More, s.ListURL = 200, 200-MaxDigestItems, sampleTeamListURL
+	for i := range d.Attention.Items {
+		it := &d.Attention.Items[i]
+		it.Name = fmt.Sprintf("Payroll API %02d with a long display name", i)
+		it.TeamName = "Payments"
+		it.Detail = strings.Repeat("Key Vault secret payroll-client-secret ", 5)
+	}
+	d.Since.Total, d.Upcoming.Total = 100000, 50000
+	for i := range d.Since.Counts {
+		d.Since.Counts[i].Count = 10000 + i
 	}
 	msg := renderSample(t, sample{"full_digest", KindOrganizationDigest, d})
 	if n := len(msg.HTML); n >= 100*1024 {
@@ -307,32 +376,32 @@ func TestFullDigestFits(t *testing.T) {
 	} else {
 		t.Logf("a full digest's HTML is %d bytes", n)
 	}
-	// Ordinary names fit whole: every item is listed.
-	if n := strings.Count(msg.HTML, "Rotation failed</strong>"); n != 2*MaxDigestItems {
-		t.Errorf("listed %d items, want all %d", n, 2*MaxDigestItems)
+	// Ordinary names fit whole: every line is listed.
+	if n := strings.Count(msg.HTML, `class="lo-when`); n != MaxAttentionItems {
+		t.Errorf("listed %d lines, want all %d", n, MaxAttentionItems)
+	}
+	quiet := renderSample(t, sample{"quiet", KindOrganizationDigest, organizationDigest()})
+	if big, small := len(msg.HTML), len(quiet.HTML); big > 2*small {
+		t.Errorf("the busiest digest is %d bytes, more than twice a quiet one's %d", big, small)
 	}
 }
 
-// TestHostileDigestFits: the worst a digest's values can be, names,
-// Teams and details as long as anything allows and made of " and &, which
-// HTML escapes to five times their length, still renders under the
-// budget, so Gmail doesn't clip the footer. Long values are cut, with an
-// ellipsis, in the HTML only, and the items that don't fit are counted as
-// more.
+// TestHostileDigestFits: the worst Needs attention's values can be,
+// names, Teams and details as long as anything allows and made of " and &,
+// which HTML escapes to five times their length, and links as long as
+// can be, still renders under the budget, so Gmail doesn't clip the
+// footer. Long values are cut, with an ellipsis, in the HTML only, and the
+// lines that don't fit are counted as more.
 func TestHostileDigestFits(t *testing.T) {
 	hostile := func(n int) string { return strings.Repeat(`"&`, n/2) }
 	d := sampleDigest()
 	d.TeamName = ""
-	for _, s := range []*DigestSection{&d.Since, &d.Upcoming} {
-		s.Items = nil
-		for i := range MaxDigestItems {
-			s.Items = append(s.Items, DigestItem{
-				What: "Deleted in Entra", At: at(-i, 0), AppRegistrationName: hostile(2000), TeamName: hostile(2000),
-				Detail: hostile(20000), URL: sampleAppRegURL + "?" + hostile(100),
-			})
-		}
-		s.Total, s.More = MaxDigestItems, 0
-		s.ListURL = sampleTeamListURL
+	d.Attention = &DigestAttention{MoreURL: sampleTeamListURL, MoreLabel: "Open the master list"}
+	for i := range MaxAttentionItems {
+		d.Attention.Items = append(d.Attention.Items, DigestAttentionItem{
+			What: "Deleted in Entra", At: at(-i, 0), AtIs: AttentionSince, Name: hostile(2000), TeamName: hostile(2000),
+			Detail: hostile(20000), URL: sampleAppRegURL + "?" + strings.Repeat("a&", 6000),
+		})
 	}
 	msg := renderSample(t, sample{"hostile_digest", KindOrganizationDigest, d})
 	if n := len(msg.HTML); n > maxHTMLBytes {
@@ -345,13 +414,12 @@ func TestHostileDigestFits(t *testing.T) {
 		t.Error("the footer is missing")
 	}
 	listed := strings.Count(msg.HTML, "Deleted in Entra</strong>")
-	if listed == 0 || listed >= 2*MaxDigestItems {
-		t.Fatalf("listed %d items, want some but not all %d", listed, 2*MaxDigestItems)
+	if listed == 0 || listed >= MaxAttentionItems {
+		t.Fatalf("listed %d lines, want some but not all %d", listed, MaxAttentionItems)
 	}
-	perSection := listed / 2
-	more := fmt.Sprintf("%d more aren’t listed here.", MaxDigestItems-perSection)
-	if strings.Count(msg.HTML, more) != 2 || strings.Count(msg.Text, more) != 2 {
-		t.Errorf("each section doesn't say %q", more)
+	more := fmt.Sprintf("And %d more.", MaxAttentionItems-listed)
+	if !strings.Contains(msg.HTML, more) || !strings.Contains(msg.Text, more) {
+		t.Errorf("Needs attention doesn't say %q", more)
 	}
 	// Values are cut with an ellipsis: shorter in the HTML than in the
 	// text part, which keeps them longer.
