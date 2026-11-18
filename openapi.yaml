@@ -6556,6 +6556,7 @@ components:
         - withExpiredUnmanaged
         - withExpiringUnmanaged
         - withOrphaned
+        - withBindingAttention
       properties:
         total:
           type: integer
@@ -6577,6 +6578,10 @@ components:
           type: integer
           minimum: 0
           description: Those with a client secret counted in `clientSecrets.orphaned`.
+        withBindingAttention:
+          type: integer
+          minimum: 0
+          description: Those with at least one Rotation binding counted in `rotationBindings.broken`, `failing` or `paused`, as the master list's `bindingState=attention` keeps them.
     RotationBindingCounts:
       type: object
       additionalProperties: false

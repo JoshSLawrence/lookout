@@ -125,6 +125,7 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 		AppRegistrations: api.AppRegistrationCounts{
 			Total: a.Total, Unmanaged: a.Unmanaged, WithExpiredUnmanaged: a.WithExpiredUnmanaged,
 			WithExpiringUnmanaged: a.WithExpiringUnmanaged, WithOrphaned: a.WithOrphaned,
+			WithBindingAttention: a.WithBindingAttention,
 		},
 		RotationBindings: api.RotationBindingCounts{Total: b.Total, Broken: b.Broken, Failing: b.Failing, Paused: b.Paused},
 		EntraTenants:     api.EntraTenantCounts{Total: sum.EntraTenants},

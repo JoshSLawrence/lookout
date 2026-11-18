@@ -180,8 +180,8 @@ func TestMasterListAttentionFilterValidation(t *testing.T) {
 // master list filtered to exactly the app registrations it counts, so for
 // the same instant, horizon and scope the list's total is the summary's
 // count of app registrations, at every edge seedAttention sets. The
-// summary counts Rotation bindings, not the app registrations with one, so
-// the binding states' totals are checked against those counted apart.
+// summary has no count of app registrations with a binding in each one
+// state, so those totals are checked against a count made apart.
 func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 	sc := newSummaryScene(t)
 	o, now := sc.bindingsOrg, sc.now
@@ -207,7 +207,7 @@ func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 					{"hasExpiredUnmanagedClientSecrets=true", s.AppRegistrations.WithExpiredUnmanaged},
 					{fmt.Sprintf("unmanagedExpiringWithinDays=%d", days), s.AppRegistrations.WithExpiringUnmanaged},
 					{"hasOrphanedAttentionClientSecrets=true", s.AppRegistrations.WithOrphaned},
-					{"bindingState=attention", apps("broken", "failing", "paused")},
+					{"bindingState=attention", s.AppRegistrations.WithBindingAttention},
 					{"bindingState=broken", apps("broken")},
 					{"bindingState=failing", apps("failing")},
 					{"bindingState=paused", apps("paused")},
@@ -221,13 +221,11 @@ func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 	}
 	// The scene isn't empty, so the comparisons above compare something,
 	// and the summary's binding counts aren't app registrations: HR Portal
-	// has a failing and a Broken binding.
+	// has a failing and a Broken binding, so 5 bindings need attention on 4
+	// app registrations.
 	if s := sc.summary(o.blake, ""); s.AppRegistrations.WithExpiredUnmanaged != 3 || s.AppRegistrations.WithExpiringUnmanaged != 2 ||
-		s.AppRegistrations.WithOrphaned != 2 ||
+		s.AppRegistrations.WithOrphaned != 2 || s.AppRegistrations.WithBindingAttention != 4 ||
 		s.RotationBindings != (api.RotationBindingCounts{Total: 6, Broken: 2, Failing: 1, Paused: 2}) {
 		t.Errorf("the scene's summary: %+v", s)
-	}
-	if n := sc.appsWithBindings(nil, "broken", "failing", "paused"); n != 4 {
-		t.Errorf("%d app registrations have a binding needing attention, want 4", n)
 	}
 }

@@ -244,7 +244,8 @@ WHERE id = @id;
 --   - App registrations: all of them, as the master list counts them, those
 --     no Team claims, and those with each kind of client secret above.
 --   - Rotation bindings, and those Broken, failing and paused, as
---     ListDigestAttention counts them.
+--     ListDigestAttention counts them, and the app registrations with any
+--     of those.
 --   - The Entra tenants the app registrations are in.
 -- team_found is false if team_id isn't one of the Organization's Teams.
 WITH apps AS (
@@ -270,7 +271,7 @@ WITH apps AS (
     WHERE o.organization_id = @organization_id
       AND (sqlc.narg(team_id)::uuid IS NULL OR o.team_id = sqlc.narg(team_id)::uuid)
 ), bindings AS (
-    SELECT b.state
+    SELECT b.app_registration_id, b.state
     FROM rotation_bindings b
     JOIN apps a ON a.id = b.app_registration_id
     WHERE b.organization_id = @organization_id
@@ -287,6 +288,8 @@ SELECT
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
+    (SELECT count(DISTINCT app_registration_id) FROM bindings
+        WHERE state IN ('broken', 'failing', 'paused'))::integer AS with_binding_attention,
     (SELECT count(*) FROM bindings)::integer AS rotation_bindings,
     (SELECT count(*) FROM bindings WHERE state = 'broken')::integer AS broken,
     (SELECT count(*) FROM bindings WHERE state = 'failing')::integer AS failing,

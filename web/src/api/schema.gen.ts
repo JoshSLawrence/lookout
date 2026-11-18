@@ -3379,6 +3379,8 @@ export interface components {
             withExpiringUnmanaged: number;
             /** @description Those with a client secret counted in `clientSecrets.orphaned`. */
             withOrphaned: number;
+            /** @description Those with at least one Rotation binding counted in `rotationBindings.broken`, `failing` or `paused`, as the master list's `bindingState=attention` keeps them. */
+            withBindingAttention: number;
         };
         RotationBindingCounts: {
             /** @description Every Rotation binding. */

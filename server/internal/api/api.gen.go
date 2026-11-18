@@ -1123,6 +1123,9 @@ type AppRegistrationCounts struct {
 	// Unmanaged Those no Team claims. Always 0 for a Team.
 	Unmanaged int `json:"unmanaged"`
 
+	// WithBindingAttention Those with at least one Rotation binding counted in `rotationBindings.broken`, `failing` or `paused`, as the master list's `bindingState=attention` keeps them.
+	WithBindingAttention int `json:"withBindingAttention"`
+
 	// WithExpiredUnmanaged Those with a client secret counted in `clientSecrets.expiredUnmanaged`.
 	WithExpiredUnmanaged int `json:"withExpiredUnmanaged"`
 
