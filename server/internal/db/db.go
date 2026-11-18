@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -51,14 +52,18 @@ func Ping(ctx context.Context, pool *pgxpool.Pool) error {
 const urlSettings = "LOOKOUT_DATABASE_URL (LOOKOUT_MIGRATE_DATABASE_URL for migrate)"
 
 // Migrate applies every pending goose migration and then River's own
-// migrations, then grants appRole, the app role, what api and worker need.
-// pool must connect as the owner role. Each step holds a Postgres advisory
-// lock, so concurrent runs are safe.
+// migrations, drops River's leftover reindex artifacts, then grants
+// appRole, the app role, what api and worker need. pool must connect as the
+// owner role. The migrations and grants hold Postgres advisory locks, and
+// the drops skip an index that's gone, so concurrent runs are safe.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, appRole string, log *slog.Logger) error {
 	if err := migrateSchema(ctx, pool, log); err != nil {
 		return err
 	}
 	if err := migrateRiver(ctx, pool, log); err != nil {
+		return err
+	}
+	if err := dropReindexArtifacts(ctx, pool, log); err != nil {
 		return err
 	}
 	if err := GrantAppRole(ctx, pool, appRole); err != nil {
@@ -141,5 +146,35 @@ func migrateRiver(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) err
 		return fmt.Errorf("apply River migrations: %w", err)
 	}
 	log.InfoContext(ctx, "River schema is up to date", "applied", len(res.Versions))
+	return nil
+}
+
+// dropReindexArtifacts drops the invalid indexes that a REINDEX INDEX
+// CONCURRENTLY of River's jobs table leaves behind when worker stops
+// mid-reindex, named after the index with a _ccnew or _ccold suffix. River
+// skips reindexing while one is there, and can't drop it, as the app role
+// owns nothing. An index still being rebuilt is locked, so the drop waits
+// for the rebuild to finish, and then finds nothing to drop.
+func dropReindexArtifacts(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	rows, err := pool.Query(ctx, `
+		SELECT c.oid::regclass::text
+		FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		WHERE i.indrelid = to_regclass('river_job') AND NOT i.indisvalid
+		  AND c.relname ~ '_cc(new|old)[0-9]*$'`)
+	if err != nil {
+		return fmt.Errorf("list River's leftover reindex artifacts: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list River's leftover reindex artifacts: %w", err)
+	}
+	for _, name := range names {
+		// A regclass's text is already quoted where needed.
+		if _, err := pool.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+name); err != nil {
+			return fmt.Errorf("drop River's leftover reindex artifact %s: check that migrate connects as the role that owns Lookout's tables, or drop it as that role: %w", name, err)
+		}
+		log.InfoContext(ctx, "dropped a leftover River reindex artifact", "index", name)
+	}
 	return nil
 }

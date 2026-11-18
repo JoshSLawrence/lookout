@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Pencil, Plus, Trash2 } from "lucide-react";
+import { Building2, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { ConnectionTest, EntraTenant, WriteMode } from "../../api/client";
+import type { ConnectionTest, EntraTenant, SignInApproval, WriteMode } from "../../api/client";
 import {
   entraTenantsQuery,
   orgQuery,
@@ -30,7 +30,10 @@ import {
   Pill,
   Skeleton,
   Time,
+  cx,
+  linkStyles,
   pageWidth,
+  useToast,
   type PillTone,
 } from "../../components/ui";
 import { formatLag, writeModeHelp, writeModeLabel } from "../../labels";
@@ -355,6 +358,10 @@ function TenantCard({
       {test.data && <TestResult result={test.data} />}
       <ErrorAlert error={test.error} />
 
+      {isAdmin && tenant.signInApproval && (
+        <SignInApprovalStatus approval={tenant.signInApproval} tenantName={tenant.displayName} />
+      )}
+
       <div className="mt-4 border-t border-border pt-1">
         <SelfRotationStatus
           selfRotation={tenant.selfRotation}
@@ -370,6 +377,101 @@ function TenantCard({
         />
       </div>
     </Card>
+  );
+}
+
+/** Each sign-in approval's pill: its tone and what it says. */
+const signInApprovalPill: Record<SignInApproval["status"], { tone: PillTone; label: string }> = {
+  approved: { tone: "success", label: "Sign-in approved" },
+  not_approved: { tone: "warning", label: "Not yet approved" },
+  unknown: { tone: "neutral", label: "Unknown" },
+};
+
+/** What each sign-in approval means, after the note every one shows. */
+const signInApprovalHelp: Record<SignInApproval["status"], string> = {
+  approved: "This Entra tenant has approved it, so its people can sign in without asking an admin.",
+  not_approved:
+    "This Entra tenant hasn’t approved it yet. If its people see “Need admin approval” when they sign in, send one of its admins the admin-consent link.",
+  unknown:
+    "Lookout can’t tell whether this Entra tenant has approved it: the Entra connection can’t read its service principals, or Lookout hasn’t checked yet. If its people see “Need admin approval”, send one of its admins the admin-consent link.",
+};
+
+/**
+ * Whether the Entra tenant has approved the deployment's sign-in app
+ * registration, and the admin-consent link that approves it, for
+ * Organization admins.
+ */
+function SignInApprovalStatus({
+  approval,
+  tenantName,
+}: {
+  approval: SignInApproval;
+  tenantName: string;
+}) {
+  const toast = useToast();
+  const pill = signInApprovalPill[approval.status];
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(approval.adminConsentUrl);
+      toast.show({ title: "Copied the admin-consent link", tone: "success" });
+    } catch {
+      toast.show({
+        title: "Couldn’t copy the link",
+        description: "Select the link and copy it yourself.",
+        tone: "warning",
+      });
+    }
+  };
+  return (
+    <div
+      role="group"
+      aria-label={`Sign-in approval of ${tenantName}`}
+      className="mt-4 border-t border-border pt-4"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-subheading">Sign-in approval</h3>
+        <Pill tone={pill.tone} dot>
+          {pill.label}
+        </Pill>
+      </div>
+      <p className="mt-1.5 text-sm text-fg-2">
+        People from this tenant may need an admin to approve Lookout’s sign-in first.{" "}
+        {signInApprovalHelp[approval.status]}
+      </p>
+      <dl className="mt-2 grid gap-x-5 gap-y-1.5 text-[13.5px] sm:grid-cols-[max-content_minmax(0,1fr)]">
+        <dt className="text-fg-3">Admin-consent link</dt>
+        <dd className="min-w-0">
+          <a
+            href={approval.adminConsentUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={cx(linkStyles, "font-mono text-[0.86em] [overflow-wrap:anywhere]")}
+          >
+            {approval.adminConsentUrl}
+          </a>
+        </dd>
+        <dt className="text-fg-3">Sign-in client ID</dt>
+        <dd className="min-w-0">
+          <code>{approval.signInClientId}</code>
+        </dd>
+        <dt className="text-fg-3">Last checked</dt>
+        <dd className="min-w-0">
+          {approval.checkedAt ? <Time at={approval.checkedAt} /> : "Not checked yet"}
+        </dd>
+      </dl>
+      <div className="mt-2">
+        <Button
+          size="sm"
+          icon={Copy}
+          onClick={() => {
+            void copy();
+          }}
+          aria-label={`Copy the admin-consent link for ${tenantName}`}
+        >
+          Copy the admin-consent link
+        </Button>
+      </div>
+    </div>
   );
 }
 

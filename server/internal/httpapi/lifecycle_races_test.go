@@ -12,6 +12,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
@@ -30,9 +31,10 @@ func TestLifecycleHeadsUpNeverLandsAfterRotated(t *testing.T) {
 	clock := h.useClock()
 	clock.Set(end.Add(-40*day + time.Hour))
 
-	// A rotation holds the binding's lock and has superseded the client
-	// secret, but hasn't committed yet.
-	tx, err := h.pool.Begin(t.Context())
+	// A rotation, in another worker, holds the binding's lock and has
+	// superseded the client secret, but hasn't committed yet.
+	other := dbtest.OtherProcess(t, h.pool)
+	tx, err := other.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +54,14 @@ func TestLifecycleHeadsUpNeverLandsAfterRotated(t *testing.T) {
 	}()
 	// Wait until the scheduler is waiting for the binding's lock.
 	deadline := time.Now().Add(10 * time.Second)
-	for h.count(`SELECT count(*) FROM pg_locks WHERE NOT granted`) == 0 {
+	waiting := func() int {
+		var n int
+		if err := other.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for waiting() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the scheduler never waited for the binding's lock")
 		}

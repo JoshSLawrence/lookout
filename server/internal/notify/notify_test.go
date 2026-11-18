@@ -211,6 +211,38 @@ func TestOneEmailPerPersonPerEvent(t *testing.T) {
 	}
 }
 
+// TestDeliveredEmailCarriesTheMarkAndHeaders: what the Deliverer sends has
+// the brand mark as an inline part, From's display name and the headers
+// that stop automatic replies.
+func TestDeliveredEmailCarriesTheMarkAndHeaders(t *testing.T) {
+	e := newEnv(t)
+	e.setMailConnection()
+	id := e.record(notify.Event{
+		Kind:      notify.KindMailConnectionTest,
+		Addresses: []string{"dana@fabrikam.example"},
+		Data:      notify.TestData{OrganizationName: "Contoso", SentBy: "Avery"},
+	})
+	if err := e.deliverer(notify.ExplicitAddresses{}).Deliver(t.Context(), id, false); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	sent := e.mailer.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d emails, want 1", len(sent))
+	}
+	if in := sent[0].Message.Inline; len(in) != 1 || in[0].ContentID != "lookout-mark" || in[0].ContentType != "image/png" || len(in[0].Data) == 0 {
+		t.Errorf("inline parts = %+v, want the mark", in)
+	}
+	raw := string(sent[0].MIME)
+	for _, want := range []string{
+		`From: "Lookout" <`, "Auto-Submitted: auto-generated\r\n", "X-Auto-Response-Suppress: OOF, AutoReply\r\n",
+		"Content-Type: multipart/related;", "Content-ID: <lookout-mark>\r\n", `src=3D"cid:lookout-mark"`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("the sent message lacks %q", want)
+		}
+	}
+}
+
 func TestDedupe(t *testing.T) {
 	a, b := uuid.New(), uuid.New()
 	got := notify.Dedupe([]notify.Recipient{
@@ -399,12 +431,12 @@ func TestInvitationEmail(t *testing.T) {
 	if m.To != "dana@fabrikam.example" || m.Subject != "You're invited to join Contoso <Labs> on Lookout" {
 		t.Errorf("To %q, Subject %q", m.To, m.Subject)
 	}
-	for _, want := range []string{"Avery Operator invited you to join Contoso <Labs>", "https://lookout.contoso.example/account", "29 November 2026 at 09:30 UTC"} {
-		if !strings.Contains(m.Text, want) {
+	for _, want := range []string{"Avery Operator invited you to join Contoso <Labs>", "https://lookout.contoso.example/account", "29 Nov 2026, 09:30 UTC"} {
+		if !strings.Contains(strings.Join(strings.Fields(m.Text), " "), want) {
 			t.Errorf("text lacks %q:\n%s", want, m.Text)
 		}
 	}
-	for _, want := range []string{`href="https://lookout.contoso.example/account"`, "Contoso &lt;Labs&gt;", "29 November 2026 at 09:30 UTC"} {
+	for _, want := range []string{`href="https://lookout.contoso.example/account"`, "Contoso &lt;Labs&gt;", "29 Nov 2026, 09:30 UTC"} {
 		if !strings.Contains(m.HTML, want) {
 			t.Errorf("HTML lacks %q:\n%s", want, m.HTML)
 		}
@@ -419,7 +451,9 @@ func TestInvitationEmail(t *testing.T) {
 
 func TestSendTestEmail(t *testing.T) {
 	e := newEnv(t)
-	svc := notify.NewService(e.pool, e.deliverer(), e.conns)
+	deliverer := e.deliverer()
+	deliverer.PublicBaseURL = "https://lookout.contoso.example"
+	svc := notify.NewService(e.pool, deliverer, e.conns)
 	ctx := t.Context()
 	if _, err := svc.SendTestEmail(ctx, e.admin, "Avery Operator", "avery@contoso.example"); !errors.Is(err, mailconn.ErrNotConfigured) {
 		t.Errorf("without a Mail connection: %v, want ErrNotConfigured", err)
@@ -440,6 +474,11 @@ func TestSendTestEmail(t *testing.T) {
 	}
 	if dl.Status != notify.StatusSent || dl.Recipient != "avery@contoso.example" || dl.EventKind != string(notify.KindMailConnectionTest) || dl.Subject != "Lookout test email for Contoso" {
 		t.Errorf("delivery = %+v", dl)
+	}
+	// Its button opens the Mail connection's page.
+	settings := `href="https://lookout.contoso.example/o/` + e.admin.Slug + `/mail"`
+	if sent := e.mailer.Sent(); len(sent) != 1 || !strings.Contains(sent[0].Message.HTML, settings) {
+		t.Errorf("the test email doesn't link to the Mail connection's page, %s: %+v", settings, sent)
 	}
 
 	// A failure comes back at once, recorded, and isn't retried.

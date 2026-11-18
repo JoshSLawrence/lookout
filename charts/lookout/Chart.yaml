@@ -1,0 +1,15 @@
+apiVersion: v2
+name: lookout
+description: >-
+  Lookout rotates Entra app registration client secrets into Key Vault. Runs
+  the api, worker and web, and migrates the database before each install and
+  upgrade.
+type: application
+# The chart's own version. Bump it with any change to the chart.
+version: 0.1.0
+# The Lookout release whose images the chart runs by default.
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/JoshSLawrence/lookout-v3
+sources:
+  - https://github.com/JoshSLawrence/lookout-v3

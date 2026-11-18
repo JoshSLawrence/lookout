@@ -116,6 +116,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Meta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/auth/login:
     get:
       operationId: startSignIn
@@ -140,6 +142,21 @@ paths:
         rewriting it. Sign-in then starts anyway, rather than redirecting in
         a loop, and the API logs a warning.
 
+        `returnTo` names the page of the web app to return to once signed
+        in, such as `/o/contoso/teams?tab=1`. It's stored with the sign-in
+        attempt on the server, never in a cookie or Entra's `state`, and is
+        checked when sign-in starts and again when it finishes. Only a path
+        on the public base URL is accepted: at most 2048 characters of
+        printable ASCII, starting with exactly one `/`, with no `//`,
+        backslash or fragment, a path of only letters, digits, `-`, `.`,
+        `_`, `~` and `/` with no `.` or `..` segment, a query with no `//`,
+        backslash, control character or look-alike of a slash even once
+        percent-decoded, and nothing under `/api` or `/sign-in`. Any other
+        value is ignored, and sign-in lands in the Default Organization, as
+        it does without one. The redirect to the public base URL keeps it,
+        and so does every redirect to the sign-in page with an error, as
+        `returnTo`, so signing in again from there returns to it.
+
         If Entra can't be reached, it redirects to `/sign-in?error=unavailable`.
 
         Each client IP may start signing in about 10 times a minute, in
@@ -158,6 +175,14 @@ paths:
           description: Set to `1` by the redirect to the public base URL, so that redirect happens at most once.
           schema:
             type: string
+        - name: returnTo
+          in: query
+          description: |
+            The page of the web app to return to once signed in, such as
+            `/o/contoso/teams`. A value that isn't a safe path of the web app
+            is ignored, rather than refused.
+          schema:
+            type: string
       responses:
         "302":
           description: Redirect to the identity provider, to sign-in on the public base URL, or to the sign-in page with an error.
@@ -168,6 +193,8 @@ paths:
               description: The short-lived `__Host-lookout_signin` cookie, unless the redirect is to the public base URL.
               schema:
                 type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "429":
           description: |
             This client IP started signing in too often, and the request asked
@@ -193,9 +220,12 @@ paths:
         authorization code, validates the ID token, applies the sign-in gate,
         creates or updates the Account and starts a session.
 
-        It always redirects: with the session cookie set, to `/o/<slug>`
-        for the Account's Default Organization, or to `/` if it has none; or
-        to `/sign-in?error=<code>`, where the code says why sign-in failed:
+        It always redirects: with the session cookie set, to the `returnTo`
+        page that GET /api/v1/auth/login stored with the attempt, if it
+        still passes the same checks, or else to `/o/<slug>` for the
+        Account's Default Organization, or to `/` if it has none; or to
+        `/sign-in?error=<code>`, plus the attempt's `returnTo` page if it
+        had one that still passes, where the code says why sign-in failed:
 
         - `tenant_not_registered`: the person isn't a Platform operator or an
           Organization member, no pending Invitation is addressed to their
@@ -214,10 +244,22 @@ paths:
         - `cancelled`: the person cancelled at the identity provider.
         - `unavailable`: Lookout couldn't reach Entra.
         - `failed`: anything else.
+
+        It's also where Entra returns after a tenant admin approves the
+        sign-in app registration through an Entra tenant's admin-consent
+        link (`signInApproval.adminConsentUrl`): with `admin_consent=True`
+        (in any case) and no code, it signs nobody in and redirects to
+        `/sign-in?notice=sign_in_approved`. Any other `admin_consent` value
+        takes the sign-in path above.
       tags:
         - auth
       security: []
       parameters:
+        - name: admin_consent
+          in: query
+          description: Set by Entra, as `True`, when it returns from its admin-consent endpoint rather than from a sign-in.
+          schema:
+            type: string
         - name: code
           in: query
           description: The authorization code from the identity provider.
@@ -321,6 +363,8 @@ paths:
       responses:
         "204":
           description: Signed out.
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -338,6 +382,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/default-organization:
@@ -367,6 +413,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/me/invitations:
     get:
       operationId: listMyInvitations
@@ -383,6 +431,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MyInvitationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/teams:
@@ -402,6 +452,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MyTeamList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/v1/me/invitations/{invitationId}/accept:
@@ -688,6 +740,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/members/{accountId}/ownership-transfer:
     get:
       operationId: previewOwnershipTransfer
@@ -780,18 +834,44 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams:
     get:
       operationId: listTeams
       summary: List the Organization's Teams
-      description: Any member. Each Team with its Team owners, its member count and the signed-in Account's role in it.
+      description: |
+        Any member. Each Team with its Team owners, its member count and the
+        signed-in Account's role in it, by name. `q` and `mine` filter the
+        list, and `limit` bounds it; `total` counts every Team that matches
+        the filters, so a page can say when the list was cut short.
       tags:
         - teams
       parameters:
         - $ref: "#/components/parameters/OrgSlug"
+        - name: q
+          in: query
+          description: Only Teams whose name contains this, ignoring case.
+          schema:
+            type: string
+            maxLength: 100
+        - name: mine
+          in: query
+          description: Only Teams the signed-in Account is on.
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          description: How many Teams to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
       responses:
         "200":
-          description: The Teams, by name.
+          description: The Teams that match the filters, by name.
           content:
             application/json:
               schema:
@@ -836,6 +916,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}:
     get:
       operationId: getTeam
@@ -938,6 +1020,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/members:
     get:
       operationId: listTeamMembers
@@ -1002,6 +1086,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}:
     delete:
       operationId: removeTeamMember
@@ -1076,6 +1162,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests:
     post:
       operationId: createMembershipRequest
@@ -1123,6 +1211,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/digest:
@@ -1189,6 +1279,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/invitations:
     get:
       operationId: listInvitations
@@ -1253,6 +1345,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend:
     post:
       operationId: resendInvitation
@@ -1352,6 +1446,95 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/audit/export:
+    get:
+      operationId: exportOrganizationAudit
+      summary: Download the Organization's audit log
+      description: |
+        Organization admins only. Every entry the filters keep, newest
+        first, in one file to download: CSV or JSON, as `format` says. The
+        filters are the audit log's, and combine the same way.
+
+        One download holds at most 10,000 entries. When the filters keep
+        more, it answers 400 with the code `audit_export_too_large` and
+        nothing else: narrow the date range, or add filters, and download
+        again.
+
+        Each download is itself audited, as `audit_log.exported`, recording
+        its format, filters and number of entries. A filter's ID that isn't
+        one of the Organization's objects is recorded as `unknown`.
+
+        Each API process prepares only a few downloads at once, so that
+        downloads can't hold every database connection. When it's busy, it
+        answers 429 with the code `audit_export_busy` and a `Retry-After`
+        header: download again after that many seconds.
+
+        In CSV, a cell that starts with `=`, `+`, `-`, `@`, a tab or a
+        carriage return gets a leading `'`, so a spreadsheet shows it as
+        text rather than running it as a formula. `details` is the entry's
+        details as a JSON object. JSON is an array of audit entries, as the
+        audit log returns them.
+      tags:
+        - audit
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: format
+          in: query
+          required: true
+          description: The file's format.
+          schema:
+            type: string
+            enum:
+              - csv
+              - json
+        - $ref: "#/components/parameters/AuditFilterFrom"
+        - $ref: "#/components/parameters/AuditFilterTo"
+        - $ref: "#/components/parameters/AuditFilterActor"
+        - $ref: "#/components/parameters/AuditFilterGroup"
+        - $ref: "#/components/parameters/AuditFilterAction"
+        - $ref: "#/components/parameters/AuditFilterTeam"
+        - $ref: "#/components/parameters/AuditFilterAppRegistration"
+        - $ref: "#/components/parameters/AuditFilterEntraTenant"
+      responses:
+        "200":
+          description: The audit entries, as a file to download.
+          headers:
+            Content-Disposition:
+              description: "`attachment`, with a file name such as `lookout-audit-contoso-20261117T093000Z.csv`."
+              required: true
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+            application/json:
+              schema:
+                type: array
+                maxItems: 10000
+                items:
+                  $ref: "#/components/schemas/AuditEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          description: This API process is preparing as many downloads as it runs at once. The code is `audit_export_busy`.
+          headers:
+            Retry-After:
+              description: Seconds to wait before downloading again.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/orgs/{orgSlug}/audit/actions:
     get:
       operationId: listOrganizationAuditActions
@@ -1371,6 +1554,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuditActions"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -1437,8 +1622,20 @@ paths:
         A sync interval outside 30 to 3600 seconds answers 400
         `invalid_sync_interval`.
 
-        Every change is audited, with the old and new defaults. Saving the
-        same defaults again records nothing.
+        Lookout keeps no override of a Locked default, so locking one
+        clears every Rotation binding's and app registration default's
+        override of it, and deletes any app registration default left
+        setting nothing. Their effective values don't change: a Locked
+        default is what they used already. `GET /defaults/overrides` lists
+        what a Lock would clear.
+
+        Every change is audited, with the old and new defaults. A Lock that
+        clears overrides lists each in the entry's
+        `details.clearedOverrides`, with its old value, so it can be set
+        again after unlocking; each app registration whose overrides it
+        cleared gets an `app_registration.overrides_cleared` entry too,
+        which its Activity and its Team's show. Saving the same defaults
+        again records nothing.
       tags:
         - defaults
       security:
@@ -1467,8 +1664,39 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
+  /api/v1/orgs/{orgSlug}/defaults/overrides:
+    get:
+      operationId: listRotationOverrides
+      summary: List the overrides of the Organization defaults
+      description: |
+        Organization admins only. Every value the Organization's Rotation
+        bindings and app registration defaults set for themselves instead
+        of taking the Organization default, one item per value, ordered by
+        app registration. Locking a default clears the overrides of it, so
+        the Defaults page lists those before saving.
+      tags:
+        - defaults
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The overrides.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationOverrides"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/time-zone:
     get:
       operationId: getOrganizationTimeZone
@@ -1520,6 +1748,76 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrganizationTimeZone"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/orgs/{orgSlug}/orphan-handling:
+    get:
+      operationId: getOrphanHandling
+      summary: Get the Organization's Orphan handling
+      description: |
+        Any member. What Lookout does with an orphaned client secret it
+        finds, one it created on an app registration but never received
+        the value of: `delete` it from Entra, the default, or
+        `report_only`, which leaves it in Entra, shows it as orphaned and
+        emails the app registration's Recipients about it once. It applies
+        to every orphaned client secret Lookout finds: in a rotation, in a
+        self-rotation and in the sweep each cleanup run makes. Teams can't
+        override it.
+      tags:
+        - defaults
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Organization's Orphan handling.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrphanHandling"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setOrphanHandling
+      summary: Change the Organization's Orphan handling
+      description: |
+        Organization admins only. It applies from the next orphaned client
+        secret Lookout finds, and the next cleanup run. Switching to
+        `delete` deletes the orphaned client secrets already reported, and
+        switching to `report_only` reports, once, those Entra wouldn't
+        delete. A change is audited; saving the same handling again records
+        nothing.
+      tags:
+        - defaults
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrphanHandling"
+      responses:
+        "200":
+          description: The Organization's Orphan handling, as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrphanHandling"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1591,6 +1889,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/entra-tenants:
     get:
       operationId: listEntraTenants
@@ -1668,6 +1968,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}:
     get:
       operationId: getEntraTenant
@@ -1734,6 +2036,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
     delete:
       operationId: removeEntraTenant
       summary: Remove an Entra tenant
@@ -1778,8 +2082,11 @@ paths:
         connection and reads the Microsoft Graph permissions granted to it,
         then stores the write mode they give. It answers 200 whether or not
         the connection works: `ok` says which, and `message` says what to do
-        about a problem. It runs at most once every 10 seconds per Entra
-        tenant; sooner answers 429.
+        about a problem. That includes a client secret Lookout can't
+        decrypt, which answers with the problem `client_secret_unreadable`
+        and the same advice as the connection's `clientSecretUnreadable`.
+        It runs at most once every 10 seconds per Entra tenant; sooner
+        answers 429.
       tags:
         - entra-tenants
       security:
@@ -1844,6 +2151,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations:
     get:
       operationId: listAppRegistrations
@@ -1919,6 +2228,11 @@ paths:
         - name: hasExpiredClientSecrets
           in: query
           description: Only app registrations with (true), or without (false), a client secret that has expired, other than a superseded one.
+          schema:
+            type: boolean
+        - name: hasOrphanedClientSecrets
+          in: query
+          description: Only app registrations with (true), or without (false), an orphaned client secret that Lookout found and left in Entra (`orphaned` on the client secret).
           schema:
             type: boolean
         - name: writeAccess
@@ -2147,6 +2461,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note:
     put:
       operationId: setClientSecretNote
@@ -2186,6 +2502,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim:
     post:
       operationId: claimAppRegistration
@@ -2243,6 +2561,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "502":
@@ -2332,6 +2652,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings:
@@ -2410,6 +2732,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "502":
@@ -2456,6 +2780,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "502":
@@ -2554,6 +2880,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair:
     post:
       operationId: repairRotationBinding
@@ -2607,6 +2935,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note:
     put:
       operationId: setRotationBindingNote
@@ -2646,6 +2976,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default:
     put:
       operationId: setAppRegistrationDefault
@@ -2688,6 +3020,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/ValidationFailed"
   /api/v1/orgs/{orgSlug}/claim-requests:
@@ -2780,6 +3114,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny:
     post:
       operationId: denyClaimRequest
@@ -2819,6 +3155,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel:
     post:
       operationId: cancelClaimRequest
@@ -2943,6 +3281,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny:
     post:
       operationId: denyMembershipRequest
@@ -2983,6 +3323,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel:
     post:
       operationId: cancelMembershipRequest
@@ -3087,6 +3429,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/mail-connection/self-rotation:
     put:
       operationId: setMailSelfRotation
@@ -3127,6 +3471,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/mail-connection/test:
     post:
       operationId: sendTestEmail
@@ -3165,6 +3511,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/notification-deliveries:
@@ -3263,6 +3611,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId}:
     put:
       operationId: updateMySubscription
@@ -3300,6 +3650,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
     delete:
       operationId: deleteMySubscription
       summary: Unsubscribe
@@ -3360,6 +3712,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions:
     get:
       operationId: listTeamSubscriptions
@@ -3426,6 +3780,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/teams/{teamId}/subscriptions/{subscriptionId}:
     put:
       operationId: updateTeamSubscription
@@ -3461,6 +3817,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
     delete:
       operationId: deleteTeamSubscription
       summary: Unsubscribe a Team
@@ -3499,6 +3857,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrganizationList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3536,6 +3896,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/platform/operators:
     get:
       operationId: listPlatformOperators
@@ -3550,6 +3912,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PlatformOperatorList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3588,6 +3952,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/platform/operators/{accountId}:
     delete:
       operationId: revokePlatformOperator
@@ -3834,7 +4200,10 @@ components:
         type: string
   responses:
     BadRequest:
-      description: The request doesn't match this API.
+      description: >-
+        The request doesn't match this API. Every operation answers this
+        when its path, query string or JSON body has text that isn't valid
+        UTF-8 or that contains a NUL character.
       content:
         application/json:
           schema:
@@ -3871,6 +4240,14 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ValidationError"
+    PayloadTooLarge:
+      description: >-
+        The request body is larger than 1 MiB, the most the API accepts. Any
+        request with a larger body gets this, before it's authenticated.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     TooManyRequests:
       description: Too many requests of this kind in a short time. The message says when to try again.
       headers:
@@ -4320,11 +4697,16 @@ components:
       additionalProperties: false
       required:
         - teams
+        - total
       properties:
         teams:
           type: array
           items:
             $ref: "#/components/schemas/Team"
+        total:
+          type: integer
+          minimum: 0
+          description: How many Teams match the filters. It's more than the number listed when `limit` cut the list short.
     CreateTeamRequest:
       type: object
       additionalProperties: false
@@ -4935,6 +5317,25 @@ components:
       properties:
         timeZone:
           $ref: "#/components/schemas/TimeZoneName"
+    OrphanHandling:
+      type: object
+      additionalProperties: false
+      description: What Lookout does with an orphaned client secret it finds.
+      required:
+        - handling
+      properties:
+        handling:
+          type: string
+          enum:
+            - delete
+            - report_only
+          description: |
+            `delete` deletes it from Entra, audits it and lists it in the
+            next digests, emailing no one at the time. `report_only` leaves
+            it in Entra, shows it as orphaned, audits it, emails its app
+            registration's Recipients once (Organization admins, for a
+            connection's app registration) and lists it in the next
+            digests.
     TeamDigest:
       type: object
       additionalProperties: false
@@ -5153,7 +5554,11 @@ components:
     ConnectionProblem:
       type: string
       nullable: true
-      description: Why an Entra connection doesn't work, or null if it does.
+      description: |
+        Why an Entra connection doesn't work, or null if it does.
+        `client_secret_unreadable` means Lookout can't decrypt the stored
+        client secret, so it didn't reach Entra at all; the message says
+        what to do, as the connection's `clientSecretUnreadable` does.
       enum:
         - invalid_secret
         - secret_expired
@@ -5161,6 +5566,7 @@ components:
         - app_not_found
         - consent_missing
         - unreachable
+        - client_secret_unreadable
         - failed
     EntraConnection:
       type: object
@@ -5465,6 +5871,8 @@ components:
           $ref: "#/components/schemas/EntraTenantSync"
         selfRotation:
           $ref: "#/components/schemas/SelfRotation"
+        signInApproval:
+          $ref: "#/components/schemas/SignInApproval"
         appRegistrationCount:
           type: integer
           minimum: 0
@@ -5472,6 +5880,50 @@ components:
         createdAt:
           type: string
           format: date-time
+    SignInApproval:
+      type: object
+      additionalProperties: false
+      description: |
+        Organization admins only; left out for other members. Whether the
+        Entra tenant has approved the deployment's sign-in app registration,
+        so that its people can sign in without an admin's approval, and the
+        link one of its admins opens to approve it.
+      required:
+        - status
+        - checkedAt
+        - signInClientId
+        - adminConsentUrl
+      properties:
+        status:
+          type: string
+          enum:
+            - approved
+            - not_approved
+            - unknown
+          description: |
+            `approved` if the Entra tenant has a service principal for the
+            sign-in app registration, `not_approved` if it has none, and
+            `unknown` until the worker checks, or when the Entra connection
+            can't read service principals, or the worker doesn't know the
+            sign-in client ID. The worker checks every few minutes, through
+            the Entra connection.
+        checkedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the worker last checked, or null if it hasn't.
+        signInClientId:
+          type: string
+          format: uuid
+          description: The client ID of the deployment's sign-in app registration (`LOOKOUT_SIGNIN_CLIENT_ID`). It isn't secret.
+        adminConsentUrl:
+          type: string
+          format: uri
+          description: |
+            Entra's admin-consent endpoint for this Entra tenant and the
+            sign-in app registration. An admin of the tenant opens it to
+            approve Lookout's sign-in for everyone there; Entra then returns
+            to GET /api/v1/auth/callback, the sign-in redirect URI.
     EntraTenantList:
       type: object
       additionalProperties: false
@@ -5555,6 +6007,7 @@ components:
         - endAt
         - managed
         - superseded
+        - orphaned
       properties:
         id:
           type: string
@@ -5588,6 +6041,13 @@ components:
             until it expires and is then cleaned up, so it's expected to
             expire and doesn't count towards `nextExpiryAt` or the master
             list's expiry filters.
+        orphaned:
+          type: boolean
+          description: |
+            Whether it's an orphaned client secret that Lookout found and
+            left in Entra: one Lookout created but never received the value
+            of, so nothing holds it. Lookout leaves one under Orphan
+            handling `report_only`, or while Entra won't delete it.
     Certificate:
       type: object
       additionalProperties: false
@@ -5992,13 +6452,76 @@ components:
         type: string
         minLength: 1
         maxLength: 254
+    RotationOverrides:
+      type: object
+      additionalProperties: false
+      required:
+        - overrides
+      properties:
+        overrides:
+          type: array
+          maxItems: 100000
+          items:
+            $ref: "#/components/schemas/RotationOverride"
+    RotationOverride:
+      type: object
+      additionalProperties: false
+      description: One value a Rotation binding or an app registration default sets for itself.
+      required:
+        - kind
+        - id
+        - appRegistrationId
+        - appRegistration
+        - keyVaultSecretName
+        - field
+        - days
+      properties:
+        kind:
+          type: string
+          enum:
+            - rotation_binding
+            - app_registration_default
+          x-enum-varnames:
+            - OverrideOfRotationBinding
+            - OverrideOfAppRegistrationDefault
+        id:
+          type: string
+          format: uuid
+          description: The Rotation binding's ID, or for an app registration default, its app registration's.
+        appRegistrationId:
+          type: string
+          format: uuid
+        appRegistration:
+          type: string
+          description: The app registration's display name.
+        keyVaultSecretName:
+          type: string
+          nullable: true
+          description: A Rotation binding's Key Vault secret name. Null for an app registration default.
+        field:
+          type: string
+          enum:
+            - lifetimeDays
+            - rotationThresholdDays
+            - headsUpOffsetDays
+            - deletionWarningOffsetDays
+          x-enum-varnames:
+            - OverrideFieldLifetime
+            - OverrideFieldRotationThreshold
+            - OverrideFieldHeadsUpOffset
+            - OverrideFieldDeletionWarningOffset
+          description: The value's field in `BindingOverrides`.
+        days:
+          type: integer
     BindingOverrides:
       type: object
       additionalProperties: false
       description: |
         The values a Rotation binding, or an app registration default, sets
-        for itself, in days. Null or missing takes the Organization default;
-        a Locked default can't be overridden.
+        for itself, in days. Null or missing takes the Organization default.
+        A Locked default can't be overridden: a value that differs from it
+        answers 422 `locked`, and one equal to it is accepted but not kept,
+        so a Locked value never comes back here.
       properties:
         lifetimeDays:
           type: integer
@@ -6663,6 +7186,7 @@ components:
         - id
         - eventKind
         - recipient
+        - reason
         - subject
         - status
         - attempts
@@ -6700,6 +7224,33 @@ components:
         recipient:
           type: string
           minLength: 1
+        reason:
+          type: string
+          nullable: true
+          description: |
+            Why the email went to the recipient, which its footer says too:
+            the first recipient path that reached them. `team_member`,
+            `team_owner`: a Team member, or Team owner, of the Team the event
+            names. `team_recipient`: an extra address in a Rotation
+            binding's Recipients. `subscription`: a matching Subscription,
+            their own or a Team's they're on; which, and what it matches,
+            isn't said, since a Subscription's rules belong to its owner.
+            `organization_admin`, `organization_digest`: an Organization
+            admin, or a member who chose the Organization digest.
+            `invitee`, `requester`, `test`: the address an Invitation
+            invites, the Account that made a Membership request, or the
+            address a test email went to. Null for emails recorded before
+            Lookout kept reasons.
+          enum:
+            - team_member
+            - team_owner
+            - team_recipient
+            - subscription
+            - organization_admin
+            - organization_digest
+            - invitee
+            - requester
+            - test
         subject:
           type: string
           description: Empty if Lookout couldn't render the email.
@@ -6790,7 +7341,12 @@ components:
         teamNamePattern:
           type: string
           maxLength: 100
-          description: The name of the Team that claims the app registration matches this, such as `payments-*`. Not with `teamIds`.
+          description: >-
+            The name of the Team that claimed the app registration when the
+            event happened matches this, such as `payments-*`. It's matched
+            against the Team's name when the email is delivered, so renaming
+            a Team changes what the pattern matches from then on. Not with
+            `teamIds`.
           example: payments-*
         appRegistrationIds:
           type: array

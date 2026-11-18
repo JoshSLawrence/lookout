@@ -34,7 +34,10 @@
 // The transitions:
 //
 //	active  → failing  MaxFailures rotations fail in a row, or one does with
-//	                   the current client secret within FailingWithin of expiry
+//	                   the current client secret within FailingWithin of
+//	                   expiry, or one is refused because something else
+//	                   wrote the Key Vault secret's latest version
+//	                   (checkVaultSecret)
 //	failing → active   a rotation succeeds
 //	any     → broken   a sync, or a cleanup run's re-read (Reread), no
 //	                   longer finds the current client secret in Entra
@@ -206,7 +209,27 @@ type AppBindings struct {
 // ForApp returns one of the Organization's app registrations' Rotation
 // bindings and app registration default. Any member may read them.
 func (s *Service) ForApp(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID) (AppBindings, error) {
-	app, err := appRegistration(ctx, s.q, m, appRegistrationID)
+	var out AppBindings
+	err := s.inSnapshot(ctx, func(q *dbq.Queries) error {
+		var err error
+		out, err = s.forApp(ctx, q, m, appRegistrationID)
+		return err
+	})
+	return out, err
+}
+
+// inSnapshot runs fn in a read-only transaction that reads one snapshot,
+// so that what it reads agrees: a binding's overrides and the Organization
+// defaults they resolve against are read as they were at one moment, and
+// a Lock that clears the overrides meanwhile never shows half done.
+func (s *Service) inSnapshot(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return fn(s.q.WithTx(tx))
+	})
+}
+
+func (s *Service) forApp(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID uuid.UUID) (AppBindings, error) {
+	app, err := appRegistration(ctx, q, m, appRegistrationID)
 	if err != nil {
 		return AppBindings{}, err
 	}
@@ -215,21 +238,21 @@ func (s *Service) ForApp(ctx context.Context, m tenancy.Membership, appRegistrat
 		if m.IsAdmin() {
 			out.CanManage = true
 		} else {
-			team, err := s.q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *app.TeamID})
+			team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *app.TeamID})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return AppBindings{}, fmt.Errorf("read the claiming Team: %w", err)
 			}
 			out.CanManage = err == nil && canManage(m, team.MyRole)
 		}
 	}
-	rows, err := s.q.ListBindingsOf(ctx, dbq.ListBindingsOfParams{OrganizationID: m.OrgID, AppRegistrationID: appRegistrationID})
+	rows, err := q.ListBindingsOf(ctx, dbq.ListBindingsOfParams{OrganizationID: m.OrgID, AppRegistrationID: appRegistrationID})
 	if err != nil {
 		return AppBindings{}, fmt.Errorf("list Rotation bindings: %w", err)
 	}
-	if out.Bindings, err = s.withClientSecrets(ctx, s.q, m, app, rows); err != nil {
+	if out.Bindings, err = s.withClientSecrets(ctx, q, m, app, rows); err != nil {
 		return AppBindings{}, err
 	}
-	d, err := s.q.GetAppRegistrationRotationDefault(ctx, dbq.GetAppRegistrationRotationDefaultParams{
+	d, err := q.GetAppRegistrationRotationDefault(ctx, dbq.GetAppRegistrationRotationDefaultParams{
 		OrganizationID: m.OrgID, AppRegistrationID: appRegistrationID,
 	})
 	switch {
@@ -295,7 +318,7 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 				b.Superseded = append(b.Superseded, mcs)
 			}
 		}
-		e, err := Effective(d.Defaults, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
+		e, err := rotationpolicy.Resolve(d.Defaults, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
 		var v rotationpolicy.Violations
 		switch {
 		case errors.As(err, &v):
@@ -363,7 +386,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return err
 		}
-		if err := s.resolve(ctx, q, m, app, c.overrides); err != nil {
+		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
 			return err
 		}
 		secret, err := q.GetClientSecretByID(ctx, dbq.GetClientSecretByIDParams{AppRegistrationID: app.ID, ID: n.ClientSecretID})
@@ -475,7 +498,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			// It moved meanwhile, unchecked; the person should look again.
 			return ErrBindingChanged
 		}
-		if err := s.resolve(ctx, q, m, app, c.overrides); err != nil {
+		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
 			return err
 		}
 		updated, err := q.UpdateBinding(ctx, dbq.UpdateBindingParams{
@@ -598,10 +621,10 @@ func (s *Service) SetDefault(ctx context.Context, m tenancy.Membership, appRegis
 		if err != nil && !isRotatableError(err) {
 			return err
 		}
-		if err := s.resolve(ctx, q, m, app, set.Overrides); err != nil {
+		o, err := s.resolve(ctx, q, m, app, set.Overrides)
+		if err != nil {
 			return err
 		}
-		o := set.Overrides
 		empty := vault == nil && len(recipients) == 0 && o == (rotationpolicy.Overrides{})
 		if empty {
 			if _, err := q.DeleteAppRegistrationRotationDefault(ctx, dbq.DeleteAppRegistrationRotationDefaultParams{
@@ -646,18 +669,28 @@ func isRotatableError(err error) bool {
 
 // get reads one binding as people see it.
 func (s *Service) get(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Binding, error) {
-	app, err := appRegistration(ctx, s.q, m, appRegistrationID)
+	var out Binding
+	err := s.inSnapshot(ctx, func(q *dbq.Queries) error {
+		var err error
+		out, err = s.getIn(ctx, q, m, appRegistrationID, bindingID)
+		return err
+	})
+	return out, err
+}
+
+func (s *Service) getIn(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Binding, error) {
+	app, err := appRegistration(ctx, q, m, appRegistrationID)
 	if err != nil {
 		return Binding{}, err
 	}
-	row, err := s.q.GetBinding(ctx, dbq.GetBindingParams{OrganizationID: m.OrgID, AppRegistrationID: appRegistrationID, ID: bindingID})
+	row, err := q.GetBinding(ctx, dbq.GetBindingParams{OrganizationID: m.OrgID, AppRegistrationID: appRegistrationID, ID: bindingID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Binding{}, ErrBindingNotFound
 	}
 	if err != nil {
 		return Binding{}, fmt.Errorf("read the Rotation binding: %w", err)
 	}
-	out, err := s.withClientSecrets(ctx, s.q, m, app, []dbq.RotationBinding{row})
+	out, err := s.withClientSecrets(ctx, q, m, app, []dbq.RotationBinding{row})
 	if err != nil {
 		return Binding{}, err
 	}
@@ -730,19 +763,23 @@ func lockManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, a
 }
 
 // resolve checks overrides against the Organization defaults and the
-// Entra tenant's policy, as they are under the Organization's lock. An
-// override of a Locked default is refused.
-func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, o rotationpolicy.Overrides) error {
+// Entra tenant's policy, as they are under the Organization's lock, and
+// returns the overrides to keep. An override of a Locked default is
+// refused, unless it equals the default, when it isn't kept: Lookout keeps
+// no override of a Locked default.
+func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, o rotationpolicy.Overrides) (rotationpolicy.Overrides, error) {
 	d, err := tenancy.LoadDefaults(ctx, q, m.OrgID)
 	if err != nil {
-		return err
+		return rotationpolicy.Overrides{}, err
 	}
 	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
 	if err != nil {
-		return fmt.Errorf("read the Entra tenant's policy: %w", err)
+		return rotationpolicy.Overrides{}, fmt.Errorf("read the Entra tenant's policy: %w", err)
 	}
-	_, err = rotationpolicy.Resolve(d.Defaults, o, tenantPolicy(pol.DisplayName, pol.PasswordLifetimeStatus, pol.PasswordLifetimeDays))
-	return err
+	if _, err := rotationpolicy.Resolve(d.Defaults, o, tenantPolicy(pol.DisplayName, pol.PasswordLifetimeStatus, pol.PasswordLifetimeDays)); err != nil {
+		return rotationpolicy.Overrides{}, err
+	}
+	return o.WithoutLocked(d.Defaults), nil
 }
 
 // precheck makes a real data-plane call to the vault with the Entra
@@ -775,16 +812,43 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 	if err != nil || !state.Exists {
 		return err
 	}
-	owner := strings.TrimSpace(state.Tags[azure.TagAppID])
-	switch {
-	case owner != "" && !strings.EqualFold(owner, app.AppID.String()):
+	if inUse := checkOwner(state, app.AppID); inUse != nil {
 		s.log.WarnContext(ctx, "refused to bind a Key Vault secret another app registration's rotation writes",
-			"organization_id", m.OrgID, "app_registration_id", app.ID, "vault", c.vault.String(), "secret_app_id", owner)
-		return &SecretInUseError{AppID: owner}
-	case owner == "" && !c.overwrite:
+			"organization_id", m.OrgID, "app_registration_id", app.ID, "vault", c.vault.String(), "secret_app_id", inUse.AppID)
+		return inUse
+	}
+	if strings.TrimSpace(state.Tags[azure.TagAppID]) == "" && !c.overwrite {
 		return ErrVaultSecretExists
 	}
 	return nil
+}
+
+// checkOwner is the overwrite-tag check, which every write to a Key Vault
+// secret must pass: creating or moving a binding (precheck), and each
+// rotation before it writes (checkVaultSecret). It refuses a Key Vault
+// secret whose latest version's lookout-app-id tag names another app
+// registration than appID, so Lookout never writes over that app
+// registration's credential. A latest version with no lookout-app-id tag
+// passes here: precheck asks the person to confirm overwriting it, and a
+// rotation refuses it once the binding has written to the Key Vault
+// secret.
+//
+// Anyone who may write to the vault sets its tags, so the error names the
+// other app registration only by an application ID the tag parses as,
+// never by the tag's text.
+func checkOwner(state azure.SecretState, appID uuid.UUID) *SecretInUseError {
+	if !state.Exists {
+		return nil
+	}
+	owner := strings.TrimSpace(state.Tags[azure.TagAppID])
+	if owner == "" || strings.EqualFold(owner, appID.String()) {
+		return nil
+	}
+	inUse := &SecretInUseError{}
+	if id, err := uuid.Parse(owner); err == nil {
+		inUse.AppID = id.String()
+	}
+	return inUse
 }
 
 // ErrVaultSecretExists means the Key Vault secret already exists and
@@ -797,12 +861,14 @@ var ErrVaultSecretExists = errors.New("the Key Vault secret already exists, and 
 // overwrite that app registration's credential.
 type SecretInUseError struct {
 	// AppID is the other app registration's application (client) ID, from
-	// the lookout-app-id tag.
+	// the lookout-app-id tag, or "" if the tag isn't one. It's never the
+	// tag's text, so responses and logs may include it.
 	AppID string
 }
 
+// Error says what a refusal for it records as its cause (refusal.cause).
 func (e *SecretInUseError) Error() string {
-	return "the Key Vault secret holds the client secret of app " + e.AppID
+	return (&refusal{appID: e.AppID}).cause().Error()
 }
 
 // queueRotation queues a rotation of a binding in tx. A rotation already

@@ -1,0 +1,11 @@
+# The smallest deployment: fake mode, with only the defaults' optional parts
+# (the NetworkPolicies), and email to a Mailpit, for the chart checks
+# (mise run lint:chart).
+config:
+  azure: fake
+  fakeMailSmtpAddr: mailpit.lookout.svc.cluster.local:1025
+secrets:
+  databaseUrl:
+    name: lookout
+  migrateDatabaseUrl:
+    name: lookout-migrate

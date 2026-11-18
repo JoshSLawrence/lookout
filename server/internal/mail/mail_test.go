@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -13,6 +15,9 @@ import (
 	"net/http/httptest"
 	"net/mail"
 	"net/textproto"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -73,14 +78,15 @@ func parts(t *testing.T, raw []byte) (*mail.Message, map[string]string) {
 }
 
 func TestCompose(t *testing.T) {
-	raw, err := lmail.Compose(conn.Sender, msg, time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC))
+	raw, err := lmail.Compose(conn, msg, time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
 	m, body := parts(t, raw)
-	if got := m.Header.Get("From"); got != "<lookout@contoso.example>" {
+	if got := m.Header.Get("From"); got != `"Lookout" <lookout@contoso.example>` {
 		t.Errorf("From = %q", got)
 	}
+	assertAutoReplyHeaders(t, m)
 	if got := m.Header.Get("To"); got != "<dana@fabrikam.example>" {
 		t.Errorf("To = %q", got)
 	}
@@ -104,7 +110,7 @@ func TestComposeUsesTheMessageID(t *testing.T) {
 	withID.ID = "delivery-0b6d5c1e-8f0e-4a39-9d0c-3f1f6a0c2b7d"
 	var ids []string
 	for range 2 {
-		raw, err := lmail.Compose(conn.Sender, withID, time.Now())
+		raw, err := lmail.Compose(conn, withID, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,14 +121,246 @@ func TestComposeUsesTheMessageID(t *testing.T) {
 		t.Errorf("Message-IDs = %q, want the same one from the ID", ids)
 	}
 	withID.ID = "bad>id"
-	if _, err := lmail.Compose(conn.Sender, withID, time.Now()); err == nil {
+	if _, err := lmail.Compose(conn, withID, time.Now()); err == nil {
 		t.Error("Compose accepted an ID that would break the Message-ID header")
+	}
+}
+
+// assertAutoReplyHeaders checks m asks for no automatic replies.
+func assertAutoReplyHeaders(t *testing.T, m *mail.Message) {
+	t.Helper()
+	if got := m.Header.Get("Auto-Submitted"); got != "auto-generated" {
+		t.Errorf("Auto-Submitted = %q, want auto-generated", got)
+	}
+	if got := m.Header.Get("X-Auto-Response-Suppress"); got != "OOF, AutoReply" {
+		t.Errorf("X-Auto-Response-Suppress = %q, want OOF, AutoReply", got)
+	}
+}
+
+// mark stands in for the brand mark: a few bytes that aren't text, and
+// enough of them to need more than one base64 line.
+var mark = bytes.Repeat([]byte{0x89, 'P', 'N', 'G', 0x00, 0xff, 0x10}, 30)
+
+var withMark = func() lmail.Message {
+	m := msg
+	m.Inline = []lmail.InlinePart{{ContentID: "lookout-mark", ContentType: "image/png", Filename: "lookout.png", Data: mark}}
+	return m
+}()
+
+// inlinePart is an inline part as read back from a composed message.
+type inlinePart struct {
+	header textproto.MIMEHeader
+	data   []byte
+}
+
+// relatedParts reads a composed multipart/related message: the text and
+// HTML of its multipart/alternative first part, and its inline parts.
+func relatedParts(t *testing.T, raw []byte) (*mail.Message, map[string]string, []inlinePart) {
+	t.Helper()
+	m, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("not an RFC 5322 message: %v\n%s", err, raw)
+	}
+	mediaType, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/related" || params["type"] != "multipart/alternative" {
+		t.Fatalf("Content-Type %q, want multipart/related of type multipart/alternative: %v", m.Header.Get("Content-Type"), err)
+	}
+	r := multipart.NewReader(m.Body, params["boundary"])
+	first, err := r.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	altType, altParams, err := mime.ParseMediaType(first.Header.Get("Content-Type"))
+	if err != nil || altType != "multipart/alternative" {
+		t.Fatalf("the first part's Content-Type = %q, want multipart/alternative: %v", first.Header.Get("Content-Type"), err)
+	}
+	body := map[string]string{}
+	var order []string
+	alt := multipart.NewReader(first, altParams["boundary"])
+	for {
+		p, err := alt.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ct, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		order = append(order, ct)
+		body[ct] = strings.ReplaceAll(string(b), "\r\n", "\n")
+	}
+	if strings.Join(order, ",") != "text/plain,text/html" {
+		t.Errorf("the alternative's parts = %v, want text then HTML", order)
+	}
+	var inline []inlinePart
+	for {
+		p, err := r.NextRawPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc, err := io.ReadAll(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Header.Get("Content-Transfer-Encoding") != "base64" {
+			t.Fatalf("inline part encoding = %q, want base64", p.Header.Get("Content-Transfer-Encoding"))
+		}
+		for line := range strings.SplitSeq(string(enc), "\r\n") {
+			if len(line) > 76 {
+				t.Errorf("a base64 line is %d characters long, over RFC 2045's 76", len(line))
+			}
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(string(enc), "\r\n", ""))
+		if err != nil {
+			t.Fatalf("inline part isn't base64: %v", err)
+		}
+		inline = append(inline, inlinePart{p.Header, data})
+	}
+	return m, body, inline
+}
+
+// assertMark checks the inline parts are just the brand mark.
+func assertMark(t *testing.T, inline []inlinePart) {
+	t.Helper()
+	if len(inline) != 1 {
+		t.Fatalf("inline parts = %d, want 1", len(inline))
+	}
+	h := inline[0].header
+	for name, want := range map[string]string{
+		"Content-Type": "image/png",
+		"Content-ID":   "<lookout-mark>",
+	} {
+		if got := h.Get(name); got != want {
+			t.Errorf("inline part %s = %q, want %q", name, got, want)
+		}
+	}
+	disposition, params, err := mime.ParseMediaType(h.Get("Content-Disposition"))
+	if err != nil || disposition != "inline" || params["filename"] != "lookout.png" {
+		t.Errorf("inline part Content-Disposition = %q, want inline, named lookout.png", h.Get("Content-Disposition"))
+	}
+	if !bytes.Equal(inline[0].data, mark) {
+		t.Error("the inline part's data isn't the mark's")
+	}
+}
+
+func TestComposeWithInlineParts(t *testing.T) {
+	raw, err := lmail.Compose(conn, withMark, time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, body, inline := relatedParts(t, raw)
+	if got := m.Header.Get("From"); got != `"Lookout" <lookout@contoso.example>` {
+		t.Errorf("From = %q", got)
+	}
+	assertAutoReplyHeaders(t, m)
+	if body["text/plain"] != msg.Text || body["text/html"] != msg.HTML {
+		t.Errorf("bodies = %q", body)
+	}
+	assertMark(t, inline)
+}
+
+// boundaryRE matches a multipart boundary parameter.
+var boundaryRE = regexp.MustCompile(`boundary="([^"]+)"`)
+
+// normalizeBoundaries replaces each random multipart boundary in raw with
+// a fixed one, so a composed message can be compared with a golden file.
+func normalizeBoundaries(raw []byte) []byte {
+	out := string(raw)
+	for i, m := range boundaryRE.FindAllStringSubmatch(out, -1) {
+		out = strings.ReplaceAll(out, m[1], fmt.Sprintf("BOUNDARY-%d", i+1))
+	}
+	return []byte(out)
+}
+
+var update = flag.Bool("update", false, "rewrite testdata from Compose")
+
+// TestComposeGolden compares Compose's output, byte for byte but for its
+// random boundaries, with testdata: without inline parts, the
+// multipart/alternative message; with the mark, the multipart/related one.
+// After changing Compose, run `go test ./internal/mail -update` and review
+// the diff.
+func TestComposeGolden(t *testing.T) {
+	testdata, err := os.OpenRoot("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testdata.Close() })
+	for name, m := range map[string]lmail.Message{"alternative.eml": msg, "related.eml": withMark} {
+		t.Run(name, func(t *testing.T) {
+			m.ID = "golden"
+			raw, err := lmail.Compose(conn, m, time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := normalizeBoundaries(raw)
+			path := filepath.Join("testdata", name)
+			if *update {
+				if err := testdata.WriteFile(name, got, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := testdata.ReadFile(name)
+			if err != nil {
+				t.Fatalf("%v: run `go test ./internal/mail -update` to write it", err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("Compose's output differs from %s: if the change is intended, run `go test ./internal/mail -update` and review the diff\ngot:\n%s", path, got)
+			}
+		})
+	}
+}
+
+func TestComposeDisplayName(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"", `"Lookout" <lookout@contoso.example>`},
+		{"  ", `"Lookout" <lookout@contoso.example>`},
+		{"Lookout (Contoso)", `"Lookout (Contoso)" <lookout@contoso.example>`},
+		{"Evil\r\nBcc: evil@example.com", `"Evil Bcc: evil@example.com" <lookout@contoso.example>`},
+		{"Lookout — Contoso", `=?utf-8?q?Lookout_=E2=80=94_Contoso?= <lookout@contoso.example>`},
+	} {
+		c := conn
+		c.DisplayName = tc.name
+		raw, err := lmail.Compose(c, msg, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ := parts(t, raw)
+		if got := m.Header.Get("From"); got != tc.want {
+			t.Errorf("display name %q: From = %q, want %q", tc.name, got, tc.want)
+		}
+		if m.Header.Get("Bcc") != "" {
+			t.Errorf("display name %q added a header", tc.name)
+		}
+	}
+}
+
+func TestComposeRejectsBadInlineParts(t *testing.T) {
+	for _, in := range []lmail.InlinePart{
+		{ContentID: "", ContentType: "image/png"},
+		{ContentID: "mark>\r\nBcc: x@y.example", ContentType: "image/png"},
+		{ContentID: "lookout-mark", ContentType: "png"},
+		{ContentID: "lookout-mark", ContentType: "image/png\r\nBcc: x@y.example"},
+		{ContentID: "lookout-mark", ContentType: "image/png", Filename: "mark\r\n.png"},
+	} {
+		m := msg
+		m.Inline = []lmail.InlinePart{in}
+		if _, err := lmail.Compose(conn, m, time.Now()); err == nil {
+			t.Errorf("Compose accepted the inline part %+v", in)
+		}
 	}
 }
 
 func TestComposeRejectsBadAddresses(t *testing.T) {
 	for _, to := range []string{"", "not an address", "Dana <dana@fabrikam.example>", "a@b.example\r\nBcc: x@y.example", "a@b.example, c@d.example"} {
-		if _, err := lmail.Compose(conn.Sender, lmail.Message{To: to}, time.Now()); err == nil {
+		if _, err := lmail.Compose(conn, lmail.Message{To: to}, time.Now()); err == nil {
 			t.Errorf("Compose to %q succeeded", to)
 		}
 	}
@@ -138,6 +376,8 @@ type fakeEntraAndGraph struct {
 	gotPath    string
 	gotAuth    string
 	tokenForms []string
+	// expiresIn is the tokens' lifetime in seconds; 0 means an hour.
+	expiresIn int
 }
 
 func (f *fakeEntraAndGraph) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +391,11 @@ func (f *fakeEntraAndGraph) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided.\r\nTrace ID: x"}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"access_token":"graph-access-token","token_type":"Bearer","expires_in":3600}`)
+		expiresIn := f.expiresIn
+		if expiresIn == 0 {
+			expiresIn = 3600
+		}
+		_, _ = fmt.Fprintf(w, `{"access_token":"graph-access-token","token_type":"Bearer","expires_in":%d}`, expiresIn)
 	case strings.HasSuffix(r.URL.Path, "/sendMail"):
 		f.gotPath = r.URL.EscapedPath()
 		f.gotAuth = r.Header.Get("Authorization")
@@ -208,6 +452,88 @@ func TestGraphSendsMIMEAsTheSender(t *testing.T) {
 	if body["text/html"] != msg.HTML {
 		t.Errorf("sent HTML = %q", body["text/html"])
 	}
+}
+
+// TestGraphCachesTokens: a run of emails through one connection asks
+// Entra for one token; a changed client secret, a token near its expiry
+// and a token Graph refuses (401) or that lacks a role (403) each get a
+// new one.
+func TestGraphCachesTokens(t *testing.T) {
+	f := &fakeEntraAndGraph{}
+	g := newGraph(t, f)
+	send := func(c lmail.Connection) {
+		t.Helper()
+		if err := g.Send(t.Context(), c, msg); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+	}
+	send(conn)
+	send(conn)
+	send(conn)
+	if len(f.tokenForms) != 1 {
+		t.Fatalf("three emails asked for %d tokens, want 1", len(f.tokenForms))
+	}
+
+	rotated := conn
+	rotated.ClientSecret = logging.Secret(canary + "-rotated")
+	send(rotated)
+	if len(f.tokenForms) != 2 {
+		t.Fatalf("a new client secret asked for %d tokens in all, want 2", len(f.tokenForms))
+	}
+
+	// Graph refuses the token: the next email gets a new one.
+	f.sendCode, f.sendBody = http.StatusUnauthorized, `{"error":{"code":"InvalidAuthenticationToken","message":"Access token has expired."}}`
+	if err := g.Send(t.Context(), conn, msg); err == nil {
+		t.Fatal("Send succeeded")
+	}
+	f.sendCode, f.sendBody = 0, ""
+	send(conn)
+	if len(f.tokenForms) != 3 {
+		t.Fatalf("after Graph refused a token, %d token requests in all, want 3", len(f.tokenForms))
+	}
+
+	// Graph forbids the send, as before an admin grants Mail.Send: once
+	// they have, the next email gets a new token, with the role, rather
+	// than reusing the one without it until it expires.
+	f.sendCode, f.sendBody = http.StatusForbidden, `{"error":{"code":"ErrorAccessDenied","message":"Access is denied."}}`
+	if err := g.Send(t.Context(), conn, msg); err == nil {
+		t.Fatal("Send succeeded")
+	}
+	f.sendCode, f.sendBody = 0, ""
+	send(conn)
+	if len(f.tokenForms) != 4 {
+		t.Fatalf("after Graph forbade a send, %d token requests in all, want 4", len(f.tokenForms))
+	}
+
+	// A token with less than five minutes left isn't reused.
+	short := &fakeEntraAndGraph{expiresIn: 240}
+	gs := newGraph(t, short)
+	for range 2 {
+		if err := gs.Send(t.Context(), conn, msg); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+	}
+	if len(short.tokenForms) != 2 {
+		t.Errorf("tokens about to expire were reused: %d token requests, want 2", len(short.tokenForms))
+	}
+}
+
+// TestGraphSendsTheMarkAndHeaders: the base64 MIME body sendMail gets has
+// the From display name, the auto-reply headers and the inline mark.
+func TestGraphSendsTheMarkAndHeaders(t *testing.T) {
+	f := &fakeEntraAndGraph{}
+	if err := newGraph(t, f).Send(t.Context(), conn, withMark); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	m, body, inline := relatedParts(t, f.sentMIME)
+	if got := m.Header.Get("From"); got != `"Lookout" <lookout@contoso.example>` {
+		t.Errorf("From = %q", got)
+	}
+	assertAutoReplyHeaders(t, m)
+	if body["text/html"] != msg.HTML {
+		t.Errorf("sent HTML = %q", body["text/html"])
+	}
+	assertMark(t, inline)
 }
 
 func TestGraphClassifiesFailures(t *testing.T) {
@@ -305,12 +631,16 @@ func smtpSink(t *testing.T) (string, <-chan string) {
 func TestFakeRelaysOverSMTPAndRecords(t *testing.T) {
 	addr, got := smtpSink(t)
 	f := &lmail.Fake{SMTPAddr: addr}
-	if err := f.Send(t.Context(), conn, msg); err != nil {
+	if err := f.Send(t.Context(), conn, withMark); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	select {
 	case data := <-got:
-		for _, want := range []string{"MAIL FROM:<lookout@contoso.example>", "RCPT TO:<dana@fabrikam.example>", "Content-Type: multipart/alternative"} {
+		for _, want := range []string{
+			"MAIL FROM:<lookout@contoso.example>", "RCPT TO:<dana@fabrikam.example>",
+			`From: "Lookout" <lookout@contoso.example>`, "Auto-Submitted: auto-generated",
+			"Content-Type: multipart/related", "Content-ID: <lookout-mark>",
+		} {
 			if !strings.Contains(data, want) {
 				t.Errorf("SMTP session lacks %q:\n%s", want, data)
 			}
@@ -318,9 +648,15 @@ func TestFakeRelaysOverSMTPAndRecords(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the SMTP server got nothing")
 	}
-	if sent := f.Sent(); len(sent) != 1 || sent[0].Message.To != msg.To {
-		t.Errorf("Sent = %+v", sent)
+	sent := f.Sent()
+	if len(sent) != 1 || sent[0].Message.To != msg.To {
+		t.Fatalf("Sent = %+v", sent)
 	}
+	if in := sent[0].Message.Inline; len(in) != 1 || in[0].ContentID != "lookout-mark" {
+		t.Errorf("Sent's inline parts = %+v, want the mark", in)
+	}
+	_, _, inline := relatedParts(t, sent[0].MIME)
+	assertMark(t, inline)
 }
 
 func TestFakeCanBeMadeToFail(t *testing.T) {
@@ -331,6 +667,9 @@ func TestFakeCanBeMadeToFail(t *testing.T) {
 	}
 	if len(f.Sent()) != 0 {
 		t.Error("a failed send was recorded")
+	}
+	if a := f.Attempted(); len(a) != 1 || a[0].Message.To != msg.To {
+		t.Errorf("Attempted = %+v, want the failed send", a)
 	}
 }
 
