@@ -33,16 +33,22 @@ type acquireWatchdog struct {
 	timeout time.Duration
 	errorf  func(format string, args ...any)
 
-	// lastRelease is when the pool last released a connection, in
-	// UnixNano, or 0 if it hasn't.
-	lastRelease atomic.Int64
+	// base is when the watchdog was made. Release times are kept as the
+	// monotonic time since, so a wall-clock step can't skew them.
+	base time.Time
+	// lastRelease maps each pool that uses this watchdog to when it last
+	// released a connection, as an *atomic.Int64 of nanoseconds since base,
+	// or 0 if it hasn't. Pools copied from the App pool's config, such as
+	// dbtest.OtherProcess, share the watchdog, so a release counts only for
+	// its own pool: another pool's progress mustn't hide a stuck one.
+	lastRelease sync.Map
 
 	mu   sync.Mutex
 	done bool
 }
 
 func newAcquireWatchdog(timeout time.Duration, errorf func(format string, args ...any)) *acquireWatchdog {
-	return &acquireWatchdog{timeout: timeout, errorf: errorf}
+	return &acquireWatchdog{timeout: timeout, errorf: errorf, base: time.Now()}
 }
 
 // stop stops reporting, once the test has ended.
@@ -57,19 +63,21 @@ type waitKey struct{}
 // wait is one Acquire's watch: what cancels it, and the timer that checks
 // on it.
 type wait struct {
-	start  time.Time
-	cancel context.CancelCauseFunc
-	mu     sync.Mutex
-	timer  *time.Timer
-	ended  bool
+	start time.Time
+	// released is the waiting pool's entry in lastRelease.
+	released *atomic.Int64
+	cancel   context.CancelCauseFunc
+	mu       sync.Mutex
+	timer    *time.Timer
+	ended    bool
 }
 
 // TraceAcquireStart implements pgxpool.AcquireTracer. pgxpool waits for a
 // connection under the context it returns, which the watchdog cancels once
 // the wait has lasted timeout with no connection released meanwhile.
-func (w *acquireWatchdog) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool, _ pgxpool.TraceAcquireStartData) context.Context {
+func (w *acquireWatchdog) TraceAcquireStart(ctx context.Context, pool *pgxpool.Pool, _ pgxpool.TraceAcquireStartData) context.Context {
 	ctx, cancel := context.WithCancelCause(ctx)
-	wt := &wait{start: time.Now(), cancel: cancel}
+	wt := &wait{start: time.Now(), released: w.released(pool), cancel: cancel}
 	wt.mu.Lock()
 	wt.timer = time.AfterFunc(w.timeout, func() { w.check(wt) })
 	wt.mu.Unlock()
@@ -87,8 +95,8 @@ func (w *acquireWatchdog) check(wt *wait) {
 		return
 	}
 	due := wt.start.Add(w.timeout)
-	if last := w.lastRelease.Load(); last != 0 {
-		if quiet := time.Unix(0, last).Add(w.timeout); quiet.After(due) {
+	if last := wt.released.Load(); last != 0 {
+		if quiet := w.base.Add(time.Duration(last)).Add(w.timeout); quiet.After(due) {
 			due = quiet
 		}
 	}
@@ -100,8 +108,15 @@ func (w *acquireWatchdog) check(wt *wait) {
 }
 
 // TraceRelease implements pgxpool.ReleaseTracer.
-func (w *acquireWatchdog) TraceRelease(*pgxpool.Pool, pgxpool.TraceReleaseData) {
-	w.lastRelease.Store(time.Now().UnixNano())
+func (w *acquireWatchdog) TraceRelease(pool *pgxpool.Pool, _ pgxpool.TraceReleaseData) {
+	// At least 1, as 0 means none yet.
+	w.released(pool).Store(max(int64(time.Since(w.base)), 1))
+}
+
+// released is pool's entry in lastRelease.
+func (w *acquireWatchdog) released(pool *pgxpool.Pool) *atomic.Int64 {
+	v, _ := w.lastRelease.LoadOrStore(pool, new(atomic.Int64))
+	return v.(*atomic.Int64)
 }
 
 // TraceAcquireEnd implements pgxpool.AcquireTracer. It runs on the

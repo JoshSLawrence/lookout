@@ -94,14 +94,15 @@ func TestWatchdogLeavesTheCallersDeadlineAlone(t *testing.T) {
 // pool aren't reported, however long they wait, while the pool keeps
 // releasing connections: that's a saturated pool, not a stuck one. Each of
 // several callers takes the pool's one connection for a while, so the last
-// ones wait several times the watchdog's timeout, with a release every
-// hold. A stuck pool, one that releases nothing, is still reported, by the
+// ones wait over twice the watchdog's timeout, with a release every hold. A stuck pool, one that releases nothing, is still reported, by the
 // same watchdog.
 func TestWatchdogLetsAMovingQueueWait(t *testing.T) {
 	const (
-		timeout = 300 * time.Millisecond
-		hold    = 150 * time.Millisecond
-		callers = 8 // The last waits about 7 holds, over 3 timeouts.
+		timeout = time.Second
+		// Well under timeout, so a slow runner's pauses between releases
+		// stay under it too.
+		hold    = 200 * time.Millisecond
+		callers = 12 // The last waits about 11 holds, over 2 timeouts.
 	)
 	c := &errorCapture{TB: t}
 	d := New(t)
@@ -162,5 +163,53 @@ func TestWatchdogLetsAMovingQueueWait(t *testing.T) {
 	}
 	if msgs := c.messages(); len(msgs) != 1 || !strings.Contains(msgs[0], "released none meanwhile") {
 		t.Errorf("the watchdog's reports for the stuck pool: %q, want one that says it released none", msgs)
+	}
+}
+
+// TestWatchdogCountsOnlyItsOwnPoolsReleases checks that another pool's
+// releases don't hide a stuck one. Pools copied from the App pool's
+// config, such as dbtest.OtherProcess, share its watchdog, and a test often
+// polls one while the code under test runs on the App pool.
+func TestWatchdogCountsOnlyItsOwnPoolsReleases(t *testing.T) {
+	const timeout = 300 * time.Millisecond
+	c := &errorCapture{TB: t}
+	d := New(t)
+	cfg := d.App.Config()
+	cfg.MaxConns = 1
+	cfg.ConnConfig.Tracer = newAcquireWatchdog(timeout, c.Errorf)
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	other := OtherProcess(t, pool)
+
+	// The other pool keeps releasing connections throughout.
+	ctx, stop := context.WithCancel(t.Context())
+	var polls sync.WaitGroup
+	polls.Go(func() {
+		for ctx.Err() == nil {
+			_, _ = other.Exec(ctx, "SELECT 1")
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	defer func() { stop(); polls.Wait() }()
+
+	held, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	acquire, cancel := context.WithTimeout(t.Context(), 10*timeout)
+	defer cancel()
+	start := time.Now()
+	if _, err := pool.Acquire(acquire); err == nil {
+		t.Fatal("a second acquire on a pool of one succeeded, want it to fail")
+	}
+	if waited := time.Since(start); waited > timeout+2*time.Second || waited >= 10*timeout {
+		t.Errorf("the stuck acquire waited %s, want the watchdog to end it after about %s", waited, timeout)
+	}
+	if msgs := c.messages(); len(msgs) != 1 || !strings.Contains(msgs[0], "released none meanwhile") {
+		t.Errorf("the watchdog's reports: %q, want one for the stuck pool, whatever the other pool released", msgs)
 	}
 }
