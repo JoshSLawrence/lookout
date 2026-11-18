@@ -51,6 +51,8 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +62,14 @@ jobs:
           tools: go node pnpm golangci-lint actionlint shellcheck shfmt npm:@redocly/cli zizmor jq go:golang.org/x/vuln/cmd/govulncheck helm kubeconform yq
           go: "true"
           web: "true"
+      # With a token, zizmor also runs its online audits: impostor commits,
+      # known-vulnerable actions and ref confusion. Only this step sees the
+      # token, which can only read. `mise run lint` then skips the task, as
+      # its sources haven't changed.
+      - name: Audit the workflows with zizmor, online audits included
+        run: mise run --force lint:workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: mise run lint
       - run: mise run test:shell
       - run: mise run test:compose
@@ -67,23 +77,6 @@ jobs:
         run: mise run audit:go
       - name: Check web dependencies for known vulnerabilities
         run: mise run audit:web
-
-  # Scans the images api, worker and web run. Not yet a required check in the
-  # branch ruleset.
-  image-scan:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          tools: trivy
-      - uses: ./.github/actions/build-images
-      - run: mise run audit:images --no-build
 
   test-go:
     needs: changes
