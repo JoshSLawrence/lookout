@@ -117,7 +117,7 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 		return failure(err, orgNotFoundMessage)
 	}
 	c, a, b := sum.ClientSecrets, sum.AppRegistrations, sum.RotationBindings
-	return api.GetAppRegistrationSummary200JSONResponse{
+	out := api.GetAppRegistrationSummary200JSONResponse{
 		ClientSecrets: api.ClientSecretCounts{
 			Total: c.Total, ExpiredUnmanaged: c.ExpiredUnmanaged, ExpiringUnmanaged: c.ExpiringUnmanaged,
 			UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned,
@@ -129,7 +129,25 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 		},
 		RotationBindings: api.RotationBindingCounts{Total: b.Total, Broken: b.Broken, Failing: b.Failing, Paused: b.Paused},
 		EntraTenants:     api.EntraTenantCounts{Total: sum.EntraTenants},
-	}, nil
+	}
+	// The connections are the Organization's, and only its Organization
+	// admins hear about them: anyone else gets none, whatever they ask.
+	if req.Params.IncludeConnections != nil && *req.Params.IncludeConnections && req.Params.TeamId == nil && m.IsAdmin() {
+		conns, err := s.Entra.Connections(ctx, m)
+		if err != nil {
+			return failure(err, orgNotFoundMessage)
+		}
+		out.Connections = &api.ConnectionCounts{
+			Total: conns.Total, WithProblems: conns.WithProblems, MailHasProblems: conns.MailHasProblems,
+		}
+		if f := conns.First; f != nil {
+			out.Connections.First = &api.ConnectionAttention{
+				Connection: api.ConnectionAttentionConnection(f.Connection), Name: f.Name,
+				Problem: api.ConnectionAttentionProblem(f.Problem), At: f.At,
+			}
+		}
+	}
+	return out, nil
 }
 
 // GetAppRegistration implements GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}.

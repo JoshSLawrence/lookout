@@ -175,6 +175,10 @@ export function summary(
     },
     rotationBindings: { total: 0, broken: 0, failing: 0, paused: 0, ...counts.rotationBindings },
     entraTenants: { total: 0, ...counts.entraTenants },
+    // Only an Organization admin's, when asked.
+    ...(counts.connections && {
+      connections: { total: 0, withProblems: 0, mailHasProblems: false, ...counts.connections },
+    }),
   };
 }
 

@@ -3,6 +3,7 @@ package entra
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -79,4 +80,79 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 		},
 		EntraTenants: int(r.EntraTenants),
 	}, nil
+}
+
+// ConnectionCounts is what's wrong with an Organization's Entra
+// connections and Mail connection now: the problems an Organization
+// admin's Organization digest lists (dbq.ListConnectionAttention defines
+// them), as of now, so a client secret that only expires soon isn't one.
+type ConnectionCounts struct {
+	// Total is the connections there are: an Entra connection for each
+	// Entra tenant, and the Mail connection if there is one.
+	Total int
+	// WithProblems is how many of them have at least one problem.
+	WithProblems int
+	// MailHasProblems is whether the Mail connection is one of them.
+	MailHasProblems bool
+	// First is the most severe problem, and of those the longest-standing,
+	// as the digest ranks them; nil if there's none.
+	First *ConnectionProblem
+}
+
+// ConnectionProblem is one problem with a connection.
+type ConnectionProblem struct {
+	// Connection is "entra" or "mail".
+	Connection string
+	// Name is the Entra tenant's display name for an Entra connection, and
+	// empty for the Mail connection.
+	Name string
+	// Problem is ListConnectionAttention's: sync_failed,
+	// write_insufficient, client_secret_unreadable, self_rotation_failing,
+	// client_secret_expired or orphaned_client_secret.
+	Problem string
+	// At is since when, or when the client secret expired.
+	At time.Time
+}
+
+// Connections is what's wrong with the Organization's connections now,
+// for the Overview. Only its Organization admins may see it; anyone else
+// is tenancy.ErrForbidden.
+func (s *Service) Connections(ctx context.Context, m tenancy.Membership) (ConnectionCounts, error) {
+	if !m.IsAdmin() {
+		return ConnectionCounts{}, tenancy.ErrForbidden
+	}
+	now := s.Now()
+	// Until now: what's wrong already, not what will be.
+	rows, err := s.q.ListConnectionAttention(ctx, dbq.ListConnectionAttentionParams{OrganizationID: m.OrgID, Now: now, Until: now})
+	if err != nil {
+		return ConnectionCounts{}, fmt.Errorf("list connection problems: %w", err)
+	}
+	total, err := s.q.CountConnections(ctx, m.OrgID)
+	if err != nil {
+		return ConnectionCounts{}, fmt.Errorf("count connections: %w", err)
+	}
+	out := ConnectionCounts{Total: int(total)}
+	// Each Entra connection is its Entra tenant's; there's one Mail
+	// connection.
+	seen := map[string]bool{}
+	for _, r := range rows {
+		key := r.Connection
+		if r.Connection == "entra" && r.TenantID != nil {
+			key += ":" + r.TenantID.String()
+		}
+		if !seen[key] {
+			seen[key] = true
+			out.WithProblems++
+		}
+		out.MailHasProblems = out.MailHasProblems || r.Connection == "mail"
+	}
+	// The rows come most severe first, then longest-standing.
+	if len(rows) > 0 {
+		r := rows[0]
+		out.First = &ConnectionProblem{Connection: r.Connection, Name: r.Name, Problem: r.Problem, At: r.At}
+		if r.Connection == "mail" {
+			out.First.Name = ""
+		}
+	}
+	return out, nil
 }

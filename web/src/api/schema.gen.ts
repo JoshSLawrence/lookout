@@ -1320,6 +1320,12 @@ export interface paths {
          *     Rotation bindings and the orphaned client secrets, they are what a
          *     Digest's Needs attention lists for the same app registrations and
          *     horizon. Certificates aren't counted.
+         *
+         *     With `includeConnections`, an Organization admin's count of the
+         *     whole Organization also has `connections`: what's wrong with its
+         *     Entra connections and Mail connection now, as an Organization
+         *     admin's Organization digest lists it. Anyone else, and any count of
+         *     a Team, never has it, whatever they ask.
          */
         get: operations["getAppRegistrationSummary"];
         put?: never;
@@ -3302,6 +3308,46 @@ export interface components {
             appRegistrations: components["schemas"]["AppRegistrationCounts"];
             rotationBindings: components["schemas"]["RotationBindingCounts"];
             entraTenants: components["schemas"]["EntraTenantCounts"];
+            connections?: components["schemas"]["ConnectionCounts"];
+        };
+        /**
+         * @description What's wrong with the Organization's Entra connections and Mail
+         *     connection now, for its Organization admins. The problems are those
+         *     an Organization admin's Organization digest lists, as of now: an
+         *     Entra tenant whose last sync failed, or whose Entra connection's
+         *     Write mode is Insufficient; a connection whose client secret
+         *     Lookout can't read, whose self-rotation is failing, or whose client
+         *     secret has expired; and an orphaned client secret still on a
+         *     connection's app registration in Entra. One that only expires soon
+         *     isn't counted.
+         */
+        ConnectionCounts: {
+            /** @description The connections there are, an Entra connection for each Entra tenant and the Mail connection if there is one. */
+            total: number;
+            /** @description Of `total`, those with at least one problem. */
+            withProblems: number;
+            /** @description Whether the Mail connection is one of `withProblems`. */
+            mailHasProblems: boolean;
+            first?: components["schemas"]["ConnectionAttention"];
+        };
+        /**
+         * @description The most severe problem, and of those the longest-standing, as the
+         *     digest ranks them: anything that stops a connection syncing,
+         *     writing, authenticating or rotating comes before an orphaned client
+         *     secret. Absent when there's none.
+         */
+        ConnectionAttention: {
+            /** @enum {string} */
+            connection: "entra" | "mail";
+            /** @description The Entra tenant's display name for an Entra connection, and empty for the Mail connection. */
+            name: string;
+            /** @enum {string} */
+            problem: "sync_failed" | "write_insufficient" | "client_secret_unreadable" | "self_rotation_failing" | "client_secret_expired" | "orphaned_client_secret";
+            /**
+             * Format: date-time
+             * @description Since when, or, for an expired client secret, when it expired.
+             */
+            at: string;
         };
         ClientSecretCounts: {
             /**
@@ -6023,6 +6069,11 @@ export interface operations {
                 teamId?: string;
                 /** @description How many days ahead a client secret counts as expiring. */
                 expiringWithinDays?: number;
+                /**
+                 * @description Count the connections' problems too, in `connections`. Only for
+                 *     an Organization admin, without `teamId`; ignored otherwise.
+                 */
+                includeConnections?: boolean;
             };
             header?: never;
             path: {

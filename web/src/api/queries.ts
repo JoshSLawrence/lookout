@@ -834,16 +834,29 @@ export const expiringWithinDays = 30;
  * the app registrations the Team claims: client secrets, app registrations
  * and Rotation bindings, with expiring meaning within expiringWithinDays.
  * Its key is under app-registrations, so whatever refreshes the master
- * list's counts refreshes it too.
+ * list's counts refreshes it too. With includeConnections, which only an
+ * Organization admin's Overview asks for, it also counts what's wrong with
+ * the connections; the server never says for anyone else.
  */
-export const appRegistrationSummaryQuery = (orgSlug: string, { teamId }: { teamId?: string }) =>
+export const appRegistrationSummaryQuery = (
+  orgSlug: string,
+  { teamId, includeConnections = false }: { teamId?: string; includeConnections?: boolean },
+) =>
   queryOptions({
-    queryKey: ["orgs", orgSlug, "app-registrations", "summary", { teamId }],
+    queryKey: ["orgs", orgSlug, "app-registrations", "summary", { teamId, includeConnections }],
     queryFn: async () =>
       unwrap(
         "Counting what needs attention",
         await api.GET("/api/v1/orgs/{orgSlug}/app-registration-summary", {
-          params: { path: { orgSlug }, query: { teamId, expiringWithinDays } },
+          params: {
+            path: { orgSlug },
+            // Left out unless asked, so a member's request doesn't name it.
+            query: {
+              teamId,
+              expiringWithinDays,
+              ...(includeConnections && { includeConnections }),
+            },
+          },
         }),
       ),
     retry: retryTransient,
