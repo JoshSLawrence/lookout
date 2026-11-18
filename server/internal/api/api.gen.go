@@ -883,6 +883,30 @@ func (e ShowFakeSignInPageParamsCodeChallengeMethod) Valid() bool {
 	}
 }
 
+// Defines values for ListAppRegistrationsParamsBindingState.
+const (
+	BindingStateFilterAttention ListAppRegistrationsParamsBindingState = "attention"
+	BindingStateFilterBroken    ListAppRegistrationsParamsBindingState = "broken"
+	BindingStateFilterFailing   ListAppRegistrationsParamsBindingState = "failing"
+	BindingStateFilterPaused    ListAppRegistrationsParamsBindingState = "paused"
+)
+
+// Valid indicates whether the value is a known member of the ListAppRegistrationsParamsBindingState enum.
+func (e ListAppRegistrationsParamsBindingState) Valid() bool {
+	switch e {
+	case BindingStateFilterAttention:
+		return true
+	case BindingStateFilterBroken:
+		return true
+	case BindingStateFilterFailing:
+		return true
+	case BindingStateFilterPaused:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListAppRegistrationsParamsSort.
 const (
 	ClientSecretCount ListAppRegistrationsParamsSort = "clientSecretCount"
@@ -3293,6 +3317,29 @@ type ListAppRegistrationsParams struct {
 	// HasOrphanedClientSecrets Only app registrations with (true), or without (false), an orphaned client secret that Lookout found and left in Entra (`orphaned` on the client secret).
 	HasOrphanedClientSecrets *bool `form:"hasOrphanedClientSecrets,omitempty" json:"hasOrphanedClientSecrets,omitempty"`
 
+	// HasExpiredUnmanagedClientSecrets Only app registrations with (true), or without (false), an
+	// expired client secret: an unmanaged one, not superseded or
+	// orphaned, whose expiry is at or before now, on an app
+	// registration that still exists in Entra and isn't an Entra
+	// connection's or the Mail connection's. With `true`, it keeps
+	// exactly the app registrations the summary's
+	// `appRegistrations.withExpiredUnmanaged` counts.
+	HasExpiredUnmanagedClientSecrets *bool `form:"hasExpiredUnmanagedClientSecrets,omitempty" json:"hasExpiredUnmanagedClientSecrets,omitempty"`
+
+	// UnmanagedExpiringWithinDays Only app registrations with an unmanaged client secret, not
+	// superseded or orphaned, that hasn't expired yet but will within
+	// this many days, on an app registration that still exists in
+	// Entra and isn't an Entra connection's or the Mail connection's.
+	// It keeps exactly the app registrations the summary's
+	// `appRegistrations.withExpiringUnmanaged` counts for the same
+	// `expiringWithinDays`.
+	UnmanagedExpiringWithinDays *int `form:"unmanagedExpiringWithinDays,omitempty" json:"unmanagedExpiringWithinDays,omitempty"`
+
+	// BindingState Only app registrations with a Rotation binding in this state:
+	// Broken, failing or paused, or any of the three (`attention`),
+	// the states the summary's `rotationBindings` counts.
+	BindingState *ListAppRegistrationsParamsBindingState `form:"bindingState,omitempty" json:"bindingState,omitempty"`
+
 	// WriteAccess Only app registrations whose client secrets Lookout can (true),
 	// or can't (false), rotate: see `writeAccess` on each. In an
 	// Owned-only Entra tenant, that's whether Lookout is one of its
@@ -3315,6 +3362,9 @@ type ListAppRegistrationsParams struct {
 	// Limit How many app registrations to return.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// ListAppRegistrationsParamsBindingState defines parameters for ListAppRegistrations.
+type ListAppRegistrationsParamsBindingState string
 
 // ListAppRegistrationsParamsSort defines parameters for ListAppRegistrations.
 type ListAppRegistrationsParamsSort string
@@ -4577,6 +4627,45 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasOrphanedClientSecrets"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasOrphanedClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasExpiredUnmanagedClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasExpiredUnmanagedClientSecrets", r.URL.Query(), &params.HasExpiredUnmanagedClientSecrets, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasExpiredUnmanagedClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasExpiredUnmanagedClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "unmanagedExpiringWithinDays" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "unmanagedExpiringWithinDays", r.URL.Query(), &params.UnmanagedExpiringWithinDays, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "unmanagedExpiringWithinDays"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "unmanagedExpiringWithinDays", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "bindingState" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "bindingState", r.URL.Query(), &params.BindingState, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "bindingState"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingState", Err: err})
 		}
 		return
 	}

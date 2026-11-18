@@ -19,7 +19,7 @@ import (
 func TestDigestTemplates(t *testing.T) {
 	end := time.Date(2026, 11, 16, 13, 0, 0, 0, time.UTC)
 	const activity = "https://lookout.contoso.example/o/contoso/teams/1?tab=activity"
-	const expired = "https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasExpiredClientSecrets=true"
+	const expired = "https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasExpiredUnmanagedClientSecrets=true"
 	data := DigestData{
 		OrganizationName: "Contoso", TeamName: "Pay<ments>", Cadence: "weekly", TimeZone: "America/New_York",
 		PeriodStart: end.Add(-7 * 24 * time.Hour), PeriodEnd: end, NextDigestAt: end.Add(7 * 24 * time.Hour),

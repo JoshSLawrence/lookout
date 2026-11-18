@@ -486,14 +486,29 @@ func TestTeamDigestContents(t *testing.T) {
 	for _, c := range d.Since.Counts {
 		want := activity + "&" + periodQuery(d, actions[c.Label])
 		if c.Label == "Expired client secrets" {
-			want = h.base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry&teamId=" + payments.String()
+			want = h.base + "/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry&teamId=" + payments.String()
 		}
 		if c.URL != want {
 			t.Errorf("%s links to %q, want %q", c.Label, c.URL, want)
 		}
 	}
+	// Coming up, scheduled rotations and cleanups link to the Team's
+	// managed app registrations with a client secret expiring by the last
+	// of them, and unmanaged client secrets expiring to those with one
+	// such client secret, ci, which expires within a day.
 	for _, c := range d.Upcoming.Counts {
-		if !strings.Contains(c.URL, "teamId="+payments.String()) || !strings.Contains(c.URL, "expiringWithinDays=") {
+		u, err := url.Parse(c.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		ok := q.Get("teamId") == payments.String() && q.Get("sort") == "nextExpiry"
+		if c.Label == "Unmanaged client secrets expiring" {
+			ok = ok && q.Get("unmanagedExpiringWithinDays") == "1" && len(q) == 3
+		} else {
+			ok = ok && q.Get("expiringWithinDays") != "" && q.Get("managed") == "true" && len(q) == 4
+		}
+		if !ok {
 			t.Errorf("%s links to %q", c.Label, c.URL)
 		}
 	}
@@ -780,7 +795,7 @@ func TestOrganizationDigestContents(t *testing.T) {
 	}
 	// Only expiries, across Teams and none: the master list of app
 	// registrations with expired client secrets, for any Team.
-	if u := d.Since.ListURL; !strings.Contains(u, "hasExpiredClientSecrets=true") || strings.Contains(u, "teamId") {
+	if u := d.Since.ListURL; !strings.Contains(u, "hasExpiredUnmanagedClientSecrets=true") || strings.Contains(u, "teamId") {
 		t.Errorf("since the last digest links to %q", u)
 	}
 	// The unclaimed Data Export's client secret expires before the next

@@ -543,6 +543,98 @@ describe("the master list", () => {
     expect(screen.getByRole("combobox", { name: "Orphaned client secrets" })).toHaveValue("no");
   });
 
+  it("shows the Overview's filters from a link as chips, each removable", async () => {
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp(
+      "/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true&unmanagedExpiringWithinDays=30&bindingState=attention&sort=nextExpiry",
+    );
+    const chips = await screen.findByRole("list", { name: "Active filters" });
+    expect(
+      within(chips)
+        .getAllByRole("listitem")
+        .map((c) => c.textContent),
+    ).toEqual([
+      "Has expired unmanaged client secrets",
+      "Unmanaged expiring within 30 days",
+      "Bindings needing attention",
+    ]);
+    expect(Object.fromEntries(asked[0] ?? [])).toMatchObject({
+      hasExpiredUnmanagedClientSecrets: "true",
+      unmanagedExpiringWithinDays: "30",
+      bindingState: "attention",
+    });
+    // More filters opens by itself, showing them.
+    expect(screen.getByRole("button", { name: "More filters" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("combobox", { name: "Expired unmanaged client secrets" })).toHaveValue(
+      "yes",
+    );
+    expect(screen.getByRole("spinbutton", { name: "Unmanaged expiring within, days" })).toHaveValue(
+      30,
+    );
+    expect(screen.getByRole("combobox", { name: "Rotation bindings" })).toHaveValue("attention");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove filter: Bindings needing attention" }),
+    );
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("bindingState");
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove filter: Unmanaged expiring within 30 days" }),
+    );
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("unmanagedExpiringWithinDays");
+    });
+    expect(window.location.search).toContain("hasExpiredUnmanagedClientSecrets=true");
+    await waitFor(() => {
+      expect(Object.fromEntries(asked.at(-1) ?? [])).not.toHaveProperty("bindingState");
+    });
+  });
+
+  it("names each Rotation binding state, and filters by one from More filters", async () => {
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp("/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=false");
+    const chips = await screen.findByRole("list", { name: "Active filters" });
+    expect(within(chips).getByRole("listitem")).toHaveTextContent(
+      "No expired unmanaged client secrets",
+    );
+    for (const [state, chip] of [
+      ["broken", "Broken bindings"],
+      ["failing", "Failing bindings"],
+      ["paused", "Paused bindings"],
+    ] as const) {
+      await userEvent.selectOptions(
+        screen.getByRole("combobox", { name: "Rotation bindings" }),
+        state,
+      );
+      await waitFor(() => {
+        expect(asked.at(-1)?.get("bindingState")).toBe(state);
+      });
+      expect(
+        within(screen.getByRole("list", { name: "Active filters" })).getByText(chip),
+      ).toBeVisible();
+    }
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Rotation bindings" }), "");
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("bindingState");
+    });
+  });
+
   it("says when there are none yet, and when none match the filters", async () => {
     useOrg();
     server.use(handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }));

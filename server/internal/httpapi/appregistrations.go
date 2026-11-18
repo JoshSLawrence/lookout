@@ -34,18 +34,23 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 		Size: entra.DefaultPageSize,
 		Sort: entra.SortName,
 		Filter: entra.Filter{
-			EntraTenantID:             p.EntraTenantId,
-			TeamID:                    p.TeamId,
-			Claimed:                   p.Claimed,
-			Managed:                   p.Managed,
-			HasUnmanagedClientSecrets: p.HasUnmanagedClientSecrets,
-			MinClientSecrets:          p.MinClientSecrets,
-			MaxClientSecrets:          p.MaxClientSecrets,
-			ExpiringWithinDays:        p.ExpiringWithinDays,
-			HasExpiredClientSecrets:   p.HasExpiredClientSecrets,
-			HasOrphanedClientSecrets:  p.HasOrphanedClientSecrets,
-			WriteAccess:               p.WriteAccess,
+			EntraTenantID:                    p.EntraTenantId,
+			TeamID:                           p.TeamId,
+			Claimed:                          p.Claimed,
+			Managed:                          p.Managed,
+			HasUnmanagedClientSecrets:        p.HasUnmanagedClientSecrets,
+			MinClientSecrets:                 p.MinClientSecrets,
+			MaxClientSecrets:                 p.MaxClientSecrets,
+			ExpiringWithinDays:               p.ExpiringWithinDays,
+			HasExpiredClientSecrets:          p.HasExpiredClientSecrets,
+			HasOrphanedClientSecrets:         p.HasOrphanedClientSecrets,
+			WriteAccess:                      p.WriteAccess,
+			HasExpiredUnmanagedClientSecrets: p.HasExpiredUnmanagedClientSecrets,
+			UnmanagedExpiringWithinDays:      p.UnmanagedExpiringWithinDays,
 		},
+	}
+	if p.BindingState != nil {
+		o.Filter.BindingState = entra.BindingState(*p.BindingState)
 	}
 	if p.Limit != nil {
 		o.Size = *p.Limit

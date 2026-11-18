@@ -14,6 +14,7 @@ const yesNoKeys = [
   "hasUnmanagedClientSecrets",
   "hasExpiredClientSecrets",
   "hasOrphanedClientSecrets",
+  "hasExpiredUnmanagedClientSecrets",
   "writeAccess",
 ] as const;
 
@@ -21,9 +22,20 @@ const numberKeys = {
   minClientSecrets: [0, 10000],
   maxClientSecrets: [0, 10000],
   expiringWithinDays: [1, 3650],
+  unmanagedExpiringWithinDays: [1, 3650],
 } as const;
 
 const sorts = new Set(["name", "nextExpiry", "clientSecretCount"]);
+
+type BindingStateFilter = NonNullable<MasterListSearch["bindingState"]>;
+
+/** The Rotation binding states the master list filters by. */
+export const bindingStates: readonly BindingStateFilter[] = [
+  "attention",
+  "broken",
+  "failing",
+  "paused",
+];
 
 function asUUID(v: unknown): string | undefined {
   return typeof v === "string" && uuidPattern.test(v) ? v.toLowerCase() : undefined;
@@ -66,6 +78,8 @@ export function validateMasterListSearch(search: Record<string, unknown>): Maste
     const v = asInteger(search[key], min, max);
     if (v !== undefined) out[key] = v;
   }
+  const state = bindingStates.find((s) => s === search.bindingState);
+  if (state) out.bindingState = state;
   if (typeof search.sort === "string" && sorts.has(search.sort) && search.sort !== "name") {
     out.sort = search.sort as MasterListSearch["sort"];
   }

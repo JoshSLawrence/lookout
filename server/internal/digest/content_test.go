@@ -58,7 +58,9 @@ func TestOrphanKeys(t *testing.T) {
 // the count's action and exactly the period, whatever the reader's time
 // zone; both to the master list for expiries, which the audit log doesn't
 // record; a plain member's to the master list, filtered as closely as
-// fits. A Team digest's link to see everything is its unfiltered Activity.
+// fits: expiries to app registrations with an expired client secret, and
+// Broken and paused bindings to those with one in that state. A Team
+// digest's link to see everything is its unfiltered Activity.
 func TestSinceLinks(t *testing.T) {
 	const base = "https://lookout.contoso.example"
 	s := &Scheduler{baseURL: base}
@@ -72,7 +74,7 @@ func TestSinceLinks(t *testing.T) {
 	teamDigest := period(target{orgSlug: "contoso", teamID: &team, teamName: "Payments"})
 	admin := period(target{orgSlug: "contoso", admin: true})
 	member := period(target{orgSlug: "contoso"})
-	rotations, failures, expired := sinceKinds[0], sinceKinds[2], sinceKinds[3]
+	rotations, failures, expired, broken, paused := sinceKinds[0], sinceKinds[2], sinceKinds[3], sinceKinds[4], sinceKinds[5]
 	activity := base + "/o/contoso/teams/" + team.String() + "?tab=activity"
 	for _, c := range []struct {
 		what string
@@ -82,13 +84,20 @@ func TestSinceLinks(t *testing.T) {
 		{"a Team digest's rotations", s.sinceCountURL(teamDigest, rotations), activity + "&action=rotation_binding.rotated&" + exactly},
 		{"a Team digest's rotation failures", s.sinceCountURL(teamDigest, failures), activity + "&action=rotation_binding.rotation_failed&" + exactly},
 		{"a Team digest's expiries", s.sinceCountURL(teamDigest, expired),
-			base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry&teamId=" + team.String()},
+			base + "/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry&teamId=" + team.String()},
 		{"an admin's rotations", s.sinceCountURL(admin, rotations),
 			base + "/o/contoso/audit?action=rotation_binding.rotated&" + exactly},
 		{"an admin's expiries", s.sinceCountURL(admin, expired),
-			base + "/o/contoso/app-registrations?hasExpiredClientSecrets=true&sort=nextExpiry"},
+			base + "/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry"},
 		{"a member's rotations", s.sinceCountURL(member, rotations),
 			base + "/o/contoso/app-registrations?managed=true&sort=nextExpiry"},
+		{"a member's rotation failures", s.sinceCountURL(member, failures),
+			base + "/o/contoso/app-registrations?managed=true&sort=nextExpiry"},
+		{"a member's Broken bindings", s.sinceCountURL(member, broken),
+			base + "/o/contoso/app-registrations?bindingState=broken&sort=nextExpiry"},
+		{"a member's bindings paused, deleted in Entra", s.sinceCountURL(member, paused),
+			base + "/o/contoso/app-registrations?bindingState=paused&sort=nextExpiry"},
+		{"a Team digest's Broken bindings", s.sinceCountURL(teamDigest, broken), activity + "&action=rotation_binding.broken&" + exactly},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: links to %q, want %q", c.what, c.got, c.want)
@@ -99,6 +108,10 @@ func TestSinceLinks(t *testing.T) {
 	}
 	if got, label := s.sinceListURL(admin, nil, nil, false); got != base+"/o/contoso/audit?"+exactly || label != "See the audit log" {
 		t.Errorf("an admin sees everything at %q, %q", got, label)
+	}
+	onlyExpired := []notify.DigestCount{{Label: expiredCount, Count: 2}}
+	if got, _ := s.sinceListURL(member, onlyExpired, nil, true); got != base+"/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry" {
+		t.Errorf("a member sees only expiries at %q", got)
 	}
 }
 

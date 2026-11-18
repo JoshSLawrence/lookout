@@ -166,6 +166,10 @@ func TestMasterListPerformance(t *testing.T) {
 		{"expiring within 30 days", entra.ListOptions{Filter: entra.Filter{ExpiringWithinDays: &days}}, false},
 		{"has expired client secrets", entra.ListOptions{Filter: entra.Filter{HasExpiredClientSecrets: &yes}}, false},
 		{"has no expired client secrets", entra.ListOptions{Filter: entra.Filter{HasExpiredClientSecrets: &no}}, false},
+		{"has expired unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasExpiredUnmanagedClientSecrets: &yes}}, false},
+		{"has no expired unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasExpiredUnmanagedClientSecrets: &no}}, false},
+		{"unmanaged expiring within 30 days", entra.ListOptions{Filter: entra.Filter{UnmanagedExpiringWithinDays: &days}}, false},
+		{"bindings needing attention", entra.ListOptions{Filter: entra.Filter{BindingState: entra.BindingStateAttention}}, false},
 		{"no write access", entra.ListOptions{Filter: entra.Filter{WriteAccess: &no}}, true},
 		{"combined, by next expiry", entra.ListOptions{Sort: entra.SortNextExpiry, Filter: entra.Filter{
 			ExpiringWithinDays: &days, WriteAccess: &yes, HasUnmanagedClientSecrets: &yes, Name: "a",

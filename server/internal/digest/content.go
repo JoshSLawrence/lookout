@@ -35,9 +35,13 @@ type sinceKind struct {
 }
 
 var (
-	managedApps  = url.Values{"managed": {"true"}}
-	expiredApps  = url.Values{"hasExpiredClientSecrets": {"true"}}
+	managedApps = url.Values{"managed": {"true"}}
+	// expiredApps are those with an unmanaged client secret that has
+	// expired, as Needs attention and the Overview count them.
+	expiredApps  = url.Values{"hasExpiredUnmanagedClientSecrets": {"true"}}
 	orphanedApps = url.Values{"hasOrphanedClientSecrets": {"true"}}
+	brokenApps   = url.Values{"bindingState": {"broken"}}
+	pausedApps   = url.Values{"bindingState": {"paused"}}
 )
 
 var sinceKinds = []sinceKind{
@@ -46,8 +50,12 @@ var sinceKinds = []sinceKind{
 	{notify.KindRotationFailed, "Rotation failures", audit.RotationFailed, managedApps},
 	// Expiries aren't audited.
 	{notify.KindExpired, expiredCount, "", expiredApps},
-	{notify.KindBrokenBinding, "Broken bindings", audit.BindingBroken, managedApps},
-	{notify.KindDeletedInEntra, "Deleted in Entra", audit.BindingPaused, managedApps},
+	// A rotation failure doesn't make a binding failing until they repeat,
+	// so rotation failures link to every managed app registration; a
+	// Broken or paused binding stays so until someone repairs or restores
+	// it.
+	{notify.KindBrokenBinding, "Broken bindings", audit.BindingBroken, brokenApps},
+	{notify.KindDeletedInEntra, "Deleted in Entra", audit.BindingPaused, pausedApps},
 	{notify.KindOrphanReported, orphanedCount, audit.OrphanReported, orphanedApps},
 	// Deleted orphans are gone: no filter of the master list finds them.
 	{notify.KindOrphanDeleted, "Orphaned client secrets deleted", audit.OrphanDeleted, nil},
@@ -61,14 +69,18 @@ const expiredCount = "Expired client secrets"
 
 // The kinds of thing "Coming up before the next digest" counts, and the
 // master list filter each count links to, with the days until the last of
-// them expires.
+// them expires as the filter named within.
 var upcomingCounts = []struct {
 	count  string
 	filter url.Values
+	within string
 }{
-	{"Scheduled rotations", managedApps},
-	{"Cleanups", managedApps},
-	{"Unmanaged client secrets expiring", url.Values{"hasUnmanagedClientSecrets": {"true"}}},
+	{"Scheduled rotations", managedApps, "expiringWithinDays"},
+	{"Cleanups", managedApps, "expiringWithinDays"},
+	// The unmanaged client secrets themselves, as ListUpcomingExpiries
+	// counts them, rather than app registrations with an unmanaged client
+	// secret and some client secret expiring.
+	{"Unmanaged client secrets expiring", nil, "unmanagedExpiringWithinDays"},
 }
 
 // build gathers what t's digest says, as of now, through q.
@@ -408,7 +420,7 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 	filters := url.Values{}
 	switch {
 	case expired > 0 && len(counts) == 1:
-		filters.Set("hasExpiredClientSecrets", "true")
+		filters.Set("hasExpiredUnmanagedClientSecrets", "true")
 	case orphaned > 0 && len(counts) == 1:
 		filters.Set("hasOrphanedClientSecrets", "true")
 	case expired == 0 && !unclaimed:
@@ -603,7 +615,7 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, now 
 		}
 		sec.Total += f.total
 		latest = later(latest, f.latest)
-		filters := url.Values{"expiringWithinDays": {within(f.latest)}, "sort": {"nextExpiry"}}
+		filters := url.Values{c.within: {within(f.latest)}, "sort": {"nextExpiry"}}
 		for k, v := range c.filter {
 			filters[k] = v
 		}
