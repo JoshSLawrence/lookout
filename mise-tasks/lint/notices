@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Check the server Dockerfile installs the go-licenses version mise.toml pins, so the image's third-party notices match 'mise run notices'"
+#MISE sources=["mise.toml", "server/Dockerfile"]
+set -euo pipefail
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+install_traps
+
+cd "$(project_root)"
+
+tool='"go:github.com/google/go-licenses/v2"'
+pinned="$(sed -nE "s|^${tool} *= *\"v?([^\"]+)\".*|\\1|p" mise.toml)"
+built="$(sed -nE 's|^ARG GO_LICENSES_VERSION=v?([^[:space:]]+).*|\1|p' server/Dockerfile)"
+
+[[ -n "$pinned" ]] || die "mise.toml doesn't pin ${tool} under [tools]. Pin it there; the server image's notices need it."
+[[ -n "$built" ]] || die "server/Dockerfile has no 'ARG GO_LICENSES_VERSION=v<version>'. Restore it; the build stage installs go-licenses with it."
+
+log_step "go-licenses version: mise.toml $pinned, server/Dockerfile $built"
+[[ "$pinned" == "$built" ]] ||
+  die "go-licenses differs: mise.toml pins $pinned, server/Dockerfile installs $built. Set both to the same version."
+log_ok "server/Dockerfile installs the go-licenses version mise.toml pins"

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#MISE description="Write the third-party notices the images ship, for the server binary (go-licenses) and the web bundle's production dependencies (pnpm licenses), into a directory to review"
+#MISE depends=["deps:web"]
+#USAGE arg "[dir]" help="Directory to write the notices to" default="third-party-notices"
+set -euo pipefail
+
+# The image builds generate the same notices with the same scripts
+# (server/notices/generate.sh and web/scripts/third-party-notices.ts) and
+# ship them at /usr/share/doc/lookout/THIRD_PARTY_NOTICES, so nothing here is
+# committed. Run this to review them, for example after adding a dependency.
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+install_traps
+
+cd "$(project_root)"
+require_cmd go "Run 'mise install' first."
+require_cmd go-licenses "Run 'mise install' first."
+require_cmd pnpm "Run 'mise install' first."
+
+dir="${usage_dir:-third-party-notices}"
+mkdir -p "$dir/server" "$dir/web"
+dir="$(cd "$dir" && pwd)"
+
+# The images are Linux, and the packages linked depend on the target.
+log_step "Server notices (linux, go-licenses)"
+GOOS=linux CGO_ENABLED=0 server/notices/generate.sh >"$dir/server/THIRD_PARTY_NOTICES"
+log_ok "Wrote $dir/server/THIRD_PARTY_NOTICES"
+
+log_step "Web notices (production dependencies, pnpm licenses)"
+(cd web && node scripts/third-party-notices.ts) >"$dir/web/THIRD_PARTY_NOTICES"
+log_ok "Wrote $dir/web/THIRD_PARTY_NOTICES"

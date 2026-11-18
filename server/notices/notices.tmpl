@@ -1,0 +1,16 @@
+Third-party notices for the Lookout server
+
+The lookout binary is built from the following Go modules. Each package is
+listed with its licence, followed by the licence file it ships. Each
+module's source is available at its Source link, or from the Go module
+proxy by its path and version.
+{{range .}}
+================================================================================
+{{.Name}} {{.Version}}
+License: {{.LicenseName}}
+{{- if ne .LicenseURL "Unknown"}}
+Source: {{.LicenseURL}}
+{{- end}}
+
+{{.LicenseText}}
+{{- end}}
