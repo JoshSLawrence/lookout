@@ -37,6 +37,11 @@ test("set the Organization's time zone, a Team digest and your Organization dige
   await digest.getByRole("combobox", { name: "How often" }).selectOption("daily");
   await digest.getByLabel("Time of day").fill("06:30");
   await digest.getByRole("button", { name: "Save" }).click();
+  // The draft already says daily, and the weekly default already has a next
+  // digest due, so neither shows the save landed. Save disables once the
+  // saved settings match the draft. Leaving the page before then would
+  // abort the request, and its audit entry with it.
+  await expect(digest.getByRole("button", { name: "Save" })).toBeDisabled();
   await expect(digest.getByRole("combobox", { name: "How often" })).toHaveValue("daily");
   await expect(digest).toContainText("The next one is due");
 
