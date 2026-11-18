@@ -5,6 +5,7 @@ import (
 	"errors"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,21 +13,29 @@ import (
 )
 
 // AcquireTimeout is how long the App pool's watchdog lets a caller wait
-// for a connection before it fails the test.
+// for a connection, with none released meanwhile, before it fails the
+// test.
 const AcquireTimeout = 5 * time.Second
 
 // errAcquireTimeout is the cause of the watchdog's deadline, so it tells
 // its own timeout from the caller's.
-var errAcquireTimeout = errors.New("the test's App pool had no connection to hand out within dbtest.AcquireTimeout")
+var errAcquireTimeout = errors.New("the test's App pool had no connection to hand out, and none was released, within dbtest.AcquireTimeout")
 
-// acquireWatchdog is a pgxpool.AcquireTracer that fails the test, with the
-// waiting goroutine's stack, when an Acquire waits longer than timeout.
-// With the App pool's single connection, that's code that holds a
-// connection and takes another, which would otherwise hang the test until
-// go test's own timeout.
+// acquireWatchdog is a pgxpool.AcquireTracer and ReleaseTracer that fails
+// the test, with the waiting goroutine's stack, when an Acquire has waited
+// timeout and the pool released no connection in that time: the pool is
+// stuck, not busy. With the App pool's single connection, that's code that
+// holds a connection and takes another, which would otherwise hang the test
+// until go test's own timeout. A pool that's merely saturated, such as one
+// a load test fills on purpose, keeps releasing connections, so its callers
+// may queue for longer than timeout without being reported.
 type acquireWatchdog struct {
 	timeout time.Duration
 	errorf  func(format string, args ...any)
+
+	// lastRelease is when the pool last released a connection, in
+	// UnixNano, or 0 if it hasn't.
+	lastRelease atomic.Int64
 
 	mu   sync.Mutex
 	done bool
@@ -43,20 +52,67 @@ func (w *acquireWatchdog) stop() {
 	w.done = true
 }
 
-type cancelKey struct{}
+type waitKey struct{}
+
+// wait is one Acquire's watch: what cancels it, and the timer that checks
+// on it.
+type wait struct {
+	start  time.Time
+	cancel context.CancelCauseFunc
+	mu     sync.Mutex
+	timer  *time.Timer
+	ended  bool
+}
 
 // TraceAcquireStart implements pgxpool.AcquireTracer. pgxpool waits for a
-// connection under the context it returns.
+// connection under the context it returns, which the watchdog cancels once
+// the wait has lasted timeout with no connection released meanwhile.
 func (w *acquireWatchdog) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool, _ pgxpool.TraceAcquireStartData) context.Context {
-	ctx, cancel := context.WithTimeoutCause(ctx, w.timeout, errAcquireTimeout)
-	return context.WithValue(ctx, cancelKey{}, cancel)
+	ctx, cancel := context.WithCancelCause(ctx)
+	wt := &wait{start: time.Now(), cancel: cancel}
+	wt.mu.Lock()
+	wt.timer = time.AfterFunc(w.timeout, func() { w.check(wt) })
+	wt.mu.Unlock()
+	return context.WithValue(ctx, waitKey{}, wt)
+}
+
+// check runs when a wait may have lasted timeout. It ends the wait once
+// the wait has lasted timeout and the pool has released no connection in
+// the last timeout; until then the pool is making progress, so check looks
+// again when that could next be true.
+func (w *acquireWatchdog) check(wt *wait) {
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	if wt.ended {
+		return
+	}
+	due := wt.start.Add(w.timeout)
+	if last := w.lastRelease.Load(); last != 0 {
+		if quiet := time.Unix(0, last).Add(w.timeout); quiet.After(due) {
+			due = quiet
+		}
+	}
+	if left := time.Until(due); left > 0 {
+		wt.timer = time.AfterFunc(left, func() { w.check(wt) })
+		return
+	}
+	wt.cancel(errAcquireTimeout)
+}
+
+// TraceRelease implements pgxpool.ReleaseTracer.
+func (w *acquireWatchdog) TraceRelease(*pgxpool.Pool, pgxpool.TraceReleaseData) {
+	w.lastRelease.Store(time.Now().UnixNano())
 }
 
 // TraceAcquireEnd implements pgxpool.AcquireTracer. It runs on the
 // goroutine that waited, so its stack is the one to show.
 func (w *acquireWatchdog) TraceAcquireEnd(ctx context.Context, pool *pgxpool.Pool, data pgxpool.TraceAcquireEndData) {
-	if cancel, ok := ctx.Value(cancelKey{}).(context.CancelFunc); ok {
-		defer cancel()
+	if wt, ok := ctx.Value(waitKey{}).(*wait); ok {
+		wt.mu.Lock()
+		wt.ended = true
+		wt.timer.Stop()
+		wt.mu.Unlock()
+		defer wt.cancel(nil)
 	}
 	if data.Err == nil || !errors.Is(context.Cause(ctx), errAcquireTimeout) {
 		return
@@ -67,7 +123,7 @@ func (w *acquireWatchdog) TraceAcquireEnd(ctx context.Context, pool *pgxpool.Poo
 		return
 	}
 	stat := pool.Stat()
-	w.errorf("the App pool had no connection to hand out for %s, with %d of its %d in use. "+
+	w.errorf("the App pool had no connection to hand out for %s, and released none meanwhile, with %d of its %d in use. "+
 		"Code that holds a connection, such as an open transaction, is taking another from the pool, "+
 		"which hangs a deployment under load: pass the transaction or connection through instead. "+
 		"A test that plays another process should use dbtest.OtherProcess. The goroutine that waited:\n%s",
@@ -82,4 +138,7 @@ func (w *acquireWatchdog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pg
 // TraceQueryEnd implements pgx.QueryTracer.
 func (w *acquireWatchdog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-var _ pgxpool.AcquireTracer = (*acquireWatchdog)(nil)
+var (
+	_ pgxpool.AcquireTracer = (*acquireWatchdog)(nil)
+	_ pgxpool.ReleaseTracer = (*acquireWatchdog)(nil)
+)
