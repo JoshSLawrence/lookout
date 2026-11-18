@@ -120,6 +120,8 @@ var auditRules = map[string]auditRule{
 	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId} (another Team member)": writes(actsAsTeamManager, audit.TeamMemberRemoved),
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role":                     writes(actsAsTeamManager, audit.TeamMemberRoleChanged),
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest":                                       writes(actsAsTeamManager, audit.TeamDigestChanged),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to self)":                       writes(actsAsTeamManager, audit.TeamDigestSent),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to its recipients)":             writes(actsAsTeamManager, audit.TeamDigestSent),
 
 	"POST /api/v1/orgs/{orgSlug}/invitations":                       writes(actsAsAdmin, audit.InvitationSent),
 	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend": writes(actsAsAdmin, audit.InvitationResent),
@@ -128,13 +130,16 @@ var auditRules = map[string]auditRule{
 	"PUT /api/v1/orgs/{orgSlug}/time-zone":                          writes(actsAsAdmin, audit.OrganizationTimeZoneChanged),
 	"PUT /api/v1/orgs/{orgSlug}/orphan-handling":                    writes(actsAsAdmin, audit.OrphanHandlingChanged),
 	// The one read that's audited: a download of the audit log (#148).
-	"GET /api/v1/orgs/{orgSlug}/audit/export":                           writes(actsAsAdmin, audit.AuditLogExported),
-	"PUT /api/v1/orgs/{orgSlug}/organization-digest":                    writes(actsAsMember, audit.OrganizationDigestChanged),
-	"POST /api/v1/orgs/{orgSlug}/entra-tenants":                         writes(actsAsAdmin, audit.EntraTenantRegistered),
-	"PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":             writes(actsAsAdmin, audit.EntraTenantUpdated),
-	"DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":            writes(actsAsAdmin, audit.EntraTenantRemoved),
-	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":         writesNothing("tests the connection: it reads Entra and changes nothing"),
-	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation": writes(actsAsAdmin, audit.SelfRotationChanged),
+	"GET /api/v1/orgs/{orgSlug}/audit/export":                        writes(actsAsAdmin, audit.AuditLogExported),
+	"PUT /api/v1/orgs/{orgSlug}/organization-digest":                 writes(actsAsMember, audit.OrganizationDigestChanged),
+	"POST /api/v1/orgs/{orgSlug}/organization-digest/send (to self)": writes(actsAsMember, audit.OrganizationDigestSent),
+	// Only an Organization admin sends it to everyone who receives it.
+	"POST /api/v1/orgs/{orgSlug}/organization-digest/send (to its recipients)": writes(actsAsAdmin, audit.OrganizationDigestSent),
+	"POST /api/v1/orgs/{orgSlug}/entra-tenants":                                writes(actsAsAdmin, audit.EntraTenantRegistered),
+	"PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":                    writes(actsAsAdmin, audit.EntraTenantUpdated),
+	"DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":                   writes(actsAsAdmin, audit.EntraTenantRemoved),
+	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                writesNothing("tests the connection: it reads Entra and changes nothing"),
+	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation":        writes(actsAsAdmin, audit.SelfRotationChanged),
 
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh": writesNothing(
 		"re-reads one app registration from Entra into the mirror; the sync's own changes (drops, broken bindings) are audited as the system"),

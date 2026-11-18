@@ -708,6 +708,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a Team's Team digest now
+         * @description Team owners, and Organization admins for any Team. Sends what the
+         *     next scheduled Team digest would say if it were due now: what
+         *     happened since the last scheduled one, and what's due before the
+         *     next. `recipients` sends it to every Team member, as the scheduled
+         *     one goes; `self` only to the signed-in Account. It doesn't change
+         *     the schedule: the next scheduled digest still goes out on time and
+         *     covers everything since the last scheduled one. It works while the
+         *     digest is off, as if it were weekly, and sends even when there's
+         *     nothing to report. Its footer says who sent it on demand. It's
+         *     audited. Each Account may send 10 digests an hour in an
+         *     Organization, and each digest may go to all its recipients 3 times
+         *     an hour; past either it answers 429 with `Retry-After`. 409
+         *     `no_email_address` means the Account has no address to send it to,
+         *     and `no_recipients` that no Team member has one.
+         */
+        post: operations["sendTeamDigest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/invitations": {
         parameters: {
             query?: never;
@@ -1050,6 +1083,42 @@ export interface paths {
          */
         put: operations["setOrganizationDigest"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-digest/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the Organization digest now
+         * @description Sends what the next scheduled Organization digest would say if it
+         *     were due now: what happened since the last scheduled one, and
+         *     what's due before the next. `self` sends it to the signed-in
+         *     Account alone, which any member can, whether or not they receive
+         *     it; until they opt in, it's as if it were weekly on Monday at 08:00
+         *     in the Organization's time zone. `recipients` sends it to every
+         *     member who receives it, each their own as it would be due for them
+         *     now, which only Organization admins can. It doesn't change the
+         *     schedule: each next scheduled digest still goes out on time and
+         *     covers everything since the last scheduled one. It sends even when
+         *     there's nothing to report, and its footer says who sent it on
+         *     demand. It's audited. Each Account may send 10 digests an hour in
+         *     an Organization, and the Organization digest may go to all its
+         *     recipients 3 times an hour; past either it answers 429 with
+         *     `Retry-After`. 409 `no_email_address` means the Account has no
+         *     address to send it to, and `no_recipients` that no member receives
+         *     it.
+         */
+        post: operations["sendOrganizationDigest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2714,8 +2783,10 @@ export interface components {
              * @description When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
              */
             nextDigestAt: string | null;
-            /** @description Whether the signed-in Account can change it, as a Team owner or an Organization admin. */
+            /** @description Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin. */
             canManage: boolean;
+            /** @description How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address. */
+            recipients: number;
         };
         SetTeamDigestRequest: {
             cadence: components["schemas"]["DigestCadence"];
@@ -2733,6 +2804,27 @@ export interface components {
              * @description When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
              */
             nextDigestAt: string | null;
+            /**
+             * @description For an Organization admin, who can send it now to all of them,
+             *     how many members receive the Organization digest. Null for
+             *     everyone else.
+             */
+            recipients: number | null;
+        };
+        /**
+         * @description Who a digest sent now goes to: `recipients`, everyone the scheduled
+         *     digest goes to, or `self`, only the signed-in Account.
+         * @enum {string}
+         */
+        DigestAudience: "recipients" | "self";
+        SendDigestRequest: {
+            to: components["schemas"]["DigestAudience"];
+        };
+        /** @description A digest sent now, on its way. */
+        DigestSent: {
+            to: components["schemas"]["DigestAudience"];
+            /** @description How many people it's going to. */
+            recipients: number;
         };
         SetOrganizationDigestRequest: {
             cadence: components["schemas"]["DigestCadence"];
@@ -4968,6 +5060,41 @@ export interface operations {
             413: components["responses"]["PayloadTooLarge"];
         };
     };
+    sendTeamDigest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendDigestRequest"];
+            };
+        };
+        responses: {
+            /** @description The digest is on its way. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestSent"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
     listInvitations: {
         parameters: {
             query?: never;
@@ -5477,6 +5604,40 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    sendOrganizationDigest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendDigestRequest"];
+            };
+        };
+        responses: {
+            /** @description The digest is on its way. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestSent"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     listEntraTenants: {

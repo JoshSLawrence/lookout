@@ -101,9 +101,10 @@ var TeamRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/members":                 true,
 	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/members/{accountId}/role": true,
 	"DELETE " + OrgPrefix + "{orgSlug}/teams/{teamId}/members/{accountId}":   true,
-	// Package digest authorizes this one the same way, through
+	// Package digest authorizes these the same way, through
 	// tenancy.LockTeam.
-	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest": true,
+	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest":       true,
+	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest/send": true,
 }
 
 // NoteRoutes are the Organization-scoped routes, as ServeMux patterns, that
@@ -164,11 +165,15 @@ var MembershipRequestRoutes = map[string]bool{
 
 // DigestRoutes are the Organization-scoped routes, as ServeMux patterns,
 // of a member's own Organization digest. Any Organization member may reach
-// them: package digest reads and changes only the acting member's own.
-// (A Team digest changes through TeamRoutes.)
+// them: package digest reads and changes only the acting member's own, and
+// sends the Organization digest to the member alone, or, for an
+// Organization admin only, which it checks under the Organization's lock,
+// to everyone who receives it. (A Team digest changes through
+// TeamRoutes.)
 var DigestRoutes = map[string]bool{
-	"GET " + OrgPrefix + "{orgSlug}/organization-digest": true,
-	"PUT " + OrgPrefix + "{orgSlug}/organization-digest": true,
+	"GET " + OrgPrefix + "{orgSlug}/organization-digest":       true,
+	"PUT " + OrgPrefix + "{orgSlug}/organization-digest":       true,
+	"POST " + OrgPrefix + "{orgSlug}/organization-digest/send": true,
 }
 
 // SubscriptionRoutes are the Organization-scoped routes, as ServeMux

@@ -249,7 +249,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
 
-	digestSettings := digest.New(pool, log)
+	digestSettings := digest.New(pool, recorder, base, log)
 	if opts.auditExports == nil {
 		opts.auditExports = httpapi.NewAuditExportLimiter(pool.Config().MaxConns)
 	}

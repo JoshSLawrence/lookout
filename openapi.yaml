@@ -1281,6 +1281,60 @@ paths:
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send:
+    post:
+      operationId: sendTeamDigest
+      summary: Send a Team's Team digest now
+      description: |
+        Team owners, and Organization admins for any Team. Sends what the
+        next scheduled Team digest would say if it were due now: what
+        happened since the last scheduled one, and what's due before the
+        next. `recipients` sends it to every Team member, as the scheduled
+        one goes; `self` only to the signed-in Account. It doesn't change
+        the schedule: the next scheduled digest still goes out on time and
+        covers everything since the last scheduled one. It works while the
+        digest is off, as if it were weekly, and sends even when there's
+        nothing to report. Its footer says who sent it on demand. It's
+        audited. Each Account may send 10 digests an hour in an
+        Organization, and each digest may go to all its recipients 3 times
+        an hour; past either it answers 429 with `Retry-After`. 409
+        `no_email_address` means the Account has no address to send it to,
+        and `no_recipients` that no Team member has one.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendDigestRequest"
+      responses:
+        "200":
+          description: The digest is on its way.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DigestSent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/invitations:
     get:
       operationId: listInvitations
@@ -1891,6 +1945,62 @@ paths:
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/orgs/{orgSlug}/organization-digest/send:
+    post:
+      operationId: sendOrganizationDigest
+      summary: Send the Organization digest now
+      description: |
+        Sends what the next scheduled Organization digest would say if it
+        were due now: what happened since the last scheduled one, and
+        what's due before the next. `self` sends it to the signed-in
+        Account alone, which any member can, whether or not they receive
+        it; until they opt in, it's as if it were weekly on Monday at 08:00
+        in the Organization's time zone. `recipients` sends it to every
+        member who receives it, each their own as it would be due for them
+        now, which only Organization admins can. It doesn't change the
+        schedule: each next scheduled digest still goes out on time and
+        covers everything since the last scheduled one. It sends even when
+        there's nothing to report, and its footer says who sent it on
+        demand. It's audited. Each Account may send 10 digests an hour in
+        an Organization, and the Organization digest may go to all its
+        recipients 3 times an hour; past either it answers 429 with
+        `Retry-After`. 409 `no_email_address` means the Account has no
+        address to send it to, and `no_recipients` that no member receives
+        it.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendDigestRequest"
+      responses:
+        "200":
+          description: The digest is on its way.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DigestSent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/orgs/{orgSlug}/entra-tenants:
     get:
       operationId: listEntraTenants
@@ -5347,6 +5457,7 @@ components:
         - timeZone
         - nextDigestAt
         - canManage
+        - recipients
       properties:
         cadence:
           $ref: "#/components/schemas/DigestCadence"
@@ -5363,7 +5474,11 @@ components:
           description: When the next Team digest is due, or null while it's off. It isn't sent if it would be empty.
         canManage:
           type: boolean
-          description: Whether the signed-in Account can change it, as a Team owner or an Organization admin.
+          description: Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin.
+        recipients:
+          type: integer
+          minimum: 0
+          description: "How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address."
     SetTeamDigestRequest:
       type: object
       additionalProperties: false
@@ -5388,6 +5503,7 @@ components:
         - weekday
         - timeZone
         - nextDigestAt
+        - recipients
       properties:
         cadence:
           $ref: "#/components/schemas/DigestCadence"
@@ -5402,6 +5518,44 @@ components:
           format: date-time
           nullable: true
           description: When the next Organization digest is due, or null while it's off. It isn't sent if it would be empty.
+        recipients:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: |
+            For an Organization admin, who can send it now to all of them,
+            how many members receive the Organization digest. Null for
+            everyone else.
+    DigestAudience:
+      type: string
+      enum:
+        - recipients
+        - self
+      description: |
+        Who a digest sent now goes to: `recipients`, everyone the scheduled
+        digest goes to, or `self`, only the signed-in Account.
+    SendDigestRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - to
+      properties:
+        to:
+          $ref: "#/components/schemas/DigestAudience"
+    DigestSent:
+      type: object
+      additionalProperties: false
+      description: A digest sent now, on its way.
+      required:
+        - to
+        - recipients
+      properties:
+        to:
+          $ref: "#/components/schemas/DigestAudience"
+        recipients:
+          type: integer
+          minimum: 1
+          description: How many people it's going to.
     SetOrganizationDigestRequest:
       type: object
       additionalProperties: false

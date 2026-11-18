@@ -104,8 +104,59 @@ func (s *Server) SetOrganizationDigest(ctx context.Context, req api.SetOrganizat
 	return api.SetOrganizationDigest200JSONResponse(organizationDigestJSON(d)), nil
 }
 
+// SendTeamDigest implements POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send.
+func (s *Server) SendTeamDigest(ctx context.Context, req api.SendTeamDigestRequestObject) (api.SendTeamDigestResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sent, err := s.Digests.SendTeamDigest(ctx, m, req.TeamId, digest.Audience(req.Body.To), accountName(ctx))
+	if err != nil {
+		return digestFailure(err, teamNotFound)
+	}
+	return api.SendTeamDigest200JSONResponse(digestSentJSON(sent)), nil
+}
+
+// SendOrganizationDigest implements POST /api/v1/orgs/{orgSlug}/organization-digest/send.
+func (s *Server) SendOrganizationDigest(ctx context.Context, req api.SendOrganizationDigestRequestObject) (api.SendOrganizationDigestResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sent, err := s.Digests.SendOrganizationDigest(ctx, m, digest.Audience(req.Body.To), accountName(ctx))
+	if err != nil {
+		return digestFailure(err, orgNotFoundMessage)
+	}
+	return api.SendOrganizationDigest200JSONResponse(digestSentJSON(sent)), nil
+}
+
+func digestSentJSON(s digest.Sent) api.DigestSent {
+	return api.DigestSent{To: api.DigestAudience(s.To), Recipients: s.Recipients}
+}
+
 // digestFailure is failure, knowing package digest's errors too.
 func digestFailure(err error, notFound string) (apiError, error) {
+	if limited, ok := errors.AsType[*digest.SendRateLimitedError](err); ok {
+		wait := max(int(limited.RetryAfter.Seconds()), 1)
+		minutes := (wait + 59) / 60
+		message := fmt.Sprintf("You've sent %d digests in this Organization in the last hour, and each one emails people. Try again in %d minutes.",
+			digest.SendsPerAccount, minutes)
+		if limited.PerDigest {
+			message = fmt.Sprintf("This digest was sent to all its recipients %d times in the last hour, so they aren't emailed it again yet. "+
+				"Try again in %d minutes, or send it to just yourself.", digest.SendsToRecipients, minutes)
+		}
+		return apiError{status: http.StatusTooManyRequests, code: "digest_sends_rate_limited", retryAfter: wait, message: message}, nil
+	}
+	switch {
+	case errors.Is(err, digest.ErrInvalidAudience):
+		return badRequest("Send the digest to recipients, everyone it goes to, or to self, just you."), nil
+	case errors.Is(err, digest.ErrNoAddress):
+		return apiError{status: http.StatusConflict, code: "no_email_address",
+			message: "Your Account has no email address or username to send the digest to. Ask your Entra admin to give your account an email address, then sign in again."}, nil
+	case errors.Is(err, digest.ErrNoRecipients):
+		return apiError{status: http.StatusConflict, code: "no_recipients",
+			message: "Nobody receives this digest yet, so there's no one to send it to. Send it to just yourself instead."}, nil
+	}
 	switch {
 	case errors.Is(err, digest.ErrInvalidTimeZone):
 		return apiError{status: http.StatusBadRequest, code: "invalid_time_zone",
@@ -148,14 +199,14 @@ func weekdayJSON(d time.Weekday) api.DigestWeekday {
 func teamDigestJSON(d digest.TeamDigest) api.TeamDigest {
 	return api.TeamDigest{
 		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday),
-		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, CanManage: d.CanManage,
+		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, CanManage: d.CanManage, Recipients: d.Recipients,
 	}
 }
 
 func organizationDigestJSON(d digest.OrganizationDigest) api.OrganizationDigest {
 	return api.OrganizationDigest{
 		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday),
-		TimeZone: d.TimeZone, NextDigestAt: d.NextAt,
+		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, Recipients: d.Recipients,
 	}
 }
 
@@ -169,3 +220,7 @@ func (e apiError) VisitGetTeamDigestResponse(w http.ResponseWriter) error       
 func (e apiError) VisitSetTeamDigestResponse(w http.ResponseWriter) error         { return e.visit(w) }
 func (e apiError) VisitGetOrganizationDigestResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitSetOrganizationDigestResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitSendTeamDigestResponse(w http.ResponseWriter) error        { return e.visit(w) }
+func (e apiError) VisitSendOrganizationDigestResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
