@@ -152,13 +152,21 @@ WHERE id = @id AND generation = @generation;
 -- name: ListSelfRotationsToLookAtAfterSync :many
 -- The self-rotations of the connections whose app registration is in the
 -- Entra tenant, that a sync of it may have just changed: those the worker
--- hasn't looked at, or that wait for the Entra tenant's first sync, and
--- those whose app registration it didn't mirror at the last look.
+-- hasn't looked at, or that wait for the Entra tenant's first sync; those
+-- it found had no Entra connection, as a Mail connection set up before its
+-- Entra tenant was registered does; and those whose app registration it
+-- didn't mirror at the last look, once the mirror has it.
 SELECT s.id FROM connection_self_rotations s
 JOIN entra_tenants t ON t.tenant_id = @tenant_id AND t.organization_id = s.organization_id
 LEFT JOIN mail_connections m ON s.connection = 'mail' AND m.organization_id = s.mail_organization_id
 WHERE (s.entra_tenant_id = t.tenant_id OR m.tenant_id = t.tenant_id)
-  AND (s.last_checked_at IS NULL OR s.blocked = 'not_mirrored')
+  AND (s.last_checked_at IS NULL
+    OR s.blocked = 'no_entra_connection'
+    OR (s.blocked = 'not_mirrored' AND EXISTS (
+      SELECT 1 FROM app_registrations a
+      WHERE a.entra_tenant_id = t.tenant_id
+        AND a.app_id = CASE WHEN s.connection = 'mail' THEN m.client_id ELSE t.client_id END
+    )))
 ORDER BY s.id;
 
 -- name: RecordExpiryUnknownNotified :execrows
