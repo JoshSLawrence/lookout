@@ -726,8 +726,9 @@ export interface paths {
          *     one goes; `self` only to the signed-in Account. It doesn't change
          *     the schedule: the next scheduled digest still goes out on time and
          *     covers everything since the last scheduled one. It works while the
-         *     digest is off, as if it were weekly, and sends even when there's
-         *     nothing to report. Its footer says who sent it on demand. It's
+         *     digest is off: then it covers up to the past week, lists what's due
+         *     in the next 7 days, and says its schedule is off. It sends even
+         *     when there's nothing to report. Its footer says who sent it on demand. It's
          *     audited. Each Account may send 10 digests an hour in an
          *     Organization, and each digest may go to all its recipients 3 times
          *     an hour; past either it answers 429 with `Retry-After`. 409
@@ -1104,8 +1105,9 @@ export interface paths {
          *     were due now: what happened since the last scheduled one, and
          *     what's due before the next. `self` sends it to the signed-in
          *     Account alone, which any member can, whether or not they receive
-         *     it; until they opt in, it's as if it were weekly on Monday at 08:00
-         *     in the Organization's time zone. `recipients` sends it to every
+         *     it; until they opt in, its schedule is off, so it covers up to the
+         *     past week, lists what's due in the next 7 days, and is in the
+         *     Organization's time zone. `recipients` sends it to every
          *     member who receives it, each their own as it would be due for them
          *     now, which only Organization admins can. It doesn't change the
          *     schedule: each next scheduled digest still goes out on time and

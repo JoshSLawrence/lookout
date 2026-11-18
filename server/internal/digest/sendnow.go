@@ -27,8 +27,9 @@ import (
 // now, and what's due before its next send time. It's built as the
 // scheduled one is (Scheduler.build), but it records no period, so the
 // next scheduled digest still goes out on time and covers its whole
-// period. A digest that's off is sent as if it were weekly at its time of
-// day and weekday, covering at most the week since that time last came
+// period. A digest whose schedule is off says so, names no cadence, and
+// lists what's due in the next week rather than before a next digest; it
+// covers at most the week since its time of day and weekday last came
 // round. It's sent even when it has nothing to report, and its footer says
 // who sent it on demand (notify.DigestOnDemand).
 //
@@ -120,8 +121,18 @@ func checkSendBudget(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 
 // onDemand sets t's period as if it were due now: from the start of its
 // next scheduled period until now, with what's due before its next send
-// time. A digest that's off is weekly, at its time of day and weekday, for
-// this, and its period starts no earlier than that time last came round.
+// time.
+//
+// A send time that has passed but whose digest the worker hasn't sent
+// yet (it waits SettleDelay, then runs every Interval) doesn't end the
+// window: that pending digest's own "coming up" runs to the send time
+// after it, which is Next(now) too, so this says what it will.
+//
+// A digest whose schedule is off has no next send time, so it says what's
+// due in the next notify.OffScheduleHorizon, and keeps its cadence off so
+// the email names none. Its period starts no earlier than the last time
+// its time of day and weekday came round, as if it were weekly, the
+// default, so it covers about a week.
 func (s *Scheduler) onDemand(ctx context.Context, t *target, now time.Time) {
 	loc, err := LoadTimeZone(t.timeZone)
 	if err != nil {
@@ -129,9 +140,11 @@ func (s *Scheduler) onDemand(ctx context.Context, t *target, now time.Time) {
 			"organization_id", t.orgID, "digest", t.describe, "time_zone", t.timeZone)
 		loc, t.timeZone = time.UTC, DefaultTimeZone
 	}
-	if t.settings.Cadence == CadenceOff {
-		t.settings.Cadence = CadenceWeekly
-		if last, ok := (Schedule{Settings: t.settings, Location: loc}).Last(now); ok && last.After(t.periodStart) {
+	off := t.settings.Cadence == CadenceOff
+	if off {
+		weekly := t.settings
+		weekly.Cadence = CadenceWeekly
+		if last, ok := (Schedule{Settings: weekly, Location: loc}).Last(now); ok && last.After(t.periodStart) {
 			t.periodStart = last
 		}
 	}
@@ -140,8 +153,8 @@ func (s *Scheduler) onDemand(ctx context.Context, t *target, now time.Time) {
 	}
 	t.periodEnd = now
 	next, ok := Schedule{Settings: t.settings, Location: loc}.Next(now)
-	if !ok {
-		next = now.Add(7 * 24 * time.Hour)
+	if off || !ok {
+		next = now.Add(notify.OffScheduleHorizon)
 	}
 	t.nextAt = next
 }

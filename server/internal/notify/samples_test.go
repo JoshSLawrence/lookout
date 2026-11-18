@@ -278,7 +278,19 @@ func samples() []sample {
 		{"organization_digest", KindOrganizationDigest, organizationDigest()},
 		// A Team owner sent the Team digest to its Recipients on demand.
 		{"team_digest_on_demand", KindTeamDigest, onDemandDigest()},
+		// A Team owner sent a Team digest whose schedule is off to
+		// themselves: no cadence, and no next digest.
+		{"team_digest_on_demand_off", KindTeamDigest, offScheduleDigest()},
 	}
+}
+
+// offScheduleDigest is the sample Team digest with its schedule off, as
+// Blake sent it to himself on demand.
+func offScheduleDigest() DigestData {
+	d := sampleDigest()
+	d.Cadence, d.NextDigestAt = "off", sampleNow.Add(OffScheduleHorizon)
+	d.OnDemand = &DigestOnDemand{SentBy: "Blake Chen", To: DigestToSelf}
+	return d
 }
 
 // onDemandDigest is the sample Team digest as Alex Morgan sent it to the
@@ -293,6 +305,8 @@ func onDemandDigest() DigestData {
 // sampleReasons are the samples whose footer gives another reason than
 // their kind's usual one, so that the set shows every reason.
 var sampleReasons = map[string]Reason{
+	// Sent to its sender alone, which records no reason.
+	"team_digest_on_demand_off": {},
 	// A Rotation binding's extra address.
 	"rotated_forced": {Kind: ReasonTeamRecipient, TeamName: "Payments"},
 	// Rotation failed goes to Organization admins too.

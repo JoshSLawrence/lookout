@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -191,15 +192,17 @@ func TestSendDigestNowWhoMaySend(t *testing.T) {
 	wantStatus(t, h.call(o.avery, http.MethodPost, teamDigestPath(uuid.New())+"/send", api.SendDigestRequest{To: api.Self}), http.StatusNotFound)
 
 	// Operations' digest is off and has nothing to report; Dana, its
-	// Team owner, sends it to herself anyway, as if it were weekly.
+	// Team owner, sends it to herself anyway. It names no cadence and
+	// promises no next digest: it lists what's due in the next 7 days.
 	sent := len(h.mail.Sent())
 	wantStatus(t, h.sendTeamDigest(o.dana, ops, api.Self), http.StatusOK)
-	msgs := h.mailSince(sent, "Weekly Team digest for Operations")
+	msgs := h.mailSince(sent, "Team digest for Operations")
 	if got := recipients(msgs); !slices.Equal(got, []string{danaAddr}) {
 		t.Fatalf("Operations' digest went to %v", got)
 	}
-	wantMentions(t, msgs[0], "Nothing to report.")
-	if d := h.lastDigest(notify.KindTeamDigest); d.Cadence != "weekly" || d.Since.Total != 0 || d.Upcoming.Total != 0 {
+	wantMentions(t, msgs[0], "Nothing to report.", "Schedule off", "Due in the next 7 days")
+	d := h.lastDigest(notify.KindTeamDigest)
+	if d.Cadence != "off" || d.Since.Total != 0 || d.Upcoming.Total != 0 || !d.NextDigestAt.Equal(sc.clock.Now().Add(notify.OffScheduleHorizon)) {
 		t.Errorf("Operations' digest: %+v", d)
 	}
 
@@ -219,7 +222,8 @@ func TestSendDigestNowWhoMaySend(t *testing.T) {
 	if got := decode[api.DigestSent](t, res); got.To != api.Self || got.Recipients != 1 {
 		t.Errorf("sent %+v", got)
 	}
-	msgs = h.mailSince(sent, "Weekly Organization digest for Contoso")
+	// She hasn't opted in, so its schedule is off.
+	msgs = h.mailSince(sent, "Organization digest for Contoso")
 	if got := recipients(msgs); !slices.Equal(got, []string{danaAddr}) {
 		t.Fatalf("Dana's Organization digest went to %v", got)
 	}
@@ -290,5 +294,101 @@ func TestSendDigestNowRateLimit(t *testing.T) {
 	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Self), http.StatusOK)
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'team.digest_sent'`); n != digest.SendsPerAccount {
 		t.Errorf("%d sends audited, want %d", n, digest.SendsPerAccount)
+	}
+}
+
+// TestSendDigestNowBudgetRefills: a send stops counting toward the rate
+// limit once it's an hour old.
+func TestSendDigestNowBudgetRefills(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	payments := o.payments.Id
+	for range digest.SendsToRecipients {
+		wantStatus(t, h.sendTeamDigest(o.blake, payments, api.Recipients), http.StatusOK)
+	}
+	wantError(t, h.sendTeamDigest(o.blake, payments, api.Recipients), http.StatusTooManyRequests, "digest_sends_rate_limited")
+
+	// The audit log is append-only, so only its owner, with the trigger
+	// off, can move the oldest send back past the hour.
+	tx, err := h.db.Owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	for _, stmt := range []string{
+		`ALTER TABLE audit_entries DISABLE TRIGGER audit_entries_no_update_or_delete`,
+		`UPDATE audit_entries SET created_at = now() - interval '61 minutes'
+			WHERE id = (SELECT min(id) FROM audit_entries WHERE action = 'team.digest_sent')`,
+		`ALTER TABLE audit_entries ENABLE TRIGGER audit_entries_no_update_or_delete`,
+	} {
+		if _, err := tx.Exec(t.Context(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, h.sendTeamDigest(o.blake, payments, api.Recipients), http.StatusOK)
+	wantError(t, h.sendTeamDigest(o.blake, payments, api.Recipients), http.StatusTooManyRequests, "digest_sends_rate_limited")
+}
+
+// TestSendOrganizationDigestNowLinksByRole: an Organization admin's send
+// to everyone gives each recipient their own digest, with links for their
+// own role: the audit log for an Organization admin, never for a plain
+// member, who can't open it.
+func TestSendOrganizationDigestNowLinksByRole(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	hrID, exportID := o.hr.Id, o.export.Id
+	_, averyAddr := h.accountOf(o.avery)
+	_, danaAddr := h.accountOf(o.dana)
+	for _, b := range []*browser{o.avery, o.dana} {
+		wantStatus(t, h.call(b, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
+			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",
+		}), http.StatusOK)
+	}
+	// A claimed app registration rotated, an unclaimed one's client secret
+	// expired, and an event Lookout can't read: no filter of the master
+	// list fits, and the digest leaves one event out.
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, NewKeyID: uuid.NewString(),
+	}})
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindExpired, AppRegistrationID: &exportID, Data: notify.UnmanagedClientSecretData{
+		OrganizationName: "Contoso", AppRegistrationName: o.export.DisplayName, KeyID: uuid.NewString(), ExpiresAt: nowMicro(),
+	}})
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: map[string]any{"newKeyId": 5}})
+	sc.clock.Set(nowMicro().Add(time.Minute))
+
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Recipients), http.StatusOK)
+	byAddress := map[string]notify.DigestData{}
+	rows, err := h.pool.Query(t.Context(), `SELECT addresses[1], data FROM notification_events WHERE kind = $1`, string(notify.KindOrganizationDigest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var addr string
+		var raw []byte
+		if err := rows.Scan(&addr, &raw); err != nil {
+			t.Fatal(err)
+		}
+		var d notify.DigestData
+		if err := json.Unmarshal(raw, &d); err != nil {
+			t.Fatal(err)
+		}
+		byAddress[strings.ToLower(addr)] = d
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(byAddress) != 2 {
+		t.Fatalf("sent %d Organization digests, want Avery's and Dana's", len(byAddress))
+	}
+	admin, member := byAddress[averyAddr], byAddress[danaAddr]
+	if !strings.HasSuffix(admin.Since.ListURL, "/o/contoso/audit") || !strings.HasSuffix(admin.Since.SkippedURL, "/o/contoso/audit") {
+		t.Errorf("Avery's links: %q, %q; want the audit log", admin.Since.ListURL, admin.Since.SkippedURL)
+	}
+	if !strings.HasSuffix(member.Since.ListURL, "/o/contoso/teams") || member.Since.SkippedURL != "" || member.Since.Skipped != 1 {
+		t.Errorf("Dana's links: %q, %q (%d left out); want the Teams page and none for what it left out",
+			member.Since.ListURL, member.Since.SkippedURL, member.Since.Skipped)
 	}
 }

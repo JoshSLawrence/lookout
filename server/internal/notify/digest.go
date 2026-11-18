@@ -20,7 +20,9 @@ type DigestData struct {
 	// TeamName is the Team's, for a Team digest, and empty for an
 	// Organization digest.
 	TeamName string `json:"teamName,omitempty"`
-	// Cadence is daily or weekly.
+	// Cadence is daily or weekly, or off for a digest whose schedule is
+	// off that someone sent on demand: then no digest is due next, and
+	// NextDigestAt is only where Upcoming stops, OffScheduleHorizon on.
 	Cadence string `json:"cadence"`
 	// TimeZone is the IANA time zone the digest's times are shown in.
 	TimeZone string `json:"timeZone"`
@@ -81,6 +83,10 @@ type DigestSection struct {
 	// "Open the master list". Empty means "Open Lookout".
 	ListLabel string `json:"listLabel,omitempty"`
 }
+
+// OffScheduleHorizon is how far ahead the "coming up" section of a digest
+// whose schedule is off looks, when someone sends it on demand.
+const OffScheduleHorizon = 7 * 24 * time.Hour
 
 // MaxDigestItems is how many items each section of a digest lists.
 const MaxDigestItems = 25
@@ -230,9 +236,14 @@ func newDigestView(d DigestData) (digestView, error) {
 	}
 	clock := digestClock{loc: loc, year: d.PeriodEnd.In(loc).Year()}
 
+	off := d.Cadence == "off"
 	v := digestView{Cadence: "Weekly digest"}
-	if d.Cadence == "daily" {
+	switch d.Cadence {
+	case "daily":
 		v.Cadence = "Daily digest"
+	case "off":
+		// No schedule, so no cadence to name.
+		v.Cadence = "Schedule off"
 	}
 	if d.TeamName != "" {
 		v.Context = d.TeamName + " Team · times in " + d.TimeZone
@@ -243,6 +254,14 @@ func newDigestView(d DigestData) (digestView, error) {
 		v.Context = d.OrganizationName + " · times in " + d.TimeZone
 		v.Title = "Organization digest for " + d.OrganizationName
 		v.Lede = fmt.Sprintf("What happened across %s, and what’s due before the next digest.", d.OrganizationName)
+	}
+	upcomingHeading, upcomingCaption := "Coming up before the next digest", "Due before the next digest"
+	if off {
+		days := int(OffScheduleHorizon.Hours() / 24)
+		upcomingHeading = fmt.Sprintf("Due in the next %d days", days)
+		upcomingCaption = upcomingHeading
+		v.Lede = strings.Replace(v.Lede, "what’s due before the next digest", fmt.Sprintf("what’s due in the next %d days", days), 1) +
+			" This digest’s schedule is off, so no digest is due next."
 	}
 	p, err := newPill("neutral", v.Cadence)
 	if err != nil {
@@ -261,8 +280,8 @@ func newDigestView(d DigestData) (digestView, error) {
 	if err != nil {
 		return digestView{}, err
 	}
-	upcoming, err := newDigestSection(d.Upcoming, clock, "Coming up before the next digest", "Until "+clock.at(d.NextDigestAt, true),
-		"Due before the next digest", look)
+	upcoming, err := newDigestSection(d.Upcoming, clock, upcomingHeading, "Until "+clock.at(d.NextDigestAt, true),
+		upcomingCaption, look)
 	if err != nil {
 		return digestView{}, err
 	}
