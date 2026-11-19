@@ -471,7 +471,7 @@ function ChoiceValue({ choice, group }: { choice: TeamEmailChoice; group: TeamEm
 
 /** The address column, the three switches and Remove, side by side once there's room. */
 const extraRowGrid =
-  "grid grid-cols-1 gap-x-3.5 gap-y-2.5 py-3 @min-[640px]:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))_auto] @min-[640px]:items-center @min-[640px]:gap-y-2";
+  "grid grid-cols-1 gap-x-3.5 gap-y-2.5 py-3 @min-[600px]:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,0.9fr))_auto] @min-[600px]:items-center @min-[600px]:gap-y-2";
 
 /**
  * A Team's extra addresses, for its Team owners and Organization admins:
@@ -531,7 +531,7 @@ function ExtraAddresses({
             aria-hidden
             className={cx(
               extraRowGrid,
-              "hidden py-2 text-xs font-medium text-fg-3 @min-[640px]:grid",
+              "hidden py-2 text-xs font-medium text-fg-3 @min-[600px]:grid",
             )}
           >
             <span>Address</span>
@@ -696,9 +696,9 @@ function ExtraAddressRow({
         {groups.map((g) => (
           <div
             key={g}
-            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[640px]:flex"
+            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[600px]:flex"
           >
-            <span aria-hidden className="min-w-0 text-[13px] text-fg @min-[640px]:hidden">
+            <span aria-hidden className="min-w-0 text-[13px] text-fg @min-[600px]:hidden">
               {teamEmailGroupLabel[g]}
               <small className="block text-xs text-fg-3">{teamEmailGroupKinds[g]}</small>
             </span>
@@ -713,7 +713,7 @@ function ExtraAddressRow({
             />
           </div>
         ))}
-        <div className="flex @min-[640px]:justify-end">
+        <div className="flex @min-[600px]:justify-end">
           <ConfirmDialog
             label="Remove"
             size="xs"
