@@ -311,7 +311,7 @@ function Domains({
               <li key={g.domain} className="max-w-full">
                 <SuggestionChip
                   note={members(g.members)}
-                  label={`Allow ${g.domain}, used by ${members(g.members)}`}
+                  action="Allow"
                   disabled={busy || full}
                   onAdd={() => {
                     onAdd(g.domain);

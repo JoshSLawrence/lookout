@@ -84,7 +84,7 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
 
   await test.step("they start as the sender's domain; Avery allows fabrikam.example too", async () => {
     await page.goto(settingsPath);
-    await expect(allowed.getByRole("listitem")).toHaveText(["contoso.example· sender"]);
+    await expect(allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
     const field = domains.getByRole("textbox", { name: "Add a domain" });
     await field.fill("*.fabrikam.example");
     await domains.getByRole("button", { name: "Add" }).click();
@@ -93,7 +93,7 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     await domains.getByRole("button", { name: "Add" }).click();
     await expect(page.getByText("Allowed fabrikam.example.")).toBeVisible();
     await expect(allowed.getByRole("listitem")).toHaveText([
-      "contoso.example· sender",
+      "contoso.example · sender",
       "fabrikam.example",
     ]);
 
@@ -169,7 +169,7 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
     await confirm.getByRole("button", { name: "Block 3 extra addresses" }).click();
     await expect(page.getByText("Removed fabrikam.example.")).toBeVisible();
-    await expect(allowed.getByRole("listitem")).toHaveText(["contoso.example· sender"]);
+    await expect(allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
 
     const row = page.getByRole("row").filter({ hasText: digestAddress });
     await expect(row).toContainText("Blocked: domain not allowed");

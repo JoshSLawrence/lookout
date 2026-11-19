@@ -61,16 +61,13 @@ describe("The Allowed domains and the Notification contact", () => {
       within(domains)
         .getAllByRole("listitem")
         .map((li) => li.textContent),
-    ).toEqual(["contoso.example· sender", "contoso.onmicrosoft.example"]);
+    ).toEqual(["contoso.example · sender", "contoso.onmicrosoft.example"]);
     const suggested = within(card).getByRole("list", { name: "Domains your members use" });
     expect(
       within(suggested)
         .getAllByRole("button")
-        .map((b) => b.getAttribute("aria-label")),
-    ).toEqual([
-      "Allow fabrikam.example, used by 3 members",
-      "Allow partner.example, used by 1 member",
-    ]);
+        .map((b) => b.textContent),
+    ).toEqual(["Allow fabrikam.example · 3 members", "Allow partner.example · 1 member"]);
     expect(within(card).getByRole("switch", { name: "Any domain" })).not.toBeChecked();
     expect(within(card).queryByRole("alert")).toBeNull();
   });
@@ -79,7 +76,7 @@ describe("The Allowed domains and the Notification contact", () => {
     const sent = useAdmin(settings);
     const card = await openCard();
     await userEvent.click(
-      within(card).getByRole("button", { name: "Allow fabrikam.example, used by 3 members" }),
+      within(card).getByRole("button", { name: /^Allow ?fabrikam\.example ?· 3 members$/ }),
     );
     await waitFor(() => {
       expect(sent).toEqual([

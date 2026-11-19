@@ -387,7 +387,7 @@ function Chips() {
           <SuggestionChip
             key={d}
             note={d === "fabrikam.example" ? "3 members" : "1 member"}
-            label={`Add ${d}`}
+            action="Allow"
             onAdd={() => {
               setDomains([...domains, d]);
             }}

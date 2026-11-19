@@ -33,6 +33,8 @@ export function Chip({
       )}
     >
       <span className="min-w-0 truncate">{children}</span>
+      {/* A space for the accessible name; a flex container doesn't lay it out. */}
+      {note !== undefined && " "}
       {note !== undefined && <span className="font-normal whitespace-nowrap">· {note}</span>}
       {onRemove && (
         <button
@@ -56,26 +58,28 @@ export function Chip({
 /**
  * A value Lookout suggests adding to a list of chips, one press to add: a
  * 24px dashed pill button, --surface, with a + and an optional note after
- * the value ("3 members").
+ * the value ("3 members"). Its accessible name is its text, after action,
+ * which only a screen reader reads: "Allow fabrikam.example · 3 members",
+ * so it still starts with what it shows less the verb, as voice control
+ * needs.
  */
 export function SuggestionChip({
   children,
   note,
   onAdd,
-  label,
+  action,
   disabled = false,
 }: {
   children: ReactNode;
   note?: ReactNode;
   onAdd: () => void;
-  /** Its accessible name: "Add fabrikam.example, used by 3 members". */
-  label?: string;
+  /** The verb a screen reader reads before the value: "Allow". */
+  action?: string;
   disabled?: boolean;
 }) {
   return (
     <button
       type="button"
-      aria-label={label}
       disabled={disabled}
       onClick={onAdd}
       className={cx(
@@ -85,7 +89,9 @@ export function SuggestionChip({
       )}
     >
       <Plus aria-hidden size={12} className="shrink-0" />
+      {action !== undefined && <span className="sr-only">{action} </span>}
       <span className="min-w-0 truncate">{children}</span>
+      {note !== undefined && " "}
       {note !== undefined && (
         <span className="font-normal whitespace-nowrap text-fg-3">· {note}</span>
       )}
