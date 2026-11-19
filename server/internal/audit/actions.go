@@ -113,6 +113,7 @@ var specs = []spec{
 	{OrganizationDigestChanged, GroupNotifications, 0},
 	{TeamDigestSent, GroupNotifications, RelTeam},
 	{OrganizationDigestSent, GroupNotifications, 0},
+	{TeamEmailOptOutChanged, GroupNotifications, RelTeam},
 
 	{AppRegistrationDropped, GroupAppRegistrations, relApp},
 	{NoteEdited, GroupAppRegistrations, relApp},

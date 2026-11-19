@@ -847,6 +847,8 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 			}
 		})
 	}
+	// The owner of another Team can't choose Team B's email for anyone.
+	wantError(t, h.setMyTeamEmail(o.blake, teamB, false, false, true), http.StatusForbidden, "not_team_member")
 	// Team A's path doesn't reach Team B's members.
 	wantError(t, h.setTeamRole(o.blake, "contoso", teamA, o.dana.accountID, api.TeamRoleMember, nil), http.StatusNotFound, "not_found")
 	wantError(t, h.removeTeamMember(o.blake, "contoso", teamA, mallory.accountID, nil), http.StatusNotFound, "not_found")
@@ -864,8 +866,8 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 	wantStatus(t, h.removeTeamMember(mallory, "contoso", teamB, mallory.accountID, nil), http.StatusNoContent)
 }
 
-// teamRoutesOpenToEveryMember are the routes under a Team, in TeamRoutes or
-// MembershipRequestRoutes, that any Organization member may use on
+// teamRoutesOpenToEveryMember are the routes under a Team, in TeamRoutes,
+// MembershipRequestRoutes or TeamEmailRoutes, that any Organization member may use on
 // purpose, so TestTeamIsolationWithinAnOrganization doesn't attack them.
 // Each says why. Think twice before adding to it.
 var teamRoutesOpenToEveryMember = map[string]string{
@@ -873,6 +875,8 @@ var teamRoutesOpenToEveryMember = map[string]string{
 	// In MembershipRequestRoutes, not TeamRoutes; membership_requests_test.go
 	// covers who may decide.
 	"POST " + httpapi.OrgPrefix + "{orgSlug}/teams/{teamId}/membership-requests": "asking to join a Team is for members who aren't on it, and changes nothing until one of its Team owners or an Organization admin approves",
+	// In TeamEmailRoutes; teamemail_test.go and the role matrix cover it.
+	"PUT " + httpapi.OrgPrefix + "{orgSlug}/teams/{teamId}/email/me": "each of the Team's own members chooses which of its email they get, and changes only their own choices; anyone else gets not_team_member",
 }
 
 // TestTeamIsolationCoversEveryTeamChange fails when a route in
@@ -899,8 +903,8 @@ func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
 		}
 	}
 	for route := range teamRoutesOpenToEveryMember {
-		if !httpapi.TeamRoutes[route] && !httpapi.MembershipRequestRoutes[route] {
-			t.Errorf("teamRoutesOpenToEveryMember lists %s, which isn't in TeamRoutes or MembershipRequestRoutes", route)
+		if !httpapi.TeamRoutes[route] && !httpapi.MembershipRequestRoutes[route] && !httpapi.TeamEmailRoutes[route] {
+			t.Errorf("teamRoutesOpenToEveryMember lists %s, which isn't in TeamRoutes, MembershipRequestRoutes or TeamEmailRoutes", route)
 		}
 	}
 	for route := range attacked {

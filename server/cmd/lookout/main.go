@@ -40,6 +40,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/optout"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
@@ -211,6 +212,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digest.New(pool, recorder, cfg.PublicBaseURL, log),
 		Subscriptions:   subscriptions.New(pool, entraTenants),
+		OptOuts:         optout.New(pool),
 		Orphans:         orphans.New(pool),
 		SignInStarts:    httpapi.NewSignInStartLimiter(nil),
 		MemberSearches:  httpapi.NewMemberSearchLimiter(nil),

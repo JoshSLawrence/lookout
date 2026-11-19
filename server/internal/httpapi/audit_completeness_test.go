@@ -81,6 +81,14 @@ var (
 		}
 		return audit.RoleTeamOwner
 	}
+	// actsInTeamRole: a member's own choices on a Team they're on,
+	// recorded in their Team role (optout.SetMine).
+	actsInTeamRole actingRule = func(p persona) audit.Role {
+		if ownsTheTeam(p) {
+			return audit.RoleTeamOwner
+		}
+		return audit.RoleTeamMember
+	}
 	actsAsOperator actingRule = func(persona) audit.Role { return audit.RolePlatformOperator }
 )
 
@@ -122,6 +130,9 @@ var auditRules = map[string]auditRule{
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest":                                       writes(actsAsTeamManager, audit.TeamDigestChanged),
 	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to self)":                       writes(actsAsTeamManager, audit.TeamDigestSent),
 	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to its recipients)":             writes(actsAsTeamManager, audit.TeamDigestSent),
+	// One entry for each group that changes.
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me (Team digest off)":     writes(actsInTeamRole, audit.TeamEmailOptOutChanged),
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me (Needs attention off)": writes(actsInTeamRole, audit.TeamEmailOptOutChanged),
 
 	"POST /api/v1/orgs/{orgSlug}/invitations":                       writes(actsAsAdmin, audit.InvitationSent),
 	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend": writes(actsAsAdmin, audit.InvitationResent),

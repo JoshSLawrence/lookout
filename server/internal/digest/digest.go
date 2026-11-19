@@ -3,7 +3,7 @@
 // people were already sent about the same events.
 //
 //   - A Team digest covers one Team's claimed app registrations and goes to
-//     the Team's members. Team owners, and Organization admins, set it off,
+//     the Team's members who haven't opted out of it. Team owners, and Organization admins, set it off,
 //     daily or weekly, at a time of day (and weekday) in the Organization's
 //     time zone. The default is weekly, on Monday at 08:00.
 //   - An Organization digest covers the whole Organization. It's off until
@@ -189,7 +189,7 @@ type TeamDigest struct {
 	// digest on demand: a Team owner of the Team or an Organization admin.
 	CanManage bool
 	// Recipients is how many people it goes to: the Team's members with an
-	// email address.
+	// email address who haven't opted out of it (package optout).
 	Recipients int
 }
 

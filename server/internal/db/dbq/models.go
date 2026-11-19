@@ -559,6 +559,14 @@ type TeamDigestSetting struct {
 	UpdatedBy      *uuid.UUID
 }
 
+type TeamEmailOptOut struct {
+	TeamID         uuid.UUID
+	AccountID      uuid.UUID
+	OrganizationID uuid.UUID
+	EmailGroup     string
+	CreatedAt      time.Time
+}
+
 type TeamMember struct {
 	TeamID         uuid.UUID
 	OrganizationID uuid.UUID

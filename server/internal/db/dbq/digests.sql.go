@@ -110,6 +110,8 @@ FROM team_members
 JOIN accounts ON accounts.id = team_members.account_id
 WHERE team_members.organization_id = $1 AND team_members.team_id = $2
   AND coalesce(accounts.email, accounts.upn) IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM team_email_opt_outs o
+      WHERE o.team_id = team_members.team_id AND o.account_id = team_members.account_id AND o.email_group = 'digest')
 `
 
 type CountTeamDigestRecipientsParams struct {
@@ -118,7 +120,8 @@ type CountTeamDigestRecipientsParams struct {
 }
 
 // How many people a Team's Team digest goes to: its Team members with an
-// address, as ListTeamMemberRecipients resolves them.
+// address, as ListTeamMemberRecipients resolves them, who haven't opted
+// out of it (ListTeamEmailOptOuts), as the Deliverer drops them.
 func (q *Queries) CountTeamDigestRecipients(ctx context.Context, arg CountTeamDigestRecipientsParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countTeamDigestRecipients, arg.OrganizationID, arg.TeamID)
 	var column_1 int32

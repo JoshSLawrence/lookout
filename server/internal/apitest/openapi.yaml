@@ -96,6 +96,13 @@ tags:
       registration is managed. Each Account manages its own in each
       Organization; Teams have none. Each person gets at most one email per
       event, however many Subscriptions, Teams and recipient paths match.
+  - name: team-email
+    description: |
+      Opt-outs: which groups of each Team's email, its Team digest, its
+      Routine updates and its Needs attention emails, a Team member gets.
+      Every group starts on. Each Team member chooses only their own, and a
+      Team owner always gets Needs attention. A Team's Team owners and
+      Organization admins see every member's choices, read-only.
   - name: platform
     description: The Platform operator console. Only Platform operators can use it.
 security:
@@ -1294,8 +1301,9 @@ paths:
         Team owners, and Organization admins for any Team. Sends what the
         next scheduled Team digest would say if it were due now: what
         happened since the last scheduled one, and what's due before the
-        next. `recipients` sends it to every Team member, as the scheduled
-        one goes; `self` only to the signed-in Account. It doesn't change
+        next. `recipients` sends it to every Team member who hasn't turned
+        it off, as the scheduled one goes; `self` only to the signed-in
+        Account, whatever they've turned off. It doesn't change
         the schedule: the next scheduled digest still goes out on time and
         covers everything since the last scheduled one. It works while the
         digest is off: then it covers up to the past week, counts what's due
@@ -1305,7 +1313,7 @@ paths:
         Organization, and each digest may go to all its recipients 3 times
         an hour; past either it answers 429 with `Retry-After`. 409
         `no_email_address` means the Account has no address to send it to,
-        and `no_recipients` that no Team member has one.
+        and `no_recipients` that no Team member with one receives it.
       tags:
         - digests
       security:
@@ -1341,6 +1349,117 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/email:
+    get:
+      operationId: getTeamEmail
+      summary: Get who gets a Team's email
+      description: |
+        The Team's Team members and Organization admins; anyone else gets
+        403 `team_member_required`. How many Team members Lookout can
+        email, those with an email address or UPN, and how many of them get
+        each group of the Team's email, after their Opt-outs. Team owners
+        and Organization admins also get each Team member's choices, by
+        name, which only that member can change.
+      tags:
+        - team-email
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: Who gets the Team's email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamEmail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me:
+    put:
+      operationId: setMyTeamEmail
+      summary: Choose which of a Team's email you get
+      description: |
+        The Team's own Team members, each for themselves; anyone else,
+        Organization admins included, gets 403 `not_team_member`. `false`
+        turns a group off (an Opt-out), and `true` turns it on again. A
+        Team owner always gets Needs attention: sending `attention: false`
+        as one gets 409 `team_owner_always_receives` and changes nothing,
+        and `attention: true` leaves a choice they made as a Team member
+        in place, to apply again if they become one. A body that leaves out
+        any of the three gets 400.
+        An Opt-out stops only the Team's own paths to you: its members, and
+        a Rotation binding's extra address that is your own. It never stops
+        your own Subscriptions, email to you as an Organization admin,
+        Membership requests and claim request decisions to Team owners, or a
+        Team digest you send yourself. Each group that changes is audited,
+        in the Team's Activity; saving the same choices again records
+        nothing. Leaving the Team clears them, so rejoining starts with
+        every group on.
+      tags:
+        - team-email
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeamEmailReceives"
+      responses:
+        "200":
+          description: What you get of the Team's email now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTeamEmail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/orgs/{orgSlug}/team-email:
+    get:
+      operationId: listMyTeamEmail
+      summary: List what you get of your Teams' email
+      description: |
+        Any member. Each Team the signed-in Account is on in the
+        Organization, by name, with their Team role, when its Team digest
+        goes out, which groups of its email they get, and which they can't
+        turn off. Every group is on until they turn it off.
+      tags:
+        - team-email
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: Your Teams, and what you get of their email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTeamEmailList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/invitations:
     get:
       operationId: listInvitations
@@ -5490,7 +5609,7 @@ components:
         recipients:
           type: integer
           minimum: 0
-          description: "How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address."
+          description: "How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address who haven't turned it off."
     SetTeamDigestRequest:
       type: object
       additionalProperties: false
@@ -5505,6 +5624,150 @@ components:
           $ref: "#/components/schemas/TimeOfDay"
         weekday:
           $ref: "#/components/schemas/DigestWeekday"
+    TeamEmailGroup:
+      type: string
+      enum:
+        - digest
+        - routine
+        - attention
+      description: |
+        A group of a Team's email. `digest` is the Team digest. `routine`
+        is Routine updates, what Lookout did or is about to do itself:
+        Heads-up, Rotated, Deletion warning and Deleted. `attention` is
+        Needs attention, what someone has to act on: Rotation failed,
+        Broken binding, Deleted in Entra, an orphaned client secret left in
+        Entra, Expiry warning and Expired.
+    TeamEmailReceives:
+      type: object
+      additionalProperties: false
+      description: Which groups of a Team's email a Team member gets.
+      required:
+        - digest
+        - routine
+        - attention
+      properties:
+        digest:
+          type: boolean
+        routine:
+          type: boolean
+        attention:
+          type: boolean
+    TeamDigestSchedule:
+      type: object
+      additionalProperties: false
+      description: When a Team's Team digest goes out, in the Organization's time zone.
+      required:
+        - cadence
+        - time
+        - weekday
+      properties:
+        cadence:
+          $ref: "#/components/schemas/DigestCadence"
+        time:
+          $ref: "#/components/schemas/TimeOfDay"
+        weekday:
+          $ref: "#/components/schemas/DigestWeekday"
+    MyTeamEmail:
+      type: object
+      additionalProperties: false
+      description: A Team the signed-in Account is on, and which of its email they get.
+      required:
+        - team
+        - role
+        - digest
+        - receives
+        - locked
+      properties:
+        team:
+          $ref: "#/components/schemas/TeamName"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        digest:
+          $ref: "#/components/schemas/TeamDigestSchedule"
+        receives:
+          $ref: "#/components/schemas/TeamEmailReceives"
+        locked:
+          type: array
+          description: The groups they can't turn off, which they always get. A Team owner always gets `attention`.
+          items:
+            $ref: "#/components/schemas/TeamEmailGroup"
+    MyTeamEmailList:
+      type: object
+      additionalProperties: false
+      required:
+        - timeZone
+        - teams
+      properties:
+        timeZone:
+          $ref: "#/components/schemas/TimeZoneName"
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/MyTeamEmail"
+    TeamEmailCounts:
+      type: object
+      additionalProperties: false
+      description: How many Team members get each group of a Team's email.
+      required:
+        - digest
+        - routine
+        - attention
+      properties:
+        digest:
+          type: integer
+          minimum: 0
+        routine:
+          type: integer
+          minimum: 0
+        attention:
+          type: integer
+          minimum: 0
+    TeamEmailChoice:
+      type: object
+      additionalProperties: false
+      description: One Team member's choices about the Team's email.
+      required:
+        - account
+        - role
+        - receives
+        - locked
+      properties:
+        account:
+          $ref: "#/components/schemas/AccountName"
+        role:
+          $ref: "#/components/schemas/TeamRole"
+        receives:
+          $ref: "#/components/schemas/TeamEmailReceives"
+        locked:
+          type: array
+          description: The groups they can't turn off.
+          items:
+            $ref: "#/components/schemas/TeamEmailGroup"
+    TeamEmail:
+      type: object
+      additionalProperties: false
+      description: Who gets a Team's email.
+      required:
+        - members
+        - receiving
+        - canManage
+      properties:
+        members:
+          type: integer
+          minimum: 0
+          description: How many Team members Lookout can email, those with an email address or UPN.
+        receiving:
+          $ref: "#/components/schemas/TeamEmailCounts"
+        canManage:
+          type: boolean
+          description: Whether the signed-in Account is a Team owner of the Team or an Organization admin, and so sees `choices`.
+        choices:
+          type: array
+          description: |
+            Each Team member's choices, by name, read-only. Only Team owners
+            and Organization admins get it; for anyone else it's left out.
+          items:
+            $ref: "#/components/schemas/TeamEmailChoice"
     OrganizationDigest:
       type: object
       additionalProperties: false
