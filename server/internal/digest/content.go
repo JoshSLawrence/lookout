@@ -130,8 +130,8 @@ func needsAttention(data notify.DigestData) bool {
 // Entra, under either Orphan handling, in t's Team or Organization (as
 // GetAppRegistrationSummary counts them all); and, in an
 // Organization admin's Organization digest, problems with its Entra
-// connections and Mail connection. All of them rank on one scale
-// (connectionSeverity), most severe first, then soonest; it lists up to
+// connections and Mail connection. All of them rank on one scale (each
+// row's severity), most severe first, then soonest; it lists up to
 // notify.MaxAttentionItems and counts the rest, linking to where they are.
 func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestAttention, error) {
 	type ranked struct {
@@ -161,7 +161,7 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 			return notify.DigestAttention{}, fmt.Errorf("list connection problems: %w", err)
 		}
 		for _, c := range conns {
-			all = append(all, ranked{severity: connectionSeverity(c.Problem), item: s.connectionItem(t, c), connection: c.Connection})
+			all = append(all, ranked{severity: c.Severity, item: s.connectionItem(t, c), connection: c.Connection})
 		}
 	}
 	// Connections first among equals: one failing stops every rotation it
@@ -223,24 +223,6 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 		}
 	}
 	return out, nil
-}
-
-// connectionSeverity ranks a connection's problem on ListDigestAttention's
-// scale (1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned, 6
-// expiring): a connection that can't sync, write, be read or
-// authenticate, or whose self-rotation is failing, stops what depends on
-// it, alongside a Broken binding; an orphaned client secret on its app
-// registration is with the other orphaned client secrets; and one whose
-// client secret only expires soon is with the other expiring client
-// secrets.
-func connectionSeverity(problem string) int32 {
-	switch problem {
-	case "orphaned_client_secret":
-		return 5
-	case "client_secret_expiring":
-		return 6
-	}
-	return 1
 }
 
 // attentionItem is the line of Needs attention about r.
