@@ -220,7 +220,7 @@ secrets, an **Expiry warning** at each of the Organization's offsets and
 worker restarts and several workers, and none fires for an offset that passed
 more than a day before Lookout first saw the client secret, so connecting an
 Entra tenant, or upgrading an existing install, doesn't flood anyone. Events
-about a binding go to the Team's members and the binding's extra recipients;
+about a binding go to the Team's members and the binding's extra addresses;
 unmanaged ones go to the claiming Team's members, if any. Each email
 links to the app registration's page under `LOOKOUT_PUBLIC_BASE_URL`.
 
@@ -366,7 +366,7 @@ secret from Entra and retries with backoff; if Graph's answer to
 `addPassword` is lost, Lookout finds what it created by name and expiry and
 removes it. After 5 failures in a row, or the first once the current client
 secret expires within 3 days, the binding is **failing**, tried once an
-hour, and Rotation failed goes to the Team, its extra recipients and every
+hour, and Rotation failed goes to the Team, its extra addresses and every
 Organization admin. A Key Vault secret that holds another app
 registration's client secret can't be bound, and one Lookout didn't write
 needs confirming. Releasing waits for a rotation in progress. Vault URIs are
