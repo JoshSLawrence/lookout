@@ -81,7 +81,7 @@ var presenceRequired = map[reflect.Type][]string{
 }
 
 // requirePresent fails if raw, the body decoded into v, leaves out a field
-// presenceRequired says v's type must name.
+// presenceRequired says v's type must name, or sends it as null.
 func requirePresent(raw json.RawMessage, v any) error {
 	t := reflect.TypeOf(v)
 	if t == nil || t.Kind() != reflect.Pointer {
@@ -97,7 +97,8 @@ func requirePresent(raw json.RawMessage, v any) error {
 	}
 	var missing []string
 	for _, f := range fields {
-		if _, ok := present[f]; !ok {
+		// null decodes to false too, so it counts as left out.
+		if v, ok := present[f]; !ok || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			missing = append(missing, f)
 		}
 	}

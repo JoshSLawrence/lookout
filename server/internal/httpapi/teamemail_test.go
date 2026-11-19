@@ -195,6 +195,8 @@ func TestMyTeamEmailNeedsEveryGroup(t *testing.T) {
 		`{"digest": false}`:                    "routine, attention",
 		`{"digest": false, "attention": true}`: "routine",
 		`{}`:                                   "digest, routine, attention",
+		// null would decode to false: the same silent Opt-out.
+		`{"digest": null, "routine": true, "attention": true}`: "digest",
 	} {
 		res := h.call(avery, http.MethodPut, teamEmailOf(payments)+"/me", json.RawMessage(body))
 		wantError(t, res, http.StatusBadRequest, "bad_request")
