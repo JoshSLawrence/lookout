@@ -107,6 +107,7 @@ export const deliveryReasonLabel: Record<NonNullable<NotificationDelivery["reaso
   subscription: "Subscription",
   organization_admin: "Organization admin",
   organization_digest: "Organization digest",
+  organization_digest_address: "Organization digest extra address",
   invitee: "Invitee",
   requester: "Requester",
   test: "Test recipient",
@@ -263,6 +264,11 @@ const auditActionLabels: Record<string, string> = {
   "team.extra_address_changed": "Extra address changed",
   "team.extra_address_removed": "Extra address removed",
   "organization_digest.sent": "Organization digest sent now",
+  "organization.digest_extra_address_added": "Organization digest extra address added",
+  "organization.digest_extra_address_changed": "Organization digest extra address changed",
+  "organization.digest_extra_address_removed": "Organization digest extra address removed",
+  "organization.digest_extra_schedule_changed":
+    "Organization digest extra addresses' schedule changed",
   "app_registration.dropped": "App registration dropped",
   "note.edited": "Note edited",
   "app_registration.claimed": "Claimed",
@@ -423,6 +429,14 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Changed what ${text(d, "address")} gets of the email of ${text(d, "team")}: ${describeReceives(d.to)}`;
     case "team.extra_address_removed":
       return `Removed ${text(d, "address")} from the email of ${text(d, "team")}`;
+    case "organization.digest_extra_address_added":
+      return `Added ${text(d, "address")} to the Organization digest (${digestVersionLabel(d.version)})`;
+    case "organization.digest_extra_address_changed":
+      return `Changed ${text(d, "address")} to the ${digestVersionLabel(d.to)} of the Organization digest`;
+    case "organization.digest_extra_address_removed":
+      return `Removed ${text(d, "address")} from the Organization digest`;
+    case "organization.digest_extra_schedule_changed":
+      return `Set the Organization digest to extra addresses to ${describeDigest(d.to)}`;
     case "note.edited":
       if (text(d, "bindingId")) {
         return `Edited the Note on the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
@@ -757,6 +771,11 @@ export function describeDigest(v: unknown): string {
   if (s.cadence === "daily") return `daily at ${at}${zone}`;
   const day = typeof s.weekday === "number" ? (weekdayNames[s.weekday] ?? "") : "";
   return `weekly on ${day} at ${at}${zone}`;
+}
+
+/** A version of the Organization digest, as an audit entry records it. */
+function digestVersionLabel(v: unknown): string {
+  return v === "admin" ? "Admin version" : v === "member" ? "Member version" : "unknown version";
 }
 
 /** Names the Organization defaults an audit entry's from and to differ in. */

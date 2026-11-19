@@ -144,8 +144,14 @@ var auditRules = map[string]auditRule{
 	"PUT /api/v1/orgs/{orgSlug}/time-zone":                          writes(actsAsAdmin, audit.OrganizationTimeZoneChanged),
 	"PUT /api/v1/orgs/{orgSlug}/orphan-handling":                    writes(actsAsAdmin, audit.OrphanHandlingChanged),
 	// The one read that's audited: a download of the audit log (#148).
-	"GET /api/v1/orgs/{orgSlug}/audit/export":                        writes(actsAsAdmin, audit.AuditLogExported),
-	"PUT /api/v1/orgs/{orgSlug}/organization-digest":                 writes(actsAsMember, audit.OrganizationDigestChanged),
+	"GET /api/v1/orgs/{orgSlug}/audit/export":                         writes(actsAsAdmin, audit.AuditLogExported),
+	"PUT /api/v1/orgs/{orgSlug}/organization-digest":                  writes(actsAsMember, audit.OrganizationDigestChanged),
+	"PUT /api/v1/orgs/{orgSlug}/organization-digest/extra/schedule":   writes(actsAsAdmin, audit.OrganizationDigestExtraScheduleChanged),
+	"POST /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses": writes(actsAsAdmin, audit.OrganizationDigestExtraAddressAdded),
+	"PATCH /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}": writes(actsAsAdmin,
+		audit.OrganizationDigestExtraAddressChanged),
+	"DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}": writes(actsAsAdmin,
+		audit.OrganizationDigestExtraAddressRemoved),
 	"POST /api/v1/orgs/{orgSlug}/organization-digest/send (to self)": writes(actsAsMember, audit.OrganizationDigestSent),
 	// Only an Organization admin sends it to everyone who receives it.
 	"POST /api/v1/orgs/{orgSlug}/organization-digest/send (to its recipients)": writes(actsAsAdmin, audit.OrganizationDigestSent),

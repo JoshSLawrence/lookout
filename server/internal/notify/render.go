@@ -305,30 +305,64 @@ type OrphanData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
-// ExtraAddressAddedData is what the first notice to a Team's new extra
-// address says: that it was added, which groups of the Team's email it
-// will get, and, in its footer, who can remove it. Its text is fixed: it
-// names who added it by role, never by name, since anyone on a
-// distribution list may read it, and the only text anyone typed is the
-// Team's and the Organization's names.
+// ExtraAddressAddedData is what the first notice to a new extra address
+// says: that it was added, to a Team's email or to the Organization
+// digest (List), what it will get, and, in its footer, who can remove it.
+// Its text is fixed: it names who added it by role, never by name, since
+// anyone on a distribution list may read it, and the only text anyone
+// typed is the Team's and the Organization's names.
 type ExtraAddressAddedData struct {
+	// List is which extra addresses it joined: a Team's (empty, as every
+	// notice before the Organization digest had them) or the Organization
+	// digest's (ExtraAddressListOrganizationDigest).
+	List             string `json:"list,omitempty"`
 	OrganizationName string `json:"organizationName"`
-	TeamName         string `json:"teamName"`
-	// TeamID is the Team's, so the Team page can find the notice's
-	// delivery as the address's last one.
-	TeamID  string `json:"teamId"`
-	Address string `json:"address"`
+	// TeamName and TeamID are the Team's, for a Team's extra address, so
+	// the Team page can find the notice's delivery as the address's last
+	// one. Both are empty for the Organization digest's.
+	TeamName string `json:"teamName"`
+	TeamID   string `json:"teamId"`
+	Address  string `json:"address"`
 	// ByOrganizationAdmin is whether an Organization admin who isn't one of
-	// the Team's Team owners added it.
+	// the Team's Team owners added it. The Organization digest's are only
+	// ever added by Organization admins.
 	ByOrganizationAdmin bool `json:"byOrganizationAdmin"`
-	// Digest, Routine and Attention are the groups it will get.
+	// Digest, Routine and Attention are the groups of the Team's email it
+	// will get. For the Organization digest, Digest is set and the others
+	// aren't.
 	Digest    bool `json:"digest"`
 	Routine   bool `json:"routine"`
 	Attention bool `json:"attention"`
-	// DigestSchedule says when the Team digest goes out, such as "Weekly,
-	// on Mondays at 08:00 (Europe/London)", or that its schedule is off.
+	// DigestSchedule says when the digest goes out, such as "Weekly, on
+	// Mondays at 08:00 (Europe/London)", or that its schedule is off.
 	DigestSchedule string `json:"digestSchedule,omitempty"`
+	// Version is which Organization digest it gets: ExtraAddressMember or
+	// ExtraAddressAdmin. Empty for a Team's.
+	Version string `json:"version,omitempty"`
 }
+
+// ExtraAddressListOrganizationDigest is ExtraAddressAddedData.List for the
+// Organization digest's extra addresses.
+const ExtraAddressListOrganizationDigest = "organization_digest"
+
+// The versions of the Organization digest an extra address may get: what an
+// Organization member's says, or what an Organization admin's says, which
+// adds the problems with the Organization's connections and links that only
+// Organization admins can open.
+const (
+	ExtraAddressMember = "member"
+	ExtraAddressAdmin  = "admin"
+)
+
+// OrganizationDigest reports whether the notice is for the Organization
+// digest's extra addresses, rather than a Team's.
+func (d ExtraAddressAddedData) OrganizationDigest() bool {
+	return d.List == ExtraAddressListOrganizationDigest
+}
+
+// AdminVersion reports whether it gets the Organization digest's Admin
+// version.
+func (d ExtraAddressAddedData) AdminVersion() bool { return d.Version == ExtraAddressAdmin }
 
 //go:embed templates/*.tmpl
 var templateFS embed.FS
@@ -409,7 +443,7 @@ func ManageNotificationsPath(k Kind, reason ReasonKind, orgSlug string) string {
 		return accountNotificationsPath
 	}
 	switch reason {
-	case ReasonInvitee, ReasonTeamRecipient, ReasonTeamAddress, ReasonTest:
+	case ReasonInvitee, ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress, ReasonTest:
 		return accountNotificationsPath
 	}
 	return "/o/" + url.PathEscape(orgSlug) + "/notifications"

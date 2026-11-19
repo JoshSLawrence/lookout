@@ -1,0 +1,1 @@
+This address now gets Contoso's Organization digest from Lookout

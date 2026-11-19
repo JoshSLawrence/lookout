@@ -1,0 +1,71 @@
+Lookout · Contoso
+
+Organization digest for Contoso
+===============================
+
+Daily digest · Contoso · times in America/New_York
+
+What needs attention across Contoso, what happened, and what’s due
+before the next digest.
+
+Needs attention
+---------------
+
+Since Sun 15 Nov · Sync failing · Contoso
+  Entra connection
+  https://lookout.contoso.example/o/contoso/entra-tenants
+
+Since Mon 16 Nov · Broken binding · Ledger Export (Finance Team)
+  Key Vault secret ledger-export
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Expired Sun 15 Nov · Client secret expired · Legacy Reporting
+  reporting-2025, unmanaged
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Since the last digest
+---------------------
+Sun 15 Nov – Mon 16 Nov, 04:46 EST
+Rotations 1 · Expired client secrets 1 · Broken bindings 1 · Deleted in
+Entra 1
+
+Rotations:
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.rotated&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Expired client secrets:
+https://lookout.contoso.example/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry
+
+Broken bindings:
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.broken&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Deleted in Entra:
+https://lookout.contoso.example/o/contoso/audit?action=rotation_binding.paused&since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+See the audit log:
+https://lookout.contoso.example/o/contoso/audit?since=2026-11-15T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Lookout couldn’t read 1 more event, so it’s left out. Check the audit
+log:
+https://lookout.contoso.example/o/contoso/audit
+
+Coming up before the next digest
+--------------------------------
+Until Tue 17 Nov, 04:46 EST
+Cleanups 1
+
+Cleanups:
+https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&managed=true&sort=nextExpiry
+
+Open the master list:
+https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry
+
+Links open Lookout and need a sign-in.
+
+-- 
+Lookout sent this to it-stakeholders@contoso.example through Contoso’s
+Mail connection because this address is one of the extra addresses of
+Contoso’s Organization digest. To stop these emails, ask an Organization
+admin of Contoso to remove it.
+Manage your notifications:
+https://lookout.contoso.example/account#notifications
+Open Lookout: https://lookout.contoso.example

@@ -60,8 +60,9 @@ func NewScheduler(pool *pgxpool.Pool, recorder Recorder, publicBaseURL string, l
 	return &Scheduler{pool: pool, q: dbq.New(pool), recorder: recorder, baseURL: publicBaseURL, log: log, Now: time.Now}
 }
 
-// target is one digest that may be due: a Team's Team digest or a member's
-// Organization digest.
+// target is one digest that may be due: a Team's Team digest, a member's
+// Organization digest, or one version of the Organization digest for its
+// extra addresses (extraVersion).
 type target struct {
 	orgID            uuid.UUID
 	orgName, orgSlug string
@@ -70,8 +71,14 @@ type target struct {
 	accountID        *uuid.UUID
 	address          string
 	// admin is whether an Organization digest's member is an Organization
-	// admin, so its links may point at the audit log.
-	admin             bool
+	// admin, so its links may point at the audit log, or whether it's the
+	// extra addresses' Admin version.
+	admin bool
+	// extraVersion is the version of the Organization digest, for the
+	// extra addresses that get it (notify.ExtraAddressMember or
+	// notify.ExtraAddressAdmin), or empty for a Team's or a member's.
+	// Each version is built once a period, for all of them.
+	extraVersion      string
 	settings          Settings
 	timeZone          string
 	periodStart       time.Time
@@ -146,7 +153,62 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 			out = append(out, t)
 		}
 	}
+	extras, err := s.q.ListOrganizationDigestExtraTargets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the Organization digests to extra addresses: %w", err)
+	}
+	for _, r := range extras {
+		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, r.Version,
+			r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart)
+		if s.schedule(ctx, &t, now) {
+			out = append(out, t)
+		}
+	}
 	return out, nil
+}
+
+// extraTarget is one version of the Organization digest for its extra
+// addresses, as ListOrganizationDigestExtraTargets lists it. They share
+// one schedule, in the Organization's time zone.
+func extraTarget(orgID uuid.UUID, orgName, orgSlug, version, cadence string, minute, weekday int32, tz string,
+	periodStart time.Time,
+) target {
+	return target{
+		orgID: orgID, orgName: orgName, orgSlug: orgSlug,
+		extraVersion: version, admin: version == notify.ExtraAddressAdmin,
+		settings: settingsOf(cadence, minute, weekday), timeZone: tz, periodStart: periodStart,
+		describe: "the " + version + " version of the Organization digest to extra addresses of Organization " + orgID.String(),
+	}
+}
+
+// extraAddresses are the Organization digest's extra addresses that get t's
+// version now (ListOrganizationDigestExtraRecipients).
+func extraAddresses(ctx context.Context, q *dbq.Queries, t target) ([]string, error) {
+	rows, err := q.ListOrganizationDigestExtraRecipients(ctx, dbq.ListOrganizationDigestExtraRecipientsParams{
+		OrganizationID: t.orgID, Version: &t.extraVersion,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the extra addresses of %s: %w", t.describe, err)
+	}
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.Address
+	}
+	return out, nil
+}
+
+// event is the notification event that sends t's digest, data: to the
+// Team's members, the member, or the extra addresses that get its
+// version (addresses).
+func (t target) event(data notify.DigestData, addresses []string) notify.Event {
+	switch {
+	case t.teamID != nil:
+		return notify.Event{Kind: notify.KindTeamDigest, TeamMembersOf: t.teamID, Data: data}
+	case t.extraVersion != "":
+		data.ToExtraAddresses = true
+		return notify.Event{Kind: notify.KindOrganizationDigest, Addresses: addresses, Data: data}
+	}
+	return notify.Event{Kind: notify.KindOrganizationDigest, Addresses: []string{t.address}, Data: data}
 }
 
 // schedule sets t's period end and next send time, and reports whether
@@ -186,11 +248,16 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 	q := s.q.WithTx(tx)
 
 	var runID uuid.UUID
-	if t.teamID != nil {
+	switch {
+	case t.teamID != nil:
 		runID, err = q.ClaimTeamDigestRun(ctx, dbq.ClaimTeamDigestRunParams{
 			OrganizationID: t.orgID, TeamID: t.teamID, PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextAt: t.nextAt,
 		})
-	} else {
+	case t.extraVersion != "":
+		runID, err = q.ClaimOrganizationDigestExtraRun(ctx, dbq.ClaimOrganizationDigestExtraRunParams{
+			OrganizationID: t.orgID, ExtraVersion: &t.extraVersion, PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextAt: t.nextAt,
+		})
+	default:
 		runID, err = q.ClaimOrganizationDigestRun(ctx, dbq.ClaimOrganizationDigestRunParams{
 			OrganizationID: t.orgID, AccountID: t.accountID, PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextAt: t.nextAt,
 		})
@@ -203,6 +270,21 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 		return false, fmt.Errorf("record the period of %s: %w", t.describe, err)
 	}
 
+	var addresses []string
+	if t.extraVersion != "" {
+		// Read under the period's claim, so an address removed before it
+		// gets nothing. A version no address gets has run, empty, so its
+		// periods keep up with the schedule.
+		if addresses, err = extraAddresses(ctx, q, t); err != nil {
+			return false, err
+		}
+		if len(addresses) == 0 {
+			if err := tx.Commit(ctx); err != nil {
+				return false, fmt.Errorf("commit: %w", err)
+			}
+			return false, nil
+		}
+	}
 	data, err := s.build(ctx, q, t, now)
 	if err != nil {
 		return false, fmt.Errorf("build %s: %w", t.describe, err)
@@ -218,11 +300,7 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 		}
 		return false, nil
 	}
-	e := notify.Event{Kind: notify.KindOrganizationDigest, Addresses: []string{t.address}, Data: data}
-	if t.teamID != nil {
-		e = notify.Event{Kind: notify.KindTeamDigest, TeamMembersOf: t.teamID, Data: data}
-	}
-	eventID, err := s.recorder.Record(ctx, tx, t.orgID, e)
+	eventID, err := s.recorder.Record(ctx, tx, t.orgID, t.event(data, addresses))
 	if err != nil {
 		return false, err
 	}

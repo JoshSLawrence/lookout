@@ -577,6 +577,54 @@ export const handlers = {
     onRequest?: (r: Request, params: Record<string, string>) => void,
   ) => json("post", "/api/v1/orgs/{orgSlug}/organization-digest/send", 200, body, onRequest),
 
+  organizationDigestExtra: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest/extra", "get", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/organization-digest/extra", 200, body, onRequest),
+
+  setOrganizationDigestExtraSchedule: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", "put", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    json("put", "/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", 200, body, onRequest),
+
+  addOrganizationDigestExtraAddress: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses", "post", 201>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses",
+      201,
+      body,
+      onRequest,
+    ),
+
+  setOrganizationDigestExtraAddress: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}",
+      "patch",
+      200
+    >,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    json(
+      "patch",
+      "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}",
+      200,
+      body,
+      onRequest,
+    ),
+
+  removeOrganizationDigestExtraAddress: (
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    noContent(
+      "delete",
+      "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}",
+      onRequest,
+    ),
+
   appRegistrations: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations", "get", 200>,
     onRequest?: (r: Request) => void,

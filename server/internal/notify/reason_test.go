@@ -170,8 +170,29 @@ func TestExplicitReasons(t *testing.T) {
 		KindHeadsUp:                  ReasonTeamRecipient,
 		KindDeletionWarning:          ReasonTeamRecipient,
 	} {
-		if got := explicitReason(k); got != want {
+		if got := explicitReason(k, nil); got != want {
 			t.Errorf("explicitReason(%s) = %q, want %q", k, got, want)
+		}
+	}
+	// The Organization digest's extra addresses: the digest and the first
+	// notice say so in their data, and nothing else does.
+	for _, c := range []struct {
+		kind Kind
+		data any
+		want ReasonKind
+	}{
+		{KindOrganizationDigest, DigestData{ToExtraAddresses: true}, ReasonOrganizationDigestAddress},
+		{KindOrganizationDigest, DigestData{}, ReasonOrganizationDigest},
+		{KindExtraAddressAdded, ExtraAddressAddedData{List: ExtraAddressListOrganizationDigest}, ReasonOrganizationDigestAddress},
+		{KindExtraAddressAdded, ExtraAddressAddedData{TeamName: "Payments"}, ReasonTeamAddress},
+		{KindRotated, DigestData{ToExtraAddresses: true}, ReasonTeamRecipient},
+	} {
+		raw, err := json.Marshal(c.data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := explicitReason(c.kind, raw); got != c.want {
+			t.Errorf("explicitReason(%s, %s) = %q, want %q", c.kind, raw, got, c.want)
 		}
 	}
 }

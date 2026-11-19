@@ -156,12 +156,14 @@ WHERE r.period_end < $1::timestamptz
       WHERE n.organization_id = r.organization_id
         AND n.team_id IS NOT DISTINCT FROM r.team_id
         AND n.account_id IS NOT DISTINCT FROM r.account_id
+        AND n.extra_version IS NOT DISTINCT FROM r.extra_version
         AND n.period_end > r.period_end
   )
 `
 
 // Deletes the digest periods that ended before a time, except each
-// target's last one, which the next period starts from.
+// target's last one, which the next period starts from: a Team's, a
+// member's, or one version's of the extra addresses' Organization digest.
 func (q *Queries) DeleteOldDigestRuns(ctx context.Context, before time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldDigestRuns, before)
 	if err != nil {

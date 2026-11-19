@@ -213,6 +213,14 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/organization-digest/send", variant: "to its recipients",
 		build:  orgStatic(http.MethodPost, "/organization-digest/send", func(*matrixOrg) any { return api.SendDigestRequest{To: api.Recipients} }),
 		expect: inOrg(forbidden, forbidden, forbidden, allowed)},
+	// The Organization digest's extra addresses and their schedule: only
+	// Organization admins see or change them
+	// (TestOrganizationDigestExtraAddressesAreForAdmins).
+	{op: "GET /api/v1/orgs/{orgSlug}/organization-digest/extra", expect: adminOnly},
+	{op: "PUT /api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", expect: adminOnly},
+	{op: "POST /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses", expect: adminOnly},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", expect: adminOnly},
+	{op: "DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", expect: adminOnly},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/entra-tenants", expect: anyMember},
 	{op: "POST /api/v1/orgs/{orgSlug}/entra-tenants", expect: adminOnly},

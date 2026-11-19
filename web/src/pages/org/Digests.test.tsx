@@ -303,6 +303,7 @@ describe("Organization digest", () => {
     timeZone: "UTC",
     nextDigestAt: null,
     recipients: null,
+    extraAddresses: null,
   };
 
   /** What the Notifications page loads, besides the digest. */

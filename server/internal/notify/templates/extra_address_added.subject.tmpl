@@ -1,1 +1,1 @@
-This address now gets the {{.TeamName}} Team's email from Lookout
+{{if .OrganizationDigest}}This address now gets {{.OrganizationName}}'s Organization digest from Lookout{{else}}This address now gets the {{.TeamName}} Team's email from Lookout{{end}}

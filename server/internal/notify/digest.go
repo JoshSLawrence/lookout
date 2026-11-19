@@ -49,7 +49,16 @@ type DigestData struct {
 	// OnDemand is set when someone sent the digest on demand, rather than
 	// on its schedule.
 	OnDemand *DigestOnDemand `json:"onDemand,omitempty"`
+	// ToExtraAddresses is set on an Organization digest to the extra
+	// addresses an Organization admin added to it, rather than to a
+	// member: their footer says who can remove them
+	// (ReasonOrganizationDigestAddress), and the digest says once that its
+	// links need a sign-in, which their readers may not have.
+	ToExtraAddresses bool `json:"toExtraAddresses,omitempty"`
 }
+
+// signInNote is what a digest to extra addresses says above its footer.
+const signInNote = "Links open Lookout and need a sign-in."
 
 // DigestOnDemand is who sent a digest on demand, and to whom.
 type DigestOnDemand struct {
@@ -194,6 +203,9 @@ type digestView struct {
 	// recorded before digests had one.
 	Attention *attentionView
 	Sections  []digestSectionView
+	// Note, if set, is a line after the sections, such as that links need
+	// a sign-in (signInNote).
+	Note string
 }
 
 // attentionView is the Needs attention section, laid out.
@@ -359,6 +371,9 @@ func newDigestView(d DigestData) (digestView, error) {
 	preheader = append(preheader, "Since the last digest: "+cmp.Or(since.Counts, "nothing to report")+".",
 		"Coming up: "+cmp.Or(upcoming.Counts, "nothing")+".")
 	v.Preheader = strings.Join(preheader, " ")
+	if d.ToExtraAddresses {
+		v.Note = signInNote
+	}
 	return v, nil
 }
 

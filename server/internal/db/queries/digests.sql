@@ -222,7 +222,8 @@ UPDATE digest_runs SET status = 'sent', event_id = @event_id WHERE id = @id;
 
 -- name: DeleteOldDigestRuns :execrows
 -- Deletes the digest periods that ended before a time, except each
--- target's last one, which the next period starts from.
+-- target's last one, which the next period starts from: a Team's, a
+-- member's, or one version's of the extra addresses' Organization digest.
 DELETE FROM digest_runs r
 WHERE r.period_end < sqlc.arg(before)::timestamptz
   AND EXISTS (
@@ -230,6 +231,7 @@ WHERE r.period_end < sqlc.arg(before)::timestamptz
       WHERE n.organization_id = r.organization_id
         AND n.team_id IS NOT DISTINCT FROM r.team_id
         AND n.account_id IS NOT DISTINCT FROM r.account_id
+        AND n.extra_version IS NOT DISTINCT FROM r.extra_version
         AND n.period_end > r.period_end
   );
 

@@ -160,23 +160,21 @@ func (s *Scheduler) onDemand(ctx context.Context, t *target, now time.Time) {
 }
 
 // sendNow builds t's digest as of now and records the notification event
-// that sends it, in q's transaction, to the Team's members or t.address
-// (to), saying that sentBy sent it on demand.
-func (s *Scheduler) sendNow(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t target, now time.Time, to Audience, sentBy string) error {
+// that sends it, in q's transaction, to the Team's members, t.address (to)
+// or, for the extra addresses' version, addresses, saying that sentBy sent
+// it on demand.
+func (s *Scheduler) sendNow(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t target, now time.Time, to Audience, sentBy string,
+	addresses []string,
+) error {
 	s.onDemand(ctx, &t, now)
 	data, err := s.build(ctx, q, t, now)
 	if err != nil {
 		return fmt.Errorf("build %s: %w", t.describe, err)
 	}
 	data.OnDemand = &notify.DigestOnDemand{SentBy: sentBy, To: string(to)}
-	e := notify.Event{Kind: notify.KindOrganizationDigest, Addresses: []string{t.address}, Data: data}
-	if t.teamID != nil {
-		e = notify.Event{Kind: notify.KindTeamDigest, Data: data}
-		if to == ToSelf {
-			e.Addresses = []string{t.address}
-		} else {
-			e.TeamMembersOf = t.teamID
-		}
+	e := t.event(data, addresses)
+	if t.teamID != nil && to == ToSelf {
+		e = notify.Event{Kind: notify.KindTeamDigest, Addresses: []string{t.address}, Data: data}
 	}
 	if _, err := s.recorder.Record(ctx, tx, t.orgID, e); err != nil {
 		return fmt.Errorf("send %s: %w", t.describe, err)
@@ -255,7 +253,7 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 		}
 		out.Recipients = total
 	}
-	if err := s.sender.sendNow(ctx, tx, q, t, s.Now(), to, sentBy); err != nil {
+	if err := s.sender.sendNow(ctx, tx, q, t, s.Now(), to, sentBy, nil); err != nil {
 		return Sent{}, err
 	}
 	if err := audit.Record(ctx, q, audit.Entry{
@@ -279,10 +277,11 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 
 // SendOrganizationDigest sends the Organization digest now: to the sender
 // alone, the Account in m, whether or not they receive it, which any
-// Organization member can; or to everyone who receives it, each their own
-// as it would be due for them now, which only Organization admins can.
-// sentBy is the sender's name. It's audited, and rate-limited
-// (*SendRateLimitedError).
+// Organization member can; or to everyone who receives it, which only
+// Organization admins can: each member their own, as it would be due for
+// them now, and each extra address the version it gets, for their shared
+// schedule's period. sentBy is the sender's name. It's audited, and
+// rate-limited (*SendRateLimitedError).
 func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membership, to Audience, sentBy string) (Sent, error) {
 	if to != ToRecipients && to != ToSelf {
 		return Sent{}, ErrInvalidAudience
@@ -309,6 +308,8 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 		return Sent{}, err
 	}
 	var targets []target
+	var extras map[string][]string
+	extraCount := 0
 	if to == ToSelf {
 		r, err := q.GetOrganizationDigestTarget(ctx, dbq.GetOrganizationDigestTargetParams{OrganizationID: m.OrgID, AccountID: m.AccountID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -331,24 +332,44 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 			targets = append(targets, organizationTarget(r.OrganizationID, r.AccountID, r.OrganizationName, r.OrganizationSlug,
 				r.Address, r.Role, r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart))
 		}
-		if len(targets) == 0 {
+		if extras, extraCount, err = extraRecipients(ctx, q, m.OrgID); err != nil {
+			return Sent{}, err
+		}
+		if len(targets)+extraCount == 0 {
 			return Sent{}, ErrNoRecipients
 		}
 	}
 	now := s.Now()
 	for _, t := range targets {
-		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy); err != nil {
+		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, nil); err != nil {
 			return Sent{}, err
 		}
 	}
-	out := Sent{To: to, Recipients: len(targets)}
+	for _, v := range extraVersions {
+		if len(extras[v]) == 0 {
+			continue
+		}
+		r, err := q.GetOrganizationDigestExtraTarget(ctx, dbq.GetOrganizationDigestExtraTargetParams{OrganizationID: m.OrgID, Version: v})
+		if err != nil {
+			return Sent{}, fmt.Errorf("read the extra addresses' Organization digest: %w", err)
+		}
+		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, v, r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart)
+		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, extras[v]); err != nil {
+			return Sent{}, err
+		}
+	}
+	out := Sent{To: to, Recipients: len(targets) + extraCount}
+	details := map[string]any{"to": to, "recipients": len(targets)}
+	if to == ToRecipients {
+		details["extraAddresses"] = extraCount
+	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID,
 		Actor:        actor,
 		Action:       audit.OrganizationDigestSent,
 		TargetType:   audit.TargetOrganization,
 		TargetID:     m.OrgID.String(),
-		Details:      map[string]any{"to": to, "recipients": out.Recipients},
+		Details:      details,
 	}); err != nil {
 		return Sent{}, err
 	}

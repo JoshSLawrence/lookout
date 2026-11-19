@@ -29,8 +29,8 @@ func nowMicro() time.Time { return time.Now().Truncate(time.Microsecond) }
 // c, until the test ends.
 func (h *harness) useDigestClock(c *testClock) {
 	h.t.Helper()
-	h.digests.Now, h.digestSettings.Now = c.Now, c.Now
-	h.t.Cleanup(func() { h.digests.Now, h.digestSettings.Now = time.Now, time.Now })
+	h.digests.Now, h.digestSettings.Now, h.extraAddressService.Now = c.Now, c.Now, c.Now
+	h.t.Cleanup(func() { h.digests.Now, h.digestSettings.Now, h.extraAddressService.Now = time.Now, time.Now, time.Now })
 }
 
 // sendDigests runs the digest scheduler, as the worker's periodic job does,

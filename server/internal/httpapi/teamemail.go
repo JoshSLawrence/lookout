@@ -114,7 +114,7 @@ func (s *Server) AddTeamExtraAddress(ctx context.Context, req api.AddTeamExtraAd
 	}
 	added, err := s.ExtraAddresses.Add(ctx, m, req.TeamId, req.Body.Address, receives)
 	if err != nil {
-		return extraAddressFailure(err, m)
+		return extraAddressFailure(err, m, teamNotFound)
 	}
 	return api.AddTeamExtraAddress201JSONResponse{ExtraAddress: extraAddressJSON(added.Address), NoticeSent: added.NoticeSent}, nil
 }
@@ -129,7 +129,7 @@ func (s *Server) SetTeamExtraAddress(ctx context.Context, req api.SetTeamExtraAd
 	receives := optout.Receives{Digest: req.Body.Digest, Routine: req.Body.Routine, Attention: req.Body.Attention}
 	a, err := s.ExtraAddresses.Change(ctx, m, req.TeamId, req.AddressId, receives)
 	if err != nil {
-		return extraAddressFailure(err, m)
+		return extraAddressFailure(err, m, teamNotFound)
 	}
 	return api.SetTeamExtraAddress200JSONResponse(extraAddressJSON(a)), nil
 }
@@ -142,7 +142,7 @@ func (s *Server) RemoveTeamExtraAddress(ctx context.Context, req api.RemoveTeamE
 		return nil, err
 	}
 	if err := s.ExtraAddresses.Remove(ctx, m, req.TeamId, req.AddressId); err != nil {
-		return extraAddressFailure(err, m)
+		return extraAddressFailure(err, m, teamNotFound)
 	}
 	return api.RemoveTeamExtraAddress204Response{}, nil
 }
@@ -161,7 +161,7 @@ func extraAddressJSON(a extraaddress.Address) api.TeamExtraAddress {
 
 // extraAddressFailure is failure, knowing package extraaddress's errors
 // too, in m's Organization.
-func extraAddressFailure(err error, m tenancy.Membership) (apiError, error) {
+func extraAddressFailure(err error, m tenancy.Membership, notFound string) (apiError, error) {
 	if e, ok := errors.AsType[*extraaddress.AlreadyListedError](err); ok {
 		return apiError{status: http.StatusConflict, code: "already_listed",
 			message: e.Address + " is already one of this Team's extra addresses. Change what it gets in its row instead."}, nil

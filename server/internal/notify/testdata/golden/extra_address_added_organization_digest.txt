@@ -1,0 +1,27 @@
+Lookout · Contoso
+
+This address was added to Contoso’s Organization digest
+=======================================================
+
+An Organization admin of Contoso added it-stakeholders@contoso.example
+to the Organization digest in Lookout, which tracks and rotates
+Contoso’s app registration client secrets.
+
+It will get:
+
+  Organization digest  Weekly, on Mondays at 08:00 (Europe/London)
+  Version              The Admin version: what an Organization member’s
+                       digest says, and problems with the Organization’s
+                       connections
+
+Nobody needs to do anything. Links in these emails open Lookout and need
+a sign-in.
+
+-- 
+Lookout sent this to it-stakeholders@contoso.example through Contoso’s
+Mail connection because this address is one of the extra addresses of
+Contoso’s Organization digest. To stop these emails, ask an Organization
+admin of Contoso to remove it.
+Manage your notifications:
+https://lookout.contoso.example/account#notifications
+Open Lookout: https://lookout.contoso.example

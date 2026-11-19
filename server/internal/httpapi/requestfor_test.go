@@ -307,6 +307,21 @@ func (o *matrixOrg) freshExtraAddress() uuid.UUID {
 	return id
 }
 
+// freshOrganizationExtraAddress is a new extra address on the Organization
+// digest, with the Member version. It's written straight to the database,
+// as freshExtraAddress is.
+func (o *matrixOrg) freshOrganizationExtraAddress() uuid.UUID {
+	h := o.s.h
+	h.t.Helper()
+	address := o.freshExtraAddressName()
+	var id uuid.UUID
+	if err := h.pool.QueryRow(h.t.Context(), `INSERT INTO organization_digest_extra_addresses (organization_id, address, address_key)
+		VALUES ($1, $2, lower($2)) RETURNING id`, o.id, address).Scan(&id); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
 // freshTeamMember is a new member who is a Team member of team.
 func (o *matrixOrg) freshTeamMember() uuid.UUID {
 	h := o.s.h
@@ -754,7 +769,22 @@ var requestBuilders = map[string]requestBuilder{
 	"POST /api/v1/orgs/{orgSlug}/organization-digest/send": orgStatic(http.MethodPost, "/organization-digest/send", func(*matrixOrg) any {
 		return api.SendDigestRequest{To: api.Self}
 	}),
-	"GET /api/v1/orgs/{orgSlug}/organization-digest": orgStatic(http.MethodGet, "/organization-digest", nil),
+	"GET /api/v1/orgs/{orgSlug}/organization-digest":       orgStatic(http.MethodGet, "/organization-digest", nil),
+	"GET /api/v1/orgs/{orgSlug}/organization-digest/extra": orgStatic(http.MethodGet, "/organization-digest/extra", nil),
+	"PUT /api/v1/orgs/{orgSlug}/organization-digest/extra/schedule": orgStatic(http.MethodPut, "/organization-digest/extra/schedule", func(*matrixOrg) any {
+		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
+	}),
+	"POST /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/organization-digest/extra/addresses",
+			api.AddOrganizationDigestExtraAddressRequest{Address: tg.o.freshExtraAddressName(), Version: api.OrganizationDigestExtraVersionMember})
+	},
+	"PATCH /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}": func(tg target) opRequest {
+		return tg.at(http.MethodPatch, "/organization-digest/extra/addresses/"+tg.o.freshOrganizationExtraAddress().String(),
+			api.SetOrganizationDigestExtraAddressRequest{Version: api.OrganizationDigestExtraVersionAdmin})
+	},
+	"DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}": func(tg target) opRequest {
+		return tg.at(http.MethodDelete, "/organization-digest/extra/addresses/"+tg.o.freshOrganizationExtraAddress().String(), nil)
+	},
 	"PUT /api/v1/orgs/{orgSlug}/organization-digest": orgStatic(http.MethodPut, "/organization-digest", func(*matrixOrg) any {
 		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, TimeZone: "Asia/Tokyo"}
 	}),

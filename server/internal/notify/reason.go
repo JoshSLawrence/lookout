@@ -37,6 +37,10 @@ const (
 	// ReasonOrganizationDigest is an Organization member who chose to
 	// receive the Organization digest.
 	ReasonOrganizationDigest ReasonKind = "organization_digest"
+	// ReasonOrganizationDigestAddress is one of the extra addresses an
+	// Organization admin added to the Organization digest, and the first
+	// notice that tells it so.
+	ReasonOrganizationDigestAddress ReasonKind = "organization_digest_address"
 	// ReasonInvitee is the address an Invitation invites.
 	ReasonInvitee ReasonKind = "invitee"
 	// ReasonRequester is the Account that made a Membership request.
@@ -49,7 +53,7 @@ const (
 // Reasons are every reason but ReasonNone, as the database allows them.
 var Reasons = []ReasonKind{
 	ReasonTeamMember, ReasonTeamOwner, ReasonTeamRecipient, ReasonTeamAddress, ReasonSubscription, ReasonOrganizationAdmin,
-	ReasonOrganizationDigest, ReasonInvitee, ReasonRequester, ReasonTest,
+	ReasonOrganizationDigest, ReasonOrganizationDigestAddress, ReasonInvitee, ReasonRequester, ReasonTest,
 }
 
 // Reason is why an email went to its recipient, as its footer says.
@@ -64,9 +68,11 @@ type Reason struct {
 	TeamName string
 }
 
-// explicitReason is why the addresses an event of kind k names
-// (Event.Addresses) receive it.
-func explicitReason(k Kind) ReasonKind {
+// explicitReason is why the addresses an event of kind k, with data raw,
+// names (Event.Addresses) receive it. An Organization digest, and a first
+// notice, go to the Organization digest's extra addresses when its data
+// says so (DigestData.ToExtraAddresses, ExtraAddressAddedData.List).
+func explicitReason(k Kind, raw []byte) ReasonKind {
 	switch k {
 	case KindInvitation:
 		return ReasonInvitee
@@ -75,8 +81,14 @@ func explicitReason(k Kind) ReasonKind {
 	case KindMailConnectionTest:
 		return ReasonTest
 	case KindOrganizationDigest:
+		if explicitData(raw).ToExtraAddresses {
+			return ReasonOrganizationDigestAddress
+		}
 		return ReasonOrganizationDigest
 	case KindExtraAddressAdded:
+		if explicitData(raw).List == ExtraAddressListOrganizationDigest {
+			return ReasonOrganizationDigestAddress
+		}
 		return ReasonTeamAddress
 	case KindRotated, KindRotationFailed, KindDeleted, KindBrokenBinding, KindDeletedInEntra,
 		KindHeadsUp, KindDeletionWarning:
@@ -93,13 +105,28 @@ func explicitReason(k Kind) ReasonKind {
 // Membership request asked to join, or the Team whose extra addresses a
 // first notice's address joined.
 func explicitTeamName(raw []byte) string {
-	var d struct {
-		TeamName string `json:"teamName"`
-	}
+	return explicitData(raw).TeamName
+}
+
+// explicitFields are what an event's data says about its explicit
+// addresses' reason.
+type explicitFields struct {
+	TeamName string `json:"teamName"`
+	// ToExtraAddresses marks an Organization digest to its extra
+	// addresses.
+	ToExtraAddresses bool `json:"toExtraAddresses"`
+	// List is which extra addresses a first notice's address joined.
+	List string `json:"list"`
+}
+
+// explicitData reads an event's explicitFields. Data it can't read says
+// nothing.
+func explicitData(raw []byte) explicitFields {
+	var d explicitFields
 	if json.Unmarshal(raw, &d) != nil {
-		return ""
+		return explicitFields{}
 	}
-	return d.TeamName
+	return d
 }
 
 // reasonView is what the footers say about a Reason: Because finishes the
@@ -153,6 +180,13 @@ func (r Reason) view(organization string) reasonView {
 		return reasonView{Because: fmt.Sprintf("because you’re an Organization admin of %s", organization)}
 	case ReasonOrganizationDigest:
 		return reasonView{Because: "because you chose to receive the Organization digest"}
+	case ReasonOrganizationDigestAddress:
+		// As for a Team's extra address: it can't sign in, so it's told
+		// who can remove it, by role.
+		return reasonView{
+			Because: fmt.Sprintf("because this address is one of the extra addresses of %s’s Organization digest", organization),
+			Advice:  fmt.Sprintf("To stop these emails, ask an Organization admin of %s to remove it.", organization),
+		}
 	case ReasonInvitee:
 		return reasonView{Because: fmt.Sprintf("because this address was invited to join %s", organization)}
 	case ReasonRequester:

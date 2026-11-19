@@ -33,6 +33,7 @@ const weekly: OrganizationDigest = {
   timeZone: "Europe/London",
   nextDigestAt: "2026-11-23T08:00:00Z",
   recipients: 4,
+  extraAddresses: 0,
 };
 
 const teamDigests: Record<string, TeamDigest> = {

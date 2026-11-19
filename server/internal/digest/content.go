@@ -95,7 +95,9 @@ func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now tim
 		OrganizationName: t.orgName, TeamName: t.teamName, Cadence: string(t.settings.Cadence), TimeZone: t.timeZone,
 		PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextDigestAt: t.nextAt,
 	}
-	if s.baseURL != "" {
+	// An extra address can't change its settings: an Organization admin
+	// does, so it has no settings link.
+	if s.baseURL != "" && t.extraVersion == "" {
 		if t.teamID != nil {
 			data.SettingsURL = s.teamURL(t) + "?tab=notifications"
 		} else {

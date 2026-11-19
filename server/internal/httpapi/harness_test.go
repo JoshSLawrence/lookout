@@ -117,6 +117,9 @@ type harness struct {
 	// digestSettings is the API's digest service.
 	digests        *digest.Scheduler
 	digestSettings *digest.Service
+	// extraAddressService is the API's extra address service, whose clock
+	// starts the extra addresses' schedule.
+	extraAddressService *extraaddress.Service
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -260,6 +263,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
 
 	digestSettings := digest.New(pool, recorder, base, log)
+	extraAddresses := extraaddress.New(pool, recorder)
 	if opts.auditExports == nil {
 		opts.auditExports = httpapi.NewAuditExportLimiter(pool.Config().MaxConns)
 	}
@@ -282,7 +286,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
 		OptOuts:         optout.New(pool),
-		ExtraAddresses:  extraaddress.New(pool, recorder),
+		ExtraAddresses:  extraAddresses,
 		Orphans:         orphans.New(pool),
 		SignInStarts:    opts.signInStarts,
 		MemberSearches:  opts.memberSearches,
@@ -314,6 +318,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		keyVault: fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
 		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
+		extraAddressService: extraAddresses,
 	}
 }
 
