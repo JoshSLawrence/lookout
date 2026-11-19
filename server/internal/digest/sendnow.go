@@ -345,8 +345,14 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 		}
 	}
 	now := s.Now()
+	// The sender's role, as for a Team digest: an Organization admin's,
+	// or none for a member sending it to themselves.
+	sentAs := ""
+	if role == tenancy.RoleAdmin {
+		sentAs = notify.SentAsOrganizationAdmin
+	}
 	for _, t := range targets {
-		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, notify.SentAsOrganizationAdmin, nil); err != nil {
+		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, sentAs, nil); err != nil {
 			return Sent{}, err
 		}
 	}
@@ -359,7 +365,7 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 			return Sent{}, fmt.Errorf("read the extra addresses' Organization digest: %w", err)
 		}
 		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, v, r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart)
-		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, notify.SentAsOrganizationAdmin, extras[v]); err != nil {
+		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, sentAs, extras[v]); err != nil {
 			return Sent{}, err
 		}
 	}

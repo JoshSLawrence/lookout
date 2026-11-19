@@ -66,8 +66,9 @@ type DigestOnDemand struct {
 	SentBy string `json:"sentBy"`
 	// SentAs is the role it sent it in, SentAsTeamOwner or
 	// SentAsOrganizationAdmin, which an extra address's footer names in
-	// place of SentBy: anyone on a distribution list may read it. Empty in
-	// a digest recorded before digests had it.
+	// place of SentBy: anyone on a distribution list may read it. Empty
+	// for a member who holds neither, sending the Organization digest to
+	// themselves, and in a digest recorded before digests had it.
 	SentAs string `json:"sentAs,omitempty"`
 	// To is DigestToRecipients or DigestToSelf.
 	To string `json:"to"`

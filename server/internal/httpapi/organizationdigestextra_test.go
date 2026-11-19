@@ -892,6 +892,61 @@ func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
 	}
 }
 
+// TestDigestSentNowNamesTheSendersRole: the footer of a digest sent now to
+// an extra address names who sent it by the role they sent it in, never
+// by name: a Team owner of the Team, or an Organization admin who isn't on
+// it, for a Team digest; an Organization admin for the Organization
+// digest. The event records the role; a member sending the Organization
+// digest to themselves holds neither, and it records none.
+func TestDigestSentNowNamesTheSendersRole(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	const address = "it-stakeholders@contoso.example"
+	wantStatus(t, h.addExtraAddress(o.blake, o.payments.Id, address, nil), http.StatusCreated)
+	h.deliverAll()
+	for _, tc := range []struct {
+		name string
+		by   *browser
+		role string
+		says string
+	}{
+		{"its Team owner", o.blake, notify.SentAsTeamOwner, "and a Team owner sent this digest on demand."},
+		{"an Organization admin who isn't on the Team", o.avery, notify.SentAsOrganizationAdmin,
+			"and an Organization admin sent this digest on demand."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent := len(h.mail.Sent())
+			wantStatus(t, h.sendTeamDigest(tc.by, o.payments.Id, api.Recipients), http.StatusOK)
+			if got := h.lastDigest(notify.KindTeamDigest).OnDemand; got == nil || got.SentAs != tc.role {
+				t.Errorf("recorded %+v, want sent as %s", got, tc.role)
+			}
+			msgs := h.messagesTo(sent, address)
+			if len(msgs) != 1 {
+				t.Fatalf("the extra address got %d emails", len(msgs))
+			}
+			if f := footerOf(msgs[0]); !strings.Contains(f, tc.says) {
+				t.Errorf("footer: %s\nwant it to say %q", f, tc.says)
+			}
+			name, _ := h.accountOf(tc.by)
+			if strings.Contains(msgs[0].Text, name) || strings.Contains(msgs[0].HTML, name) {
+				t.Errorf("the extra address's digest names %s", name)
+			}
+		})
+	}
+
+	// The Organization digest: an Organization admin, to everyone, and a
+	// member to themselves.
+	wantStatus(t, h.addOrgExtraAddress(o.avery, "it-leadership@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Recipients), http.StatusOK)
+	if got := h.lastDigest(notify.KindOrganizationDigest).OnDemand; got == nil || got.SentAs != notify.SentAsOrganizationAdmin {
+		t.Errorf("an Organization admin's send recorded %+v", got)
+	}
+	wantStatus(t, h.sendOrganizationDigest(o.dana, api.Self), http.StatusOK)
+	if got := h.lastDigest(notify.KindOrganizationDigest).OnDemand; got == nil || got.SentAs != "" || got.To != notify.DigestToSelf {
+		t.Errorf("a member's send to themselves recorded %+v, want no role", got)
+	}
+}
+
 // TestExtraAddressRateLimitIsShared: an Account's additions to Teams and to
 // the Organization digest count together towards 20 an hour.
 func TestExtraAddressRateLimitIsShared(t *testing.T) {
