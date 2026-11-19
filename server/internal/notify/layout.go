@@ -38,7 +38,8 @@ type footerLinker interface {
 // the email went to its recipient (emailView.Reason), such as a digest
 // someone sent on demand.
 type reasoner interface {
-	reason(base reasonView) reasonView
+	// reason is the footer's reason for a recipient reached for kind.
+	reason(base reasonView, kind ReasonKind) reasonView
 }
 
 // buttonView is what the "button" template shows: a label and its link.

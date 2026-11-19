@@ -64,8 +64,9 @@ Links open Lookout and need a sign-in.
 -- 
 Lookout sent this to it-stakeholders@contoso.example through Contoso’s
 Mail connection because this address is one of the extra addresses of
-Contoso’s Organization digest. To stop these emails, ask an Organization
-admin of Contoso to remove it.
+Contoso’s Organization digest, and an Organization admin sent this
+digest on demand. To stop these emails, ask an Organization admin of
+Contoso to remove it.
 Manage your notifications:
 https://lookout.contoso.example/account#notifications
 Open Lookout: https://lookout.contoso.example

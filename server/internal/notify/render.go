@@ -601,7 +601,7 @@ func render(k Kind, raw []byte, to string, reason Reason, baseURL, orgSlug strin
 	subj := strings.Join(strings.Fields(subject), " ")
 	why := reason.view(org.OrganizationName)
 	if r, ok := data.(reasoner); ok {
-		why = r.reason(why)
+		why = r.reason(why, reason.Kind)
 	}
 	manage := ManageNotificationsPath(k, reason.Kind, orgSlug)
 	body := func(data any) (text, html string, err error) {

@@ -167,8 +167,10 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
     const text = await emailTo(request, address, `Weekly Team digest for ${team}`);
     expect(text).toContain(`Lookout sent this to ${address}`);
     expect(text).toContain(
-      `because this address is one of the ${team} Team’s extra addresses, and Avery Operator sent this digest on demand.`,
+      `because this address is one of the ${team} Team’s extra addresses, and a Team owner sent this digest on demand.`,
     );
+    // Who sent it, by role: anyone on a list may read it.
+    expect(text).not.toContain("Avery");
   });
 
   await test.step("the Team's Activity records it, and removing it stops its email", async () => {

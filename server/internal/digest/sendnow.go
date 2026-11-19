@@ -162,8 +162,8 @@ func (s *Scheduler) onDemand(ctx context.Context, t *target, now time.Time) {
 // sendNow builds t's digest as of now and records the notification event
 // that sends it, in q's transaction, to the Team's members, t.address (to)
 // or, for the extra addresses' version, addresses, saying that sentBy sent
-// it on demand.
-func (s *Scheduler) sendNow(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t target, now time.Time, to Audience, sentBy string,
+// it on demand, as sentAs (notify.DigestOnDemand).
+func (s *Scheduler) sendNow(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t target, now time.Time, to Audience, sentBy, sentAs string,
 	addresses []string,
 ) error {
 	s.onDemand(ctx, &t, now)
@@ -171,7 +171,7 @@ func (s *Scheduler) sendNow(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t ta
 	if err != nil {
 		return fmt.Errorf("build %s: %w", t.describe, err)
 	}
-	data.OnDemand = &notify.DigestOnDemand{SentBy: sentBy, To: string(to)}
+	data.OnDemand = &notify.DigestOnDemand{SentBy: sentBy, SentAs: sentAs, To: string(to)}
 	e := t.event(data, addresses)
 	if t.teamID != nil && to == ToSelf {
 		e = notify.Event{Kind: notify.KindTeamDigest, Addresses: []string{t.address}, Data: data}
@@ -253,7 +253,12 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 		}
 		out.Recipients = total
 	}
-	if err := s.sender.sendNow(ctx, tx, q, t, s.Now(), to, sentBy, nil); err != nil {
+	// An extra address's footer names the sender by this role alone.
+	sentAs := notify.SentAsTeamOwner
+	if access.TeamRole() != tenancy.TeamRoleOwner {
+		sentAs = notify.SentAsOrganizationAdmin
+	}
+	if err := s.sender.sendNow(ctx, tx, q, t, s.Now(), to, sentBy, sentAs, nil); err != nil {
 		return Sent{}, err
 	}
 	if err := audit.Record(ctx, q, audit.Entry{
@@ -341,7 +346,7 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 	}
 	now := s.Now()
 	for _, t := range targets {
-		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, nil); err != nil {
+		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, notify.SentAsOrganizationAdmin, nil); err != nil {
 			return Sent{}, err
 		}
 	}
@@ -354,7 +359,7 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 			return Sent{}, fmt.Errorf("read the extra addresses' Organization digest: %w", err)
 		}
 		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, v, r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart)
-		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, extras[v]); err != nil {
+		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, notify.SentAsOrganizationAdmin, extras[v]); err != nil {
 			return Sent{}, err
 		}
 	}
