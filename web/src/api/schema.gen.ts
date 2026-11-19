@@ -2282,7 +2282,9 @@ export interface paths {
          * @description Organization admins only; anyone else gets 403 `forbidden`. Each
          *     domain is matched exactly, ignoring case, against the part of an
          *     address after its @: no wildcards, and a subdomain is a domain of
-         *     its own. `anyDomain` lets every domain through. With no domains and
+         *     its own. Domains are ASCII: one in another script is given in its
+         *     ASCII form, `xn--…`, and an address whose domain isn't ASCII is
+         *     never allowed, even with `anyDomain`. `anyDomain` lets every domain through. With no domains and
          *     not `anyDomain`, no extra address may be added, and none is emailed.
          *
          *     Extra addresses outside the new domains stay where they are, marked
@@ -2290,11 +2292,16 @@ export interface paths {
          *     change stops emailing: with `dryRun`, Lookout saves nothing and only
          *     says so. A change is audited; saving the same again records nothing.
          *
-         *     400 `invalid_domain`: not a domain, such as contoso.example. 400
-         *     `too_many_domains`: more than 50. 400 `invalid_address`: the
-         *     Notification contact isn't one email address, under the same rules
-         *     as an extra address. It need not be in an Allowed domain: Lookout
-         *     never emails it.
+         *     `version` is the settings' `version` the change was made from. 409
+         *     `settings_changed`: they've changed since, as another Organization
+         *     admin saved a change; reload them and make the change again. A dry
+         *     run checks it too.
+         *
+         *     400 `invalid_domain`: not a domain, such as contoso.example, or not
+         *     in ASCII. 400 `too_many_domains`: more than 50. 400
+         *     `invalid_address`: the Notification contact isn't one email address,
+         *     under the same rules as an extra address, its domain in ASCII. It
+         *     need not be in an Allowed domain: Lookout never emails it.
          */
         put: operations["setExtraAddressSettings"];
         post?: never;
@@ -3125,8 +3132,8 @@ export interface components {
             membersReceiving: number;
             /**
              * @description How many of the Team's extra addresses get it: those with the
-             *     Team digest on, in the domain of the Mail connection's sender
-             *     mailbox, that aren't a Team member's own. Only Team owners and
+             *     Team digest on, in the Organization's Allowed domains, that
+             *     aren't a Team member's own. Only Team owners and
              *     Organization admins see extra addresses, so for anyone else
              *     it's 0.
              */
@@ -3218,6 +3225,8 @@ export interface components {
         };
         /** @description The Organization's Allowed domains and Notification contact, for Organization admins. */
         ExtraAddressSettings: {
+            /** @description Counts the changes to these settings. A change sends it back, and is refused if they've changed since. */
+            version: number;
             /** @description Whether every domain is allowed. */
             anyDomain: boolean;
             /** @description The Allowed domains, lower-case, in the order they were saved. */
@@ -3238,8 +3247,14 @@ export interface components {
             members: number;
         };
         SetExtraAddressSettingsRequest: {
+            /** @description The `version` of the settings the change was made from. */
+            version: number;
             anyDomain: boolean;
-            /** @description Bare domains, such as contoso.example. Lookout lower-cases them, drops a leading @ and repeats, and keeps at most 50. */
+            /**
+             * @description Bare domains in ASCII, such as contoso.example. Lookout
+             *     lower-cases them and drops a leading @ and repeats; more than 50
+             *     are refused with 400 `too_many_domains`.
+             */
             domains: string[];
             /** @description One email address, or empty or null for none. */
             notificationContact?: string | null;
@@ -3250,6 +3265,8 @@ export interface components {
             dryRun: boolean;
         };
         ExtraAddressSettingsChange: {
+            /** @description The settings' version now, which the next change sends. */
+            version: number;
             anyDomain: boolean;
             domains: string[];
             notificationContact: string | null;
@@ -3324,8 +3341,8 @@ export interface components {
             recipients: number | null;
             /**
              * @description For an Organization admin, how many of the Organization
-             *     digest's extra addresses get it: those in the domain of the
-             *     Mail connection's sender mailbox, while their schedule is on.
+             *     digest's extra addresses get it: those in the Organization's
+             *     Allowed domains, while their schedule is on.
              *     Null for everyone else, who never see extra addresses.
              */
             extraAddresses: number | null;
@@ -7886,6 +7903,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
         };
     };

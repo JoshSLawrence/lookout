@@ -22,11 +22,16 @@ import {
   useToast,
 } from "../../components/ui";
 
-/** The settings a change saves: all of them, as PUT takes them. */
+/**
+ * The settings a change saves: all of them, as PUT takes them, and the
+ * version they were read at, so a change from a stale copy is refused
+ * rather than undoing another admin's.
+ */
 interface Draft {
   anyDomain: boolean;
   domains: string[];
   notificationContact: string | null;
+  version: number;
 }
 
 /** A change waiting for its confirmation, because it would block addresses. */
@@ -40,11 +45,24 @@ interface Pending {
 }
 
 function draftOf(s: ExtraAddressSettings): Draft {
-  return { anyDomain: s.anyDomain, domains: s.domains, notificationContact: s.notificationContact };
+  return {
+    anyDomain: s.anyDomain,
+    domains: s.domains,
+    notificationContact: s.notificationContact,
+    version: s.version,
+  };
 }
 
 function extraAddresses(n: number): string {
   return n === 1 ? "1 extra address" : `${String(n)} extra addresses`;
+}
+
+/**
+ * Whether err says another Organization admin changed the settings since
+ * they were read: the page reloads them, and shows the server's message.
+ */
+function settingsChanged(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "settings_changed";
 }
 
 function members(n: number): string {
@@ -88,12 +106,16 @@ export function ExtraAddressSettingsCards({ orgSlug }: { orgSlug: string }) {
             anyDomain: saved.anyDomain,
             domains: saved.domains,
             notificationContact: saved.notificationContact,
+            version: saved.version,
           },
       );
       // Which extra addresses are blocked changes with them.
       void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "organization-digest"] });
       void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
       void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
+    },
+    onError: (err) => {
+      if (settingsChanged(err)) void settings.refetch();
     },
   });
   // Only a change that narrows what's allowed can block an address: ask
@@ -107,6 +129,9 @@ export function ExtraAddressSettingsCards({ orgSlug }: { orgSlug: string }) {
       } else {
         save.mutate({ next, done });
       }
+    },
+    onError: (err) => {
+      if (settingsChanged(err)) void settings.refetch();
     },
   });
   const busy = save.isPending || check.isPending;
@@ -347,6 +372,7 @@ function NotificationContact({
         anyDomain: s.anyDomain,
         domains: s.domains,
         notificationContact: value,
+        version: s.version,
         dryRun: false,
       }),
     onSuccess: (result) => {
@@ -360,8 +386,20 @@ function NotificationContact({
       setContact(result.notificationContact ?? "");
       queryClient.setQueryData<ExtraAddressSettings>(
         extraAddressSettingsQuery(orgSlug).queryKey,
-        (old) => old && { ...old, notificationContact: result.notificationContact },
+        (old) =>
+          old && {
+            ...old,
+            notificationContact: result.notificationContact,
+            version: result.version,
+          },
       );
+    },
+    onError: (err) => {
+      if (settingsChanged(err)) {
+        void queryClient.invalidateQueries({
+          queryKey: extraAddressSettingsQuery(orgSlug).queryKey,
+        });
+      }
     },
   });
   const fieldError =

@@ -42,17 +42,30 @@ export function domainProblem(
   allowed: ExtraAddressAllowedDomains,
   address: string,
 ): string | undefined {
+  if (!asciiOnly.test(domainOf(address))) return asciiForm;
   if (domainAllowed(allowed, address)) return undefined;
   return `${domainOf(address)} isn’t an allowed domain. Ask an Organization admin to add it under Administration › Email.`;
 }
 
+/** Printable ASCII, and nothing else. */
+const asciiOnly = /^[!-~]*$/;
+
+/**
+ * What to do about a domain that isn't in ASCII: Lookout takes only its
+ * ASCII form, as Unicode case-folding and IDNA disagree on some letters.
+ */
+export const asciiForm =
+  "Use the domain’s ASCII form, such as xn--bcher-kva.example for bücher.example: Lookout takes only plain letters, digits, hyphens and dots after the @.";
+
 /**
  * A domain as typed, trimmed and lower-cased without a leading @, or why it
- * isn't one: letters, digits and hyphens in dot-separated labels, none
- * starting or ending with a hyphen, as the server checks it.
+ * isn't one: ASCII letters, digits and hyphens in dot-separated labels,
+ * none starting or ending with a hyphen, as the server checks it.
  */
 export function cleanDomain(raw: string): { domain: string } | { problem: string } {
-  const d = raw.trim().replace(/^@/, "").toLowerCase();
+  const t = raw.trim().replace(/^@/, "");
+  if (!asciiOnly.test(t.replaceAll(" ", ""))) return { problem: asciiForm };
+  const d = t.toLowerCase();
   if (d === "") return { problem: "Enter a domain, such as contoso.example." };
   if (d.includes("@")) {
     return { problem: "Enter only the part of the address after the @, such as contoso.example." };
@@ -63,7 +76,7 @@ export function cleanDomain(raw: string): { domain: string } | { problem: string
         "Lookout matches domains exactly, with no wildcards: add each subdomain as its own domain.",
     };
   }
-  const label = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?$/u;
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
   if (d.length > 253 || !d.split(".").every((l) => label.test(l))) {
     return { problem: `“${raw.trim()}” isn’t a domain, such as contoso.example.` };
   }

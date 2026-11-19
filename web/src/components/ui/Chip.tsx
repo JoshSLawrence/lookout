@@ -5,9 +5,11 @@ import { controlFocus, controlMotion, cx } from "./styles";
 
 /**
  * One value in a short list someone builds, such as an allowed domain: a
- * 24px pill, --accent-soft, with an optional note after the value
- * ("sender") and, if it can be removed, an × button whose accessible name
- * is removeLabel. Put chips in a list (ul/li) named for what they are.
+ * pill at least 24px tall, --accent-soft, with an optional note after the
+ * value ("sender") and, if it can be removed, an × button whose accessible
+ * name is removeLabel. A value too long for the line wraps anywhere, so
+ * its end stays visible. Put chips in a list (ul/li) named for what they
+ * are.
  */
 export function Chip({
   children,
@@ -28,11 +30,11 @@ export function Chip({
   return (
     <span
       className={cx(
-        "inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-pill bg-accent-soft pl-2.5 text-xs font-medium text-accent-soft-fg",
+        "inline-flex min-h-6 max-w-full min-w-0 items-center gap-1 rounded-[12px] bg-accent-soft py-0.5 pl-2.5 text-xs font-medium text-accent-soft-fg",
         onRemove ? "pr-1" : "pr-2.5",
       )}
     >
-      <span className="min-w-0 truncate">{children}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
       {/* A space for the accessible name; a flex container doesn't lay it out. */}
       {note !== undefined && " "}
       {note !== undefined && <span className="font-normal whitespace-nowrap">· {note}</span>}
@@ -83,14 +85,14 @@ export function SuggestionChip({
       disabled={disabled}
       onClick={onAdd}
       className={cx(
-        "inline-flex h-6 max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-pill border border-dashed border-border-strong bg-surface px-2.5 text-xs font-medium text-fg-2 hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex min-h-6 max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-[12px] border border-dashed border-border-strong bg-surface px-2.5 py-0.5 text-xs font-medium text-fg-2 hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50",
         controlMotion,
         controlFocus,
       )}
     >
       <Plus aria-hidden size={12} className="shrink-0" />
       {action !== undefined && <span className="sr-only">{action} </span>}
-      <span className="min-w-0 truncate">{children}</span>
+      <span className="min-w-0 text-left [overflow-wrap:anywhere]">{children}</span>
       {note !== undefined && " "}
       {note !== undefined && (
         <span className="font-normal whitespace-nowrap text-fg-3">· {note}</span>

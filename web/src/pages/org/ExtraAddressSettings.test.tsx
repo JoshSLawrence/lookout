@@ -19,6 +19,7 @@ const settings: ExtraAddressSettings = {
     { domain: "partner.example", members: 1 },
   ],
   senderDomain: "contoso.example",
+  version: 4,
 };
 
 const noExtra: OrganizationDigestExtra = {
@@ -85,6 +86,7 @@ describe("The Allowed domains and the Notification contact", () => {
           domains: ["contoso.example", "contoso.onmicrosoft.example", "fabrikam.example"],
           notificationContact: null,
           dryRun: false,
+          version: 4,
         },
       ]);
     });
@@ -123,6 +125,7 @@ describe("The Allowed domains and the Notification contact", () => {
         domains: ["contoso.example"],
         notificationContact: null,
         dryRun: true,
+        version: 4,
       },
     ]);
     await userEvent.click(within(dialog).getByRole("button", { name: "Block 3 extra addresses" }));
@@ -132,6 +135,7 @@ describe("The Allowed domains and the Notification contact", () => {
         domains: ["contoso.example"],
         notificationContact: null,
         dryRun: false,
+        version: 4,
       });
     });
     expect(await screen.findByText("Removed contoso.onmicrosoft.example.")).toBeInTheDocument();
@@ -191,6 +195,7 @@ describe("The Allowed domains and the Notification contact", () => {
           domains: settings.domains,
           notificationContact: "lookout-admins@contoso.example",
           dryRun: false,
+          version: 4,
         },
       ]);
     });
@@ -200,6 +205,45 @@ describe("The Allowed domains and the Notification contact", () => {
       expect(sent.at(-1)?.notificationContact).toBe("");
     });
     expect(await screen.findByText("Removed the Notification contact.")).toBeInTheDocument();
+  });
+
+  it("sends the version it read, and reloads when another admin changed them since", async () => {
+    let reads = 0;
+    const sent: Sent[] = [];
+    useAdmin(settings);
+    server.use(
+      handlers.extraAddressSettings(settings, () => {
+        reads++;
+      }),
+      handlers.setExtraAddressSettingsChanged((b) => sent.push(b)),
+    );
+    const card = await openCard();
+    expect(reads).toBe(1);
+    await userEvent.click(
+      within(card).getByRole("button", { name: /^Allow ?fabrikam\.example ?· 3 members$/ }),
+    );
+    expect(await within(card).findByRole("alert")).toHaveTextContent(
+      "Another Organization admin changed these settings. Reload to see their changes, then try again.",
+    );
+    expect(sent.map((b) => b.version)).toEqual([4]);
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+  });
+
+  it("asks for a domain's ASCII form", async () => {
+    const sent = useAdmin(settings);
+    const card = await openCard();
+    const field = within(card).getByRole("textbox", { name: "Add a domain" });
+    for (const typed of ["fabrİkam.example", "bücher.example", "＠fabrikam.example"]) {
+      await userEvent.clear(field);
+      await userEvent.type(field, typed);
+      await userEvent.click(within(card).getByRole("button", { name: "Add" }));
+      expect(field).toHaveAccessibleDescription(
+        /Use the domain’s ASCII form, such as xn--bcher-kva\.example/,
+      );
+    }
+    expect(sent).toEqual([]);
   });
 
   it("isn't shown to Organization members", async () => {

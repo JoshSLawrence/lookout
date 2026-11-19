@@ -606,7 +606,29 @@ export const handlers = {
         domains: body.domains,
         notificationContact: body.notificationContact || null,
         wouldBlock,
+        version: body.dryRun ? body.version : body.version + 1,
       });
+    }),
+
+  /** Answers PUT extra-address-settings 409 settings_changed, passing each body to onBody. */
+  setExtraAddressSettingsChanged: (
+    onBody?: (body: RequestBody<"/api/v1/orgs/{orgSlug}/extra-address-settings", "put">) => void,
+  ) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/extra-address-settings"), async ({ request }) => {
+      onBody?.(
+        (await request.json()) as RequestBody<
+          "/api/v1/orgs/{orgSlug}/extra-address-settings",
+          "put"
+        >,
+      );
+      return HttpResponse.json(
+        {
+          code: "settings_changed",
+          message:
+            "Another Organization admin changed these settings. Reload to see their changes, then try again.",
+        },
+        { status: 409 },
+      );
     }),
 
   setOrganizationDigestExtraSchedule: (

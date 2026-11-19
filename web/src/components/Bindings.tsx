@@ -470,7 +470,6 @@ function BindingCard({
   );
 }
 
-/** Why a binding isn't rotating as it should, if it isn't. */
 /**
  * A binding's extra addresses, one a line, each outside the Allowed
  * domains marked Blocked: it stays on the binding and gets nothing.
@@ -492,6 +491,7 @@ function ExtraAddressList({ binding: b }: { binding: RotationBinding }) {
   );
 }
 
+/** Why a binding isn't rotating as it should, if it isn't. */
 function BindingProblems({ binding: b }: { binding: RotationBinding }) {
   const problems: ReactNode[] = [];
   if (b.state === "failing" && b.lastError) {
