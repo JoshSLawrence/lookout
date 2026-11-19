@@ -34,6 +34,7 @@ export {
   type ButtonVariant,
   type Tone,
 } from "./styles";
+export { Switch } from "./Switch";
 export { Cell, Expander, Table, type Column } from "./Table";
 export { TabCount, TabNav, Tabs, type Tab } from "./Tabs";
 export { ToastProvider } from "./Toast";

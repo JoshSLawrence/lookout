@@ -46,6 +46,7 @@ import {
   Skeleton,
   SkeletonRows,
   StatCard,
+  Switch,
   TabCount,
   TabNav,
   Table,
@@ -86,6 +87,7 @@ export function ComponentGallery() {
       <Pills />
       <Tables />
       <Fields />
+      <Switches />
       <Callouts />
       <EmptyStates />
       <Loadings />
@@ -210,7 +212,7 @@ function Tables() {
   return (
     <Section
       title="Table"
-      description="A container that scrolls wide tables inside it, with a sticky header, num and actions cells, and an expander."
+      description="A container that scrolls wide tables inside it, with a sticky header, num and actions cells, an expander and a foot for totals."
     >
       <Table
         label="Example app registrations"
@@ -222,6 +224,13 @@ function Tables() {
           { label: "Client secrets", kind: "num" },
           { label: "Actions", kind: "actions", hidden: true },
         ]}
+        foot={
+          <tr>
+            <Cell colSpan={3}>Total</Cell>
+            <Cell num>{rows.reduce((n, r) => n + r.secrets, 0)}</Cell>
+            <Cell />
+          </tr>
+        }
       >
         {rows.map((r) => (
           <Fragment key={r.name}>
@@ -304,6 +313,37 @@ function Fields() {
         <Radio name="gallery-send-to" label="Just me" />
         <Radio name="gallery-send-to" label="Disabled" disabled />
       </fieldset>
+    </Section>
+  );
+}
+
+function Switches() {
+  const [digest, setDigest] = useState(true);
+  const [routine, setRoutine] = useState(false);
+  return (
+    <Section
+      title="Switches"
+      description="A setting that takes effect when pressed, with its state written beside it. Locked says why it can't change."
+    >
+      <Demo label="on, off">
+        <Switch label="Team digest" checked={digest} onCheckedChange={setDigest} />
+        <Switch label="Routine updates" checked={routine} onCheckedChange={setRoutine} />
+      </Demo>
+      <Demo label="label hidden">
+        <Switch
+          label="Team digest from Payments"
+          labelHidden
+          checked={digest}
+          onCheckedChange={setDigest}
+        />
+      </Demo>
+      <Demo label="disabled">
+        <Switch label="Disabled on" checked disabled />
+        <Switch label="Disabled off" checked={false} disabled />
+      </Demo>
+      <Demo label="locked">
+        <Switch label="Needs attention" checked locked="Always on for Team owners" />
+      </Demo>
     </Section>
   );
 }

@@ -295,6 +295,41 @@ describe("digests sent now", () => {
   });
 });
 
+describe("Team email turned on or off", () => {
+  const changed = (details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-18T09:30:00Z",
+    action: "team.email_opt_out_changed",
+    actor: {
+      type: "account",
+      account: { id: "a0a0a0a0-0000-4000-8000-000000000002", displayName: "Dana Kim" },
+    },
+    actingRole: "team_member",
+    target: { type: "team", id: "b0b0b0b0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: "b0b0b0b0-0000-4000-8000-000000000001",
+    entraTenantId: null,
+    details,
+  });
+
+  it("names the action", () => {
+    expect(auditActionLabel("team.email_opt_out_changed")).toBe("Team email turned on or off");
+  });
+
+  it("says which group was turned on or off, from which Team", () => {
+    expect(
+      describeAuditEntry(changed({ team: "Payments", group: "routine", receiving: false })),
+    ).toBe("Turned off Routine updates from Payments");
+    expect(
+      describeAuditEntry(changed({ team: "Payments", group: "digest", receiving: true })),
+    ).toBe("Turned on the Team digest from Payments");
+    expect(
+      describeAuditEntry(changed({ team: "Payments", group: "attention", receiving: false })),
+    ).toBe("Turned off Needs attention emails from Payments");
+  });
+});
+
 describe("rotation refusals", () => {
   const refused = (details: Record<string, unknown>): AuditEntry => ({
     id: "1",

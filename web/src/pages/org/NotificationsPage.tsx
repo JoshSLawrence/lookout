@@ -3,8 +3,9 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef } from "react";
 
 import { meQuery, orgQuery } from "../../api/queries";
-import { OrganizationDigestCard, YourTeamDigests } from "../../components/Digests";
+import { OrganizationDigestCard } from "../../components/Digests";
 import { SubscriptionsPanel, type NewSubscription } from "../../components/Subscriptions";
+import { YourTeamsEmail } from "../../components/TeamEmail";
 import { PageHeader, Section, linkStyles, pageWidth } from "../../components/ui";
 import {
   defaultEventKinds,
@@ -16,8 +17,8 @@ import { useOrgSlug } from "./useOrgSlug";
 
 /**
  * Everything Lookout emails the signed-in Account about this Organization,
- * on one page: their own Organization digest, the Team digests of the Teams
- * they're on, read-only, and their own Subscriptions. Settings live with
+ * on one page: their own Organization digest, which groups of each of their
+ * Teams' email they get, and their own Subscriptions. Settings live with
  * whoever owns them: a Team's on the Team, the Organization's under
  * Administration, which Organization admins are pointed to. The Subscribe
  * shortcuts open it with a new Subscription in the URL, pre-filled, and
@@ -52,11 +53,11 @@ export function NotificationsPage() {
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Notifications"
-        description={`The email Lookout sends you about ${name ?? "this Organization"}${email ? `, at ${email}` : ""}: your Organization digest, the Team digests of your Teams, and your Subscriptions. You get each event once, however many Subscriptions, Teams and recipient lists include you.`}
+        description={`The email Lookout sends you about ${name ?? "this Organization"}${email ? `, at ${email}` : ""}: your Organization digest, what your Teams send you, and your Subscriptions. You get each event once, however many Subscriptions, Teams and recipient lists include you.`}
       />
-      <div className="grid items-start gap-4 min-[1024px]:grid-cols-2">
+      <div className="flex flex-col gap-4">
         <OrganizationDigestCard orgSlug={orgSlug} orgName={name} />
-        <YourTeamDigests orgSlug={orgSlug} />
+        <YourTeamsEmail orgSlug={orgSlug} />
       </div>
       <div ref={subscriptions} id="subscriptions" className="scroll-mt-16">
         <Section

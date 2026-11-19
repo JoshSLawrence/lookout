@@ -523,6 +523,12 @@ export const handlers = {
     onRequest?: (r: Request) => void,
   ) => json("put", "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", 200, body, onRequest),
 
+  myTeamEmail: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/team-email", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/team-email", 200, body),
+
+  teamEmail: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/email", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/email", 200, body),
+
   organizationDigest: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest", "get", 200>,
     onRequest?: (r: Request, params: Record<string, string>) => void,

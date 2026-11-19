@@ -29,6 +29,7 @@ import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
+import { TeamEmailCard } from "../../components/TeamEmail";
 import { CountValue, ExpiredCount, ExpiringCount } from "../../components/TeamCounts";
 import {
   Avatar,
@@ -308,7 +309,20 @@ export function TeamPage() {
               label: "Notifications",
               content: (
                 <div ref={notificationsPanel} tabIndex={-1} className="outline-none">
-                  {panel("notifications", <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />)}
+                  {panel(
+                    "notifications",
+                    <>
+                      <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />
+                      {/* Who gets it is for the Team's own members and Organization admins. */}
+                      {canSeeActivity && (
+                        <TeamEmailCard
+                          orgSlug={orgSlug}
+                          teamId={teamId}
+                          myId={me.data?.account.id}
+                        />
+                      )}
+                    </>,
+                  )}
                 </div>
               ),
             },
