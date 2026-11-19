@@ -276,7 +276,8 @@ func TestTeamExtraAddressDedupe(t *testing.T) {
 // TestTeamDigestCountsMatchDeliveries: the Team digest's count of who it
 // goes to, which Send now shows and checks, is who the Deliverer sends it
 // to: Team members who haven't turned it off, and extra addresses with it
-// on, in the sender's domain, that aren't a member's own.
+// on, in the Allowed domains, that aren't a member's own, whichever
+// domains those are: the sender's, another, any or none.
 func TestTeamDigestCountsMatchDeliveries(t *testing.T) {
 	e := newEnv(t)
 	e.setMailConnection()
@@ -295,23 +296,36 @@ func TestTeamDigestCountsMatchDeliveries(t *testing.T) {
 	e.extraAddress(payments, "dana@contoso.example", true, false, false)
 	e.extraAddress(payments, "Blake@Contoso.example", true, false, false)
 
-	n, err := dbq.New(e.pool).CountTeamDigestRecipients(t.Context(), dbq.CountTeamDigestRecipientsParams{OrganizationID: org, TeamID: payments})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n.Members != 2 || n.MembersReceiving != 1 || n.ExtraAddresses != 1 {
-		t.Errorf("counts: %+v, want 2 members, 1 receiving and 1 extra address", n)
-	}
 	d := e.deliverer(notify.Resolvers(e.pool)...)
-	id := e.record(notify.Event{Kind: notify.KindTeamDigest, TeamMembersOf: &payments, Data: teamData{"Contoso", name}})
-	if err := d.Deliver(t.Context(), id, false); err != nil {
-		t.Fatal(err)
-	}
-	got := e.recipients(id)
-	if want := []string{"blake@contoso.example", "it@contoso.example"}; !slices.Equal(got, want) {
-		t.Errorf("went to %v, want %v", got, want)
-	}
-	if int(n.MembersReceiving+n.ExtraAddresses) != len(got) {
-		t.Errorf("counted %d recipients, delivered to %d", n.MembersReceiving+n.ExtraAddresses, len(got))
+	for _, c := range []struct {
+		name      string
+		anyDomain bool
+		domains   []string
+		want      []string
+	}{
+		{"the sender's domain", false, []string{"contoso.example"}, []string{"blake@contoso.example", "it@contoso.example"}},
+		{"another domain", false, []string{"fabrikam.example"}, []string{"blake@contoso.example", "ops@fabrikam.example"}},
+		{"any domain", true, nil, []string{"blake@contoso.example", "it@contoso.example", "ops@fabrikam.example"}},
+		{"none", false, nil, []string{"blake@contoso.example"}},
+	} {
+		e.setAllowed(c.anyDomain, c.domains...)
+		n, err := dbq.New(e.pool).CountTeamDigestRecipients(t.Context(), dbq.CountTeamDigestRecipientsParams{OrganizationID: org, TeamID: payments})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.Members != 2 || n.MembersReceiving != 1 || int(n.ExtraAddresses) != len(c.want)-1 {
+			t.Errorf("%s: counts %+v, want 2 members, 1 receiving and %d extra addresses", c.name, n, len(c.want)-1)
+		}
+		id := e.record(notify.Event{Kind: notify.KindTeamDigest, TeamMembersOf: &payments, Data: teamData{"Contoso", name}})
+		if err := d.Deliver(t.Context(), id, false); err != nil {
+			t.Fatal(err)
+		}
+		got := e.recipients(id)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: went to %v, want %v", c.name, got, c.want)
+		}
+		if int(n.MembersReceiving+n.ExtraAddresses) != len(got) {
+			t.Errorf("%s: counted %d recipients, delivered to %d", c.name, n.MembersReceiving+n.ExtraAddresses, len(got))
+		}
 	}
 }

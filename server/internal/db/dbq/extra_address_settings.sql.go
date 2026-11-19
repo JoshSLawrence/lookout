@@ -12,21 +12,28 @@ import (
 )
 
 const getExtraAddressSettings = `-- name: GetExtraAddressSettings :one
-SELECT extra_address_any_domain, extra_address_domains, notification_contact
+SELECT extra_address_any_domain, extra_address_domains, notification_contact, extra_address_settings_version
 FROM organizations WHERE id = $1
 `
 
 type GetExtraAddressSettingsRow struct {
-	ExtraAddressAnyDomain bool
-	ExtraAddressDomains   []string
-	NotificationContact   *string
+	ExtraAddressAnyDomain       bool
+	ExtraAddressDomains         []string
+	NotificationContact         *string
+	ExtraAddressSettingsVersion int32
 }
 
-// The Organization's Allowed domains and Notification contact.
+// The Organization's Allowed domains and Notification contact, and how
+// many times they've changed.
 func (q *Queries) GetExtraAddressSettings(ctx context.Context, organizationID uuid.UUID) (GetExtraAddressSettingsRow, error) {
 	row := q.db.QueryRow(ctx, getExtraAddressSettings, organizationID)
 	var i GetExtraAddressSettingsRow
-	err := row.Scan(&i.ExtraAddressAnyDomain, &i.ExtraAddressDomains, &i.NotificationContact)
+	err := row.Scan(
+		&i.ExtraAddressAnyDomain,
+		&i.ExtraAddressDomains,
+		&i.NotificationContact,
+		&i.ExtraAddressSettingsVersion,
+	)
 	return i, err
 }
 
@@ -109,8 +116,10 @@ func (q *Queries) ListOrganizationExtraAddresses(ctx context.Context, organizati
 
 const seedExtraAddressDomains = `-- name: SeedExtraAddressDomains :execrows
 UPDATE organizations
-SET extra_address_domains = ARRAY[lower(split_part(btrim($1::text), '@', 2))]
+SET extra_address_domains = ARRAY[lower(split_part(btrim($1::text), '@', 2))],
+    extra_address_settings_version = extra_address_settings_version + 1
 WHERE id = $2 AND NOT extra_address_any_domain AND cardinality(extra_address_domains) = 0
+  AND lower(split_part(btrim($1::text), '@', 2)) ~ '^[a-z0-9.-]+$'
 `
 
 type SeedExtraAddressDomainsParams struct {
@@ -120,7 +129,8 @@ type SeedExtraAddressDomainsParams struct {
 
 // Allows the domain of a new Mail connection's sender mailbox, unless an
 // Organization admin already chose the Allowed domains: any domain, or
-// some.
+// some. A domain that isn't in ASCII isn't allowed: an Organization admin
+// adds its ASCII form.
 func (q *Queries) SeedExtraAddressDomains(ctx context.Context, arg SeedExtraAddressDomainsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, seedExtraAddressDomains, arg.SenderMailbox, arg.OrganizationID)
 	if err != nil {
@@ -132,7 +142,8 @@ func (q *Queries) SeedExtraAddressDomains(ctx context.Context, arg SeedExtraAddr
 const setExtraAddressSettings = `-- name: SetExtraAddressSettings :exec
 UPDATE organizations
 SET extra_address_any_domain = $1, extra_address_domains = $2::text[],
-    notification_contact = $3
+    notification_contact = $3,
+    extra_address_settings_version = extra_address_settings_version + 1
 WHERE id = $4
 `
 

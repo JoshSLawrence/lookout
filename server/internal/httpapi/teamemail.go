@@ -178,9 +178,12 @@ func extraAddressFailure(err error, m tenancy.Membership, notFound string) (apiE
 			"You've added %d extra addresses in the last hour. Try again in %d minutes.", extraaddress.AdditionsPerWindow, (wait+59)/60)}, nil
 	}
 	switch {
+	case errors.Is(err, extraaddress.ErrNonASCIIDomain):
+		return apiError{status: http.StatusBadRequest, code: "invalid_address",
+			message: "The address's domain isn't in ASCII. Use the domain's ASCII form, such as xn--bcher-kva.example for bücher.example: Lookout takes only plain letters, digits, hyphens and dots after the @."}, nil
 	case errors.Is(err, extraaddress.ErrUnprintableAddress):
 		return apiError{status: http.StatusBadRequest, code: "invalid_address",
-			message: "Use only plain letters, digits and punctuation before the @: the address has a character such as a zero-width space, " +
+			message: "Use only plain letters, digits and punctuation: the address has a character such as a full-width @, a zero-width space, " +
 				"a right-to-left mark or an accented letter, which can make it look like another address. Retype it, or copy it from the mailbox's settings."}, nil
 	case errors.Is(err, extraaddress.ErrInvalidAddress):
 		return apiError{status: http.StatusBadRequest, code: "invalid_address",

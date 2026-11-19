@@ -61,6 +61,7 @@ func CheckBindingAdditions(ctx context.Context, q *dbq.Queries, m tenancy.Member
 	}
 	recent, err := q.GetRecentExtraAddressAdditions(ctx, dbq.GetRecentExtraAddressAdditionsParams{
 		OrganizationID: m.OrgID, AccountID: m.AccountID, Actions: additionActions, WindowSecs: int32(AdditionWindow / time.Second),
+		Slots: int64(len(added)), Allowed: AdditionsPerWindow,
 	})
 	if err != nil {
 		return fmt.Errorf("count the extra addresses you added recently: %w", err)

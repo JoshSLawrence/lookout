@@ -338,7 +338,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 			message: "The Key Vault secret name can't be used: Key Vault allows 1 to 127 letters, digits and hyphens. Change the name, such as contoso-payroll-api-client-secret."}, nil
 	case errors.Is(err, bindings.ErrInvalidExtraRecipients):
 		return apiError{status: http.StatusBadRequest, code: "invalid_extra_recipients", message: fmt.Sprintf(
-			"The extra recipients can't be saved: %v. Enter one email address per recipient.", err)}, nil
+			"The extra addresses can't be saved: %v. Enter one email address for each.", err)}, nil
 	case errors.Is(err, bindings.ErrInvalidNote):
 		return badRequest(fmt.Sprintf("The Note can't be saved: %v. Notes are Markdown of up to %d characters.", err, notes.MaxLength)), nil
 	case errors.Is(err, tenancy.ErrForbidden):

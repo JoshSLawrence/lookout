@@ -1,21 +1,26 @@
 -- name: GetExtraAddressSettings :one
--- The Organization's Allowed domains and Notification contact.
-SELECT extra_address_any_domain, extra_address_domains, notification_contact
+-- The Organization's Allowed domains and Notification contact, and how
+-- many times they've changed.
+SELECT extra_address_any_domain, extra_address_domains, notification_contact, extra_address_settings_version
 FROM organizations WHERE id = @organization_id;
 
 -- name: SetExtraAddressSettings :exec
 UPDATE organizations
 SET extra_address_any_domain = @any_domain, extra_address_domains = @domains::text[],
-    notification_contact = sqlc.narg(notification_contact)
+    notification_contact = sqlc.narg(notification_contact),
+    extra_address_settings_version = extra_address_settings_version + 1
 WHERE id = @organization_id;
 
 -- name: SeedExtraAddressDomains :execrows
 -- Allows the domain of a new Mail connection's sender mailbox, unless an
 -- Organization admin already chose the Allowed domains: any domain, or
--- some.
+-- some. A domain that isn't in ASCII isn't allowed: an Organization admin
+-- adds its ASCII form.
 UPDATE organizations
-SET extra_address_domains = ARRAY[lower(split_part(btrim(@sender_mailbox::text), '@', 2))]
-WHERE id = @organization_id AND NOT extra_address_any_domain AND cardinality(extra_address_domains) = 0;
+SET extra_address_domains = ARRAY[lower(split_part(btrim(@sender_mailbox::text), '@', 2))],
+    extra_address_settings_version = extra_address_settings_version + 1
+WHERE id = @organization_id AND NOT extra_address_any_domain AND cardinality(extra_address_domains) = 0
+  AND lower(split_part(btrim(@sender_mailbox::text), '@', 2)) ~ '^[a-z0-9.-]+$';
 
 -- name: ListMemberAddressDomains :many
 -- The domains of the Organization's members' email addresses and UPNs, and

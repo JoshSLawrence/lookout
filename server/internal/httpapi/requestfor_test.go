@@ -775,10 +775,11 @@ var requestBuilders = map[string]requestBuilder{
 	"PUT /api/v1/orgs/{orgSlug}/extra-address-settings": func(tg target) opRequest {
 		// Keeps the sender's domain, which the other requests add extra
 		// addresses in, and adds a new one, so each request changes
-		// something.
+		// something, from the version they're at now.
 		tg.o.s.n++
 		return tg.at(http.MethodPut, "/extra-address-settings", api.SetExtraAddressSettingsRequest{
 			Domains: []string{tg.o.slug + ".example", fmt.Sprintf("partner-%d.example", tg.o.s.n)},
+			Version: tg.o.s.h.count(`SELECT extra_address_settings_version FROM organizations WHERE id = $1`, tg.o.id),
 		})
 	},
 	"PUT /api/v1/orgs/{orgSlug}/organization-digest/extra/schedule": orgStatic(http.MethodPut, "/organization-digest/extra/schedule", func(*matrixOrg) any {

@@ -25,7 +25,7 @@ const (
 var (
 	ErrInvalidVaultURI        = errors.New("invalid vault URI")
 	ErrInvalidSecretName      = errors.New("invalid Key Vault secret name")
-	ErrInvalidExtraRecipients = errors.New("invalid extra recipients")
+	ErrInvalidExtraRecipients = errors.New("invalid extra addresses")
 )
 
 // Settings are what a Team owner sets on a Rotation binding.
@@ -79,10 +79,14 @@ func cleanRecipients(in []string) ([]string, error) {
 		if a == "" {
 			continue
 		}
-		if _, err := extraaddress.Clean(a); errors.Is(err, extraaddress.ErrUnprintableAddress) {
-			return nil, fmt.Errorf("%w: %q has a character before the @ that isn't plain letters, digits or punctuation, "+
-				"such as a zero-width space or an accented letter, which can make it look like another address", ErrInvalidExtraRecipients, a)
-		} else if err != nil {
+		_, err := extraaddress.Clean(a)
+		switch {
+		case errors.Is(err, extraaddress.ErrNonASCIIDomain):
+			return nil, fmt.Errorf("%w: %q's domain isn't in ASCII. Use the domain's ASCII form, such as xn--bcher-kva.example: Lookout takes only plain letters, digits, hyphens and dots after the @", ErrInvalidExtraRecipients, a)
+		case errors.Is(err, extraaddress.ErrUnprintableAddress):
+			return nil, fmt.Errorf("%w: %q has a character that isn't plain letters, digits or punctuation, "+
+				"such as a full-width @, a zero-width space or an accented letter, which can make it look like another address", ErrInvalidExtraRecipients, a)
+		case err != nil:
 			return nil, fmt.Errorf("%w: %q isn't one email address of at most %d characters, such as someone@contoso.example",
 				ErrInvalidExtraRecipients, a, extraaddress.MaxAddressLength)
 		}

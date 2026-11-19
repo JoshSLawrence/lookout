@@ -401,17 +401,18 @@ type NotificationEvent struct {
 }
 
 type Organization struct {
-	ID                    uuid.UUID
-	Slug                  string
-	Name                  string
-	CreatedBy             uuid.UUID
-	CreatedAt             time.Time
-	SyncIntervalSeconds   int32
-	TimeZone              string
-	OrphanHandling        string
-	ExtraAddressAnyDomain bool
-	ExtraAddressDomains   []string
-	NotificationContact   *string
+	ID                          uuid.UUID
+	Slug                        string
+	Name                        string
+	CreatedBy                   uuid.UUID
+	CreatedAt                   time.Time
+	SyncIntervalSeconds         int32
+	TimeZone                    string
+	OrphanHandling              string
+	ExtraAddressAnyDomain       bool
+	ExtraAddressDomains         []string
+	NotificationContact         *string
+	ExtraAddressSettingsVersion int32
 }
 
 type OrganizationDefault struct {

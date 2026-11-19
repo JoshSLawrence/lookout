@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -38,10 +37,19 @@ var (
 	// ErrInvalidContact means the Notification contact isn't one email
 	// address, as Clean checks it.
 	ErrInvalidContact = errors.New("the Notification contact isn't one email address")
+	// ErrSettingsChanged means the settings changed since the version a
+	// change was made from: another Organization admin's change would be
+	// undone.
+	ErrSettingsChanged = errors.New("the extra address settings changed meanwhile")
 )
 
-// InvalidDomainError means Domain, as typed, isn't a domain.
-type InvalidDomainError struct{ Domain string }
+// InvalidDomainError means Domain, as typed, isn't a domain. NonASCII
+// means it has a character other than ASCII, so its ASCII form, xn--…,
+// will do.
+type InvalidDomainError struct {
+	Domain   string
+	NonASCII bool
+}
 
 func (e *InvalidDomainError) Error() string { return fmt.Sprintf("%q isn't a domain", e.Domain) }
 
@@ -52,6 +60,9 @@ type Settings struct {
 	// NotificationContact is the address readers of an extra address may
 	// write to, such as a shared admin mailbox, or "" for none.
 	NotificationContact string
+	// Version counts the changes to them. A change names the version it
+	// was made from, and is refused if they've changed since.
+	Version int
 }
 
 // Suggestion is a domain the Organization's members' email addresses or
@@ -73,21 +84,28 @@ type SettingsView struct {
 }
 
 // CleanDomain checks that raw is one domain, such as contoso.example, and
-// returns it trimmed and lower-cased, without a leading @: letters, digits
-// and hyphens in dot-separated labels of up to 63 characters, none
-// starting or ending with a hyphen, and at most maxDomainLength in all.
-// Letters may be any script's, as a mailbox's domain may be.
+// returns it trimmed and lower-cased, without a leading @: ASCII letters,
+// digits and hyphens in dot-separated labels of up to 63 characters, none
+// starting or ending with a hyphen, and at most maxDomainLength in all. A
+// domain in another script is refused (InvalidDomainError.NonASCII): its
+// ASCII form, xn--…, is how it's matched as it's delivered.
 func CleanDomain(raw string) (string, error) {
-	d := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "@"))
-	if d == "" || utf8.RuneCountInString(d) > maxDomainLength {
+	t := strings.TrimPrefix(strings.TrimSpace(raw), "@")
+	for _, r := range t {
+		if r > unicode.MaxASCII {
+			return "", &InvalidDomainError{Domain: raw, NonASCII: true}
+		}
+	}
+	d := strings.ToLower(t)
+	if d == "" || len(d) > maxDomainLength {
 		return "", &InvalidDomainError{Domain: raw}
 	}
 	for label := range strings.SplitSeq(d, ".") {
-		if label == "" || utf8.RuneCountInString(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", &InvalidDomainError{Domain: raw}
 		}
 		for _, r := range label {
-			if r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			if r != '-' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
 				return "", &InvalidDomainError{Domain: raw}
 			}
 		}
@@ -100,7 +118,7 @@ func CleanDomain(raw string) (string, error) {
 // contact need not be in an Allowed domain: Lookout never emails it, and
 // readers write to it themselves.
 func (set Settings) clean() (Settings, error) {
-	out := Settings{Allowed: notify.AllowedDomains{Any: set.Allowed.Any, Domains: []string{}}}
+	out := Settings{Allowed: notify.AllowedDomains{Any: set.Allowed.Any, Domains: []string{}}, Version: set.Version}
 	for _, raw := range set.Allowed.Domains {
 		d, err := CleanDomain(raw)
 		if err != nil {
@@ -129,7 +147,10 @@ func readSettings(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (Se
 	if err != nil {
 		return Settings{}, fmt.Errorf("read the Organization's extra address settings: %w", err)
 	}
-	out := Settings{Allowed: notify.AllowedDomains{Any: row.ExtraAddressAnyDomain, Domains: row.ExtraAddressDomains}}
+	out := Settings{
+		Allowed: notify.AllowedDomains{Any: row.ExtraAddressAnyDomain, Domains: row.ExtraAddressDomains},
+		Version: int(row.ExtraAddressSettingsVersion),
+	}
 	if out.Allowed.Domains == nil {
 		out.Allowed.Domains = []string{}
 	}
@@ -183,7 +204,9 @@ type SettingsChange struct {
 // SetSettings replaces the Organization's settings for its extra
 // addresses. Only Organization admins may (tenancy.ErrForbidden). It
 // fails, changing nothing, with *InvalidDomainError, ErrTooManyDomains or
-// ErrInvalidContact. With dryRun it saves nothing, and says what it would
+// ErrInvalidContact, or with ErrSettingsChanged unless set.Version is the
+// version they're at, so a change from a stale copy can't undo another
+// admin's; a dry run checks it too. With dryRun it saves nothing, and says what it would
 // block. A change is audited; saving the same again records nothing. Extra
 // addresses outside the new Allowed domains stay where they are, and get
 // nothing from now.
@@ -204,6 +227,9 @@ func (s *Service) SetSettings(ctx context.Context, m tenancy.Membership, set Set
 		if err != nil {
 			return err
 		}
+		if before.Version != after.Version {
+			return ErrSettingsChanged
+		}
 		addresses, err := q.ListOrganizationExtraAddresses(ctx, m.OrgID)
 		if err != nil {
 			return fmt.Errorf("list the Organization's extra addresses: %w", err)
@@ -216,6 +242,7 @@ func (s *Service) SetSettings(ctx context.Context, m tenancy.Membership, set Set
 		if dryRun || sameSettings(before, after) {
 			return nil
 		}
+		out.Settings.Version++
 		var contact *string
 		if after.NotificationContact != "" {
 			contact = &after.NotificationContact

@@ -19,8 +19,12 @@
 //     Organization's lock.
 //   - An address is one bare email address, of at most 254 characters,
 //     stored as typed and compared ignoring case, at most once on a Team.
-//   - Its part before the @ is printable ASCII, so no zero-width or
-//     right-to-left character can make it read as another address.
+//   - It's printable ASCII, so no zero-width or right-to-left character
+//     can make it read as another address, and its domain is matched as
+//     it's delivered: Unicode case-folding and IDNA disagree on letters
+//     such as İ, so fabrİkam.example would pass as fabrikam.example and
+//     deliver elsewhere. A domain in another script is in its ASCII form,
+//     xn--….
 //   - It's in one of the Organization's Allowed domains
 //     (notify.AllowedDomains), which package notify checks again when it
 //     sends, and which Organization admins choose (settings.go).
@@ -90,8 +94,12 @@ var (
 	ErrInvalidAddress = errors.New("not one email address")
 	// ErrUnprintableAddress means the part before the @ has a character
 	// other than printable ASCII, such as a zero-width space or a
-	// right-to-left mark, which could make it read as another address.
+	// right-to-left mark, which could make it read as another address, or
+	// that it has no @ but another character, such as a full-width ＠.
 	ErrUnprintableAddress = errors.New("not printable ASCII before the @")
+	// ErrNonASCIIDomain means the part after the @ has a character other
+	// than printable ASCII: its ASCII form, xn--…, will do.
+	ErrNonASCIIDomain = errors.New("the domain isn't in ASCII")
 	// ErrLimitReached means the Team has MaxPerTeam extra addresses, or
 	// the Organization digest MaxPerOrganizationDigest.
 	ErrLimitReached = errors.New("as many extra addresses as there may be")
@@ -240,17 +248,25 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, teamID uuid.UU
 }
 
 // Clean checks that raw is one bare email address of at most
-// MaxAddressLength characters, whose part before the @ is printable ASCII,
-// and returns it trimmed.
+// MaxAddressLength characters, all printable ASCII, and returns it
+// trimmed. It fails with ErrNonASCIIDomain for a domain that isn't in
+// ASCII, ErrUnprintableAddress for anything else that isn't, and
+// ErrInvalidAddress for what isn't one address.
 func Clean(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	at := strings.LastIndex(s, "@")
+	switch {
+	case at < 0 && !notify.PrintableASCII(s):
+		return "", ErrUnprintableAddress
+	case at >= 0 && !notify.PrintableASCII(s[at+1:]):
+		return "", ErrNonASCIIDomain
+	}
 	a, err := mail.ParseAddress(raw)
 	if err != nil || utf8.RuneCountInString(a) > MaxAddressLength || !strings.Contains(a, "@") {
 		return "", ErrInvalidAddress
 	}
-	for _, r := range a[:strings.LastIndex(a, "@")] {
-		if r < '!' || r > '~' {
-			return "", ErrUnprintableAddress
-		}
+	if !notify.PrintableASCII(a) {
+		return "", ErrUnprintableAddress
 	}
 	return a, nil
 }
@@ -397,6 +413,7 @@ func describeSchedule(cadence string, minute int, weekday time.Weekday, tz, off 
 func checkAdditions(ctx context.Context, q *dbq.Queries, m tenancy.Membership) error {
 	recent, err := q.GetRecentExtraAddressAdditions(ctx, dbq.GetRecentExtraAddressAdditionsParams{
 		OrganizationID: m.OrgID, AccountID: m.AccountID, Actions: additionActions, WindowSecs: int32(AdditionWindow / time.Second),
+		Slots: 1, Allowed: AdditionsPerWindow,
 	})
 	if err != nil {
 		return fmt.Errorf("count the extra addresses you added recently: %w", err)

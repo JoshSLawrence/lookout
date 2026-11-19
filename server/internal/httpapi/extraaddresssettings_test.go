@@ -24,8 +24,11 @@ func (h *harness) extraSettings(b *browser) api.ExtraAddressSettings {
 	return decode[api.ExtraAddressSettings](h.t, res)
 }
 
+// setExtraSettings changes the Organization's settings for its extra
+// addresses as b, from the version they're at now.
 func (h *harness) setExtraSettings(b *browser, req api.SetExtraAddressSettingsRequest) *response {
 	h.t.Helper()
+	req.Version = h.count(`SELECT extra_address_settings_version FROM organizations WHERE slug = 'contoso'`)
 	return h.call(b, http.MethodPut, extraAddressSettingsPath, req)
 }
 
@@ -118,6 +121,12 @@ func TestExtraAddressSettings(t *testing.T) {
 		{"two contacts", api.SetExtraAddressSettingsRequest{Domains: []string{"contoso.example"}, NotificationContact: contact("a@contoso.example, b@contoso.example")}, "invalid_address"},
 		{"a contact with a name", api.SetExtraAddressSettingsRequest{Domains: []string{"contoso.example"}, NotificationContact: contact("Admins <a@contoso.example>")}, "invalid_address"},
 		{"a contact with a zero-width space", api.SetExtraAddressSettingsRequest{Domains: []string{"contoso.example"}, NotificationContact: contact("ad\u200bmins@contoso.example")}, "invalid_address"},
+		// Unicode case-folding and IDNA disagree on \u0130: only ASCII will do.
+		{"a dotted capital I", api.SetExtraAddressSettingsRequest{Domains: []string{"fabr\u0130kam.example"}}, "invalid_domain"},
+		{"an umlaut", api.SetExtraAddressSettingsRequest{Domains: []string{"b\u00fccher.example"}}, "invalid_domain"},
+		{"a full-width @", api.SetExtraAddressSettingsRequest{Domains: []string{"\uff20fabrikam.example"}}, "invalid_domain"},
+		{"a contact with a full-width @", api.SetExtraAddressSettingsRequest{Domains: []string{"contoso.example"}, NotificationContact: contact("admins\uff20contoso.example")}, "invalid_address"},
+		{"a contact in a domain not in ASCII", api.SetExtraAddressSettingsRequest{Domains: []string{"contoso.example"}, NotificationContact: contact("admins@fabr\u0130kam.example")}, "invalid_address"},
 	} {
 		t.Run(c.name, func(t *testing.T) { wantError(t, h.setExtraSettings(o.avery, c.req), http.StatusBadRequest, c.code) })
 	}
@@ -195,6 +204,29 @@ func TestExtraAddressSettings(t *testing.T) {
 	// A member's address, ignoring a +tag, is still refused in an allowed
 	// domain.
 	wantError(t, h.addExtraAddress(o.blake, o.payments.Id, "blake+ops@fabrikam.example", nil), http.StatusConflict, "is_organization_member")
+	// A domain that folds to an allowed one, but isn't in ASCII, is
+	// refused, saying what to use instead; so is a full-width @.
+	for _, a := range []string{"it@fabrİkam.example", "it@FABRİKAM.example", "it@bücher.example"} {
+		res = h.addExtraAddress(o.blake, o.payments.Id, a, nil)
+		wantError(t, res, http.StatusBadRequest, "invalid_address")
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "Use the domain's ASCII form, such as xn--bcher-kva.example") {
+			t.Errorf("%s: message %s", a, msg)
+		}
+		wantError(t, h.addOrgExtraAddress(o.avery, a, api.OrganizationDigestExtraVersionMember), http.StatusBadRequest, "invalid_address")
+	}
+	wantError(t, h.addExtraAddress(o.blake, o.payments.Id, "it＠fabrikam.example", nil), http.StatusBadRequest, "invalid_address")
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = 'extra_address_added' AND addresses::text ~ '[^ -~]'`); n != 0 {
+		t.Errorf("%d first notices to an address not in ASCII", n)
+	}
+
+	// Narrowing them counts only what they let through until now: the
+	// three at contoso.example are blocked already, so allowing only
+	// eu.contoso.example blocks ops@fabrikam.example alone.
+	res = h.setExtraSettings(o.avery, api.SetExtraAddressSettingsRequest{Domains: []string{"eu.contoso.example"}, DryRun: new(true)})
+	wantStatus(t, res, http.StatusOK)
+	if c := decode[api.ExtraAddressSettingsChange](t, res); c.WouldBlock != 1 {
+		t.Errorf("narrowing while some are blocked would block %d, want 1", c.WouldBlock)
+	}
 
 	// Any domain lets everything through, blocking nothing.
 	res = h.setExtraSettings(o.avery, api.SetExtraAddressSettingsRequest{AnyDomain: true, Domains: []string{"fabrikam.example"}})
@@ -316,6 +348,8 @@ func TestBindingExtraAddressGuardrails(t *testing.T) {
 	}{
 		{"with a name", "Vendor <vendor@contoso.example>", http.StatusBadRequest, "invalid_extra_recipients"},
 		{"with a zero-width space", "ven\u200bdor@contoso.example", http.StatusBadRequest, "invalid_extra_recipients"},
+		{"with a domain not in ASCII", "vendor@cont\u0130so.example", http.StatusBadRequest, "invalid_extra_recipients"},
+		{"with a full-width @", "vendor\uff20contoso.example", http.StatusBadRequest, "invalid_extra_recipients"},
 		{"outside the Allowed domains", "vendor@fabrikam.example", http.StatusBadRequest, "domain_not_allowed"},
 		{"a member's email", "Dana@contoso.example", http.StatusConflict, "is_organization_member"},
 		{"a member's UPN with a +tag", "dana.upn+payroll@contoso.example", http.StatusConflict, "is_organization_member"},

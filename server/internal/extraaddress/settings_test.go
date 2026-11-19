@@ -18,7 +18,6 @@ func TestCleanDomain(t *testing.T) {
 		"@fabrikam.example":       "fabrikam.example",
 		"eu-west.contoso.example": "eu-west.contoso.example",
 		"xn--bcher-kva.example":   "xn--bcher-kva.example",
-		"bücher.example":          "bücher.example",
 		"localhost":               "localhost",
 	} {
 		if got, err := extraaddress.CleanDomain(raw); err != nil || got != want {
@@ -36,6 +35,33 @@ func TestCleanDomain(t *testing.T) {
 		_, err := extraaddress.CleanDomain(raw)
 		if _, ok := errors.AsType[*extraaddress.InvalidDomainError](err); !ok {
 			t.Errorf("CleanDomain(%q) = %v, want an InvalidDomainError", raw, err)
+		}
+	}
+	// Only ASCII: Go folds İ to i, IDNA doesn't, so fabrİkam.example could
+	// pass as fabrikam.example and deliver elsewhere. The ASCII form will do.
+	for _, raw := range []string{"fabrİkam.example", "bücher.example", "＠contoso.example", "contoso．example"} {
+		_, err := extraaddress.CleanDomain(raw)
+		if e, ok := errors.AsType[*extraaddress.InvalidDomainError](err); !ok || !e.NonASCII {
+			t.Errorf("CleanDomain(%q) = %v, want a NonASCII InvalidDomainError", raw, err)
+		}
+	}
+}
+
+// TestCleanASCII: an extra address, or the Notification contact, is all
+// printable ASCII: a domain that isn't is refused, saying so, and so is a
+// full-width @.
+func TestCleanASCII(t *testing.T) {
+	for raw, want := range map[string]error{
+		"it@fabrİkam.example":       extraaddress.ErrNonASCIIDomain,
+		"it@bücher.example":         extraaddress.ErrNonASCIIDomain,
+		"it＠fabrikam.example":       extraaddress.ErrUnprintableAddress,
+		"İt@fabrikam.example":       extraaddress.ErrUnprintableAddress,
+		"it@xn--bcher-kva.example":  nil,
+		" It@Fabrikam.example ":     nil,
+		"it@fabrikam.example\u200b": extraaddress.ErrNonASCIIDomain,
+	} {
+		if _, err := extraaddress.Clean(raw); !errors.Is(err, want) || (want == nil && err != nil) {
+			t.Errorf("Clean(%q) = %v, want %v", raw, err, want)
 		}
 	}
 }
@@ -61,6 +87,14 @@ func TestAllowedDomains(t *testing.T) {
 	}
 	if !(notify.AllowedDomains{Any: true}).Allows("ops@anywhere.example") {
 		t.Error("Any domain doesn't allow every domain")
+	}
+	// A domain not in ASCII never passes, even one that folds to an allowed
+	// one, even with Any domain.
+	for _, address := range []string{"it@fabrİkam.example", "it@bücher.example"} {
+		if (notify.AllowedDomains{Domains: []string{"fabrikam.example", "bucher.example"}}).Allows(address) ||
+			(notify.AllowedDomains{Any: true}).Allows(address) {
+			t.Errorf("%q is allowed", address)
+		}
 	}
 	if !(notify.AllowedDomains{}).None() || (notify.AllowedDomains{Any: true}).None() || a.None() {
 		t.Error("None is wrong")

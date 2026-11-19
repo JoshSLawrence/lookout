@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -23,14 +24,31 @@ type AllowedDomains struct {
 }
 
 // Allows reports whether an extra address may be emailed: whether the part
-// after its last @, ignoring case, is exactly one of the domains, or any
-// domain is allowed. There are no wildcards: a subdomain is a domain of its
-// own.
+// after its last @ is printable ASCII and, ignoring case, exactly one of
+// the domains, or any domain is allowed. There are no wildcards: a
+// subdomain is a domain of its own. A domain in another script never
+// passes, even with Any domain: Unicode case-folding and IDNA disagree on
+// letters such as İ, so it could match an allowed domain and deliver to
+// another.
 func (a AllowedDomains) Allows(address string) bool {
+	s := strings.TrimSpace(address)
+	if !PrintableASCII(s[strings.LastIndex(s, "@")+1:]) {
+		return false
+	}
 	if a.Any {
 		return true
 	}
 	return slices.Contains(a.Domains, AddressDomain(address))
+}
+
+// PrintableASCII reports whether s is all printable ASCII, '!' to '~'.
+func PrintableASCII(s string) bool {
+	for _, r := range s {
+		if r < '!' || r > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // None reports whether no extra address may be added: there are no

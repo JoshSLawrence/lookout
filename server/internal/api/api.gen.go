@@ -2032,6 +2032,9 @@ type ExtraAddressSettings struct {
 	// Suggestions The domains the Organization's members' email addresses and UPNs
 	// are in, most used first, Allowed ones included.
 	Suggestions []ExtraAddressDomainSuggestion `json:"suggestions"`
+
+	// Version Counts the changes to these settings. A change sends it back, and is refused if they've changed since.
+	Version int `json:"version"`
 }
 
 // ExtraAddressSettingsChange defines model for ExtraAddressSettingsChange.
@@ -2039,6 +2042,9 @@ type ExtraAddressSettingsChange struct {
 	AnyDomain           bool     `json:"anyDomain"`
 	Domains             []string `json:"domains"`
 	NotificationContact *string  `json:"notificationContact"`
+
+	// Version The settings' version now, which the next change sends.
+	Version int `json:"version"`
 
 	// WouldBlock How many extra addresses, on Teams, the Organization digest and
 	// Rotation bindings, the change stops emailing: inside the Allowed
@@ -2523,8 +2529,8 @@ type OrganizationDigest struct {
 	Cadence DigestCadence `json:"cadence"`
 
 	// ExtraAddresses For an Organization admin, how many of the Organization
-	// digest's extra addresses get it: those in the domain of the
-	// Mail connection's sender mailbox, while their schedule is on.
+	// digest's extra addresses get it: those in the Organization's
+	// Allowed domains, while their schedule is on.
 	// Null for everyone else, who never see extra addresses.
 	ExtraAddresses *int `json:"extraAddresses"`
 
@@ -3069,7 +3075,9 @@ type SetDefaultOrganizationRequest struct {
 type SetExtraAddressSettingsRequest struct {
 	AnyDomain bool `json:"anyDomain"`
 
-	// Domains Bare domains, such as contoso.example. Lookout lower-cases them, drops a leading @ and repeats, and keeps at most 50.
+	// Domains Bare domains in ASCII, such as contoso.example. Lookout
+	// lower-cases them and drops a leading @ and repeats; more than 50
+	// are refused with 400 `too_many_domains`.
 	Domains []string `json:"domains"`
 
 	// DryRun Save nothing; only say what the change would block.
@@ -3077,6 +3085,9 @@ type SetExtraAddressSettingsRequest struct {
 
 	// NotificationContact One email address, or empty or null for none.
 	NotificationContact *string `json:"notificationContact,omitempty"`
+
+	// Version The `version` of the settings the change was made from.
+	Version int `json:"version"`
 }
 
 // SetMailConnectionRequest defines model for SetMailConnectionRequest.
@@ -3346,8 +3357,8 @@ type TeamDigest struct {
 	CanManage bool `json:"canManage"`
 
 	// ExtraAddresses How many of the Team's extra addresses get it: those with the
-	// Team digest on, in the domain of the Mail connection's sender
-	// mailbox, that aren't a Team member's own. Only Team owners and
+	// Team digest on, in the Organization's Allowed domains, that
+	// aren't a Team member's own. Only Team owners and
 	// Organization admins see extra addresses, so for anyone else
 	// it's 0.
 	ExtraAddresses int `json:"extraAddresses"`
@@ -13570,6 +13581,20 @@ func (response SetExtraAddressSettings404JSONResponse) VisitSetExtraAddressSetti
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetExtraAddressSettings409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetExtraAddressSettings409JSONResponse) VisitSetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }

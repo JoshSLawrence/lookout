@@ -170,7 +170,7 @@ An email address added so that a mailbox with no Account, such as a distribution
 _Avoid_: Extra recipient, CC, external recipient, guest
 
 **Allowed domains**:
-The email domains an Organization's Extra addresses may be in, matched exactly against the part of an address after its @, ignoring case: a subdomain is a domain of its own. They start as the domain of the Mail connection's sender mailbox, and Organization admins change them under Administration › Email, adding domains, some of which Lookout suggests from the members' own, or allowing any domain.
+The email domains an Organization's Extra addresses may be in, matched exactly against the part of an address after its @, ignoring case: a subdomain is a domain of its own. They're in ASCII: a domain in another script is given in its ASCII form, xn--…. They start as the domain of the Mail connection's sender mailbox, and Organization admins change them under Administration › Email, adding domains, some of which Lookout suggests from the members' own, or allowing any domain.
 _Avoid_: Allowlist, whitelist
 
 **Notification contact**:

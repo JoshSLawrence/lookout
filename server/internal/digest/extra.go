@@ -133,7 +133,7 @@ func (s *Service) SetExtraSchedule(ctx context.Context, m tenancy.Membership, st
 }
 
 // extraRecipients are the Organization digest's extra addresses that get
-// it now, by version: those in the Mail connection's sender domain, while
+// it now, by version: those in the Organization's Allowed domains, while
 // their schedule is on (ListOrganizationDigestExtraRecipients).
 func extraRecipients(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (map[string][]string, int, error) {
 	rows, err := q.ListOrganizationDigestExtraRecipients(ctx, dbq.ListOrganizationDigestExtraRecipientsParams{OrganizationID: orgID})

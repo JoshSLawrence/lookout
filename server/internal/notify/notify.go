@@ -6,7 +6,7 @@
 //  2. The worker runs that job (Worker), and the Deliverer resolves the
 //     event's recipients through every Resolver, drops the Team paths to
 //     Team members who opted out of the event's group (GroupOf) and the
-//     extra addresses outside the Mail connection's sender domain, then
+//     extra addresses outside the Organization's Allowed domains, then
 //     deduplicates them so each
 //     person receives the event at most once, renders the email from its
 //     text and HTML templates, and sends it through the Organization's Mail
