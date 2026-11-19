@@ -151,7 +151,8 @@ func TestOrganizationDigestExtraAddresses(t *testing.T) {
 	h := o.h
 
 	x := h.orgExtra(o.avery)
-	if len(x.Addresses) != 0 || x.Limit != extraaddress.MaxPerOrganizationDigest || x.Domain == nil || *x.Domain != "contoso.example" ||
+	if len(x.Addresses) != 0 || x.Limit != extraaddress.MaxPerOrganizationDigest || x.AllowedDomains.AnyDomain ||
+		!slices.Equal(x.AllowedDomains.Domains, []string{"contoso.example"}) ||
 		x.Schedule.Cadence != api.Weekly || x.Schedule.Time != "08:00" || x.Schedule.Weekday != api.Monday || x.Schedule.NextDigestAt != nil {
 		t.Fatalf("before any: %+v", x)
 	}
@@ -274,14 +275,14 @@ func TestOrganizationDigestExtraAddresses(t *testing.T) {
 		t.Errorf("message: %s", msg)
 	}
 
-	// With no Mail connection, no domain is allowed, and every address is
+	// With no Allowed domains, none may be added, and every address is
 	// blocked.
 	h.exec(`DELETE FROM organization_digest_extra_addresses WHERE address LIKE 'list-%'`)
-	h.exec(`DELETE FROM mail_connections WHERE organization_id = $1`, o.orgID)
-	wantError(t, h.addOrgExtraAddress(o.avery, "ops@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusConflict, "no_mail_connection")
+	h.exec(`UPDATE organizations SET extra_address_domains = '{}' WHERE id = $1`, o.orgID)
+	wantError(t, h.addOrgExtraAddress(o.avery, "ops@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusConflict, "no_allowed_domains")
 	for _, a := range h.orgExtra(o.avery).Addresses {
 		if a.Blocked == nil || *a.Blocked != api.OrganizationDigestExtraAddressBlockedDomain {
-			t.Errorf("with no Mail connection, %s isn't blocked: %+v", a.Address, a)
+			t.Errorf("with no Allowed domains, %s isn't blocked: %+v", a.Address, a)
 		}
 	}
 }
@@ -763,14 +764,13 @@ func linksOf(s notify.DigestSection) []string {
 }
 
 // TestOrganizationDigestExtraAddressDomainAtSend: an address outside the
-// Mail connection's sender domain gets nothing, though it was in it when
-// it was added: the scheduled digest leaves it out, and the Deliverer
+// Allowed domains gets nothing, though it was in them when it was added: the scheduled digest leaves it out, and the Deliverer
 // drops it from an event that names it.
 func TestOrganizationDigestExtraAddressDomainAtSend(t *testing.T) {
 	sc := newExtraScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	wantStatus(t, h.addOrgExtraAddress(o.avery, "it-leadership@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
-	// Saved before the sender's domain changed.
+	// Saved before its domain was removed.
 	h.exec(`INSERT INTO organization_digest_extra_addresses (organization_id, address, address_key) VALUES ($1, 'ops@fabrikam.example', 'ops@fabrikam.example')`,
 		o.orgID)
 	var blocked []string

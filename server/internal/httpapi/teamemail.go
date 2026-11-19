@@ -92,10 +92,8 @@ func (s *Server) GetTeamEmail(ctx context.Context, req api.GetTeamEmailRequestOb
 			addresses[i] = extraAddressJSON(a)
 		}
 		limit := extraaddress.MaxPerTeam
-		out.ExtraAddresses, out.ExtraAddressLimit = &addresses, &limit
-		if x.Domain != "" {
-			out.ExtraAddressDomain = &x.Domain
-		}
+		allowed := allowedDomainsJSON(x.Allowed)
+		out.ExtraAddresses, out.ExtraAddressLimit, out.AllowedDomains = &addresses, &limit, &allowed
 	}
 	return out, nil
 }
@@ -172,8 +170,7 @@ func extraAddressFailure(err error, m tenancy.Membership, notFound string) (apiE
 	}
 	if e, ok := errors.AsType[*extraaddress.DomainNotAllowedError](err); ok {
 		return apiError{status: http.StatusBadRequest, code: "domain_not_allowed", message: fmt.Sprintf(
-			"%s isn't an allowed domain for %s. Extra addresses must be at %s, the domain of the Mail connection's sender mailbox: use a distribution list or shared mailbox there.",
-			e.Domain, m.Name, e.Allowed)}, nil
+			"%s isn't an allowed domain for %s. Ask an Organization admin to add it under Administration › Email.", e.Domain, m.Name)}, nil
 	}
 	if e, ok := errors.AsType[*extraaddress.RateLimitedError](err); ok {
 		wait := max(int(e.RetryAfter.Seconds()), 1)
@@ -191,9 +188,9 @@ func extraAddressFailure(err error, m tenancy.Membership, notFound string) (apiE
 	case errors.Is(err, extraaddress.ErrLimitReached):
 		return apiError{status: http.StatusConflict, code: "limit_reached", message: fmt.Sprintf(
 			"A Team can have %d extra addresses. Remove one first, or use a distribution list.", extraaddress.MaxPerTeam)}, nil
-	case errors.Is(err, extraaddress.ErrNoMailConnection):
-		return apiError{status: http.StatusConflict, code: "no_mail_connection", message: fmt.Sprintf(
-			"%s has no Mail connection yet, so Lookout can't email extra addresses. Ask an Organization admin to set one up under Administration › Email.", m.Name)}, nil
+	case errors.Is(err, extraaddress.ErrNoAllowedDomains):
+		return apiError{status: http.StatusConflict, code: "no_allowed_domains", message: fmt.Sprintf(
+			"%s has no allowed domains yet. Ask an Organization admin to set them under Administration › Email.", m.Name)}, nil
 	case errors.Is(err, extraaddress.ErrNotFound):
 		return apiError{status: http.StatusNotFound, code: "extra_address_not_found",
 			message: "This Team has no such extra address: someone may have removed it. Reload the page."}, nil

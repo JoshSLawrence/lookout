@@ -80,8 +80,8 @@ type OrganizationDigestAdded struct {
 // Organization admins see them.
 type OrganizationDigest struct {
 	Addresses []OrganizationDigestAddress
-	// Domain is the only domain they may be in, as for Team.Domain.
-	Domain string
+	// Allowed are the domains they may be in.
+	Allowed notify.AllowedDomains
 }
 
 // OrganizationDigest returns the Organization digest's extra addresses, by
@@ -91,7 +91,7 @@ func (s *Service) OrganizationDigest(ctx context.Context, m tenancy.Membership) 
 	if !m.IsAdmin() {
 		return OrganizationDigest{}, tenancy.ErrForbidden
 	}
-	domain, err := allowedDomain(ctx, s.q, m.OrgID)
+	allowed, err := notify.ReadAllowedDomains(ctx, s.q, m.OrgID)
 	if err != nil {
 		return OrganizationDigest{}, err
 	}
@@ -99,7 +99,7 @@ func (s *Service) OrganizationDigest(ctx context.Context, m tenancy.Membership) 
 	if err != nil {
 		return OrganizationDigest{}, fmt.Errorf("list the Organization digest's extra addresses: %w", err)
 	}
-	out := OrganizationDigest{Addresses: make([]OrganizationDigestAddress, len(rows)), Domain: domain}
+	out := OrganizationDigest{Addresses: make([]OrganizationDigestAddress, len(rows)), Allowed: allowed}
 	for i, r := range rows {
 		a := OrganizationDigestAddress{ID: r.ID, Address: r.Address, Version: Version(r.Version), AddedAt: r.CreatedAt}
 		if r.LastStatus != nil {
@@ -109,7 +109,7 @@ func (s *Service) OrganizationDigest(ctx context.Context, m tenancy.Membership) 
 			}
 			a.LastDelivery = &Delivery{Status: *r.LastStatus, At: *at}
 		}
-		if domain == "" || notify.AddressDomain(r.Address) != domain {
+		if !allowed.Allows(r.Address) {
 			a.Blocked = BlockedDomain
 		}
 		out.Addresses[i] = a

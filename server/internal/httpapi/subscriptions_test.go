@@ -353,9 +353,14 @@ func TestSubscriptionsDeduplicate(t *testing.T) {
 	averys := h.subscribe(o.avery, mySubscriptions, rotated)
 
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
-		ExtraRecipients: &api.ExtraRecipients{"DANA@fabrikam.example", "oncall@contoso.example"},
+		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
 	})
 	wantStatus(t, res, http.StatusCreated)
+	// Dana's address in the binding's extra addresses, as one saved before
+	// Lookout refused an Organization member's, in an Allowed domain.
+	h.exec(`UPDATE rotation_bindings SET extra_recipients = ARRAY['DANA@fabrikam.example', 'oncall@contoso.example'] WHERE id = $1`,
+		decode[api.RotationBinding](t, res).Id)
+	h.exec(`UPDATE organizations SET extra_address_domains = ARRAY['contoso.example', 'fabrikam.example'] WHERE id = $1`, o.orgID)
 	sent := len(h.mail.Sent())
 	o.mustRotate()
 	got := recipients(h.mailSince(sent, "Rotated: Contoso HR Portal"))

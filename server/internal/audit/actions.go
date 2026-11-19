@@ -121,6 +121,7 @@ var specs = []spec{
 	{OrganizationDigestExtraAddressChanged, GroupNotifications, 0},
 	{OrganizationDigestExtraAddressRemoved, GroupNotifications, 0},
 	{OrganizationDigestExtraScheduleChanged, GroupNotifications, 0},
+	{OrganizationExtraAddressSettingsChanged, GroupNotifications, 0},
 
 	{AppRegistrationDropped, GroupAppRegistrations, relApp},
 	{NoteEdited, GroupAppRegistrations, relApp},
@@ -135,6 +136,7 @@ var specs = []spec{
 
 	{BindingCreated, GroupRotation, relApp | RelTeam},
 	{BindingUpdated, GroupRotation, relApp},
+	{BindingExtraAddressAdded, GroupRotation, relApp | RelTeam},
 	{RotationForced, GroupRotation, relApp},
 	{BindingRotated, GroupRotation, relApp},
 	{RotationFailed, GroupRotation, relApp},

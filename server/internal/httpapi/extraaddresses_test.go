@@ -73,8 +73,8 @@ func (h *harness) notices(address string) int {
 // the Team's Activity, and saving the same switches again records nothing.
 // Lookout refuses what isn't one address, an address already listed,
 // ignoring case, an Organization member's email or UPN, one outside the
-// Mail connection's sender domain, any while there's no Mail connection,
-// and a 21st. Adding it again within a day sends no second notice.
+// Allowed domains, which start as the Mail connection's sender domain, any
+// while there are none, and a 21st. Adding it again within a day sends no second notice.
 func TestTeamExtraAddresses(t *testing.T) {
 	o := newClaimsOrg(t)
 	h := o.h
@@ -91,7 +91,7 @@ func TestTeamExtraAddresses(t *testing.T) {
 	e := decode[api.TeamEmail](t, h.call(o.blake, http.MethodGet, teamEmailOf(payments), nil))
 	if e.ExtraAddresses == nil || len(*e.ExtraAddresses) != 1 || (*e.ExtraAddresses)[0].Id != x.Id ||
 		e.ExtraAddressLimit == nil || *e.ExtraAddressLimit != extraaddress.MaxPerTeam ||
-		e.ExtraAddressDomain == nil || *e.ExtraAddressDomain != "contoso.example" {
+		e.AllowedDomains == nil || e.AllowedDomains.AnyDomain || !slices.Equal(e.AllowedDomains.Domains, []string{"contoso.example"}) {
 		t.Fatalf("the Team's email: %+v", e)
 	}
 
@@ -200,12 +200,17 @@ func TestTeamExtraAddresses(t *testing.T) {
 	}
 	wantError(t, h.addExtraAddress(o.blake, payments, "one-more@contoso.example", nil), http.StatusConflict, "limit_reached")
 
-	// With no Mail connection, no domain is allowed.
-	h.exec(`DELETE FROM mail_connections WHERE organization_id = $1`, o.orgID)
-	wantError(t, h.addExtraAddress(o.dana, o.ops.Id, "ops@contoso.example", nil), http.StatusConflict, "no_mail_connection")
+	// With no Allowed domains, none may be added, and every address is
+	// blocked.
+	h.exec(`UPDATE organizations SET extra_address_domains = '{}' WHERE id = $1`, o.orgID)
+	res = h.addExtraAddress(o.dana, o.ops.Id, "ops@contoso.example", nil)
+	wantError(t, res, http.StatusConflict, "no_allowed_domains")
+	if msg := decode[api.Error](t, res).Message; msg != "Contoso has no allowed domains yet. Ask an Organization admin to set them under Administration › Email." {
+		t.Errorf("message: %s", msg)
+	}
 	for _, a := range h.extraAddresses(o.blake, payments) {
 		if a.Blocked == nil || *a.Blocked != api.TeamExtraAddressBlockedDomain {
-			t.Errorf("with no Mail connection, %s isn't blocked: %+v", a.Address, a)
+			t.Errorf("with no Allowed domains, %s isn't blocked: %+v", a.Address, a)
 		}
 	}
 }
@@ -266,7 +271,7 @@ func TestTeamExtraAddressesAreForManagers(t *testing.T) {
 	// Dana, a Team member, sees the members' counts, and nothing of extra
 	// addresses; Mallory, on no Team, sees nothing.
 	e := decode[api.TeamEmail](t, h.call(o.dana, http.MethodGet, teamEmailOf(payments), nil))
-	if e.CanManage || e.ExtraAddresses != nil || e.ExtraAddressLimit != nil || e.ExtraAddressDomain != nil || e.Choices != nil {
+	if e.CanManage || e.ExtraAddresses != nil || e.ExtraAddressLimit != nil || e.AllowedDomains != nil || e.Choices != nil {
 		t.Errorf("a Team member sees %+v", e)
 	}
 	res := h.call(o.dana, http.MethodGet, teamEmailOf(payments), nil)

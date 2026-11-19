@@ -23,7 +23,7 @@ const (
 	// (Event.TeamOwnersOf), such as for a Membership request.
 	ReasonTeamOwner ReasonKind = "team_owner"
 	// ReasonTeamRecipient is an extra address a Team owner added to a
-	// Rotation binding's Recipients.
+	// Rotation binding, and the first notice that tells it so.
 	ReasonTeamRecipient ReasonKind = "team_recipient"
 	// ReasonTeamAddress is one of the extra addresses a Team owner, or an
 	// Organization admin, added to the Team's email (TeamExtraAddresses),
@@ -86,13 +86,16 @@ func explicitReason(k Kind, raw []byte) ReasonKind {
 		}
 		return ReasonOrganizationDigest
 	case KindExtraAddressAdded:
-		if explicitData(raw).List == ExtraAddressListOrganizationDigest {
+		switch explicitData(raw).List {
+		case ExtraAddressListOrganizationDigest:
 			return ReasonOrganizationDigestAddress
+		case ExtraAddressListRotationBinding:
+			return ReasonTeamRecipient
 		}
 		return ReasonTeamAddress
 	case KindRotated, KindRotationFailed, KindDeleted, KindBrokenBinding, KindDeletedInEntra,
-		KindHeadsUp, KindDeletionWarning:
-		// Rotation bindings' extra recipients.
+		KindHeadsUp, KindDeletionWarning, KindOrphanReported:
+		// Rotation bindings' extra addresses.
 		return ReasonTeamRecipient
 	default:
 		return ReasonNone

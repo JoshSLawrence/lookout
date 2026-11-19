@@ -212,6 +212,9 @@ func TestRecipientReasons(t *testing.T) {
 		}
 	}
 
+	// Erin, a Rotation binding's extra address, is in an Allowed domain.
+	e.setAllowed(false, "contoso.example", "fabrikam.example")
+
 	d := e.deliverer(notify.Resolvers(e.pool)...)
 	deliver := func(ev notify.Event) map[string]string {
 		t.Helper()

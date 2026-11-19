@@ -43,6 +43,9 @@ func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotati
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.CreateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
 	}
+	if isExtraAddressError(err) {
+		return extraAddressFailure(err, m, appRegistrationNotFound)
+	}
 	if err != nil {
 		return bindingFailure(err, appRegistrationNotFound)
 	}
@@ -64,6 +67,9 @@ func (s *Server) UpdateRotationBinding(ctx context.Context, req api.UpdateRotati
 		settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting))
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.UpdateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
+	}
+	if isExtraAddressError(err) {
+		return extraAddressFailure(err, m, appRegistrationNotFound)
 	}
 	if err != nil {
 		return bindingFailure(err, appRegistrationNotFound)
@@ -158,6 +164,9 @@ func (s *Server) SetAppRegistrationDefault(ctx context.Context, req api.SetAppRe
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.SetAppRegistrationDefault422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_app_registration_default", v)}, nil
 	}
+	if isExtraAddressError(err) {
+		return extraAddressFailure(err, m, appRegistrationNotFound)
+	}
 	if err != nil {
 		return bindingFailure(err, appRegistrationNotFound)
 	}
@@ -250,6 +259,10 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	}
 	if out.ExtraRecipients == nil {
 		out.ExtraRecipients = []string{}
+	}
+	out.BlockedExtraRecipients = b.BlockedRecipients
+	if out.BlockedExtraRecipients == nil {
+		out.BlockedExtraRecipients = []string{}
 	}
 	if b.VaultVerifiedAt == nil {
 		w := unverifiedWarning

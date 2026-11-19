@@ -1794,7 +1794,7 @@ type CreateRotationBindingRequest struct {
 	// ClientSecretId Lookout's ID for the client secret to start from.
 	ClientSecretId openapi_types.UUID `json:"clientSecretId"`
 
-	// ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
+	// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
 	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
 
 	// KeyVaultSecretName A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
@@ -1987,6 +1987,14 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// ExtraAddressAllowedDomains The email domains extra addresses may be in: exactly one of
+// `domains`, ignoring case, or any domain with `anyDomain`. With
+// neither, none may be added.
+type ExtraAddressAllowedDomains struct {
+	AnyDomain bool     `json:"anyDomain"`
+	Domains   []string `json:"domains"`
+}
+
 // ExtraAddressDelivery An email Lookout sent, or tried to send, to an extra address.
 type ExtraAddressDelivery struct {
 	// At When it was sent, or last tried.
@@ -1999,7 +2007,47 @@ type ExtraAddressDelivery struct {
 // ExtraAddressDeliveryStatus As an email delivery's `status`.
 type ExtraAddressDeliveryStatus string
 
-// ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
+// ExtraAddressDomainSuggestion defines model for ExtraAddressDomainSuggestion.
+type ExtraAddressDomainSuggestion struct {
+	Domain string `json:"domain"`
+
+	// Members How many Organization members' email address or UPN is in it.
+	Members int `json:"members"`
+}
+
+// ExtraAddressSettings The Organization's Allowed domains and Notification contact, for Organization admins.
+type ExtraAddressSettings struct {
+	// AnyDomain Whether every domain is allowed.
+	AnyDomain bool `json:"anyDomain"`
+
+	// Domains The Allowed domains, lower-case, in the order they were saved.
+	Domains []string `json:"domains"`
+
+	// NotificationContact The address readers of an extra address may write to, such as a shared admin mailbox, or null for none.
+	NotificationContact *string `json:"notificationContact"`
+
+	// SenderDomain The domain of the Mail connection's sender mailbox, or null while there's no Mail connection.
+	SenderDomain *string `json:"senderDomain"`
+
+	// Suggestions The domains the Organization's members' email addresses and UPNs
+	// are in, most used first, Allowed ones included.
+	Suggestions []ExtraAddressDomainSuggestion `json:"suggestions"`
+}
+
+// ExtraAddressSettingsChange defines model for ExtraAddressSettingsChange.
+type ExtraAddressSettingsChange struct {
+	AnyDomain           bool     `json:"anyDomain"`
+	Domains             []string `json:"domains"`
+	NotificationContact *string  `json:"notificationContact"`
+
+	// WouldBlock How many extra addresses, on Teams, the Organization digest and
+	// Rotation bindings, the change stops emailing: inside the Allowed
+	// domains before it and outside them after. An address on two
+	// lists counts twice.
+	WouldBlock int `json:"wouldBlock"`
+}
+
+// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
 type ExtraRecipients = []string
 
 // ForceCleanupRequest defines model for ForceCleanupRequest.
@@ -2508,10 +2556,10 @@ type OrganizationDigestExtra struct {
 	// Addresses By address.
 	Addresses []OrganizationDigestExtraAddress `json:"addresses"`
 
-	// Domain The only domain extra addresses may be in: the Mail connection's
-	// sender mailbox's. null while the Organization has no Mail
-	// connection, when none may be added.
-	Domain *string `json:"domain"`
+	// AllowedDomains The email domains extra addresses may be in: exactly one of
+	// `domains`, ignoring case, or any domain with `anyDomain`. With
+	// neither, none may be added.
+	AllowedDomains ExtraAddressAllowedDomains `json:"allowedDomains"`
 
 	// Limit How many extra addresses the Organization digest may have.
 	Limit int `json:"limit"`
@@ -2527,9 +2575,8 @@ type OrganizationDigestExtraAddress struct {
 	// Address As it was added. Lookout compares it ignoring case.
 	Address string `json:"address"`
 
-	// Blocked Why it gets nothing, if it doesn't. `domain`: it isn't in the
-	// domain of the Mail connection's sender mailbox, or there's no
-	// Mail connection. Left out otherwise.
+	// Blocked Why it gets nothing, if it doesn't. `domain`: it isn't in one of
+	// the Organization's Allowed domains. Left out otherwise.
 	Blocked *OrganizationDigestExtraAddressBlocked `json:"blocked,omitempty"`
 	Id      openapi_types.UUID                     `json:"id"`
 
@@ -2543,9 +2590,8 @@ type OrganizationDigestExtraAddress struct {
 	Version OrganizationDigestExtraVersion `json:"version"`
 }
 
-// OrganizationDigestExtraAddressBlocked Why it gets nothing, if it doesn't. `domain`: it isn't in the
-// domain of the Mail connection's sender mailbox, or there's no
-// Mail connection. Left out otherwise.
+// OrganizationDigestExtraAddressBlocked Why it gets nothing, if it doesn't. `domain`: it isn't in one of
+// the Organization's Allowed domains. Left out otherwise.
 type OrganizationDigestExtraAddressBlocked string
 
 // OrganizationDigestExtraAddressAdded defines model for OrganizationDigestExtraAddressAdded.
@@ -2782,6 +2828,11 @@ type Role string
 type RotationBinding struct {
 	AppRegistrationId openapi_types.UUID `json:"appRegistrationId"`
 
+	// BlockedExtraRecipients Those of `extraRecipients` outside the Organization's Allowed
+	// domains, which get nothing until a domain is allowed or they're
+	// removed.
+	BlockedExtraRecipients []string `json:"blockedExtraRecipients"`
+
 	// BrokenAt When a sync found its current client secret gone from Entra, while it's broken.
 	BrokenAt            *time.Time `json:"brokenAt"`
 	ConsecutiveFailures int        `json:"consecutiveFailures"`
@@ -2791,7 +2842,9 @@ type RotationBinding struct {
 	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
 
 	// Effective The values it rotates with now. Null if they no longer resolve, as `invalidReason` explains.
-	Effective       *EffectiveValues   `json:"effective"`
+	Effective *EffectiveValues `json:"effective"`
+
+	// ExtraRecipients Its extra addresses, which get every email about it.
 	ExtraRecipients []string           `json:"extraRecipients"`
 	FailingSince    *time.Time         `json:"failingSince"`
 	Id              openapi_types.UUID `json:"id"`
@@ -2990,7 +3043,7 @@ type SendTestEmailRequest struct {
 
 // SetAppRegistrationDefaultRequest defines model for SetAppRegistrationDefaultRequest.
 type SetAppRegistrationDefaultRequest struct {
-	// ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
+	// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
 	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
 
 	// Overrides The values a Rotation binding, or an app registration default, sets
@@ -3010,6 +3063,20 @@ type SetDefaultOrganizationRequest struct {
 	//
 	// Example: contoso
 	Slug OrganizationSlug `json:"slug"`
+}
+
+// SetExtraAddressSettingsRequest defines model for SetExtraAddressSettingsRequest.
+type SetExtraAddressSettingsRequest struct {
+	AnyDomain bool `json:"anyDomain"`
+
+	// Domains Bare domains, such as contoso.example. Lookout lower-cases them, drops a leading @ and repeats, and keeps at most 50.
+	Domains []string `json:"domains"`
+
+	// DryRun Save nothing; only say what the change would block.
+	DryRun *bool `json:"dryRun,omitempty"`
+
+	// NotificationContact One email address, or empty or null for none.
+	NotificationContact *string `json:"notificationContact,omitempty"`
 }
 
 // SetMailConnectionRequest defines model for SetMailConnectionRequest.
@@ -3327,17 +3394,17 @@ type TeamDigestSchedule struct {
 
 // TeamEmail Who gets a Team's email.
 type TeamEmail struct {
+	// AllowedDomains The email domains extra addresses may be in: exactly one of
+	// `domains`, ignoring case, or any domain with `anyDomain`. With
+	// neither, none may be added.
+	AllowedDomains *ExtraAddressAllowedDomains `json:"allowedDomains,omitempty"`
+
 	// CanManage Whether the signed-in Account is a Team owner of the Team or an Organization admin, and so sees `choices`.
 	CanManage bool `json:"canManage"`
 
 	// Choices Each Team member's choices, by name, read-only. Only Team owners
 	// and Organization admins get it; for anyone else it's left out.
 	Choices *[]TeamEmailChoice `json:"choices,omitempty"`
-
-	// ExtraAddressDomain The only domain extra addresses may be in: the Mail connection's
-	// sender mailbox's. null while the Organization has no Mail
-	// connection, when none may be added. Only with `extraAddresses`.
-	ExtraAddressDomain *string `json:"extraAddressDomain,omitempty"`
 
 	// ExtraAddressLimit How many extra addresses the Team may have. Only with `extraAddresses`.
 	ExtraAddressLimit *int `json:"extraAddressLimit,omitempty"`
@@ -3396,11 +3463,10 @@ type TeamExtraAddress struct {
 	// Address As it was added. Lookout compares it ignoring case.
 	Address string `json:"address"`
 
-	// Blocked Why it gets nothing, if it doesn't. `domain`: it isn't in the
-	// domain of the Mail connection's sender mailbox, or there's no
-	// Mail connection. `member`: it's now one of the Team's members'
-	// email or UPN, so that member's own choices apply. Left out
-	// otherwise.
+	// Blocked Why it gets nothing, if it doesn't. `domain`: it isn't in one of
+	// the Organization's Allowed domains. `member`: it's now one of the
+	// Team's members' email or UPN, so that member's own choices
+	// apply. Left out otherwise.
 	Blocked *TeamExtraAddressBlocked `json:"blocked,omitempty"`
 	Id      openapi_types.UUID       `json:"id"`
 
@@ -3411,11 +3477,10 @@ type TeamExtraAddress struct {
 	Receives TeamEmailReceives `json:"receives"`
 }
 
-// TeamExtraAddressBlocked Why it gets nothing, if it doesn't. `domain`: it isn't in the
-// domain of the Mail connection's sender mailbox, or there's no
-// Mail connection. `member`: it's now one of the Team's members'
-// email or UPN, so that member's own choices apply. Left out
-// otherwise.
+// TeamExtraAddressBlocked Why it gets nothing, if it doesn't. `domain`: it isn't in one of
+// the Organization's Allowed domains. `member`: it's now one of the
+// Team's members' email or UPN, so that member's own choices
+// apply. Left out otherwise.
 type TeamExtraAddressBlocked string
 
 // TeamExtraAddressAdded defines model for TeamExtraAddressAdded.
@@ -3501,7 +3566,7 @@ type UpdateEntraTenantRequest struct {
 
 // UpdateRotationBindingRequest defines model for UpdateRotationBindingRequest.
 type UpdateRotationBindingRequest struct {
-	// ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
+	// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
 	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
 
 	// KeyVaultSecretName A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
@@ -4145,6 +4210,9 @@ type UpdateEntraTenantJSONRequestBody = UpdateEntraTenantRequest
 // SetEntraSelfRotationJSONRequestBody defines body for SetEntraSelfRotation for application/json ContentType.
 type SetEntraSelfRotationJSONRequestBody = SetSelfRotationRequest
 
+// SetExtraAddressSettingsJSONRequestBody defines body for SetExtraAddressSettings for application/json ContentType.
+type SetExtraAddressSettingsJSONRequestBody = SetExtraAddressSettingsRequest
+
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
 
@@ -4375,6 +4443,12 @@ type ServerInterface interface {
 	// TestEntraConnection Test an Entra connection
 	// (POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test)
 	TestEntraConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, tenantId EntraTenantId)
+	// GetExtraAddressSettings Read the Organization's Allowed domains and Notification contact
+	// (GET /api/v1/orgs/{orgSlug}/extra-address-settings)
+	GetExtraAddressSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// SetExtraAddressSettings Change the Organization's Allowed domains and Notification contact
+	// (PUT /api/v1/orgs/{orgSlug}/extra-address-settings)
+	SetExtraAddressSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListInvitations List the Organization's Invitations
 	// (GET /api/v1/orgs/{orgSlug}/invitations)
 	ListInvitations(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -6829,6 +6903,58 @@ func (siw *ServerInterfaceWrapper) TestEntraConnection(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// GetExtraAddressSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetExtraAddressSettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetExtraAddressSettings(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetExtraAddressSettings operation middleware
+func (siw *ServerInterfaceWrapper) SetExtraAddressSettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetExtraAddressSettings(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListInvitations operation middleware
 func (siw *ServerInterfaceWrapper) ListInvitations(w http.ResponseWriter, r *http.Request) {
 
@@ -9225,6 +9351,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", wrapper.ApproveMembershipRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny", wrapper.DenyMembershipRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel", wrapper.CancelMembershipRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/extra-address-settings", wrapper.GetExtraAddressSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/extra-address-settings", wrapper.SetExtraAddressSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.GetMailConnection)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection", wrapper.SetMailConnection)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/mail-connection/self-rotation", wrapper.SetMailSelfRotation)
@@ -10366,6 +10494,23 @@ func (response CreateRotationBinding422JSONResponse) VisitCreateRotationBindingR
 	return err
 }
 
+type CreateRotationBinding429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response CreateRotationBinding429JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateRotationBinding502JSONResponse struct{ KeyVaultFailedJSONResponse }
 
 func (response CreateRotationBinding502JSONResponse) VisitCreateRotationBindingResponse(w http.ResponseWriter) error {
@@ -10499,6 +10644,23 @@ func (response UpdateRotationBinding422JSONResponse) VisitUpdateRotationBindingR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRotationBinding429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdateRotationBinding429JSONResponse) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13251,6 +13413,177 @@ func (response TestEntraConnection429JSONResponse) VisitTestEntraConnectionRespo
 		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetExtraAddressSettingsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetExtraAddressSettingsResponseObject interface {
+	VisitGetExtraAddressSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetExtraAddressSettings200JSONResponse ExtraAddressSettings
+
+func (response GetExtraAddressSettings200JSONResponse) VisitGetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetExtraAddressSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetExtraAddressSettings400JSONResponse) VisitGetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetExtraAddressSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetExtraAddressSettings401JSONResponse) VisitGetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetExtraAddressSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetExtraAddressSettings403JSONResponse) VisitGetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetExtraAddressSettings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetExtraAddressSettings404JSONResponse) VisitGetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetExtraAddressSettingsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetExtraAddressSettingsJSONRequestBody
+}
+
+type SetExtraAddressSettingsResponseObject interface {
+	VisitSetExtraAddressSettingsResponse(w http.ResponseWriter) error
+}
+
+type SetExtraAddressSettings200JSONResponse ExtraAddressSettingsChange
+
+func (response SetExtraAddressSettings200JSONResponse) VisitSetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetExtraAddressSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetExtraAddressSettings400JSONResponse) VisitSetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetExtraAddressSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetExtraAddressSettings401JSONResponse) VisitSetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetExtraAddressSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetExtraAddressSettings403JSONResponse) VisitSetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetExtraAddressSettings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetExtraAddressSettings404JSONResponse) VisitSetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetExtraAddressSettings413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetExtraAddressSettings413JSONResponse) VisitSetExtraAddressSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -18940,6 +19273,12 @@ type StrictServerInterface interface {
 	// TestEntraConnection Test an Entra connection
 	// (POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test)
 	TestEntraConnection(ctx context.Context, request TestEntraConnectionRequestObject) (TestEntraConnectionResponseObject, error)
+	// GetExtraAddressSettings Read the Organization's Allowed domains and Notification contact
+	// (GET /api/v1/orgs/{orgSlug}/extra-address-settings)
+	GetExtraAddressSettings(ctx context.Context, request GetExtraAddressSettingsRequestObject) (GetExtraAddressSettingsResponseObject, error)
+	// SetExtraAddressSettings Change the Organization's Allowed domains and Notification contact
+	// (PUT /api/v1/orgs/{orgSlug}/extra-address-settings)
+	SetExtraAddressSettings(ctx context.Context, request SetExtraAddressSettingsRequestObject) (SetExtraAddressSettingsResponseObject, error)
 	// ListInvitations List the Organization's Invitations
 	// (GET /api/v1/orgs/{orgSlug}/invitations)
 	ListInvitations(ctx context.Context, request ListInvitationsRequestObject) (ListInvitationsResponseObject, error)
@@ -20500,6 +20839,65 @@ func (sh *strictHandler) TestEntraConnection(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(TestEntraConnectionResponseObject); ok {
 		if err := validResponse.VisitTestEntraConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetExtraAddressSettings operation middleware
+func (sh *strictHandler) GetExtraAddressSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetExtraAddressSettingsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetExtraAddressSettings(ctx, request.(GetExtraAddressSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetExtraAddressSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetExtraAddressSettingsResponseObject); ok {
+		if err := validResponse.VisitGetExtraAddressSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetExtraAddressSettings operation middleware
+func (sh *strictHandler) SetExtraAddressSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetExtraAddressSettingsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetExtraAddressSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetExtraAddressSettings(ctx, request.(SetExtraAddressSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetExtraAddressSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetExtraAddressSettingsResponseObject); ok {
+		if err := validResponse.VisitSetExtraAddressSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

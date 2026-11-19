@@ -195,6 +195,16 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, in Settings) (d
 		if err != nil {
 			return fmt.Errorf("save the Mail connection: %w", err)
 		}
+		// The first Mail connection starts the Allowed domains with its
+		// sender mailbox's, unless an Organization admin chose them already.
+		seeded := false
+		if !exists {
+			n, err := q.SeedExtraAddressDomains(ctx, dbq.SeedExtraAddressDomainsParams{OrganizationID: m.OrgID, SenderMailbox: sender})
+			if err != nil {
+				return fmt.Errorf("allow the sender mailbox's domain for extra addresses: %w", err)
+			}
+			seeded = n > 0
+		}
 		// What self-rotation knew about the old app registration or client
 		// secret no longer holds.
 		if exists && (sealed != nil || before.TenantID != in.TenantID || before.ClientID != in.ClientID) {
@@ -214,6 +224,9 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, in Settings) (d
 				"clientId":            in.ClientID,
 				"senderMailbox":       sender,
 				"clientSecretChanged": sealed != nil,
+				// Whether it allowed the sender mailbox's domain for extra
+				// addresses.
+				"allowedDomainAdded": seeded,
 			},
 		}); err != nil {
 			return err

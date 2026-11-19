@@ -11,6 +11,14 @@ const (
 	BindingCreated Action = "rotation_binding.created"
 	// BindingUpdated is someone changing a Rotation binding's settings.
 	BindingUpdated Action = "rotation_binding.updated"
+	// BindingExtraAddressAdded is a Team owner or Organization admin adding
+	// an extra address to a Rotation binding, as they create or change it:
+	// one entry for each address, next to the binding's own entry, which
+	// counts towards the extra addresses an Account may add in an hour
+	// (package extraaddress). details.address is the address, as it was
+	// added, and details.noticeSent whether Lookout sent it the first
+	// notice: it doesn't when it sent the address one in the last day.
+	BindingExtraAddressAdded Action = "rotation_binding.extra_address_added"
 	// RotationForced is someone asking for a rotation now.
 	RotationForced Action = "rotation_binding.rotation_forced"
 	// BindingRotated is the system rotating a binding's client secret.

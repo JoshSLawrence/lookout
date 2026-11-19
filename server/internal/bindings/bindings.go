@@ -81,7 +81,9 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -136,6 +138,7 @@ type Service struct {
 	keys     *secretbox.Keyring
 	keyVault azure.KeyVault
 	jobs     *river.Client[pgx.Tx]
+	recorder *notify.Recorder
 	suffixes []string
 	log      *slog.Logger
 }
@@ -148,7 +151,10 @@ func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, j
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, suffixes: extraSuffixes, log: log}
+	return &Service{
+		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, recorder: notify.NewRecorder(jobs),
+		suffixes: extraSuffixes, log: log,
+	}
 }
 
 // ManagedClientSecret is a client secret a binding manages, by key ID,
@@ -180,6 +186,10 @@ type Binding struct {
 	// resolve, in which case Invalid says why.
 	Effective *rotationpolicy.Effective
 	Invalid   rotationpolicy.Violations
+	// BlockedRecipients are its extra addresses outside the Organization's
+	// Allowed domains, which get nothing until a domain is allowed or they
+	// are removed.
+	BlockedRecipients []string
 }
 
 // Overrides are the binding's own values; nil takes the Organization
@@ -298,10 +308,19 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 		return nil, fmt.Errorf("read the Entra tenant's policy: %w", err)
 	}
 	policy := tenantPolicy(pol.DisplayName, pol.PasswordLifetimeStatus, pol.PasswordLifetimeDays)
+	allowed, err := notify.ReadAllowedDomains(ctx, q, m.OrgID)
+	if err != nil {
+		return nil, err
+	}
 	for i, r := range rows {
-		b := Binding{RotationBinding: r, Superseded: []ManagedClientSecret{}}
+		b := Binding{RotationBinding: r, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
 		if b.ExtraRecipients == nil {
 			b.ExtraRecipients = []string{}
+		}
+		for _, a := range b.ExtraRecipients {
+			if !allowed.Allows(a) {
+				b.BlockedRecipients = append(b.BlockedRecipients, a)
+			}
 		}
 		for _, cs := range secrets {
 			if cs.BindingID != r.ID {
@@ -376,6 +395,11 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 	if err != nil {
 		return Binding{}, err
 	}
+	// The extra addresses before the vault, which costs more; both again
+	// below, under the lock.
+	if err := extraaddress.CheckAddresses(ctx, s.q, m.OrgID, c.recipients); err != nil {
+		return Binding{}, err
+	}
 	if err := s.precheck(ctx, m, app, c); err != nil {
 		return Binding{}, err
 	}
@@ -395,6 +419,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}
 		if err != nil {
 			return fmt.Errorf("read the client secret: %w", err)
+		}
+		if err := extraaddress.CheckBindingAdditions(ctx, q, m, c.recipients); err != nil {
+			return err
 		}
 		created, err = q.InsertBinding(ctx, dbq.InsertBindingParams{
 			OrganizationID: m.OrgID, AppRegistrationID: app.ID, VaultUri: c.vault.String(), KeyVaultSecretName: c.name,
@@ -438,6 +465,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}); err != nil {
 			return err
 		}
+		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extraBinding(app, created), c.recipients); err != nil {
+			return err
+		}
 		if n.AdoptCurrentValue {
 			return nil
 		}
@@ -474,6 +504,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 	moved := func(b dbq.RotationBinding) bool {
 		return b.VaultUri != c.vault.String() || !strings.EqualFold(b.KeyVaultSecretName, c.name)
 	}
+	if err := extraaddress.CheckAddresses(ctx, s.q, m.OrgID, extraaddress.NewOnes(before.ExtraRecipients, c.recipients)); err != nil {
+		return Binding{}, err
+	}
 	checked := moved(before)
 	if checked {
 		if err := s.precheck(ctx, m, app, c); err != nil {
@@ -501,6 +534,12 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
 			return err
 		}
+		// Only the addresses it didn't have are checked: one saved before
+		// its domain was removed stays, blocked.
+		added := extraaddress.NewOnes(old.ExtraRecipients, c.recipients)
+		if err := extraaddress.CheckBindingAdditions(ctx, q, m, added); err != nil {
+			return err
+		}
 		updated, err := q.UpdateBinding(ctx, dbq.UpdateBindingParams{
 			ID: old.ID, VaultUri: c.vault.String(), KeyVaultSecretName: c.name,
 			LifetimeDays: int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
@@ -521,6 +560,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			TargetType: audit.TargetRotationBinding, TargetID: old.ID.String(), Details: d,
 			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
 		}); err != nil {
+			return err
+		}
+		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extraBinding(app, updated), added); err != nil {
 			return err
 		}
 		if !move {
@@ -625,6 +667,22 @@ func (s *Service) SetDefault(ctx context.Context, m tenancy.Membership, appRegis
 		if err != nil {
 			return err
 		}
+		var before []string
+		d, err := q.GetAppRegistrationRotationDefault(ctx, dbq.GetAppRegistrationRotationDefaultParams{
+			OrganizationID: m.OrgID, AppRegistrationID: app.ID,
+		})
+		switch {
+		case err == nil:
+			before = d.ExtraRecipients
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("read the app registration default: %w", err)
+		}
+		// The new bindings it pre-fills would refuse the addresses an
+		// Organization member's, or outside the Allowed domains, so it does
+		// too; one it had already stays.
+		if err := extraaddress.CheckAddresses(ctx, q, m.OrgID, extraaddress.NewOnes(before, recipients)); err != nil {
+			return err
+		}
 		empty := vault == nil && len(recipients) == 0 && o == (rotationpolicy.Overrides{})
 		if empty {
 			if _, err := q.DeleteAppRegistrationRotationDefault(ctx, dbq.DeleteAppRegistrationRotationDefaultParams{
@@ -658,6 +716,15 @@ func (s *Service) SetDefault(ctx context.Context, m tenancy.Membership, appRegis
 		return AppDefault{}, err
 	}
 	return out, nil
+}
+
+// extraBinding is a Rotation binding as its extra addresses' first notices
+// and audit entries name it.
+func extraBinding(app dbq.AppRegistrationView, b dbq.RotationBinding) extraaddress.Binding {
+	return extraaddress.Binding{
+		ID: b.ID, AppRegistrationID: app.ID, EntraTenantID: app.EntraTenantID,
+		AppRegistrationName: app.DisplayName, KeyVaultSecretName: b.KeyVaultSecretName,
+	}
 }
 
 // isRotatableError reports whether err only says Lookout can't rotate the
