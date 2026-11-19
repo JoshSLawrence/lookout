@@ -768,10 +768,6 @@ describe("the Overview's connection callout", () => {
       "The Entra connection of Contoso Dev can’t read every app registration (Write mode Insufficient), so Lookout can’t sync it.",
     ],
     ["self_rotation_failing", "Self-rotation of the Entra connection of Contoso Dev is failing."],
-    [
-      "orphaned_client_secret",
-      "The Entra connection of Contoso Dev has an orphaned client secret left in Entra.",
-    ],
   ] as const)("says what %s means", async (problem, sentence) => {
     serve({
       org: contoso,
@@ -789,6 +785,28 @@ describe("the Overview's connection callout", () => {
     expect(await shownCallout()).toHaveTextContent(
       `1 of 1 connection has a problem${sentence}Open Entra tenants`,
     );
+  });
+
+  it("names an Entra connection by its tenant ID when its tenant has no display name", async () => {
+    const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 1,
+          withProblems: 1,
+          first: { connection: "entra", name: "", tenantId, problem: "sync_failed", at },
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    const c = await shownCallout();
+    expect(c).toHaveTextContent(
+      `The Entra connection of ${tenantId} can’t sync, so its numbers below may be out of date.`,
+    );
+    expect(c).not.toHaveTextContent("connection of can’t");
   });
 
   it("shows nothing when no connection has a problem", async () => {

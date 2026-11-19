@@ -64,7 +64,7 @@ export function OrgHomePage() {
   // OrgLayout shows this page only once the Organization has loaded.
   const isAdmin = org.data?.role === "admin";
   // One call counts both Organization sections and, for an Organization
-  // admin, what's wrong with the connections.
+  // admin, what stops the connections.
   const summary = useQuery({
     ...appRegistrationSummaryQuery(orgSlug, { includeConnections: isAdmin }),
     enabled: org.data !== undefined,
@@ -104,9 +104,18 @@ export function OrgHomePage() {
 
 // --- Connection problems ----------------------------------------------------
 
-/** What's wrong with a connection, in a sentence, naming it. */
-function problemSentence({ connection, name, problem }: ConnectionAttention): string {
-  const it = connection === "mail" ? "the Mail connection" : `the Entra connection of ${name}`;
+/**
+ * What stops a connection, in a sentence, naming it: an Entra connection by
+ * its Entra tenant's display name, or its tenant ID if that's empty.
+ */
+function problemSentence({ connection, name, tenantId, problem }: ConnectionAttention): string {
+  const tenant = name || tenantId;
+  const it =
+    connection === "mail"
+      ? "the Mail connection"
+      : tenant
+        ? `the Entra connection of ${tenant}`
+        : "an Entra connection";
   const It = it.charAt(0).toUpperCase() + it.slice(1);
   switch (problem) {
     case "sync_failed":
@@ -119,17 +128,15 @@ function problemSentence({ connection, name, problem }: ConnectionAttention): st
       return `Self-rotation of ${it} is failing.`;
     case "client_secret_expired":
       return `The client secret of ${it} has expired, so it doesn’t work.`;
-    case "orphaned_client_secret":
-      return `${It} has an orphaned client secret left in Entra.`;
   }
 }
 
 /**
- * For an Organization admin, what's wrong with the Organization's Entra
- * connections and Mail connection now, as its Organization digest lists
- * it: the most severe problem, how many more connections have one, and
- * where to act on them. Nothing when there's no problem, or the counts
- * didn't load, which the cards say.
+ * For an Organization admin, what stops the Organization's Entra
+ * connections and Mail connection now, as its Organization digest lists it
+ * as danger: the longest-standing problem, how many more connections have
+ * one, and where to act on them. Nothing when there's no such problem, or
+ * the counts didn't load, which the cards say.
  */
 function ConnectionsCallout({
   orgSlug,

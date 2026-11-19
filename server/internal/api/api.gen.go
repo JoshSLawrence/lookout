@@ -161,7 +161,6 @@ func (e ConnectionAttentionConnection) Valid() bool {
 const (
 	ConnectionAttentionProblemClientSecretExpired    ConnectionAttentionProblem = "client_secret_expired"
 	ConnectionAttentionProblemClientSecretUnreadable ConnectionAttentionProblem = "client_secret_unreadable"
-	ConnectionAttentionProblemOrphanedClientSecret   ConnectionAttentionProblem = "orphaned_client_secret"
 	ConnectionAttentionProblemSelfRotationFailing    ConnectionAttentionProblem = "self_rotation_failing"
 	ConnectionAttentionProblemSyncFailed             ConnectionAttentionProblem = "sync_failed"
 	ConnectionAttentionProblemWriteInsufficient      ConnectionAttentionProblem = "write_insufficient"
@@ -173,8 +172,6 @@ func (e ConnectionAttentionProblem) Valid() bool {
 	case ConnectionAttentionProblemClientSecretExpired:
 		return true
 	case ConnectionAttentionProblemClientSecretUnreadable:
-		return true
-	case ConnectionAttentionProblemOrphanedClientSecret:
 		return true
 	case ConnectionAttentionProblemSelfRotationFailing:
 		return true
@@ -1238,15 +1235,15 @@ type AppRegistrationSummary struct {
 	AppRegistrations AppRegistrationCounts `json:"appRegistrations"`
 	ClientSecrets    ClientSecretCounts    `json:"clientSecrets"`
 
-	// Connections What's wrong with the Organization's Entra connections and Mail
-	// connection now, for its Organization admins. The problems are those
-	// an Organization admin's Organization digest lists, as of now: an
-	// Entra tenant whose last sync failed, or whose Entra connection's
-	// Write mode is Insufficient; a connection whose client secret
-	// Lookout can't read, whose self-rotation is failing, or whose client
-	// secret has expired; and an orphaned client secret still on a
-	// connection's app registration in Entra. One that only expires soon
-	// isn't counted.
+	// Connections What stops the Organization's Entra connections and Mail connection
+	// now, for its Organization admins: of the problems an Organization
+	// admin's Organization digest lists, as of now, those it marks as
+	// danger. An Entra tenant whose last sync failed, or whose Entra
+	// connection's Write mode is Insufficient; and a connection whose
+	// client secret Lookout can't read, whose self-rotation is failing,
+	// or whose client secret has expired. An orphaned client secret on a
+	// connection's app registration, and a client secret that only
+	// expires soon, aren't counted.
 	Connections      *ConnectionCounts     `json:"connections,omitempty"`
 	EntraTenants     EntraTenantCounts     `json:"entraTenants"`
 	RotationBindings RotationBindingCounts `json:"rotationBindings"`
@@ -1541,10 +1538,8 @@ type ClientSecretUnreadable struct {
 // Lookout stores it encrypted and never returns it.
 type ClientSecretValue = string
 
-// ConnectionAttention The most severe problem, and of those the longest-standing, as the
-// digest ranks them: anything that stops a connection syncing,
-// writing, authenticating or rotating comes before an orphaned client
-// secret. Absent when there's none.
+// ConnectionAttention The longest-standing problem, as the digest ranks them. Absent when
+// there's none.
 type ConnectionAttention struct {
 	// At Since when, or, for an expired client secret, when it expired.
 	At         time.Time                     `json:"at"`
@@ -1553,6 +1548,9 @@ type ConnectionAttention struct {
 	// Name The Entra tenant's display name for an Entra connection, and empty for the Mail connection.
 	Name    string                     `json:"name"`
 	Problem ConnectionAttentionProblem `json:"problem"`
+
+	// TenantId The Entra tenant's ID, for an Entra connection only.
+	TenantId *openapi_types.UUID `json:"tenantId,omitempty"`
 }
 
 // ConnectionAttentionConnection defines model for ConnectionAttention.Connection.
@@ -1561,20 +1559,18 @@ type ConnectionAttentionConnection string
 // ConnectionAttentionProblem defines model for ConnectionAttention.Problem.
 type ConnectionAttentionProblem string
 
-// ConnectionCounts What's wrong with the Organization's Entra connections and Mail
-// connection now, for its Organization admins. The problems are those
-// an Organization admin's Organization digest lists, as of now: an
-// Entra tenant whose last sync failed, or whose Entra connection's
-// Write mode is Insufficient; a connection whose client secret
-// Lookout can't read, whose self-rotation is failing, or whose client
-// secret has expired; and an orphaned client secret still on a
-// connection's app registration in Entra. One that only expires soon
-// isn't counted.
+// ConnectionCounts What stops the Organization's Entra connections and Mail connection
+// now, for its Organization admins: of the problems an Organization
+// admin's Organization digest lists, as of now, those it marks as
+// danger. An Entra tenant whose last sync failed, or whose Entra
+// connection's Write mode is Insufficient; and a connection whose
+// client secret Lookout can't read, whose self-rotation is failing,
+// or whose client secret has expired. An orphaned client secret on a
+// connection's app registration, and a client secret that only
+// expires soon, aren't counted.
 type ConnectionCounts struct {
-	// First The most severe problem, and of those the longest-standing, as the
-	// digest ranks them: anything that stops a connection syncing,
-	// writing, authenticating or rotating comes before an orphaned client
-	// secret. Absent when there's none.
+	// First The longest-standing problem, as the digest ranks them. Absent when
+	// there's none.
 	First *ConnectionAttention `json:"first,omitempty"`
 
 	// MailHasProblems Whether the Mail connection is one of `withProblems`.

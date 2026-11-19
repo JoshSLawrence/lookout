@@ -142,7 +142,7 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 		}
 		if f := conns.First; f != nil {
 			out.Connections.First = &api.ConnectionAttention{
-				Connection: api.ConnectionAttentionConnection(f.Connection), Name: f.Name,
+				Connection: api.ConnectionAttentionConnection(f.Connection), Name: f.Name, TenantId: f.TenantID,
 				Problem: api.ConnectionAttentionProblem(f.Problem), At: f.At,
 			}
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 )
 
 // connectionsOf is the summary's connections as b reads it with query,
@@ -23,19 +24,34 @@ func (sc *summaryScene) connectionsOf(b *browser, slug, query string) (*api.Conn
 	return decode[api.AppRegistrationSummary](sc.h.t, res).Connections, res.Body
 }
 
-// wantConnectionParity checks that the Overview's connections are exactly
-// what ListConnectionAttention lists, as an Organization admin's
-// Organization digest does, as of now: how many connections have a
-// problem, whether the Mail connection is one, and the first problem.
-func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCounts) {
+// stopperRows is what ListConnectionAttention lists as of now, as an
+// Organization admin's Organization digest does, and of that, the
+// problems that stop a connection.
+func (sc *summaryScene) stopperRows() (all, stoppers []dbq.ListConnectionAttentionRow) {
 	t := sc.h.t
 	t.Helper()
-	rows, err := dbq.New(sc.h.pool).ListConnectionAttention(t.Context(), dbq.ListConnectionAttentionParams{
+	all, err := dbq.New(sc.h.pool).ListConnectionAttention(t.Context(), dbq.ListConnectionAttentionParams{
 		OrganizationID: sc.orgID, Now: sc.now, Until: sc.now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, r := range all {
+		if r.Severity == entra.StopperSeverity {
+			stoppers = append(stoppers, r)
+		}
+	}
+	return all, stoppers
+}
+
+// wantConnectionParity checks that the Overview's connections are exactly
+// the problems that stop a connection of those ListConnectionAttention
+// lists, as of now: how many connections have one, whether the Mail
+// connection is one, and the first problem.
+func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCounts) {
+	t := sc.h.t
+	t.Helper()
+	_, rows := sc.stopperRows()
 	type key struct {
 		connection string
 		tenant     uuid.UUID
@@ -53,16 +69,18 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 	}
 	if len(rows) > 0 {
 		r := rows[0]
-		if string(got.First.Connection) != r.Connection || string(got.First.Problem) != r.Problem || !got.First.At.Equal(r.At) {
+		if string(got.First.Connection) != r.Connection || string(got.First.Problem) != r.Problem || !got.First.At.Equal(r.At) ||
+			(r.Connection == "entra") != (got.First.TenantId != nil) || (got.First.TenantId != nil && *got.First.TenantId != *r.TenantID) {
 			t.Errorf("%s: first %+v, want %+v", what, *got.First, r)
 		}
 	}
 }
 
 // TestAppRegistrationSummaryConnections: an Organization admin's Overview
-// asks for what's wrong with the Organization's connections, and gets the
-// problems its Organization digest lists, as of now, the most severe and
-// longest-standing first. Nobody else gets them, whatever they ask, and
+// asks for what stops the Organization's connections, and gets the
+// problems its Organization digest lists as danger, as of now, the
+// longest-standing first. An orphaned client secret on a connection's app
+// registration isn't one. Nobody else gets them, whatever they ask, and
 // another Organization's never show.
 func TestAppRegistrationSummaryConnections(t *testing.T) {
 	sc := newSummaryScene(t)
@@ -139,22 +157,16 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 			clear:      `DELETE FROM connection_self_rotations WHERE organization_id = @org`,
 			connection: api.Mail, problem: api.ConnectionAttentionProblemClientSecretExpired,
 		},
-		{
-			name: "an Entra connection's app registration has an orphaned client secret",
-			set: `INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
-				SELECT app_registration_id, @org, key_id, @at FROM client_secrets WHERE app_registration_id = @app`,
-			clear:      `DELETE FROM orphaned_client_secrets WHERE organization_id = @org`,
-			connection: api.Entra, problem: api.ConnectionAttentionProblemOrphanedClientSecret, tenantName: contosoName,
-		},
 	} {
 		// An hour ago: since then, or when the client secret expired.
 		at := now.Add(-time.Hour)
-		args := pgx.NamedArgs{"at": at, "tenant": o.contoso, "org": o.orgID, "app": o.conn.Id}
+		args := pgx.NamedArgs{"at": at, "tenant": o.contoso, "org": o.orgID}
 		h.exec(tc.set, args)
 		got, _ := sc.connectionsOf(o.avery, "contoso", "")
 		mail := tc.connection == api.Mail
 		if got == nil || got.Total != 3 || got.WithProblems != 1 || got.MailHasProblems != mail || got.First == nil ||
-			got.First.Connection != tc.connection || got.First.Name != tc.tenantName || got.First.Problem != tc.problem || !got.First.At.Equal(at) {
+			got.First.Connection != tc.connection || got.First.Name != tc.tenantName || got.First.Problem != tc.problem || !got.First.At.Equal(at) ||
+			mail != (got.First.TenantId == nil) || (!mail && *got.First.TenantId != o.contoso) {
 			t.Errorf("%s: %+v, want 1 of 3 with a problem (mail %t), first %s %q %s at %s", tc.name, got, mail, tc.connection, tc.tenantName, tc.problem, at)
 		}
 		sc.wantConnectionParity(tc.name, got)
@@ -173,28 +185,34 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 		t.Errorf("with a connection's client secret expiring in an hour: %+v", got)
 	}
 
-	// The Mail connection's orphaned client secret is the Mail
-	// connection's, though its app registration is in an Entra tenant.
+	// Orphaned client secrets on the connections' app registrations, the
+	// Entra connection's and the Mail connection's, though the digest
+	// lists them, stop neither connection, as a self-rotation's leftover
+	// under Report only doesn't: no problem, and nothing to call out.
 	h.exec(`UPDATE mail_connections SET tenant_id = $2, client_id = $3 WHERE organization_id = $1`, o.orgID, o.contoso, o.export.AppId)
-	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
-		SELECT app_registration_id, $2, key_id, $3 FROM client_secrets WHERE app_registration_id = $1`, o.export.Id, o.orgID, now.Add(-time.Hour))
-	got, _ = sc.connectionsOf(o.avery, "contoso", "")
-	if got == nil || got.WithProblems != 1 || !got.MailHasProblems || got.First == nil ||
-		got.First.Connection != api.Mail || got.First.Name != "" || got.First.Problem != api.ConnectionAttentionProblemOrphanedClientSecret {
-		t.Errorf("with the Mail connection's client secret orphaned: %+v", got)
+	for _, app := range []uuid.UUID{o.conn.Id, o.export.Id} {
+		h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
+			SELECT app_registration_id, $2, key_id, $3 FROM client_secrets WHERE app_registration_id = $1`, app, o.orgID, now.Add(-24*time.Hour))
 	}
-	sc.wantConnectionParity("with the Mail connection's client secret orphaned", got)
+	h.setOrphanHandling(o.avery, api.ReportOnly)
+	if all, _ := sc.stopperRows(); len(all) != 2 || all[0].Problem != "orphaned_client_secret" || all[1].Problem != "orphaned_client_secret" {
+		t.Fatalf("the digest lists %+v, want the two orphans", all)
+	}
+	got, _ = sc.connectionsOf(o.avery, "contoso", "")
+	if got == nil || *got != (api.ConnectionCounts{Total: 3}) {
+		t.Errorf("with only the connections' orphaned client secrets: %+v", got)
+	}
+	sc.wantConnectionParity("with only the connections' orphaned client secrets", got)
 
-	// Several problems: one connection is counted once, however many it
-	// has, and anything that stops a connection comes before an orphaned
-	// client secret, however long that's been there; then the
-	// longest-standing first.
+	// Several problems, with the orphans still there: one connection is
+	// counted once, however many it has, and the orphans not at all; the
+	// longest-standing problem first.
 	h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2::timestamptz, last_sync_succeeded_at = $2::timestamptz - interval '1 day' WHERE tenant_id = $1`, o.fabr, now.Add(-time.Minute))
 	h.exec(`UPDATE entra_tenants SET write_mode = 'insufficient', write_mode_checked_at = $2 WHERE tenant_id = $1`, o.fabr, now.Add(-2*time.Minute))
 	h.exec(`UPDATE entra_tenants SET client_secret_unreadable_at = $2, client_secret_unreadable_reason = 'unreadable' WHERE tenant_id = $1`,
 		o.contoso, now.Add(-30*time.Second))
 	got, _ = sc.connectionsOf(o.avery, "contoso", "")
-	if got == nil || got.Total != 3 || got.WithProblems != 3 || !got.MailHasProblems || got.First == nil ||
+	if got == nil || got.Total != 3 || got.WithProblems != 2 || got.MailHasProblems || got.First == nil ||
 		got.First.Problem != api.ConnectionAttentionProblemWriteInsufficient || got.First.Connection != api.Entra {
 		t.Errorf("with several problems: %+v (first %+v)", got, got.First)
 	}

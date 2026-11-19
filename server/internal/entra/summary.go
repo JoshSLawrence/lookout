@@ -82,10 +82,17 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 	}, nil
 }
 
-// ConnectionCounts is what's wrong with an Organization's Entra
-// connections and Mail connection now: the problems an Organization
-// admin's Organization digest lists (dbq.ListConnectionAttention defines
-// them), as of now, so a client secret that only expires soon isn't one.
+// StopperSeverity is dbq.ListConnectionAttention's severity for a problem
+// that stops a connection: it can't sync, write, be read or authenticate,
+// or its self-rotation is failing.
+const StopperSeverity = 1
+
+// ConnectionCounts is what stops an Organization's Entra connections and
+// Mail connection now: the problems an Organization admin's Organization
+// digest lists (dbq.ListConnectionAttention defines them) with
+// StopperSeverity, as of now. An orphaned client secret on a connection's
+// app registration, which the digest lists as no danger, isn't one, nor is
+// a client secret that only expires soon.
 type ConnectionCounts struct {
 	// Total is the connections there are: an Entra connection for each
 	// Entra tenant, and the Mail connection if there is one.
@@ -106,16 +113,19 @@ type ConnectionProblem struct {
 	// Name is the Entra tenant's display name for an Entra connection, and
 	// empty for the Mail connection.
 	Name string
+	// TenantID is the Entra tenant's ID for an Entra connection, and nil
+	// for the Mail connection.
+	TenantID *uuid.UUID
 	// Problem is ListConnectionAttention's: sync_failed,
-	// write_insufficient, client_secret_unreadable, self_rotation_failing,
-	// client_secret_expired or orphaned_client_secret.
+	// write_insufficient, client_secret_unreadable, self_rotation_failing
+	// or client_secret_expired.
 	Problem string
 	// At is since when, or when the client secret expired.
 	At time.Time
 }
 
-// Connections is what's wrong with the Organization's connections now,
-// for the Overview. Only its Organization admins may see it; anyone else
+// Connections is what stops the Organization's connections now, for the
+// Overview. Only its Organization admins may see it; anyone else
 // is tenancy.ErrForbidden.
 func (s *Service) Connections(ctx context.Context, m tenancy.Membership) (ConnectionCounts, error) {
 	if !m.IsAdmin() {
@@ -136,6 +146,9 @@ func (s *Service) Connections(ctx context.Context, m tenancy.Membership) (Connec
 	// connection.
 	seen := map[string]bool{}
 	for _, r := range rows {
+		if r.Severity != StopperSeverity {
+			continue
+		}
 		key := r.Connection
 		if r.Connection == "entra" && r.TenantID != nil {
 			key += ":" + r.TenantID.String()
@@ -145,13 +158,12 @@ func (s *Service) Connections(ctx context.Context, m tenancy.Membership) (Connec
 			out.WithProblems++
 		}
 		out.MailHasProblems = out.MailHasProblems || r.Connection == "mail"
-	}
-	// The rows come most severe first, then longest-standing.
-	if len(rows) > 0 {
-		r := rows[0]
-		out.First = &ConnectionProblem{Connection: r.Connection, Name: r.Name, Problem: r.Problem, At: r.At}
-		if r.Connection == "mail" {
-			out.First.Name = ""
+		// The rows come most severe first, then longest-standing.
+		if out.First == nil {
+			out.First = &ConnectionProblem{Connection: r.Connection, Name: r.Name, TenantID: r.TenantID, Problem: r.Problem, At: r.At}
+			if r.Connection == "mail" {
+				out.First.Name, out.First.TenantID = "", nil
+			}
 		}
 	}
 	return out, nil
