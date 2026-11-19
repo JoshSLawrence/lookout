@@ -57,6 +57,33 @@ test("the Notifications page gathers what Lookout emails you, and the old links 
     );
   });
 
+  await test.step("on a phone, the arrow keys bring the Team's last tab into view", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(teamPath);
+    const row = page.getByRole("tablist", { name: "Team" });
+    const members = row.getByRole("tab", { name: /^Members/ });
+    const activity = row.getByRole("tab", { name: "Activity" });
+    await members.focus();
+    await expect(members).toBeFocused();
+    for (const name of [/^App registrations/, "Notifications", "Activity"]) {
+      await page.keyboard.press("ArrowRight");
+      await expect(row.getByRole("tab", { name })).toBeFocused();
+    }
+    await expect(activity).toBeFocused();
+    await expect(activity).toHaveAttribute("aria-selected", "true");
+    // Its box, focus ring and all, sits inside the row's visible part, and
+    // the row, scrolled to its end, no longer fades out there.
+    await expect(async () => {
+      const tab = await activity.boundingBox();
+      const visible = await row.boundingBox();
+      if (!tab || !visible) throw new Error("no layout");
+      expect(tab.x).toBeGreaterThanOrEqual(visible.x);
+      expect(tab.x + tab.width).toBeLessThanOrEqual(visible.x + visible.width);
+    }).toPass({ timeout: 5_000 });
+    await expect(row).toHaveAttribute("data-hidden-edges", "start");
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
   await test.step("Organization admins are pointed to Notification timing", async () => {
     await orgTab(page, "Notifications").click();
     await page.getByRole("link", { name: "Defaults’ Notification timing" }).click();

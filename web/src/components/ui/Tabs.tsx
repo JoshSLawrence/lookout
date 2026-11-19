@@ -1,10 +1,22 @@
 import { Tabs as RadixTabs } from "radix-ui";
-import { useState, type ReactNode } from "react";
+import { useState, type FocusEvent, type ReactNode } from "react";
 
 import { edgeFade, useHiddenEdges } from "./edgeFade";
 import { cx, tabStyles } from "./styles";
 
-const listStyles = "flex gap-0.5 overflow-x-auto [scrollbar-width:thin]";
+// The scroll padding is the fade's width (edgeFade.ts), so a tab scrolled
+// into view, and its focus ring, stop clear of the fade.
+const listStyles = "flex gap-0.5 overflow-x-auto scroll-px-8 [scrollbar-width:thin]";
+
+/**
+ * Brings the tab that takes focus, such as by the arrow keys, fully into
+ * view in a row that scrolls sideways.
+ */
+function revealFocused(event: FocusEvent<HTMLElement>) {
+  if (event.target instanceof HTMLElement && event.target !== event.currentTarget) {
+    event.target.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }
+}
 
 /**
  * Routed tabs: a row of TanStack Links, each with tabStyles, that marks the
@@ -27,6 +39,7 @@ export function TabNav({
   return (
     <nav
       ref={setRow}
+      onFocus={revealFocused}
       aria-label={label}
       data-hidden-edges={edges}
       style={edgeFade(edges)}
@@ -110,6 +123,7 @@ export function Tabs({
       <div className="border-b border-border">
         <RadixTabs.List
           ref={setRow}
+          onFocus={revealFocused}
           aria-label={label}
           data-hidden-edges={edges}
           style={edgeFade(edges)}

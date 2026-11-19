@@ -116,3 +116,27 @@ describe("a tab row wider than the page", () => {
     expect(edgeFade(undefined)).toBeUndefined();
   });
 });
+
+describe("a tab that takes focus", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is brought fully into view, as the arrow keys move to it", async () => {
+    const shown: { name: string | null; options: unknown }[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+      this: Element,
+      options?: boolean | ScrollIntoViewOptions,
+    ) {
+      shown.push({ name: this.textContent, options });
+    });
+    render(<Tabs label="Team" tabs={tabs} />);
+    await userEvent.tab();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Subscriptions" })).toHaveFocus();
+    expect(shown.at(-1)).toEqual({
+      name: "Subscriptions",
+      options: { inline: "nearest", block: "nearest" },
+    });
+  });
+});

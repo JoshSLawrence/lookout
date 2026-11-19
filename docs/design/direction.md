@@ -140,7 +140,7 @@ Bottom-right, 360px, `--surface` + border + `--shadow-md`, icon by tone, title +
 
 ### Tabs
 
-One component for both routed (TanStack `Link`) and local (`role="tab"`) tabs: 13.5px/500, 2px accent bar under the active tab inset 8px, optional count pill, arrow-key navigation for the local variant, overflow scroll, with the row fading out (a 32px `mask-image` gradient, so it works on any background) at each end that has tabs hidden past it, so a row wider than a phone shows that it scrolls (the sidebar removes the twelve-tab case; the Team page has four).
+One component for both routed (TanStack `Link`) and local (`role="tab"`) tabs: 13.5px/500, 2px accent bar under the active tab inset 8px, optional count pill, arrow-key navigation for the local variant, overflow scroll, with the row fading out (a 32px `mask-image` gradient, so it works on any background) at each end that has tabs hidden past it, so a row wider than a phone shows that it scrolls; a tab that takes focus, such as by the arrow keys, scrolls fully into view, clear of the fade (`scroll-padding-inline` the fade's width) (the sidebar removes the twelve-tab case; the Team page has four).
 
 ### Callouts
 
