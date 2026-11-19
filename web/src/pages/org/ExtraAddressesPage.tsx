@@ -46,6 +46,10 @@ const versions: [OrganizationDigestExtraVersion, string, string][] = [
   ["admin", "Admin", "Adds connection problems and links only Organization admins can open."],
 ];
 
+/** What choosing the Admin version for an address warns, before it's saved. */
+const adminWarning =
+  "The Admin version names your Entra connections and their problems. Everyone who can read this mailbox will see it.";
+
 const versionLabel: Record<OrganizationDigestExtraVersion, string> = {
   member: "Member",
   admin: "Admin",
@@ -270,6 +274,9 @@ function AddressRow({
       refresh();
     },
   });
+  // Switching to the Admin version waits for a confirmation, as adding
+  // with it warns; switching back to Member saves at once.
+  const [confirmAdmin, setConfirmAdmin] = useState(false);
   const label = address.address;
   return (
     <>
@@ -283,7 +290,12 @@ function AddressRow({
             value={change.isPending ? change.variables : address.version}
             disabled={change.isPending || remove.isPending}
             onChange={(e) => {
-              change.mutate(e.target.value as OrganizationDigestExtraVersion);
+              const v = e.target.value as OrganizationDigestExtraVersion;
+              if (v === "admin") {
+                setConfirmAdmin(true);
+              } else {
+                change.mutate(v);
+              }
             }}
           >
             {versions.map(([v, name]) => (
@@ -294,6 +306,30 @@ function AddressRow({
           </Select>
         </Cell>
         <Cell className="min-w-36 whitespace-nowrap tabular-nums">
+          <Dialog
+            open={confirmAdmin}
+            onOpenChange={setConfirmAdmin}
+            title={`Send ${label} the Admin version?`}
+            description="From its next digest, it gets what an Organization admin’s digest says: connection problems, and links only Organization admins can open."
+            footer={
+              <>
+                <DialogClose>
+                  <Button>Cancel</Button>
+                </DialogClose>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setConfirmAdmin(false);
+                    change.mutate("admin");
+                  }}
+                >
+                  Use the Admin version
+                </Button>
+              </>
+            }
+          >
+            <Callout tone="warning">{adminWarning}</Callout>
+          </Dialog>
           <LastSent address={address} domain={domain} />
         </Cell>
         <Cell className="text-right whitespace-nowrap">
@@ -456,10 +492,7 @@ function AddAddress({ orgSlug, extra }: { orgSlug: string; extra: OrganizationDi
           ))}
         </fieldset>
         {version === "admin" ? (
-          <Callout tone="warning">
-            The Admin version names your Entra connections and their problems. Everyone who can read
-            this mailbox will see it.
-          </Callout>
+          <Callout tone="warning">{adminWarning}</Callout>
         ) : (
           <Callout tone="info">
             Lookout emails this address once now, to say it was added, what it will get and who can

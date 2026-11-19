@@ -164,11 +164,43 @@ test("an Organization admin adds extra addresses to the Organization digest, whi
       const text = await emailTo(request, address, `Organization digest for ${org.name}`);
       expect(text).toContain(`Lookout sent this to ${address}`);
       expect(text).toContain(
-        `because this address is one of the extra addresses of ${org.name}’s Organization digest, and Avery Operator sent this digest on demand.`,
+        `because this address is one of the extra addresses of ${org.name}’s Organization digest, and an Organization admin sent this digest on demand.`,
       );
       expect(text).toContain("Links open Lookout and need a sign-in.");
       expect(text).not.toContain(`/o/${org.slug}/notifications`);
+      // Who sent it, by role: anyone on a list may read it.
+      expect(text).not.toContain("Avery");
     }
+  });
+
+  await test.step("switching to the Admin version asks first, with the warning; back to Member doesn't", async () => {
+    await page.goto(`/o/${org.slug}/email/extra-addresses`);
+    const toMember = card.getByRole("combobox", { name: `Version for ${identity}` });
+    await toMember.selectOption("member");
+    await expect(page.getByText(`${identity} gets the Member version.`)).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    const toAdmin = card.getByRole("combobox", { name: `Version for ${leaders}` });
+    await toAdmin.selectOption("admin");
+    const confirm = page.getByRole("dialog", { name: `Send ${leaders} the Admin version?` });
+    await expect(confirm).toContainText(
+      "The Admin version names your Entra connections and their problems. Everyone who can read this mailbox will see it.",
+    );
+    expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(toAdmin).toHaveValue("member");
+
+    await toAdmin.selectOption("admin");
+    await confirm.getByRole("button", { name: "Use the Admin version" }).click();
+    await expect(page.getByText(`${leaders} gets the Admin version.`)).toBeVisible();
+    await page.reload();
+    await expect(card.getByRole("combobox", { name: `Version for ${leaders}` })).toHaveValue(
+      "admin",
+    );
+    await expect(card.getByRole("combobox", { name: `Version for ${identity}` })).toHaveValue(
+      "member",
+    );
   });
 
   await test.step("the audit log records each addition, and removing one stops its email", async () => {

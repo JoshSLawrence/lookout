@@ -199,7 +199,27 @@ describe("The Organization digest's extra addresses", () => {
     const select = await within(card).findByRole("combobox", {
       name: `Version for ${leadership.address}`,
     });
+    // The Admin version waits for a confirmation that warns who will read
+    // it; cancelling saves nothing.
     await userEvent.selectOptions(select, "admin");
+    let confirm = await screen.findByRole("dialog", {
+      name: `Send ${leadership.address} the Admin version?`,
+    });
+    expect(confirm).toHaveTextContent(
+      "The Admin version names your Entra connections and their problems. Everyone who can read this mailbox will see it.",
+    );
+    await userEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(patched).toBeUndefined();
+    expect(select).toHaveValue("member");
+
+    await userEvent.selectOptions(select, "admin");
+    confirm = await screen.findByRole("dialog", {
+      name: `Send ${leadership.address} the Admin version?`,
+    });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Use the Admin version" }));
     await waitFor(() => {
       expect(patched).toEqual({ version: "admin" });
     });
@@ -251,6 +271,27 @@ describe("The Organization digest's extra addresses", () => {
     await waitFor(() => {
       expect(saved).toEqual({ cadence: "daily", time: "07:30", weekday: "monday" });
     });
+  });
+
+  it("switches an address back to the Member version without asking", async () => {
+    useAdmin(extra([identity]));
+    let patched: unknown;
+    server.use(
+      handlers.setOrganizationDigestExtraAddress({ ...identity, version: "member" }, (r) => {
+        void r.json().then((b: unknown) => {
+          patched = b;
+        });
+      }),
+    );
+    const card = await openTab();
+    const select = await within(card).findByRole("combobox", {
+      name: `Version for ${identity.address}`,
+    });
+    await userEvent.selectOptions(select, "member");
+    await waitFor(() => {
+      expect(patched).toEqual({ version: "member" });
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("is never shown to, or asked of the API for, anyone but an Organization admin", async () => {
