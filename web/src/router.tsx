@@ -29,6 +29,7 @@ import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { validateMasterListSearch, type MasterListSearch } from "./pages/org/masterListSearch";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { EmailLayout } from "./pages/org/EmailLayout";
+import { ExtraAddressesPage } from "./pages/org/ExtraAddressesPage";
 import { MailConnectionPage } from "./pages/org/MailConnectionPage";
 import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
@@ -245,8 +246,9 @@ const defaultsRoute = createRoute({
   component: DefaultsPage,
 });
 
-// The Organization's email, for Organization admins, in two routed tabs:
-// the Mail connection, and the Deliveries.
+// The Organization's email, for Organization admins, in three routed tabs:
+// the Mail connection, the Deliveries, and the Organization digest's extra
+// addresses.
 const emailRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/email",
@@ -265,6 +267,13 @@ const deliveriesRoute = createRoute({
   path: "/deliveries",
   staticData: { crumb: "Deliveries" },
   component: DeliveriesPage,
+});
+
+const extraAddressesRoute = createRoute({
+  getParentRoute: () => emailRoute,
+  path: "/extra-addresses",
+  staticData: { crumb: "Extra addresses" },
+  component: ExtraAddressesPage,
 });
 
 // The Mail connection and Email deliveries were pages of their own; they're
@@ -407,7 +416,7 @@ export const routeTree = rootRoute.addChildren([
       invitationsRoute,
       entraTenantsRoute,
       defaultsRoute,
-      emailRoute.addChildren([mailConnectionRoute, deliveriesRoute]),
+      emailRoute.addChildren([mailConnectionRoute, deliveriesRoute, extraAddressesRoute]),
       oldMailConnectionRoute,
       oldDeliveriesRoute,
       notificationsRoute,

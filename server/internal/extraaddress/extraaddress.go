@@ -1,7 +1,8 @@
-// Package extraaddress manages a Team's Extra addresses (GLOSSARY.md):
-// email addresses its Team owners, or Organization admins, add so that a
-// mailbox with no Account, such as a distribution list or a shared
-// mailbox, gets the Team's email.
+// Package extraaddress manages Extra addresses (GLOSSARY.md): email
+// addresses added so that a mailbox with no Account, such as a
+// distribution list or a shared mailbox, gets email. A Team's Team owners,
+// or Organization admins, add them to a Team's email; Organization admins
+// add them to the Organization digest (organization.go).
 //
 // Each address has the three switches a Team member has, one for each
 // group of the Team's email (notify.GroupOf), set by a Team owner because
@@ -65,7 +66,8 @@ const (
 	// MaxAddressLength is the longest address, in characters.
 	MaxAddressLength = 254
 	// AdditionsPerWindow is how many extra addresses an Account may add in
-	// an Organization per AdditionWindow, across its Teams.
+	// an Organization per AdditionWindow, across its Teams and its
+	// Organization digest.
 	AdditionsPerWindow = 20
 	AdditionWindow     = time.Hour
 	// NoticeWindow is how long after a first notice to an address the
@@ -73,8 +75,9 @@ const (
 	NoticeWindow = 24 * time.Hour
 )
 
-// additionActions are the audit actions AdditionsPerWindow counts.
-var additionActions = []string{string(audit.TeamExtraAddressAdded)}
+// additionActions are the audit actions AdditionsPerWindow counts: an
+// Account's additions to Teams and to the Organization digest, together.
+var additionActions = []string{string(audit.TeamExtraAddressAdded), string(audit.OrganizationDigestExtraAddressAdded)}
 
 // Errors.
 var (
@@ -85,8 +88,9 @@ var (
 	// other than printable ASCII, such as a zero-width space or a
 	// right-to-left mark, which could make it read as another address.
 	ErrUnprintableAddress = errors.New("not printable ASCII before the @")
-	// ErrLimitReached means the Team has MaxPerTeam extra addresses.
-	ErrLimitReached = errors.New("the Team has as many extra addresses as it may")
+	// ErrLimitReached means the Team has MaxPerTeam extra addresses, or
+	// the Organization digest MaxPerOrganizationDigest.
+	ErrLimitReached = errors.New("as many extra addresses as there may be")
 	// ErrNoMailConnection means the Organization has no Mail connection,
 	// so no domain is allowed for extra addresses yet.
 	ErrNoMailConnection = errors.New("the Organization has no Mail connection")
@@ -94,12 +98,12 @@ var (
 	ErrNotFound = errors.New("no such extra address")
 )
 
-// AlreadyListedError means the Team already has the address, ignoring
-// case, as Address.
+// AlreadyListedError means the Team, or the Organization digest, already
+// has the address, ignoring case, as Address.
 type AlreadyListedError struct{ Address string }
 
 func (e *AlreadyListedError) Error() string {
-	return e.Address + " is already one of the Team's extra addresses"
+	return e.Address + " is already one of the extra addresses"
 }
 
 // OrganizationMemberError means the address is an Organization member's
@@ -178,11 +182,14 @@ type Service struct {
 	pool     *pgxpool.Pool
 	q        *dbq.Queries
 	recorder *notify.Recorder
+	// Now is the clock, which starts the Organization digest's extra
+	// addresses' schedule; tests replace it.
+	Now func() time.Time
 }
 
 // New returns a Service that records first notices through recorder.
 func New(pool *pgxpool.Pool, recorder *notify.Recorder) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), recorder: recorder}
+	return &Service{pool: pool, q: dbq.New(pool), recorder: recorder, Now: time.Now}
 }
 
 // List returns a Team's extra addresses, by address. Only the Team's Team
@@ -290,14 +297,8 @@ func (s *Service) Add(ctx context.Context, m tenancy.Membership, teamID uuid.UUI
 		if err != nil {
 			return err
 		}
-		recent, err := q.GetRecentExtraAddressAdditions(ctx, dbq.GetRecentExtraAddressAdditionsParams{
-			OrganizationID: m.OrgID, AccountID: m.AccountID, Actions: additionActions, WindowSecs: int32(AdditionWindow / time.Second),
-		})
-		if err != nil {
-			return fmt.Errorf("count the extra addresses you added recently: %w", err)
-		}
-		if recent.Added >= AdditionsPerWindow {
-			return &RateLimitedError{RetryAfter: time.Duration(recent.RetryAfterSeconds) * time.Second}
+		if err := checkAdditions(ctx, q, m); err != nil {
+			return err
 		}
 		listed, err := q.GetTeamExtraAddressByKey(ctx, dbq.GetTeamExtraAddressByKeyParams{OrganizationID: m.OrgID, TeamID: teamID, AddressKey: key})
 		if err == nil {
@@ -313,22 +314,8 @@ func (s *Service) Add(ctx context.Context, m tenancy.Membership, teamID uuid.UUI
 		if n >= MaxPerTeam {
 			return ErrLimitReached
 		}
-		domain, err := allowedDomain(ctx, q, m.OrgID)
-		if err != nil {
+		if err := checkDomainAndMember(ctx, q, m.OrgID, address, key); err != nil {
 			return err
-		}
-		if domain == "" {
-			return ErrNoMailConnection
-		}
-		if d := notify.AddressDomain(address); d != domain {
-			return &DomainNotAllowedError{Domain: d, Allowed: domain}
-		}
-		member, err := q.IsOrganizationMemberAddress(ctx, dbq.IsOrganizationMemberAddressParams{OrganizationID: m.OrgID, AddressKey: key})
-		if err != nil {
-			return fmt.Errorf("check the Organization's members' addresses: %w", err)
-		}
-		if member {
-			return &OrganizationMemberError{Address: address}
 		}
 
 		row, err := q.InsertTeamExtraAddress(ctx, dbq.InsertTeamExtraAddressParams{
@@ -339,13 +326,9 @@ func (s *Service) Add(ctx context.Context, m tenancy.Membership, teamID uuid.UUI
 		if err != nil {
 			return fmt.Errorf("add the extra address: %w", err)
 		}
-		notices, err := q.CountRecentExtraAddressNotices(ctx, dbq.CountRecentExtraAddressNoticesParams{
-			OrganizationID: m.OrgID, AddressKey: key, WindowSecs: int32(NoticeWindow / time.Second),
-		})
-		if err != nil {
-			return fmt.Errorf("check for a recent notice to the extra address: %w", err)
+		if out.NoticeSent, err = noticeDue(ctx, q, m.OrgID, key); err != nil {
+			return err
 		}
-		out.NoticeSent = notices == 0
 		if out.NoticeSent {
 			data, err := s.notice(ctx, q, m, access, address, receives)
 			if err != nil {
@@ -401,13 +384,14 @@ func (s *Service) notice(ctx context.Context, q *dbq.Queries, m tenancy.Membersh
 	if err != nil {
 		return data, fmt.Errorf("read the Organization's time zone: %w", err)
 	}
-	data.DigestSchedule = describeSchedule(st.Cadence, int(st.SendMinute), time.Weekday(st.Weekday), tz)
+	data.DigestSchedule = describeSchedule(st.Cadence, int(st.SendMinute), time.Weekday(st.Weekday), tz,
+		"Only when a Team owner sends it: its schedule is off")
 	return data, nil
 }
 
-// describeSchedule says when a Team digest goes out, for the first notice:
-// "Weekly, on Mondays at 08:00 (Europe/London)".
-func describeSchedule(cadence string, minute int, weekday time.Weekday, tz string) string {
+// describeSchedule says when a digest goes out, for the first notice:
+// "Weekly, on Mondays at 08:00 (Europe/London)", or off, if it's off.
+func describeSchedule(cadence string, minute int, weekday time.Weekday, tz, off string) string {
 	at := fmt.Sprintf("%02d:%02d (%s)", minute/60, minute%60, tz)
 	switch cadence {
 	case "daily":
@@ -415,7 +399,64 @@ func describeSchedule(cadence string, minute int, weekday time.Weekday, tz strin
 	case "weekly":
 		return fmt.Sprintf("Weekly, on %ss at %s", weekday, at)
 	}
-	return "Only when a Team owner sends it: its schedule is off"
+	return off
+}
+
+// checkAdditions fails with *RateLimitedError if m's Account has added
+// AdditionsPerWindow extra addresses in the Organization in the last
+// AdditionWindow, to its Teams and its Organization digest together. The
+// caller holds the Organization's lock.
+func checkAdditions(ctx context.Context, q *dbq.Queries, m tenancy.Membership) error {
+	recent, err := q.GetRecentExtraAddressAdditions(ctx, dbq.GetRecentExtraAddressAdditionsParams{
+		OrganizationID: m.OrgID, AccountID: m.AccountID, Actions: additionActions, WindowSecs: int32(AdditionWindow / time.Second),
+	})
+	if err != nil {
+		return fmt.Errorf("count the extra addresses you added recently: %w", err)
+	}
+	if recent.Added >= AdditionsPerWindow {
+		return &RateLimitedError{RetryAfter: time.Duration(recent.RetryAfterSeconds) * time.Second}
+	}
+	return nil
+}
+
+// checkDomainAndMember fails with ErrNoMailConnection or
+// *DomainNotAllowedError unless address is in the domain of the
+// Organization's Mail connection's sender mailbox, and then with
+// *OrganizationMemberError if it, as key compares it, is an Organization
+// member's, ignoring a +tag. The domain comes first, so the member check
+// can't tell anyone whether an address outside the domain is a member's.
+func checkDomainAndMember(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, address, key string) error {
+	domain, err := allowedDomain(ctx, q, orgID)
+	if err != nil {
+		return err
+	}
+	if domain == "" {
+		return ErrNoMailConnection
+	}
+	if d := notify.AddressDomain(address); d != domain {
+		return &DomainNotAllowedError{Domain: d, Allowed: domain}
+	}
+	member, err := q.IsOrganizationMemberAddress(ctx, dbq.IsOrganizationMemberAddressParams{OrganizationID: orgID, AddressKey: key})
+	if err != nil {
+		return fmt.Errorf("check the Organization's members' addresses: %w", err)
+	}
+	if member {
+		return &OrganizationMemberError{Address: address}
+	}
+	return nil
+}
+
+// noticeDue reports whether an address, as key compares it, is due a first
+// notice: whether the Organization sent it none in the last NoticeWindow,
+// from a Team or the Organization digest.
+func noticeDue(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, key string) (bool, error) {
+	notices, err := q.CountRecentExtraAddressNotices(ctx, dbq.CountRecentExtraAddressNoticesParams{
+		OrganizationID: orgID, AddressKey: key, WindowSecs: int32(NoticeWindow / time.Second),
+	})
+	if err != nil {
+		return false, fmt.Errorf("check for a recent notice to the extra address: %w", err)
+	}
+	return notices == 0, nil
 }
 
 // Change sets which groups of a Team's email one of its extra addresses

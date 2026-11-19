@@ -1,6 +1,16 @@
-{{define "title"}}This address was added to the {{.TeamName}} Team’s email{{end}}
+{{define "title"}}{{if .OrganizationDigest}}This address was added to {{.OrganizationName}}’s Organization digest{{else}}This address was added to the {{.TeamName}} Team’s email{{end}}{{end}}
 
 {{- define "body" -}}
+{{if .OrganizationDigest -}}
+An Organization admin of {{.OrganizationName}} added {{.Address}} to the Organization digest in Lookout, which tracks and rotates {{.OrganizationName}}’s app registration client secrets.
+
+It will get:
+
+{{deflist
+  (row "Organization digest" "text" .DigestSchedule)
+  (and (not .AdminVersion) (row "Version" "text" "The Member version: what an Organization member’s digest says"))
+  (and .AdminVersion (row "Version" "text" "The Admin version: what an Organization member’s digest says, and problems with the Organization’s connections"))}}
+{{- else -}}
 {{if .ByOrganizationAdmin -}}
 An Organization admin of {{.OrganizationName}} added {{.Address}} to the {{.TeamName}} Team’s email in Lookout, which tracks and rotates {{.OrganizationName}}’s app registration client secrets.
 {{- else -}}
@@ -17,6 +27,7 @@ It will get:
 {{- else}}
 
 It gets nothing for now: every group of the Team’s email is turned off for it.
+{{- end}}
 {{- end}}
 
 Nobody needs to do anything. Links in these emails open Lookout and need a sign-in.

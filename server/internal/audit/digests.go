@@ -27,8 +27,34 @@ const (
 	// Organization digest on demand to themselves (details.to "self"), or
 	// an Organization admin sending it to everyone who receives it
 	// ("recipients"). It targets the Organization; details.recipients is
-	// how many people it went to.
+	// how many members it went to (1 for self), and, sent to everyone,
+	// details.extraAddresses how many of its extra addresses.
 	OrganizationDigestSent Action = "organization_digest.sent"
+)
+
+// Actions on the Organization digest's extra addresses (package
+// extraaddress) and the schedule they share (package digest), by
+// Organization admins only. Each targets the Organization and names no
+// Team, so only Organization admins, who read the audit log, see them.
+// details.extraAddressId is the extra address's ID and details.address the
+// address, as it was added.
+const (
+	// OrganizationDigestExtraAddressAdded is an extra address added to the
+	// Organization digest. details.version is which it gets, "member" or
+	// "admin", and details.noticeSent whether Lookout sent it the first
+	// notice: it doesn't when it sent the address one in the last day.
+	OrganizationDigestExtraAddressAdded Action = "organization.digest_extra_address_added"
+	// OrganizationDigestExtraAddressChanged is a change of the version an
+	// extra address gets: details.from and details.to.
+	OrganizationDigestExtraAddressChanged Action = "organization.digest_extra_address_changed"
+	// OrganizationDigestExtraAddressRemoved is an extra address removed
+	// from the Organization digest. details.version is what it got until
+	// then.
+	OrganizationDigestExtraAddressRemoved Action = "organization.digest_extra_address_removed"
+	// OrganizationDigestExtraScheduleChanged is a change to the schedule
+	// the extra addresses share: details.from and details.to, each
+	// {cadence, minute, weekday}.
+	OrganizationDigestExtraScheduleChanged Action = "organization.digest_extra_schedule_changed"
 )
 
 // Actions on Team members' choices about their Teams' email.

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Send } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
@@ -18,6 +19,7 @@ import {
   setTeamDigest,
   teamDigestQuery,
 } from "../api/queries";
+import { sameSchedule, type Schedule } from "../digests";
 import { describeDigestSchedule } from "../labels";
 import { timeZoneOptions } from "../timeZones";
 import {
@@ -34,6 +36,7 @@ import {
   Select,
   Skeleton,
   Time,
+  linkStyles,
   useToast,
 } from "./ui";
 
@@ -53,15 +56,8 @@ const weekdays: [DigestWeekday, string][] = [
   ["sunday", "Sunday"],
 ];
 
-/** When a digest goes out, as the person edits it. */
-interface Schedule {
-  cadence: DigestCadence;
-  time: string;
-  weekday: DigestWeekday;
-}
-
 /** The cadence, time of day and, for a weekly digest, weekday of a digest. */
-function ScheduleFields({
+export function ScheduleFields({
   value,
   onChange,
   disabled,
@@ -155,7 +151,7 @@ function TimeZoneSelect({
  * Says when a digest next goes out, if it's on, in the time zone its
  * schedule is in.
  */
-function NextDigest({ at, timeZone }: { at: string | null; timeZone: string }) {
+export function NextDigest({ at, timeZone }: { at: string | null; timeZone: string }) {
   return (
     <p className="mt-3 text-sm text-fg-2">
       {at === null ? (
@@ -430,11 +426,6 @@ function TeamDigestAudience({ digest: d }: { digest: TeamDigest }) {
   );
 }
 
-/** Whether a draft schedule is the saved one, so there's nothing to save. */
-function sameSchedule(a: Schedule, b: Schedule): boolean {
-  return a.cadence === b.cadence && a.time === b.time && a.weekday === b.weekday;
-}
-
 function TeamDigestForm({
   orgSlug,
   teamId,
@@ -515,24 +506,69 @@ export function OrganizationDigestCard({
       pills={d && <CadencePill cadence={d.cadence} />}
       description={`A summary email of all of ${orgName ?? "this Organization"}, sent only to you: what needs attention, then how much happened since the last one and how much is due before the next, each count linking to Lookout. It’s off until you turn it on. It isn’t sent when there’s nothing to count and nothing needs attention.`}
       footer={
-        d && (
+        d &&
+        (d.extraAddresses ? (
+          <SendDigestNow
+            digestName="Organization digest"
+            recipients={d.recipients}
+            audience={
+              <OrganizationDigestAudience
+                members={(d.recipients ?? 0) - d.extraAddresses}
+                extra={d.extraAddresses}
+              />
+            }
+            count={recipientsOf}
+            send={(to) => sendOrganizationDigest(orgSlug, to)}
+          />
+        ) : (
           <SendDigestNow
             digestName="Organization digest"
             recipients={d.recipients}
             send={(to) => sendOrganizationDigest(orgSlug, to)}
           />
-        )
+        ))
       }
     >
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
       {d && <OrganizationDigestForm key={JSON.stringify(d)} orgSlug={orgSlug} saved={d} />}
+      {d?.extraAddresses ? (
+        // Only Organization admins get the count, and see this.
+        <p className="mt-3 text-sm text-fg-2">
+          The Organization digest also goes to {extraAddressesOf(d.extraAddresses)}.{" "}
+          <Link to="/o/$orgSlug/email/extra-addresses" params={{ orgSlug }} className={linkStyles}>
+            Manage
+          </Link>
+        </p>
+      ) : null}
     </Card>
   );
 }
 
+/**
+ * Who the Organization digest goes to, for an Organization admin's Send
+ * now, once it has extra addresses: the members who turned it on, each
+ * their own, and the extra addresses, from the digest's own counts, so
+ * they agree with the send button.
+ */
+function OrganizationDigestAudience({ members, extra }: { members: number; extra: number }) {
+  const who =
+    members === 0
+      ? ""
+      : members === 1
+        ? "The member who turned it on, and "
+        : `The ${String(members)} members who turned it on, and `;
+  const addresses = extraAddressesOf(extra);
+  return (
+    <>
+      {who === "" ? addresses.charAt(0).toUpperCase() + addresses.slice(1) : who + addresses}.
+      {members > 0 && " Each member gets their own, for their own period."}
+    </>
+  );
+}
+
 /** How often a digest goes out, as a Pill: green while it's on. */
-function CadencePill({ cadence }: { cadence: DigestCadence }) {
+export function CadencePill({ cadence }: { cadence: DigestCadence }) {
   return (
     <Pill tone={cadence === "off" ? "neutral" : "success"} dot={cadence !== "off"}>
       {cadences.find(([v]) => v === cadence)?.[1]}

@@ -481,7 +481,7 @@ const extraRowGrid =
  * An email address that breaks, when it must, before its @ rather than
  * inside a word, and inside a part only if that part alone is too long.
  */
-function AddressText({ address }: { address: string }) {
+export function AddressText({ address }: { address: string }) {
   const at = address.lastIndexOf("@");
   if (at <= 0) return <>{address}</>;
   return (

@@ -207,7 +207,7 @@ func teamDigestJSON(d digest.TeamDigest) api.TeamDigest {
 func organizationDigestJSON(d digest.OrganizationDigest) api.OrganizationDigest {
 	return api.OrganizationDigest{
 		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday),
-		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, Recipients: d.Recipients,
+		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, Recipients: d.Recipients, ExtraAddresses: d.ExtraAddresses,
 	}
 }
 

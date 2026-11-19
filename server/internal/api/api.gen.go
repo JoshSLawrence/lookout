@@ -447,16 +447,17 @@ func (e NotificationDeliveryEventKind) Valid() bool {
 
 // Defines values for NotificationDeliveryReason.
 const (
-	NotificationDeliveryReasonInvitee            NotificationDeliveryReason = "invitee"
-	NotificationDeliveryReasonOrganizationAdmin  NotificationDeliveryReason = "organization_admin"
-	NotificationDeliveryReasonOrganizationDigest NotificationDeliveryReason = "organization_digest"
-	NotificationDeliveryReasonRequester          NotificationDeliveryReason = "requester"
-	NotificationDeliveryReasonSubscription       NotificationDeliveryReason = "subscription"
-	NotificationDeliveryReasonTeamAddress        NotificationDeliveryReason = "team_address"
-	NotificationDeliveryReasonTeamMember         NotificationDeliveryReason = "team_member"
-	NotificationDeliveryReasonTeamOwner          NotificationDeliveryReason = "team_owner"
-	NotificationDeliveryReasonTeamRecipient      NotificationDeliveryReason = "team_recipient"
-	NotificationDeliveryReasonTest               NotificationDeliveryReason = "test"
+	NotificationDeliveryReasonInvitee                   NotificationDeliveryReason = "invitee"
+	NotificationDeliveryReasonOrganizationAdmin         NotificationDeliveryReason = "organization_admin"
+	NotificationDeliveryReasonOrganizationDigest        NotificationDeliveryReason = "organization_digest"
+	NotificationDeliveryReasonOrganizationDigestAddress NotificationDeliveryReason = "organization_digest_address"
+	NotificationDeliveryReasonRequester                 NotificationDeliveryReason = "requester"
+	NotificationDeliveryReasonSubscription              NotificationDeliveryReason = "subscription"
+	NotificationDeliveryReasonTeamAddress               NotificationDeliveryReason = "team_address"
+	NotificationDeliveryReasonTeamMember                NotificationDeliveryReason = "team_member"
+	NotificationDeliveryReasonTeamOwner                 NotificationDeliveryReason = "team_owner"
+	NotificationDeliveryReasonTeamRecipient             NotificationDeliveryReason = "team_recipient"
+	NotificationDeliveryReasonTest                      NotificationDeliveryReason = "test"
 )
 
 // Valid indicates whether the value is a known member of the NotificationDeliveryReason enum.
@@ -467,6 +468,8 @@ func (e NotificationDeliveryReason) Valid() bool {
 	case NotificationDeliveryReasonOrganizationAdmin:
 		return true
 	case NotificationDeliveryReasonOrganizationDigest:
+		return true
+	case NotificationDeliveryReasonOrganizationDigestAddress:
 		return true
 	case NotificationDeliveryReasonRequester:
 		return true
@@ -508,6 +511,39 @@ func (e NotificationDeliveryStatus) Valid() bool {
 	case NotificationDeliveryStatusSent:
 		return true
 	case NotificationDeliveryStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrganizationDigestExtraAddressBlocked.
+const (
+	OrganizationDigestExtraAddressBlockedDomain OrganizationDigestExtraAddressBlocked = "domain"
+)
+
+// Valid indicates whether the value is a known member of the OrganizationDigestExtraAddressBlocked enum.
+func (e OrganizationDigestExtraAddressBlocked) Valid() bool {
+	switch e {
+	case OrganizationDigestExtraAddressBlockedDomain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrganizationDigestExtraVersion.
+const (
+	OrganizationDigestExtraVersionAdmin  OrganizationDigestExtraVersion = "admin"
+	OrganizationDigestExtraVersionMember OrganizationDigestExtraVersion = "member"
+)
+
+// Valid indicates whether the value is a known member of the OrganizationDigestExtraVersion enum.
+func (e OrganizationDigestExtraVersion) Valid() bool {
+	switch e {
+	case OrganizationDigestExtraVersionAdmin:
+		return true
+	case OrganizationDigestExtraVersionMember:
 		return true
 	default:
 		return false
@@ -1136,6 +1172,18 @@ type AccountSummary struct {
 	Email       *string            `json:"email"`
 	Id          openapi_types.UUID `json:"id"`
 	Username    *string            `json:"username"`
+}
+
+// AddOrganizationDigestExtraAddressRequest defines model for AddOrganizationDigestExtraAddressRequest.
+type AddOrganizationDigestExtraAddressRequest struct {
+	// Address One bare email address, such as it-leadership@contoso.example.
+	Address string `json:"address"`
+
+	// Version Which Organization digest an extra address gets: `member`, what an
+	// Organization member's says, or `admin`, which adds the problems with
+	// the Organization's Entra connections and Mail connection, and links
+	// that only Organization admins can open.
+	Version OrganizationDigestExtraVersion `json:"version"`
 }
 
 // AddTeamExtraAddressRequest defines model for AddTeamExtraAddressRequest.
@@ -1822,7 +1870,7 @@ type DigestCadence string
 
 // DigestSent A digest sent now, on its way.
 type DigestSent struct {
-	// Recipients How many recipients it's going to. For a Team digest that counts its extra addresses, each one recipient however many people read it.
+	// Recipients How many recipients it's going to, counting extra addresses, each one recipient however many people read it.
 	Recipients int `json:"recipients"`
 
 	// To Who a digest sent now goes to: `recipients`, everyone the scheduled
@@ -2296,7 +2344,8 @@ type NotificationDelivery struct {
 	// `team_owner`: a Team member, or Team owner, of the Team the event
 	// names. `team_recipient`: an extra address in a Rotation
 	// binding's Recipients. `team_address`: one of the Team's own
-	// extra addresses. `subscription`: one of their own
+	// extra addresses. `organization_digest_address`: one of the
+	// Organization digest's extra addresses. `subscription`: one of their own
 	// Subscriptions, or, for an email sent before Teams stopped having
 	// Subscriptions, perhaps a Team's; which, and what it matches,
 	// isn't said, since a Subscription's rules belong to its owner.
@@ -2332,7 +2381,8 @@ type NotificationDeliveryEventKind string
 // `team_owner`: a Team member, or Team owner, of the Team the event
 // names. `team_recipient`: an extra address in a Rotation
 // binding's Recipients. `team_address`: one of the Team's own
-// extra addresses. `subscription`: one of their own
+// extra addresses. `organization_digest_address`: one of the
+// Organization digest's extra addresses. `subscription`: one of their own
 // Subscriptions, or, for an email sent before Teams stopped having
 // Subscriptions, perhaps a Team's; which, and what it matches,
 // isn't said, since a Subscription's rules belong to its owner.
@@ -2424,11 +2474,18 @@ type OrganizationDigest struct {
 	// Cadence How often a digest goes out, if at all.
 	Cadence DigestCadence `json:"cadence"`
 
+	// ExtraAddresses For an Organization admin, how many of the Organization
+	// digest's extra addresses get it: those in the domain of the
+	// Mail connection's sender mailbox, while their schedule is on.
+	// Null for everyone else, who never see extra addresses.
+	ExtraAddresses *int `json:"extraAddresses"`
+
 	// NextDigestAt When the next Organization digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
 	// Recipients For an Organization admin, who can send it now to all of them,
-	// how many members receive the Organization digest. Null for
+	// how many recipients receive the Organization digest: the
+	// members who turned it on, and `extraAddresses`. Null for
 	// everyone else.
 	Recipients *int `json:"recipients"`
 
@@ -2445,6 +2502,88 @@ type OrganizationDigest struct {
 	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
 	Weekday DigestWeekday `json:"weekday"`
 }
+
+// OrganizationDigestExtra The Organization digest's extra addresses, for Organization admins.
+type OrganizationDigestExtra struct {
+	// Addresses By address.
+	Addresses []OrganizationDigestExtraAddress `json:"addresses"`
+
+	// Domain The only domain extra addresses may be in: the Mail connection's
+	// sender mailbox's. null while the Organization has no Mail
+	// connection, when none may be added.
+	Domain *string `json:"domain"`
+
+	// Limit How many extra addresses the Organization digest may have.
+	Limit int `json:"limit"`
+
+	// Schedule The one schedule the Organization digest's extra addresses share.
+	Schedule OrganizationDigestExtraSchedule `json:"schedule"`
+}
+
+// OrganizationDigestExtraAddress An extra address on the Organization digest, for a mailbox with no Lookout Account.
+type OrganizationDigestExtraAddress struct {
+	AddedAt time.Time `json:"addedAt"`
+
+	// Address As it was added. Lookout compares it ignoring case.
+	Address string `json:"address"`
+
+	// Blocked Why it gets nothing, if it doesn't. `domain`: it isn't in the
+	// domain of the Mail connection's sender mailbox, or there's no
+	// Mail connection. Left out otherwise.
+	Blocked *OrganizationDigestExtraAddressBlocked `json:"blocked,omitempty"`
+	Id      openapi_types.UUID                     `json:"id"`
+
+	// LastDelivery The last email Lookout sent, or tried to send, to it as one of the Organization digest's extra addresses, or null if none yet.
+	LastDelivery *ExtraAddressDelivery `json:"lastDelivery"`
+
+	// Version Which Organization digest an extra address gets: `member`, what an
+	// Organization member's says, or `admin`, which adds the problems with
+	// the Organization's Entra connections and Mail connection, and links
+	// that only Organization admins can open.
+	Version OrganizationDigestExtraVersion `json:"version"`
+}
+
+// OrganizationDigestExtraAddressBlocked Why it gets nothing, if it doesn't. `domain`: it isn't in the
+// domain of the Mail connection's sender mailbox, or there's no
+// Mail connection. Left out otherwise.
+type OrganizationDigestExtraAddressBlocked string
+
+// OrganizationDigestExtraAddressAdded defines model for OrganizationDigestExtraAddressAdded.
+type OrganizationDigestExtraAddressAdded struct {
+	// ExtraAddress An extra address on the Organization digest, for a mailbox with no Lookout Account.
+	ExtraAddress OrganizationDigestExtraAddress `json:"extraAddress"`
+
+	// NoticeSent Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team or the Organization digest, in the last 24 hours.
+	NoticeSent bool `json:"noticeSent"`
+}
+
+// OrganizationDigestExtraSchedule The one schedule the Organization digest's extra addresses share.
+type OrganizationDigestExtraSchedule struct {
+	// Cadence How often a digest goes out, if at all.
+	Cadence DigestCadence `json:"cadence"`
+
+	// NextDigestAt When the next digest to them is due, or null while it's off or there are no extra addresses.
+	NextDigestAt *time.Time `json:"nextDigestAt"`
+
+	// Time A time of day, as 24-hour HH:MM.
+	//
+	// Example: 08:00
+	Time TimeOfDay `json:"time"`
+
+	// TimeZone An IANA time zone name.
+	//
+	// Example: Europe/London
+	TimeZone TimeZoneName `json:"timeZone"`
+
+	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	Weekday DigestWeekday `json:"weekday"`
+}
+
+// OrganizationDigestExtraVersion Which Organization digest an extra address gets: `member`, what an
+// Organization member's says, or `admin`, which adds the problems with
+// the Organization's Entra connections and Mail connection, and links
+// that only Organization admins can open.
+type OrganizationDigestExtraVersion string
 
 // OrganizationList defines model for OrganizationList.
 type OrganizationList struct {
@@ -2900,6 +3039,15 @@ type SetNoteRequest struct {
 
 	// Version The version of the Note you started editing, 0 if nobody had written it.
 	Version int `json:"version"`
+}
+
+// SetOrganizationDigestExtraAddressRequest defines model for SetOrganizationDigestExtraAddressRequest.
+type SetOrganizationDigestExtraAddressRequest struct {
+	// Version Which Organization digest an extra address gets: `member`, what an
+	// Organization member's says, or `admin`, which adds the problems with
+	// the Organization's Entra connections and Mail connection, and links
+	// that only Organization admins can open.
+	Version OrganizationDigestExtraVersion `json:"version"`
 }
 
 // SetOrganizationDigestRequest defines model for SetOrganizationDigestRequest.
@@ -4024,6 +4172,15 @@ type DenyMembershipRequestJSONRequestBody = DecideMembershipRequestRequest
 // SetOrganizationDigestJSONRequestBody defines body for SetOrganizationDigest for application/json ContentType.
 type SetOrganizationDigestJSONRequestBody = SetOrganizationDigestRequest
 
+// AddOrganizationDigestExtraAddressJSONRequestBody defines body for AddOrganizationDigestExtraAddress for application/json ContentType.
+type AddOrganizationDigestExtraAddressJSONRequestBody = AddOrganizationDigestExtraAddressRequest
+
+// SetOrganizationDigestExtraAddressJSONRequestBody defines body for SetOrganizationDigestExtraAddress for application/json ContentType.
+type SetOrganizationDigestExtraAddressJSONRequestBody = SetOrganizationDigestExtraAddressRequest
+
+// SetOrganizationDigestExtraScheduleJSONRequestBody defines body for SetOrganizationDigestExtraSchedule for application/json ContentType.
+type SetOrganizationDigestExtraScheduleJSONRequestBody = SetTeamDigestRequest
+
 // SendOrganizationDigestJSONRequestBody defines body for SendOrganizationDigest for application/json ContentType.
 type SendOrganizationDigestJSONRequestBody = SendDigestRequest
 
@@ -4284,6 +4441,21 @@ type ServerInterface interface {
 	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
 	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
 	SetOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// GetOrganizationDigestExtra List the Organization digest's extra addresses
+	// (GET /api/v1/orgs/{orgSlug}/organization-digest/extra)
+	GetOrganizationDigestExtra(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// AddOrganizationDigestExtraAddress Add an extra address to the Organization digest
+	// (POST /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses)
+	AddOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RemoveOrganizationDigestExtraAddress Remove an extra address from the Organization digest
+	// (DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId})
+	RemoveOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, addressId ExtraAddressId)
+	// SetOrganizationDigestExtraAddress Choose which version of the Organization digest an extra address gets
+	// (PATCH /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId})
+	SetOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, addressId ExtraAddressId)
+	// SetOrganizationDigestExtraSchedule Change when the Organization digest goes to its extra addresses
+	// (PUT /api/v1/orgs/{orgSlug}/organization-digest/extra/schedule)
+	SetOrganizationDigestExtraSchedule(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// SendOrganizationDigest Send the Organization digest now
 	// (POST /api/v1/orgs/{orgSlug}/organization-digest/send)
 	SendOrganizationDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -7435,6 +7607,154 @@ func (siw *ServerInterfaceWrapper) SetOrganizationDigest(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// GetOrganizationDigestExtra operation middleware
+func (siw *ServerInterfaceWrapper) GetOrganizationDigestExtra(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrganizationDigestExtra(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddOrganizationDigestExtraAddress operation middleware
+func (siw *ServerInterfaceWrapper) AddOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddOrganizationDigestExtraAddress(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveOrganizationDigestExtraAddress operation middleware
+func (siw *ServerInterfaceWrapper) RemoveOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "addressId" -------------
+	var addressId ExtraAddressId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "addressId", r.PathValue("addressId"), &addressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addressId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveOrganizationDigestExtraAddress(w, r, orgSlug, addressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrganizationDigestExtraAddress operation middleware
+func (siw *ServerInterfaceWrapper) SetOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "addressId" -------------
+	var addressId ExtraAddressId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "addressId", r.PathValue("addressId"), &addressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addressId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrganizationDigestExtraAddress(w, r, orgSlug, addressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrganizationDigestExtraSchedule operation middleware
+func (siw *ServerInterfaceWrapper) SetOrganizationDigestExtraSchedule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrganizationDigestExtraSchedule(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SendOrganizationDigest operation middleware
 func (siw *ServerInterfaceWrapper) SendOrganizationDigest(w http.ResponseWriter, r *http.Request) {
 
@@ -8868,6 +9188,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.GetOrganizationDigest)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest", wrapper.SetOrganizationDigest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/send", wrapper.SendOrganizationDigest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/extra", wrapper.GetOrganizationDigestExtra)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", wrapper.SetOrganizationDigestExtraSchedule)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses", wrapper.AddOrganizationDigestExtraAddress)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", wrapper.RemoveOrganizationDigestExtraAddress)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", wrapper.SetOrganizationDigestExtraAddress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.ListEntraTenants)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants", wrapper.RegisterEntraTenant)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.RemoveEntraTenant)
@@ -14940,6 +15265,468 @@ func (response SetOrganizationDigest413JSONResponse) VisitSetOrganizationDigestR
 	return err
 }
 
+type GetOrganizationDigestExtraRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetOrganizationDigestExtraResponseObject interface {
+	VisitGetOrganizationDigestExtraResponse(w http.ResponseWriter) error
+}
+
+type GetOrganizationDigestExtra200JSONResponse OrganizationDigestExtra
+
+func (response GetOrganizationDigestExtra200JSONResponse) VisitGetOrganizationDigestExtraResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDigestExtra400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOrganizationDigestExtra400JSONResponse) VisitGetOrganizationDigestExtraResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDigestExtra401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOrganizationDigestExtra401JSONResponse) VisitGetOrganizationDigestExtraResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDigestExtra403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetOrganizationDigestExtra403JSONResponse) VisitGetOrganizationDigestExtraResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationDigestExtra404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetOrganizationDigestExtra404JSONResponse) VisitGetOrganizationDigestExtraResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddOrganizationDigestExtraAddressRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *AddOrganizationDigestExtraAddressJSONRequestBody
+}
+
+type AddOrganizationDigestExtraAddressResponseObject interface {
+	VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error
+}
+
+type AddOrganizationDigestExtraAddress201JSONResponse OrganizationDigestExtraAddressAdded
+
+func (response AddOrganizationDigestExtraAddress201JSONResponse) VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddOrganizationDigestExtraAddress400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddOrganizationDigestExtraAddress400JSONResponse) VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddOrganizationDigestExtraAddress401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddOrganizationDigestExtraAddress401JSONResponse) VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddOrganizationDigestExtraAddress403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AddOrganizationDigestExtraAddress403JSONResponse) VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddOrganizationDigestExtraAddress404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AddOrganizationDigestExtraAddress404JSONResponse) VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddOrganizationDigestExtraAddress409JSONResponse struct{ ConflictJSONResponse }
+
+func (response AddOrganizationDigestExtraAddress409JSONResponse) VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddOrganizationDigestExtraAddress413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response AddOrganizationDigestExtraAddress413JSONResponse) VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddOrganizationDigestExtraAddress429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response AddOrganizationDigestExtraAddress429JSONResponse) VisitAddOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOrganizationDigestExtraAddressRequestObject struct {
+	OrgSlug   OrgSlug        `json:"orgSlug"`
+	AddressId ExtraAddressId `json:"addressId"`
+}
+
+type RemoveOrganizationDigestExtraAddressResponseObject interface {
+	VisitRemoveOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error
+}
+
+type RemoveOrganizationDigestExtraAddress204Response struct {
+}
+
+func (response RemoveOrganizationDigestExtraAddress204Response) VisitRemoveOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveOrganizationDigestExtraAddress400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveOrganizationDigestExtraAddress400JSONResponse) VisitRemoveOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOrganizationDigestExtraAddress401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveOrganizationDigestExtraAddress401JSONResponse) VisitRemoveOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOrganizationDigestExtraAddress403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveOrganizationDigestExtraAddress403JSONResponse) VisitRemoveOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOrganizationDigestExtraAddress404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveOrganizationDigestExtraAddress404JSONResponse) VisitRemoveOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraAddressRequestObject struct {
+	OrgSlug   OrgSlug        `json:"orgSlug"`
+	AddressId ExtraAddressId `json:"addressId"`
+	Body      *SetOrganizationDigestExtraAddressJSONRequestBody
+}
+
+type SetOrganizationDigestExtraAddressResponseObject interface {
+	VisitSetOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error
+}
+
+type SetOrganizationDigestExtraAddress200JSONResponse OrganizationDigestExtraAddress
+
+func (response SetOrganizationDigestExtraAddress200JSONResponse) VisitSetOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraAddress400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetOrganizationDigestExtraAddress400JSONResponse) VisitSetOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraAddress401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetOrganizationDigestExtraAddress401JSONResponse) VisitSetOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraAddress403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetOrganizationDigestExtraAddress403JSONResponse) VisitSetOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraAddress404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetOrganizationDigestExtraAddress404JSONResponse) VisitSetOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraAddress413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetOrganizationDigestExtraAddress413JSONResponse) VisitSetOrganizationDigestExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraScheduleRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *SetOrganizationDigestExtraScheduleJSONRequestBody
+}
+
+type SetOrganizationDigestExtraScheduleResponseObject interface {
+	VisitSetOrganizationDigestExtraScheduleResponse(w http.ResponseWriter) error
+}
+
+type SetOrganizationDigestExtraSchedule200JSONResponse OrganizationDigestExtraSchedule
+
+func (response SetOrganizationDigestExtraSchedule200JSONResponse) VisitSetOrganizationDigestExtraScheduleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraSchedule400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetOrganizationDigestExtraSchedule400JSONResponse) VisitSetOrganizationDigestExtraScheduleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraSchedule401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetOrganizationDigestExtraSchedule401JSONResponse) VisitSetOrganizationDigestExtraScheduleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraSchedule403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetOrganizationDigestExtraSchedule403JSONResponse) VisitSetOrganizationDigestExtraScheduleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraSchedule404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetOrganizationDigestExtraSchedule404JSONResponse) VisitSetOrganizationDigestExtraScheduleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetOrganizationDigestExtraSchedule413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetOrganizationDigestExtraSchedule413JSONResponse) VisitSetOrganizationDigestExtraScheduleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SendOrganizationDigestRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Body    *SendOrganizationDigestJSONRequestBody
@@ -18219,6 +19006,21 @@ type StrictServerInterface interface {
 	// SetOrganizationDigest Opt in to or out of the Organization digest, or change it
 	// (PUT /api/v1/orgs/{orgSlug}/organization-digest)
 	SetOrganizationDigest(ctx context.Context, request SetOrganizationDigestRequestObject) (SetOrganizationDigestResponseObject, error)
+	// GetOrganizationDigestExtra List the Organization digest's extra addresses
+	// (GET /api/v1/orgs/{orgSlug}/organization-digest/extra)
+	GetOrganizationDigestExtra(ctx context.Context, request GetOrganizationDigestExtraRequestObject) (GetOrganizationDigestExtraResponseObject, error)
+	// AddOrganizationDigestExtraAddress Add an extra address to the Organization digest
+	// (POST /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses)
+	AddOrganizationDigestExtraAddress(ctx context.Context, request AddOrganizationDigestExtraAddressRequestObject) (AddOrganizationDigestExtraAddressResponseObject, error)
+	// RemoveOrganizationDigestExtraAddress Remove an extra address from the Organization digest
+	// (DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId})
+	RemoveOrganizationDigestExtraAddress(ctx context.Context, request RemoveOrganizationDigestExtraAddressRequestObject) (RemoveOrganizationDigestExtraAddressResponseObject, error)
+	// SetOrganizationDigestExtraAddress Choose which version of the Organization digest an extra address gets
+	// (PATCH /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId})
+	SetOrganizationDigestExtraAddress(ctx context.Context, request SetOrganizationDigestExtraAddressRequestObject) (SetOrganizationDigestExtraAddressResponseObject, error)
+	// SetOrganizationDigestExtraSchedule Change when the Organization digest goes to its extra addresses
+	// (PUT /api/v1/orgs/{orgSlug}/organization-digest/extra/schedule)
+	SetOrganizationDigestExtraSchedule(ctx context.Context, request SetOrganizationDigestExtraScheduleRequestObject) (SetOrganizationDigestExtraScheduleResponseObject, error)
 	// SendOrganizationDigest Send the Organization digest now
 	// (POST /api/v1/orgs/{orgSlug}/organization-digest/send)
 	SendOrganizationDigest(ctx context.Context, request SendOrganizationDigestRequestObject) (SendOrganizationDigestResponseObject, error)
@@ -20347,6 +21149,159 @@ func (sh *strictHandler) SetOrganizationDigest(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrganizationDigestResponseObject); ok {
 		if err := validResponse.VisitSetOrganizationDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOrganizationDigestExtra operation middleware
+func (sh *strictHandler) GetOrganizationDigestExtra(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetOrganizationDigestExtraRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOrganizationDigestExtra(ctx, request.(GetOrganizationDigestExtraRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrganizationDigestExtra")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrganizationDigestExtraResponseObject); ok {
+		if err := validResponse.VisitGetOrganizationDigestExtraResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddOrganizationDigestExtraAddress operation middleware
+func (sh *strictHandler) AddOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request AddOrganizationDigestExtraAddressRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body AddOrganizationDigestExtraAddressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddOrganizationDigestExtraAddress(ctx, request.(AddOrganizationDigestExtraAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddOrganizationDigestExtraAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddOrganizationDigestExtraAddressResponseObject); ok {
+		if err := validResponse.VisitAddOrganizationDigestExtraAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveOrganizationDigestExtraAddress operation middleware
+func (sh *strictHandler) RemoveOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, addressId ExtraAddressId) {
+	var request RemoveOrganizationDigestExtraAddressRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AddressId = addressId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveOrganizationDigestExtraAddress(ctx, request.(RemoveOrganizationDigestExtraAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveOrganizationDigestExtraAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveOrganizationDigestExtraAddressResponseObject); ok {
+		if err := validResponse.VisitRemoveOrganizationDigestExtraAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetOrganizationDigestExtraAddress operation middleware
+func (sh *strictHandler) SetOrganizationDigestExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, addressId ExtraAddressId) {
+	var request SetOrganizationDigestExtraAddressRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AddressId = addressId
+
+	var body SetOrganizationDigestExtraAddressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetOrganizationDigestExtraAddress(ctx, request.(SetOrganizationDigestExtraAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetOrganizationDigestExtraAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetOrganizationDigestExtraAddressResponseObject); ok {
+		if err := validResponse.VisitSetOrganizationDigestExtraAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetOrganizationDigestExtraSchedule operation middleware
+func (sh *strictHandler) SetOrganizationDigestExtraSchedule(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request SetOrganizationDigestExtraScheduleRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body SetOrganizationDigestExtraScheduleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetOrganizationDigestExtraSchedule(ctx, request.(SetOrganizationDigestExtraScheduleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetOrganizationDigestExtraSchedule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetOrganizationDigestExtraScheduleResponseObject); ok {
+		if err := validResponse.VisitSetOrganizationDigestExtraScheduleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

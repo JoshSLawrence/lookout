@@ -153,6 +153,55 @@ func TestOnDemandDigestFooters(t *testing.T) {
 	}
 }
 
+// TestOnDemandDigestNamesNoPersonToExtraAddresses: a digest sent on demand
+// to an extra address, a Team's or the Organization digest's, names who
+// sent it by role, never by name, anywhere in the email: anyone on a
+// distribution list may read it.
+func TestOnDemandDigestNamesNoPersonToExtraAddresses(t *testing.T) {
+	const sender = "Alex Morgan"
+	for _, tc := range []struct {
+		name   string
+		kind   Kind
+		reason Reason
+		sentAs string
+		want   string
+	}{
+		{"a Team's, sent by a Team owner", KindTeamDigest, Reason{Kind: ReasonTeamAddress, TeamName: "Payments"}, SentAsTeamOwner,
+			"because this address is one of the Payments Team’s extra addresses, and a Team owner sent this digest on demand."},
+		{"a Team's, sent by an Organization admin", KindTeamDigest, Reason{Kind: ReasonTeamAddress, TeamName: "Payments"},
+			SentAsOrganizationAdmin,
+			"because this address is one of the Payments Team’s extra addresses, and an Organization admin sent this digest on demand."},
+		{"a Team's, recorded before digests had the role", KindTeamDigest, Reason{Kind: ReasonTeamAddress, TeamName: "Payments"}, "",
+			"because this address is one of the Payments Team’s extra addresses, and a Team owner or an Organization admin sent this digest on demand."},
+		{"the Organization digest's", KindOrganizationDigest, Reason{Kind: ReasonOrganizationDigestAddress}, SentAsOrganizationAdmin,
+			"because this address is one of the extra addresses of Contoso’s Organization digest, and an Organization admin sent this digest on demand."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := emptyDigest()
+			if tc.kind == KindOrganizationDigest {
+				d.TeamName, d.ToExtraAddresses = "", true
+			}
+			d.OnDemand = &DigestOnDemand{SentBy: sender, SentAs: tc.sentAs, To: DigestToRecipients}
+			raw, err := json.Marshal(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := render(tc.kind, raw, sampleExtraAddress, tc.reason, sampleBaseURL, sampleOrgSlug, sampleNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, part := range []string{msg.Subject, msg.Text, msg.HTML} {
+				if strings.Contains(part, "Alex") || strings.Contains(part, "Morgan") {
+					t.Errorf("the email names who sent it:\n%s", part)
+				}
+			}
+			if txt := textFooter(t, msg.Text); !strings.Contains(txt, tc.want) {
+				t.Errorf("footer: %s\nwant it to say: %s", txt, tc.want)
+			}
+		})
+	}
+}
+
 // TestExplicitReasons: every kind an event names addresses for has a
 // reason for them.
 func TestExplicitReasons(t *testing.T) {
@@ -170,8 +219,29 @@ func TestExplicitReasons(t *testing.T) {
 		KindHeadsUp:                  ReasonTeamRecipient,
 		KindDeletionWarning:          ReasonTeamRecipient,
 	} {
-		if got := explicitReason(k); got != want {
+		if got := explicitReason(k, nil); got != want {
 			t.Errorf("explicitReason(%s) = %q, want %q", k, got, want)
+		}
+	}
+	// The Organization digest's extra addresses: the digest and the first
+	// notice say so in their data, and nothing else does.
+	for _, c := range []struct {
+		kind Kind
+		data any
+		want ReasonKind
+	}{
+		{KindOrganizationDigest, DigestData{ToExtraAddresses: true}, ReasonOrganizationDigestAddress},
+		{KindOrganizationDigest, DigestData{}, ReasonOrganizationDigest},
+		{KindExtraAddressAdded, ExtraAddressAddedData{List: ExtraAddressListOrganizationDigest}, ReasonOrganizationDigestAddress},
+		{KindExtraAddressAdded, ExtraAddressAddedData{TeamName: "Payments"}, ReasonTeamAddress},
+		{KindRotated, DigestData{ToExtraAddresses: true}, ReasonTeamRecipient},
+	} {
+		raw, err := json.Marshal(c.data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := explicitReason(c.kind, raw); got != c.want {
+			t.Errorf("explicitReason(%s, %s) = %q, want %q", c.kind, raw, got, c.want)
 		}
 	}
 }

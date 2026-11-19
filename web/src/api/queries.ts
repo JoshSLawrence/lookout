@@ -21,6 +21,7 @@ import {
   type RegisterEntraTenantRequest,
   type OrganizationDefaults,
   type OrphanHandling,
+  type OrganizationDigestExtraVersion,
   type Role,
   type SetMailConnectionRequest,
   type SubscriptionRequest,
@@ -1479,6 +1480,77 @@ export async function sendOrganizationDigest(orgSlug: string, to: DigestAudience
     await api.POST("/api/v1/orgs/{orgSlug}/organization-digest/send", {
       params: { path: { orgSlug } },
       body: { to },
+    }),
+  );
+}
+
+/**
+ * The Organization digest's extra addresses and the schedule they share,
+ * for Organization admins only.
+ */
+export const organizationDigestExtraQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "organization-digest", "extra"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Organization digest’s extra addresses",
+        await api.GET("/api/v1/orgs/{orgSlug}/organization-digest/extra", {
+          params: { path: { orgSlug } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** Changes when the Organization digest goes to its extra addresses. */
+export async function setOrganizationDigestExtraSchedule(
+  orgSlug: string,
+  body: SetTeamDigestRequest,
+) {
+  return unwrap(
+    "Saving the extra addresses’ schedule",
+    await api.PUT("/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", {
+      params: { path: { orgSlug } },
+      body,
+    }),
+  );
+}
+
+/** Adds an extra address to the Organization digest, getting version. */
+export async function addOrganizationDigestExtraAddress(
+  orgSlug: string,
+  address: string,
+  version: OrganizationDigestExtraVersion,
+) {
+  return unwrap(
+    "Adding the address",
+    await api.POST("/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses", {
+      params: { path: { orgSlug } },
+      body: { address, version },
+    }),
+  );
+}
+
+/** Chooses which version of the Organization digest an extra address gets. */
+export async function setOrganizationDigestExtraAddress(
+  orgSlug: string,
+  addressId: string,
+  version: OrganizationDigestExtraVersion,
+) {
+  return unwrap(
+    "Saving the address’s version",
+    await api.PATCH("/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", {
+      params: { path: { orgSlug, addressId } },
+      body: { version },
+    }),
+  );
+}
+
+/** Removes one of the Organization digest's extra addresses. */
+export async function removeOrganizationDigestExtraAddress(orgSlug: string, addressId: string) {
+  check(
+    "Removing the address",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", {
+      params: { path: { orgSlug, addressId } },
     }),
   );
 }

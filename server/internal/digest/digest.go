@@ -8,7 +8,9 @@
 //     time zone. The default is weekly, on Monday at 08:00.
 //   - An Organization digest covers the whole Organization. It's off until
 //     an Organization member opts in, with their own cadence, time and IANA
-//     time zone, and goes to that member alone.
+//     time zone, and goes to that member alone. Organization admins may add
+//     extra addresses to it, which share one schedule and each get the
+//     Member or the Admin version (extra.go).
 //
 // A digest summarises, so it's the same size however busy the period was.
 // "Needs attention" comes first: what needs someone now, as the state is
@@ -357,9 +359,13 @@ type OrganizationDigest struct {
 	// NextAt is when the next digest is due, unless it's off.
 	NextAt *time.Time
 	// Recipients, for an Organization admin, who can send the digest on
-	// demand to all of them, is how many members receive it. It's nil for
-	// anyone else.
+	// demand to all of them, is how many recipients receive it: the
+	// members who opted in, and ExtraAddresses. It's nil for anyone else.
 	Recipients *int
+	// ExtraAddresses, for an Organization admin only, is how many of its
+	// extra addresses get it: those in the Mail connection's sender
+	// domain, while their schedule is on.
+	ExtraAddresses *int
 }
 
 // OrganizationDigest returns the member's own Organization digest
@@ -377,8 +383,12 @@ func (s *Service) organizationDigest(ctx context.Context, q *dbq.Queries, m tena
 	if err != nil {
 		return OrganizationDigest{}, fmt.Errorf("count the Organization digest's recipients: %w", err)
 	}
-	recipients := int(n)
-	d.Recipients = &recipients
+	_, extra, err := extraRecipients(ctx, q, m.OrgID)
+	if err != nil {
+		return OrganizationDigest{}, err
+	}
+	recipients := int(n) + extra
+	d.Recipients, d.ExtraAddresses = &recipients, &extra
 	return d, nil
 }
 

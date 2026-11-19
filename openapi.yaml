@@ -2214,7 +2214,9 @@ paths:
         past week, counts what's due in the next 7 days, and is in the
         Organization's time zone. `recipients` sends it to every
         member who receives it, each their own as it would be due for them
-        now, which only Organization admins can. It doesn't change the
+        now, and to every extra address that gets it, each the version it
+        gets, for their shared schedule's period, which only Organization
+        admins can. It doesn't change the
         schedule: each next scheduled digest still goes out on time and
         covers everything since the last scheduled one. It sends even when
         there's nothing to report, and its footer says who sent it on
@@ -2222,8 +2224,8 @@ paths:
         an Organization, and the Organization digest may go to all its
         recipients 3 times an hour; past either it answers 429 with
         `Retry-After`. 409 `no_email_address` means the Account has no
-        address to send it to, and `no_recipients` that no member receives
-        it.
+        address to send it to, and `no_recipients` that no member, and no
+        extra address, receives it.
       tags:
         - digests
       security:
@@ -2258,6 +2260,193 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/organization-digest/extra:
+    get:
+      operationId: getOrganizationDigestExtra
+      summary: List the Organization digest's extra addresses
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`, and
+        nobody else learns they exist. Extra addresses are mailboxes with no
+        Lookout Account, such as a distribution list, that get the
+        Organization digest: each the Member or the Admin version, on one
+        schedule they share, in the Organization's time zone.
+      tags:
+        - digests
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      responses:
+        "200":
+          description: The Organization digest's extra addresses and their schedule.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationDigestExtra"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/organization-digest/extra/schedule:
+    put:
+      operationId: setOrganizationDigestExtraSchedule
+      summary: Change when the Organization digest goes to its extra addresses
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`. One
+        schedule for all the extra addresses, in the Organization's time
+        zone. Turning it on from off starts its next period now. A change
+        is audited; saving the same settings again records nothing.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTeamDigestRequest"
+      responses:
+        "200":
+          description: The schedule, as saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationDigestExtraSchedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses:
+    post:
+      operationId: addOrganizationDigestExtraAddress
+      summary: Add an extra address to the Organization digest
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`. It
+        gets the `version` of the Organization digest: `member`, what an
+        Organization member's says, or `admin`, which adds the problems
+        with the Organization's connections and links only Organization
+        admins can open. Lookout emails it once now, to say it was added,
+        what it gets and who can remove it, unless it emailed it that in
+        the last 24 hours (`noticeSent`). The first address added, or the
+        first after the last was removed, starts their schedule now. It's
+        audited.
+
+        It's refused as an extra address on a Team is, in the same order:
+        400 `invalid_address`; 429 `rate_limited`, with `Retry-After`, at
+        20 extra addresses added in this Organization in the last hour, to
+        Teams and the Organization digest together; 409 `already_listed`;
+        409 `limit_reached` at 20; 409 `no_mail_connection`; 400
+        `domain_not_allowed`; 409 `is_organization_member`.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddOrganizationDigestExtraAddressRequest"
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationDigestExtraAddressAdded"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}:
+    patch:
+      operationId: setOrganizationDigestExtraAddress
+      summary: Choose which version of the Organization digest an extra address gets
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`. It
+        gets the new version from its next digest. A change is audited;
+        saving the same again records nothing.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/ExtraAddressId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetOrganizationDigestExtraAddressRequest"
+      responses:
+        "200":
+          description: The extra address, as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationDigestExtraAddress"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+    delete:
+      operationId: removeOrganizationDigestExtraAddress
+      summary: Remove an extra address from the Organization digest
+      description: |
+        Organization admins only; anyone else gets 403 `forbidden`. It
+        gets nothing more at once. It's audited.
+      tags:
+        - digests
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/ExtraAddressId"
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/entra-tenants:
     get:
       operationId: listEntraTenants
@@ -6043,6 +6232,7 @@ components:
         - timeZone
         - nextDigestAt
         - recipients
+        - extraAddresses
       properties:
         cadence:
           $ref: "#/components/schemas/DigestCadence"
@@ -6063,8 +6253,153 @@ components:
           nullable: true
           description: |
             For an Organization admin, who can send it now to all of them,
-            how many members receive the Organization digest. Null for
+            how many recipients receive the Organization digest: the
+            members who turned it on, and `extraAddresses`. Null for
             everyone else.
+        extraAddresses:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: |
+            For an Organization admin, how many of the Organization
+            digest's extra addresses get it: those in the domain of the
+            Mail connection's sender mailbox, while their schedule is on.
+            Null for everyone else, who never see extra addresses.
+    OrganizationDigestExtraVersion:
+      type: string
+      enum:
+        - member
+        - admin
+      description: |
+        Which Organization digest an extra address gets: `member`, what an
+        Organization member's says, or `admin`, which adds the problems with
+        the Organization's Entra connections and Mail connection, and links
+        that only Organization admins can open.
+    OrganizationDigestExtraSchedule:
+      type: object
+      additionalProperties: false
+      description: The one schedule the Organization digest's extra addresses share.
+      required:
+        - cadence
+        - time
+        - weekday
+        - timeZone
+        - nextDigestAt
+      properties:
+        cadence:
+          $ref: "#/components/schemas/DigestCadence"
+        time:
+          $ref: "#/components/schemas/TimeOfDay"
+        weekday:
+          $ref: "#/components/schemas/DigestWeekday"
+        timeZone:
+          $ref: "#/components/schemas/TimeZoneName"
+        nextDigestAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the next digest to them is due, or null while it's off or there are no extra addresses.
+    OrganizationDigestExtra:
+      type: object
+      additionalProperties: false
+      description: The Organization digest's extra addresses, for Organization admins.
+      required:
+        - schedule
+        - addresses
+        - limit
+        - domain
+      properties:
+        schedule:
+          $ref: "#/components/schemas/OrganizationDigestExtraSchedule"
+        addresses:
+          type: array
+          maxItems: 20
+          description: By address.
+          items:
+            $ref: "#/components/schemas/OrganizationDigestExtraAddress"
+        limit:
+          type: integer
+          minimum: 0
+          description: How many extra addresses the Organization digest may have.
+        domain:
+          type: string
+          nullable: true
+          description: |
+            The only domain extra addresses may be in: the Mail connection's
+            sender mailbox's. null while the Organization has no Mail
+            connection, when none may be added.
+    OrganizationDigestExtraAddress:
+      type: object
+      additionalProperties: false
+      description: An extra address on the Organization digest, for a mailbox with no Lookout Account.
+      required:
+        - id
+        - address
+        - version
+        - addedAt
+        - lastDelivery
+      properties:
+        id:
+          type: string
+          format: uuid
+        address:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: As it was added. Lookout compares it ignoring case.
+        version:
+          $ref: "#/components/schemas/OrganizationDigestExtraVersion"
+        addedAt:
+          type: string
+          format: date-time
+        lastDelivery:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ExtraAddressDelivery"
+          nullable: true
+          description: The last email Lookout sent, or tried to send, to it as one of the Organization digest's extra addresses, or null if none yet.
+        blocked:
+          type: string
+          enum:
+            - domain
+          description: |
+            Why it gets nothing, if it doesn't. `domain`: it isn't in the
+            domain of the Mail connection's sender mailbox, or there's no
+            Mail connection. Left out otherwise.
+    AddOrganizationDigestExtraAddressRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - address
+        - version
+      properties:
+        address:
+          type: string
+          minLength: 1
+          maxLength: 320
+          description: One bare email address, such as it-leadership@contoso.example.
+        version:
+          $ref: "#/components/schemas/OrganizationDigestExtraVersion"
+    SetOrganizationDigestExtraAddressRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+      properties:
+        version:
+          $ref: "#/components/schemas/OrganizationDigestExtraVersion"
+    OrganizationDigestExtraAddressAdded:
+      type: object
+      additionalProperties: false
+      required:
+        - extraAddress
+        - noticeSent
+      properties:
+        extraAddress:
+          $ref: "#/components/schemas/OrganizationDigestExtraAddress"
+        noticeSent:
+          type: boolean
+          description: Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team or the Organization digest, in the last 24 hours.
     DigestAudience:
       type: string
       enum:
@@ -6094,7 +6429,7 @@ components:
         recipients:
           type: integer
           minimum: 1
-          description: How many recipients it's going to. For a Team digest that counts its extra addresses, each one recipient however many people read it.
+          description: How many recipients it's going to, counting extra addresses, each one recipient however many people read it.
     SetOrganizationDigestRequest:
       type: object
       additionalProperties: false
@@ -8124,7 +8459,8 @@ components:
             `team_owner`: a Team member, or Team owner, of the Team the event
             names. `team_recipient`: an extra address in a Rotation
             binding's Recipients. `team_address`: one of the Team's own
-            extra addresses. `subscription`: one of their own
+            extra addresses. `organization_digest_address`: one of the
+            Organization digest's extra addresses. `subscription`: one of their own
             Subscriptions, or, for an email sent before Teams stopped having
             Subscriptions, perhaps a Team's; which, and what it matches,
             isn't said, since a Subscription's rules belong to its owner.
@@ -8143,6 +8479,7 @@ components:
             - subscription
             - organization_admin
             - organization_digest
+            - organization_digest_address
             - invitee
             - requester
             - test

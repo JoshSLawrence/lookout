@@ -80,6 +80,7 @@ function useOrg() {
       timeZone: "UTC",
       nextDigestAt: null,
       recipients: 0,
+      extraAddresses: 0,
     }),
     handlers.myTeams(),
     handlers.myTeamEmail({ timeZone: "UTC", teams: [] }),

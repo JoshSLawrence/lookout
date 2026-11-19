@@ -52,7 +52,7 @@ type ExplicitAddresses struct{}
 
 // Resolve implements Resolver.
 func (ExplicitAddresses) Resolve(_ context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
-	reason := Reason{Kind: explicitReason(Kind(ev.Kind))}
+	reason := Reason{Kind: explicitReason(Kind(ev.Kind), ev.Data)}
 	if reason.Kind == ReasonTeamRecipient || reason.Kind == ReasonRequester || reason.Kind == ReasonTeamAddress {
 		reason.TeamName = explicitTeamName(ev.Data)
 	}
@@ -312,15 +312,18 @@ func (d *Deliverer) withoutOptOuts(ctx context.Context, ev dbq.NotificationEvent
 	return out, nil
 }
 
-// withinSenderDomain is rs without the Team extra addresses
-// (ReasonTeamAddress) outside the domain of the Organization's Mail
+// withinSenderDomain is rs without the extra addresses, a Team's
+// (ReasonTeamAddress) or the Organization digest's
+// (ReasonOrganizationDigestAddress), outside the domain of the Organization's Mail
 // connection's sender mailbox, the only domain they may be in, or without
 // every one of them if it has no Mail connection. Package extraaddress
 // refuses such an address when it's added; this checks again as Lookout
 // sends, so a new sender mailbox stops the email to addresses outside its
 // domain at once.
 func (d *Deliverer) withinSenderDomain(ctx context.Context, log *slog.Logger, ev dbq.NotificationEvent, rs []Recipient) ([]Recipient, error) {
-	isExtra := func(r Recipient) bool { return r.Reason.Kind == ReasonTeamAddress }
+	isExtra := func(r Recipient) bool {
+		return r.Reason.Kind == ReasonTeamAddress || r.Reason.Kind == ReasonOrganizationDigestAddress
+	}
 	if !slices.ContainsFunc(rs, isExtra) {
 		return rs, nil
 	}

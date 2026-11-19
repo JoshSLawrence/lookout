@@ -166,7 +166,7 @@ Something that happens to a client secret that people can be emailed about: **He
 Someone the owning Team's email goes to: every Team member who hasn't opted out, plus the Team's Extra addresses that get it.
 
 **Extra address**:
-An email address added so that a mailbox with no Account, such as a distribution list or a shared mailbox, gets a Team's email. A Team owner or Organization admin adds one to a Team, choosing which of its Team digest, Routine updates and Needs attention emails it gets (a new one gets only the Team digest), or to one Rotation binding, which gets that binding's events. A Team's Extra address can't be an Organization member's email or UPN, ignoring a +tag, when it's added, and must be in the domain of the Mail connection's sender mailbox; only the Team's Team owners and Organization admins see them. A Rotation binding's Extra addresses aren't checked either way yet: a Team member's Opt-out still stops their own address on one.
+An email address added so that a mailbox with no Account, such as a distribution list or a shared mailbox, gets email. A Team owner or Organization admin adds one to a Team, choosing which of its Team digest, Routine updates and Needs attention emails it gets (a new one gets only the Team digest), or to one Rotation binding, which gets that binding's events. An Organization admin adds one to the Organization digest, choosing the Member or the Admin version, on one schedule all of them share. A Team's or the Organization digest's Extra address can't be an Organization member's email or UPN, ignoring a +tag, when it's added, and must be in the domain of the Mail connection's sender mailbox; only the Team's Team owners and Organization admins see a Team's, and only Organization admins the Organization digest's. A Rotation binding's Extra addresses aren't checked either way yet: a Team member's Opt-out still stops their own address on one.
 _Avoid_: Extra recipient, CC, external recipient, guest
 
 **Subscription**:
@@ -188,7 +188,7 @@ _Avoid_: Report, newsletter
 A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients: its Team members who haven't opted out of it, and its Extra addresses that get it. The Team's Team owners and Organization admins can send it on demand.
 
 **Organization digest**:
-A Digest that covers the whole Organization. Each Organization member chooses whether to receive it, and each member's is their own: its schedule, time zone and period. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it.
+A Digest that covers the whole Organization. Each Organization member chooses whether to receive it, and each member's is their own: its schedule, time zone and period. Organization admins can add Extra addresses to it, each getting the Member version (what a member's says) or the Admin version (what an Organization admin's says, with its connections' problems), on one shared schedule in the Organization's time zone. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it, its Extra addresses included.
 
 **Needs attention**:
 What someone has to act on now: Broken, failing and paused Rotation bindings, expired client secrets, unmanaged client secrets about to expire, and orphaned client secrets still in Entra, whether left there under Report only or not yet deleted under Delete. The Digest and the Overview's counts define it the same way.

@@ -416,6 +416,10 @@ func TestManageNotificationsPath(t *testing.T) {
 		{KindMembershipRequestDecided, ReasonRequester, "contoso", "/o/contoso/notifications"},
 		{KindTeamDigest, ReasonNone, "contoso", "/o/contoso/notifications"},
 		{KindRotated, ReasonTeamRecipient, "contoso", "/account#notifications"},
+		// The Organization digest's extra addresses, and its notice, can't
+		// open the Organization's page.
+		{KindOrganizationDigest, ReasonOrganizationDigestAddress, "contoso", "/account#notifications"},
+		{KindExtraAddressAdded, ReasonOrganizationDigestAddress, "contoso", "/account#notifications"},
 		{KindMailConnectionTest, ReasonTest, "contoso", "/account#notifications"},
 		{KindInvitation, ReasonInvitee, "contoso", "/account#notifications"},
 		{KindInvitation, ReasonNone, "contoso", "/account#notifications"},

@@ -292,7 +292,32 @@ func samples() []sample {
 		{"extra_address_added", KindExtraAddressAdded, extraAddressAdded},
 		{"extra_address_added_everything", KindExtraAddressAdded, extraAddressEverything},
 		{"extra_address_added_nothing", KindExtraAddressAdded, extraAddressNothing},
+		// The first notice to an extra address an Organization admin added
+		// to the Organization digest, with the Admin version, and that
+		// Admin version as an Organization admin sent it to it on demand:
+		// the admin's digest, which says its links need a sign-in, and
+		// names who sent it by role alone.
+		{"extra_address_added_organization_digest", KindExtraAddressAdded, extraAddressOrganizationDigest},
+		{"organization_digest_extra_address", KindOrganizationDigest, extraAddressDigest()},
 	}
+}
+
+// extraAddressOrganizationDigest is the first notice to an extra address
+// added to the Organization digest, with the Admin version.
+var extraAddressOrganizationDigest = ExtraAddressAddedData{
+	List: ExtraAddressListOrganizationDigest, OrganizationName: "Contoso", Address: sampleExtraAddress,
+	ByOrganizationAdmin: true, Digest: true, DigestSchedule: "Weekly, on Mondays at 08:00 (Europe/London)",
+	Version: ExtraAddressAdmin,
+}
+
+// extraAddressDigest is the Admin version of the Organization digest as an
+// Organization admin sent it on demand to the Organization digest's extra
+// addresses.
+func extraAddressDigest() DigestData {
+	d := organizationDigest()
+	d.ToExtraAddresses, d.SettingsURL = true, ""
+	d.OnDemand = &DigestOnDemand{SentBy: "Avery Operator", SentAs: SentAsOrganizationAdmin, To: DigestToRecipients}
+	return d
 }
 
 // The first notice to a Team's extra address, sent to sampleExtraAddress.
@@ -320,6 +345,9 @@ const sampleExtraAddress = "it-stakeholders@contoso.example"
 func sampleRecipient(s sample) string {
 	if d, ok := s.data.(ExtraAddressAddedData); ok {
 		return d.Address
+	}
+	if d, ok := s.data.(DigestData); ok && d.ToExtraAddresses {
+		return sampleExtraAddress
 	}
 	return sampleTo
 }
@@ -353,6 +381,9 @@ var sampleReasons = map[string]Reason{
 	"rotation_failed_once": {Kind: ReasonOrganizationAdmin},
 	// The recipient's own Subscription.
 	"expiry_warning_unclaimed": {Kind: ReasonSubscription},
+	// The Organization digest's extra address.
+	"extra_address_added_organization_digest": {Kind: ReasonOrganizationDigestAddress},
+	"organization_digest_extra_address":       {Kind: ReasonOrganizationDigestAddress},
 }
 
 // sampleReason is why s went to sampleTo: sampleReasons', or the usual

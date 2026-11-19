@@ -60,8 +60,9 @@ func NewScheduler(pool *pgxpool.Pool, recorder Recorder, publicBaseURL string, l
 	return &Scheduler{pool: pool, q: dbq.New(pool), recorder: recorder, baseURL: publicBaseURL, log: log, Now: time.Now}
 }
 
-// target is one digest that may be due: a Team's Team digest or a member's
-// Organization digest.
+// target is one digest that may be due: a Team's Team digest, a member's
+// Organization digest, or one version of the Organization digest for its
+// extra addresses (extraVersion).
 type target struct {
 	orgID            uuid.UUID
 	orgName, orgSlug string
@@ -70,8 +71,14 @@ type target struct {
 	accountID        *uuid.UUID
 	address          string
 	// admin is whether an Organization digest's member is an Organization
-	// admin, so its links may point at the audit log.
-	admin             bool
+	// admin, so its links may point at the audit log, or whether it's the
+	// extra addresses' Admin version.
+	admin bool
+	// extraVersion is the version of the Organization digest, for the
+	// extra addresses that get it (notify.ExtraAddressMember or
+	// notify.ExtraAddressAdmin), or empty for a Team's or a member's.
+	// Each version is built once a period, for all of them.
+	extraVersion      string
 	settings          Settings
 	timeZone          string
 	periodStart       time.Time
@@ -92,15 +99,13 @@ func (s *Scheduler) Run(ctx context.Context) (int, error) {
 	}
 	sent := 0
 	var errs []error
-	for _, t := range targets {
-		ok, err := s.send(ctx, t, now)
+	for _, batch := range batches(targets) {
+		n, err := s.send(ctx, batch, now)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if ok {
-			sent++
-		}
+		sent += n
 	}
 	if n, err := s.q.DeleteOldDigestRuns(ctx, now.Add(-RunRetention)); err != nil {
 		errs = append(errs, fmt.Errorf("delete old digest periods: %w", err))
@@ -111,6 +116,26 @@ func (s *Scheduler) Run(ctx context.Context) (int, error) {
 		s.log.InfoContext(ctx, "sent digests", "digests", sent)
 	}
 	return sent, errors.Join(errs...)
+}
+
+// batches are the due targets as the Scheduler sends them, each batch in
+// one transaction: every Team digest and member's Organization digest on
+// its own, and the versions of one Organization's digest to its extra
+// addresses together (due lists them side by side), so that they read
+// which address gets which version at one moment (send).
+func batches(targets []target) [][]target {
+	var out [][]target
+	for i, t := range targets {
+		if t.extraVersion != "" && i > 0 {
+			last := out[len(out)-1]
+			if last[0].extraVersion != "" && last[0].orgID == t.orgID {
+				out[len(out)-1] = append(last, t)
+				continue
+			}
+		}
+		out = append(out, []target{t})
+	}
+	return out
 }
 
 // due lists the digests that are due as of now (schedule).
@@ -146,7 +171,62 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]target, error) {
 			out = append(out, t)
 		}
 	}
+	extras, err := s.q.ListOrganizationDigestExtraTargets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the Organization digests to extra addresses: %w", err)
+	}
+	for _, r := range extras {
+		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, r.Version,
+			r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart)
+		if s.schedule(ctx, &t, now) {
+			out = append(out, t)
+		}
+	}
 	return out, nil
+}
+
+// extraTarget is one version of the Organization digest for its extra
+// addresses, as ListOrganizationDigestExtraTargets lists it. They share
+// one schedule, in the Organization's time zone.
+func extraTarget(orgID uuid.UUID, orgName, orgSlug, version, cadence string, minute, weekday int32, tz string,
+	periodStart time.Time,
+) target {
+	return target{
+		orgID: orgID, orgName: orgName, orgSlug: orgSlug,
+		extraVersion: version, admin: version == notify.ExtraAddressAdmin,
+		settings: settingsOf(cadence, minute, weekday), timeZone: tz, periodStart: periodStart,
+		describe: "the " + version + " version of the Organization digest to extra addresses of Organization " + orgID.String(),
+	}
+}
+
+// extraAddresses are the Organization digest's extra addresses that get t's
+// version now (ListOrganizationDigestExtraRecipients).
+func extraAddresses(ctx context.Context, q *dbq.Queries, t target) ([]string, error) {
+	rows, err := q.ListOrganizationDigestExtraRecipients(ctx, dbq.ListOrganizationDigestExtraRecipientsParams{
+		OrganizationID: t.orgID, Version: &t.extraVersion,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the extra addresses of %s: %w", t.describe, err)
+	}
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.Address
+	}
+	return out, nil
+}
+
+// event is the notification event that sends t's digest, data: to the
+// Team's members, the member, or the extra addresses that get its
+// version (addresses).
+func (t target) event(data notify.DigestData, addresses []string) notify.Event {
+	switch {
+	case t.teamID != nil:
+		return notify.Event{Kind: notify.KindTeamDigest, TeamMembersOf: t.teamID, Data: data}
+	case t.extraVersion != "":
+		data.ToExtraAddresses = true
+		return notify.Event{Kind: notify.KindOrganizationDigest, Addresses: addresses, Data: data}
+	}
+	return notify.Event{Kind: notify.KindOrganizationDigest, Addresses: []string{t.address}, Data: data}
 }
 
 // schedule sets t's period end and next send time, and reports whether
@@ -174,23 +254,61 @@ func (s *Scheduler) schedule(ctx context.Context, t *target, now time.Time) bool
 	return true
 }
 
-// send records t's period and, unless it has nothing to report, the
-// notification event that delivers it, in one transaction. It reports
-// whether it sent it; not if the period has already run.
-func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, error) {
+// send sends a batch of due digests (batches) in one transaction, and
+// returns how many it sent. The versions of one Organization's digest to
+// its extra addresses are one batch, so they're read in one transaction
+// holding a KEY SHARE lock on the Organization, which changing an
+// address's version waits for (tenancy.LockAsAdmin locks it FOR UPDATE):
+// an address switched from one version to the other gets one of them for
+// the period, never both or neither. The first period's insert takes that
+// lock anyway, through its foreign key; send takes it first, explicitly,
+// so the batch doesn't depend on that. If any digest of the batch fails,
+// none of it is recorded, and the next run tries them all again.
+func (s *Scheduler) send(ctx context.Context, batch []target, now time.Time) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("begin transaction: %w", err)
+		return 0, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := s.q.WithTx(tx)
 
+	if t := batch[0]; t.extraVersion != "" {
+		if err := q.LockOrganizationForKeyShare(ctx, t.orgID); err != nil {
+			return 0, fmt.Errorf("lock the Organization for %s: %w", t.describe, err)
+		}
+	}
+	sent := 0
+	for _, t := range batch {
+		ok, err := s.sendIn(ctx, tx, q, t, now)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			sent++
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return sent, nil
+}
+
+// sendIn records t's period and, unless it has nothing to report, the
+// notification event that delivers it, in tx. It reports whether it sent
+// it; not if the period has already run.
+func (s *Scheduler) sendIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t target, now time.Time) (bool, error) {
 	var runID uuid.UUID
-	if t.teamID != nil {
+	var err error
+	switch {
+	case t.teamID != nil:
 		runID, err = q.ClaimTeamDigestRun(ctx, dbq.ClaimTeamDigestRunParams{
 			OrganizationID: t.orgID, TeamID: t.teamID, PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextAt: t.nextAt,
 		})
-	} else {
+	case t.extraVersion != "":
+		runID, err = q.ClaimOrganizationDigestExtraRun(ctx, dbq.ClaimOrganizationDigestExtraRunParams{
+			OrganizationID: t.orgID, ExtraVersion: &t.extraVersion, PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextAt: t.nextAt,
+		})
+	default:
 		runID, err = q.ClaimOrganizationDigestRun(ctx, dbq.ClaimOrganizationDigestRunParams{
 			OrganizationID: t.orgID, AccountID: t.accountID, PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextAt: t.nextAt,
 		})
@@ -203,6 +321,18 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 		return false, fmt.Errorf("record the period of %s: %w", t.describe, err)
 	}
 
+	var addresses []string
+	if t.extraVersion != "" {
+		// Read under the period's claim and the Organization's lock, so an
+		// address removed before it gets nothing. A version no address
+		// gets has run, empty, so its periods keep up with the schedule.
+		if addresses, err = extraAddresses(ctx, q, t); err != nil {
+			return false, err
+		}
+		if len(addresses) == 0 {
+			return false, nil
+		}
+	}
 	data, err := s.build(ctx, q, t, now)
 	if err != nil {
 		return false, fmt.Errorf("build %s: %w", t.describe, err)
@@ -213,24 +343,14 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 		// isn't lost with the period, and so is one with nothing to count
 		// but something that needs attention: a digest is a report, and a
 		// Rotation binding that keeps failing keeps showing up.
-		if err := tx.Commit(ctx); err != nil {
-			return false, fmt.Errorf("commit: %w", err)
-		}
 		return false, nil
 	}
-	e := notify.Event{Kind: notify.KindOrganizationDigest, Addresses: []string{t.address}, Data: data}
-	if t.teamID != nil {
-		e = notify.Event{Kind: notify.KindTeamDigest, TeamMembersOf: t.teamID, Data: data}
-	}
-	eventID, err := s.recorder.Record(ctx, tx, t.orgID, e)
+	eventID, err := s.recorder.Record(ctx, tx, t.orgID, t.event(data, addresses))
 	if err != nil {
 		return false, err
 	}
 	if err := q.MarkDigestRunSent(ctx, dbq.MarkDigestRunSentParams{ID: runID, EventID: &eventID}); err != nil {
 		return false, fmt.Errorf("record that %s was sent: %w", t.describe, err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("commit: %w", err)
 	}
 	return true, nil
 }

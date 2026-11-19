@@ -256,6 +256,7 @@ type DigestRun struct {
 	Status         string
 	EventID        *uuid.UUID
 	CreatedAt      time.Time
+	ExtraVersion   *string
 }
 
 type EntraTenant struct {
@@ -423,6 +424,26 @@ type OrganizationDefault struct {
 	DeletionWarningOffsetLocked      bool
 	UnmanagedExpiryWarningOffsetDays []int32
 	UpdatedAt                        time.Time
+}
+
+type OrganizationDigestExtraAddress struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	Address        string
+	AddressKey     string
+	Version        string
+	AddedBy        *uuid.UUID
+	CreatedAt      time.Time
+}
+
+type OrganizationDigestExtraSchedule struct {
+	OrganizationID uuid.UUID
+	Cadence        string
+	SendMinute     int32
+	Weekday        int32
+	EnabledAt      time.Time
+	UpdatedAt      time.Time
+	UpdatedBy      *uuid.UUID
 }
 
 type OrganizationDigestSetting struct {

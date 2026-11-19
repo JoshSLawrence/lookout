@@ -61,6 +61,7 @@ describe("AccountPage", () => {
         timeZone: "UTC",
         nextDigestAt: null,
         recipients: null,
+        extraAddresses: null,
       }),
       handlers.setDefaultOrganization((request) => {
         void request
@@ -90,6 +91,7 @@ describe("AccountPage", () => {
         timeZone: "UTC",
         nextDigestAt: null,
         recipients: null,
+        extraAddresses: null,
       }),
       handlers.myTeams(
         {
@@ -158,6 +160,7 @@ describe("AccountPage", () => {
           timeZone: "UTC",
           nextDigestAt: null,
           recipients: null,
+          extraAddresses: null,
         }),
       ),
     );

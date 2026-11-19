@@ -32,4 +32,7 @@
 {{template "muted" .Skipped}}
 {{- end}}
 {{- end}}
+{{- with $d.Note}}
+{{template "note" .}}
+{{- end}}
 {{- end}}

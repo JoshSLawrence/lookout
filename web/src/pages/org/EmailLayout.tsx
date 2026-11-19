@@ -16,7 +16,9 @@ import { useOrgSlug } from "./useOrgSlug";
 
 /**
  * The Organization's email, for its Organization admins: how Lookout sends
- * it, on the Mail connection tab, and what it sent, on the Deliveries tab.
+ * it, on the Mail connection tab, what it sent, on the Deliveries tab, and
+ * the mailboxes with no Account that get the Organization digest, on the
+ * Extra addresses tab.
  * Each tab is a route of its own, so a link can open either. Anyone else is
  * told so, and the page asks the API for nothing it would refuse.
  */
@@ -51,7 +53,7 @@ export function EmailLayout() {
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Email"
-        description={`How ${org.data.name} sends notification email, and what it sent.`}
+        description={`How ${org.data.name} sends notification email, what it sent, and who else gets the Organization digest.`}
         className="mb-0"
       />
       <div className="border-b border-border">
@@ -66,6 +68,9 @@ export function EmailLayout() {
           </Link>
           <Link to="/o/$orgSlug/email/deliveries" params={{ orgSlug }} className={tabStyles}>
             Deliveries
+          </Link>
+          <Link to="/o/$orgSlug/email/extra-addresses" params={{ orgSlug }} className={tabStyles}>
+            Extra addresses
           </Link>
         </TabNav>
       </div>

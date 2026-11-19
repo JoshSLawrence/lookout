@@ -405,6 +405,35 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound},
 		}}
 	}),
+	// The Organization digest's extra addresses: reading another
+	// Organization's, adding one to it, or reaching its address through
+	// your own Organization.
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-digest/extra", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", func(*orgFixture) any {
+		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses", func(to *orgFixture) any {
+		return api.AddOrganizationDigestExtraAddressRequest{
+			Address: "attacker-digest@" + notify.AddressDomain(to.mail.SenderMailbox), Version: api.OrganizationDigestExtraVersionAdmin,
+		}
+	}),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", func(*orgFixture) any {
+		return api.SetOrganizationDigestExtraAddressRequest{Version: api.OrganizationDigestExtraVersionAdmin}
+	}).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/organization-digest/extra/addresses/" + to.orgExtraAddressID.String(),
+			// 404 to an Organization admin of from; 403 to a member, who
+			// may not reach the route at all.
+			body: api.SetOrganizationDigestExtraAddressRequest{Version: api.OrganizationDigestExtraVersionAdmin},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/organization-digest/extra/addresses/" + to.orgExtraAddressID.String(),
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", func(*orgFixture) any {
 		return api.SendDigestRequest{To: api.Recipients}
 	}),
@@ -658,6 +687,9 @@ type orgFixture struct {
 	// One of the Team's extra addresses.
 	extraAddressID uuid.UUID
 	extraAddress   string
+	// One of the Organization digest's extra addresses.
+	orgExtraAddressID uuid.UUID
+	orgExtraAddress   string
 }
 
 // subscriptionOn is a Subscription to Expired on the fixture's claimed app
@@ -695,6 +727,7 @@ func (f *orgFixture) secrets() []string {
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
 		f.subscriptionID.String(), f.extraAddressID.String(), f.extraAddress,
+		f.orgExtraAddressID.String(), f.orgExtraAddress,
 	}
 }
 
@@ -776,6 +809,12 @@ func TestOrganizationIsolation(t *testing.T) {
 			api.AddTeamExtraAddressRequest{Address: f.extraAddress})
 		wantStatus(t, res, http.StatusCreated)
 		f.extraAddressID = decode[api.TeamExtraAddressAdded](t, res).ExtraAddress.Id
+		// And the Organization digest has one.
+		f.orgExtraAddress = "digest-" + f.slug + "@" + notify.AddressDomain(f.mail.SenderMailbox)
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/organization-digest/extra/addresses",
+			api.AddOrganizationDigestExtraAddressRequest{Address: f.orgExtraAddress, Version: api.OrganizationDigestExtraVersionAdmin})
+		wantStatus(t, res, http.StatusCreated)
+		f.orgExtraAddressID = decode[api.OrganizationDigestExtraAddressAdded](t, res).ExtraAddress.Id
 		// A second Team, which the member has asked to join. Bravo's member
 		// never signs in, so the request goes straight in.
 		f.joinTeamName = f.teamName + " Joiners"
@@ -1038,6 +1077,9 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'organizationDigests', (SELECT jsonb_agg(d ORDER BY d.account_id) FROM organization_digest_settings d WHERE d.organization_id = $1),
 		'digestRuns', (SELECT jsonb_agg(r ORDER BY r.id) FROM digest_runs r WHERE r.organization_id = $1),
 		'teamExtraAddresses', (SELECT jsonb_agg(x ORDER BY x.id) FROM team_extra_addresses x WHERE x.organization_id = $1),
+		'organizationDigestExtraAddresses', (SELECT jsonb_agg(x ORDER BY x.id) FROM organization_digest_extra_addresses x
+			WHERE x.organization_id = $1),
+		'organizationDigestExtraSchedule', (SELECT to_jsonb(s) FROM organization_digest_extra_schedule s WHERE s.organization_id = $1),
 		'teamEmailOptOuts', (SELECT jsonb_agg(o ORDER BY o.team_id, o.account_id, o.email_group) FROM team_email_opt_outs o
 			WHERE o.organization_id = $1),
 		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1),

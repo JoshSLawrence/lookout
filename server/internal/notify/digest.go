@@ -49,14 +49,51 @@ type DigestData struct {
 	// OnDemand is set when someone sent the digest on demand, rather than
 	// on its schedule.
 	OnDemand *DigestOnDemand `json:"onDemand,omitempty"`
+	// ToExtraAddresses is set on an Organization digest to the extra
+	// addresses an Organization admin added to it, rather than to a
+	// member: their footer says who can remove them
+	// (ReasonOrganizationDigestAddress), and the digest says once that its
+	// links need a sign-in, which their readers may not have.
+	ToExtraAddresses bool `json:"toExtraAddresses,omitempty"`
 }
+
+// signInNote is what a digest to extra addresses says above its footer.
+const signInNote = "Links open Lookout and need a sign-in."
 
 // DigestOnDemand is who sent a digest on demand, and to whom.
 type DigestOnDemand struct {
 	// SentBy is the display name of the Account that sent it.
 	SentBy string `json:"sentBy"`
+	// SentAs is the role it sent it in, SentAsTeamOwner or
+	// SentAsOrganizationAdmin, which an extra address's footer names in
+	// place of SentBy: anyone on a distribution list may read it. Empty
+	// for a member who holds neither, sending the Organization digest to
+	// themselves, and in a digest recorded before digests had it.
+	SentAs string `json:"sentAs,omitempty"`
 	// To is DigestToRecipients or DigestToSelf.
 	To string `json:"to"`
+}
+
+// The roles someone sends a digest on demand in (DigestOnDemand.SentAs).
+const (
+	SentAsTeamOwner         = "team_owner"
+	SentAsOrganizationAdmin = "organization_admin"
+)
+
+// sender is who sent the digest on demand, as the footer to a recipient
+// reached for reason names them: by name to a member, and by role to an
+// extra address, which never learns a person's name.
+func (o DigestOnDemand) sender(reason ReasonKind) string {
+	if reason != ReasonTeamAddress && reason != ReasonOrganizationDigestAddress {
+		return o.SentBy
+	}
+	switch {
+	case reason == ReasonOrganizationDigestAddress || o.SentAs == SentAsOrganizationAdmin:
+		return "an Organization admin"
+	case o.SentAs == SentAsTeamOwner:
+		return "a Team owner"
+	}
+	return "a Team owner or an Organization admin"
 }
 
 // Who a digest sent on demand goes to: everyone its scheduled one goes to,
@@ -194,6 +231,9 @@ type digestView struct {
 	// recorded before digests had one.
 	Attention *attentionView
 	Sections  []digestSectionView
+	// Note, if set, is a line after the sections, such as that links need
+	// a sign-in (signInNote).
+	Note string
 }
 
 // attentionView is the Needs attention section, laid out.
@@ -269,18 +309,19 @@ func (d DigestData) footerLink() buttonView {
 }
 
 // reason implements reasoner: the footer of a digest sent on demand says
-// so, and by whom. Sent only to its sender, it says only that they sent
-// it; sent to its recipients, it adds who sent it to why they're one.
-func (d DigestData) reason(base reasonView) reasonView {
+// so, and by whom (DigestOnDemand.sender). Sent only to its sender, it
+// says only that they sent it; sent to its recipients, it adds who sent it
+// to why they're one.
+func (d DigestData) reason(base reasonView, kind ReasonKind) reasonView {
 	switch {
 	case d.OnDemand == nil:
 		return base
 	case d.OnDemand.To == DigestToSelf:
 		return reasonView{Because: "because you sent this digest to yourself on demand"}
 	case base.Because == "":
-		return reasonView{Because: fmt.Sprintf("because %s sent this digest on demand", d.OnDemand.SentBy)}
+		return reasonView{Because: fmt.Sprintf("because %s sent this digest on demand", d.OnDemand.sender(kind))}
 	}
-	base.Because += fmt.Sprintf(", and %s sent this digest on demand", d.OnDemand.SentBy)
+	base.Because += fmt.Sprintf(", and %s sent this digest on demand", d.OnDemand.sender(kind))
 	return base
 }
 
@@ -359,6 +400,9 @@ func newDigestView(d DigestData) (digestView, error) {
 	preheader = append(preheader, "Since the last digest: "+cmp.Or(since.Counts, "nothing to report")+".",
 		"Coming up: "+cmp.Or(upcoming.Counts, "nothing")+".")
 	v.Preheader = strings.Join(preheader, " ")
+	if d.ToExtraAddresses {
+		v.Note = signInNote
+	}
 	return v, nil
 }
 

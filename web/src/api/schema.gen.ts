@@ -1268,7 +1268,9 @@ export interface paths {
          *     past week, counts what's due in the next 7 days, and is in the
          *     Organization's time zone. `recipients` sends it to every
          *     member who receives it, each their own as it would be due for them
-         *     now, which only Organization admins can. It doesn't change the
+         *     now, and to every extra address that gets it, each the version it
+         *     gets, for their shared schedule's period, which only Organization
+         *     admins can. It doesn't change the
          *     schedule: each next scheduled digest still goes out on time and
          *     covers everything since the last scheduled one. It sends even when
          *     there's nothing to report, and its footer says who sent it on
@@ -1276,14 +1278,123 @@ export interface paths {
          *     an Organization, and the Organization digest may go to all its
          *     recipients 3 times an hour; past either it answers 429 with
          *     `Retry-After`. 409 `no_email_address` means the Account has no
-         *     address to send it to, and `no_recipients` that no member receives
-         *     it.
+         *     address to send it to, and `no_recipients` that no member, and no
+         *     extra address, receives it.
          */
         post: operations["sendOrganizationDigest"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-digest/extra": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Organization digest's extra addresses
+         * @description Organization admins only; anyone else gets 403 `forbidden`, and
+         *     nobody else learns they exist. Extra addresses are mailboxes with no
+         *     Lookout Account, such as a distribution list, that get the
+         *     Organization digest: each the Member or the Admin version, on one
+         *     schedule they share, in the Organization's time zone.
+         */
+        get: operations["getOrganizationDigestExtra"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change when the Organization digest goes to its extra addresses
+         * @description Organization admins only; anyone else gets 403 `forbidden`. One
+         *     schedule for all the extra addresses, in the Organization's time
+         *     zone. Turning it on from off starts its next period now. A change
+         *     is audited; saving the same settings again records nothing.
+         */
+        put: operations["setOrganizationDigestExtraSchedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an extra address to the Organization digest
+         * @description Organization admins only; anyone else gets 403 `forbidden`. It
+         *     gets the `version` of the Organization digest: `member`, what an
+         *     Organization member's says, or `admin`, which adds the problems
+         *     with the Organization's connections and links only Organization
+         *     admins can open. Lookout emails it once now, to say it was added,
+         *     what it gets and who can remove it, unless it emailed it that in
+         *     the last 24 hours (`noticeSent`). The first address added, or the
+         *     first after the last was removed, starts their schedule now. It's
+         *     audited.
+         *
+         *     It's refused as an extra address on a Team is, in the same order:
+         *     400 `invalid_address`; 429 `rate_limited`, with `Retry-After`, at
+         *     20 extra addresses added in this Organization in the last hour, to
+         *     Teams and the Organization digest together; 409 `already_listed`;
+         *     409 `limit_reached` at 20; 409 `no_mail_connection`; 400
+         *     `domain_not_allowed`; 409 `is_organization_member`.
+         */
+        post: operations["addOrganizationDigestExtraAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an extra address from the Organization digest
+         * @description Organization admins only; anyone else gets 403 `forbidden`. It
+         *     gets nothing more at once. It's audited.
+         */
+        delete: operations["removeOrganizationDigestExtraAddress"];
+        options?: never;
+        head?: never;
+        /**
+         * Choose which version of the Organization digest an extra address gets
+         * @description Organization admins only; anyone else gets 403 `forbidden`. It
+         *     gets the new version from its next digest. A change is audited;
+         *     saving the same again records nothing.
+         */
+        patch: operations["setOrganizationDigestExtraAddress"];
         trace?: never;
     };
     "/api/v1/orgs/{orgSlug}/entra-tenants": {
@@ -3096,10 +3207,84 @@ export interface components {
             nextDigestAt: string | null;
             /**
              * @description For an Organization admin, who can send it now to all of them,
-             *     how many members receive the Organization digest. Null for
+             *     how many recipients receive the Organization digest: the
+             *     members who turned it on, and `extraAddresses`. Null for
              *     everyone else.
              */
             recipients: number | null;
+            /**
+             * @description For an Organization admin, how many of the Organization
+             *     digest's extra addresses get it: those in the domain of the
+             *     Mail connection's sender mailbox, while their schedule is on.
+             *     Null for everyone else, who never see extra addresses.
+             */
+            extraAddresses: number | null;
+        };
+        /**
+         * @description Which Organization digest an extra address gets: `member`, what an
+         *     Organization member's says, or `admin`, which adds the problems with
+         *     the Organization's Entra connections and Mail connection, and links
+         *     that only Organization admins can open.
+         * @enum {string}
+         */
+        OrganizationDigestExtraVersion: "member" | "admin";
+        /** @description The one schedule the Organization digest's extra addresses share. */
+        OrganizationDigestExtraSchedule: {
+            cadence: components["schemas"]["DigestCadence"];
+            time: components["schemas"]["TimeOfDay"];
+            weekday: components["schemas"]["DigestWeekday"];
+            timeZone: components["schemas"]["TimeZoneName"];
+            /**
+             * Format: date-time
+             * @description When the next digest to them is due, or null while it's off or there are no extra addresses.
+             */
+            nextDigestAt: string | null;
+        };
+        /** @description The Organization digest's extra addresses, for Organization admins. */
+        OrganizationDigestExtra: {
+            schedule: components["schemas"]["OrganizationDigestExtraSchedule"];
+            /** @description By address. */
+            addresses: components["schemas"]["OrganizationDigestExtraAddress"][];
+            /** @description How many extra addresses the Organization digest may have. */
+            limit: number;
+            /**
+             * @description The only domain extra addresses may be in: the Mail connection's
+             *     sender mailbox's. null while the Organization has no Mail
+             *     connection, when none may be added.
+             */
+            domain: string | null;
+        };
+        /** @description An extra address on the Organization digest, for a mailbox with no Lookout Account. */
+        OrganizationDigestExtraAddress: {
+            /** Format: uuid */
+            id: string;
+            /** @description As it was added. Lookout compares it ignoring case. */
+            address: string;
+            version: components["schemas"]["OrganizationDigestExtraVersion"];
+            /** Format: date-time */
+            addedAt: string;
+            /** @description The last email Lookout sent, or tried to send, to it as one of the Organization digest's extra addresses, or null if none yet. */
+            lastDelivery: components["schemas"]["ExtraAddressDelivery"] | null;
+            /**
+             * @description Why it gets nothing, if it doesn't. `domain`: it isn't in the
+             *     domain of the Mail connection's sender mailbox, or there's no
+             *     Mail connection. Left out otherwise.
+             * @enum {string}
+             */
+            blocked?: "domain";
+        };
+        AddOrganizationDigestExtraAddressRequest: {
+            /** @description One bare email address, such as it-leadership@contoso.example. */
+            address: string;
+            version: components["schemas"]["OrganizationDigestExtraVersion"];
+        };
+        SetOrganizationDigestExtraAddressRequest: {
+            version: components["schemas"]["OrganizationDigestExtraVersion"];
+        };
+        OrganizationDigestExtraAddressAdded: {
+            extraAddress: components["schemas"]["OrganizationDigestExtraAddress"];
+            /** @description Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that, from a Team or the Organization digest, in the last 24 hours. */
+            noticeSent: boolean;
         };
         /**
          * @description Who a digest sent now goes to: `recipients`, everyone the scheduled
@@ -3113,7 +3298,7 @@ export interface components {
         /** @description A digest sent now, on its way. */
         DigestSent: {
             to: components["schemas"]["DigestAudience"];
-            /** @description How many recipients it's going to. For a Team digest that counts its extra addresses, each one recipient however many people read it. */
+            /** @description How many recipients it's going to, counting extra addresses, each one recipient however many people read it. */
             recipients: number;
         };
         SetOrganizationDigestRequest: {
@@ -4196,7 +4381,8 @@ export interface components {
              *     `team_owner`: a Team member, or Team owner, of the Team the event
              *     names. `team_recipient`: an extra address in a Rotation
              *     binding's Recipients. `team_address`: one of the Team's own
-             *     extra addresses. `subscription`: one of their own
+             *     extra addresses. `organization_digest_address`: one of the
+             *     Organization digest's extra addresses. `subscription`: one of their own
              *     Subscriptions, or, for an email sent before Teams stopped having
              *     Subscriptions, perhaps a Team's; which, and what it matches,
              *     isn't said, since a Subscription's rules belong to its owner.
@@ -4209,7 +4395,7 @@ export interface components {
              *     that was still unsent when Teams stopped having them.
              * @enum {string|null}
              */
-            reason: "team_member" | "team_owner" | "team_recipient" | "team_address" | "subscription" | "organization_admin" | "organization_digest" | "invitee" | "requester" | "test" | null;
+            reason: "team_member" | "team_owner" | "team_recipient" | "team_address" | "subscription" | "organization_admin" | "organization_digest" | "organization_digest_address" | "invitee" | "requester" | "test" | null;
             /** @description Empty if Lookout couldn't render the email. */
             subject: string;
             /**
@@ -6211,6 +6397,158 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getOrganizationDigestExtra: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Organization digest's extra addresses and their schedule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDigestExtra"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setOrganizationDigestExtraSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTeamDigestRequest"];
+            };
+        };
+        responses: {
+            /** @description The schedule, as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDigestExtraSchedule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    addOrganizationDigestExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddOrganizationDigestExtraAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description Added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDigestExtraAddressAdded"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    removeOrganizationDigestExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                addressId: components["parameters"]["ExtraAddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setOrganizationDigestExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                addressId: components["parameters"]["ExtraAddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrganizationDigestExtraAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description The extra address, as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDigestExtraAddress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listEntraTenants: {
