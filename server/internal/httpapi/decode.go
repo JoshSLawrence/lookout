@@ -1,13 +1,17 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 
 	"github.com/oapi-codegen/runtime"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 )
 
 // strictJSON is the JSON codec the generated handlers decode request bodies
@@ -15,7 +19,8 @@ import (
 // false, so a body with a field the schema doesn't name is rejected with a
 // 400 rather than having that field silently ignored, which would let a
 // misspelt field look like it had been applied. So is a body with anything
-// but white space after its JSON value.
+// but white space after its JSON value, and one that leaves out a field
+// presenceRequired lists.
 //
 // Only UnmarshalRead, which decodes whole request bodies, is strict.
 // Unmarshal stays encoding/json's, because the generated union and
@@ -40,25 +45,66 @@ func (strictJSON) MarshalWrite(w io.Writer, v any) error {
 
 func (strictJSON) UnmarshalRead(r io.Reader, v any) error {
 	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		// encoding/json reports an unknown field only with this text.
-		if strings.HasPrefix(err.Error(), "json: unknown field ") {
-			return errUnknownField
-		}
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
 		return err
 	}
 	// Decode stops after the first value, so read on to the end. A read
 	// error, such as a body over a size limit, is passed on, wrapped, for
 	// the caller to recognize.
 	_, err := dec.Token()
-	if errors.Is(err, io.EOF) {
+	if !errors.Is(err, io.EOF) {
+		if _, syntax := errors.AsType[*json.SyntaxError](err); err == nil || syntax {
+			return errTrailingData
+		}
+		return fmt.Errorf("read the body after the JSON value: %w", err)
+	}
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	if err := strict.Decode(v); err != nil {
+		// encoding/json reports an unknown field only with this text.
+		if strings.HasPrefix(err.Error(), "json: unknown field ") {
+			return errUnknownField
+		}
+		return err
+	}
+	return requirePresent(raw, v)
+}
+
+// presenceRequired are the request bodies whose required fields encoding/json
+// can't tell apart from their zero values, by the fields each must name.
+// The generated types hold a plain bool for a required boolean, so a body
+// that left one out would otherwise mean false: {"digest": true} would turn
+// off Routine updates and Needs attention.
+var presenceRequired = map[reflect.Type][]string{
+	reflect.TypeFor[api.TeamEmailReceives](): {"digest", "routine", "attention"},
+}
+
+// requirePresent fails if raw, the body decoded into v, leaves out a field
+// presenceRequired says v's type must name.
+func requirePresent(raw json.RawMessage, v any) error {
+	t := reflect.TypeOf(v)
+	if t == nil || t.Kind() != reflect.Pointer {
 		return nil
 	}
-	if _, syntax := errors.AsType[*json.SyntaxError](err); err == nil || syntax {
-		return errTrailingData
+	fields := presenceRequired[t.Elem()]
+	if len(fields) == 0 {
+		return nil
 	}
-	return fmt.Errorf("read the body after the JSON value: %w", err)
+	var present map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &present); err != nil {
+		return err
+	}
+	var missing []string
+	for _, f := range fields {
+		if _, ok := present[f]; !ok {
+			missing = append(missing, f)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the body leaves out %s: send each of %s, as true or false", strings.Join(missing, ", "), strings.Join(fields, ", "))
+	}
+	return nil
 }
 
 // The codec is process-wide in the runtime package. Setting it here, during

@@ -151,8 +151,9 @@ func myTeam(r dbq.ListMyTeamEmailRow) MyTeam {
 // SetMine changes which groups of a Team's email the member in m gets. Only
 // the Team's own members can, each for themselves: anyone else gets
 // ErrNotOnTeam. A Team owner who turns Needs attention off gets
-// ErrTeamOwnerAlwaysReceives, and nothing changes. Each group that
-// changes is audited; saving the same choices again records nothing.
+// ErrTeamOwnerAlwaysReceives, and nothing changes; their attention: true
+// leaves Needs attention alone. Each group that changes is audited; saving
+// the same choices again records nothing.
 func (s *Service) SetMine(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, want Receives) (MyTeam, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -176,15 +177,18 @@ func (s *Service) SetMine(ctx context.Context, m tenancy.Membership, teamID uuid
 	if err != nil {
 		return MyTeam{}, err
 	}
-	// The stored choice, not the effective one: a Team owner's Needs
-	// attention row, from when they were a Team member, is theirs to
-	// clear by sending attention: true.
 	stored := Receives{Digest: !before.DigestOff, Routine: !before.RoutineOff, Attention: !before.AttentionOff}
 	actor := audit.Account(m.AccountID, audit.RoleTeamMember)
 	if role == tenancy.TeamRoleOwner {
 		actor = audit.Account(m.AccountID, audit.RoleTeamOwner)
 	}
 	for _, g := range notify.Groups {
+		// A Team owner's Needs attention is locked on, so their
+		// attention: true changes nothing: a row from when they were a
+		// Team member stays, and applies again if they go back to one.
+		if g == notify.GroupAttention && role == tenancy.TeamRoleOwner {
+			continue
+		}
 		receiving := want.Of(g)
 		if stored.Of(g) == receiving {
 			continue

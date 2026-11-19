@@ -1389,7 +1389,10 @@ paths:
         Organization admins included, gets 403 `not_team_member`. `false`
         turns a group off (an Opt-out), and `true` turns it on again. A
         Team owner always gets Needs attention: sending `attention: false`
-        as one gets 409 `team_owner_always_receives` and changes nothing.
+        as one gets 409 `team_owner_always_receives` and changes nothing,
+        and `attention: true` leaves a choice they made as a Team member
+        in place, to apply again if they become one. A body that leaves out
+        any of the three gets 400.
         An Opt-out stops only the Team's own paths to you: its members, and
         a Rotation binding's extra address that is your own. It never stops
         your own Subscriptions, email to you as an Organization admin,

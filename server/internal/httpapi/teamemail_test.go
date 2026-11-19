@@ -154,6 +154,17 @@ func TestMyTeamEmail(t *testing.T) {
 	if got := h.myTeamEmail(o.dana, payments); got.Receives != receives(false, true, true) || !slices.Equal(got.Locked, []api.TeamEmailGroup{api.Attention}) {
 		t.Errorf("Dana as Team owner: %+v", got)
 	}
+	// As a Team owner she saves her choices with Needs attention on, as
+	// it's locked: that changes nothing, and records nothing.
+	entries := len(h.optOutEntries(payments, o.dana.accountID))
+	wantStatus(t, h.setMyTeamEmail(o.dana, payments, false, true, true), http.StatusOK)
+	if got := h.optOutEntries(payments, o.dana.accountID); len(got) != entries {
+		t.Errorf("a Team owner's locked Needs attention was audited: %v", got[entries:])
+	}
+	if n := h.count(`SELECT count(*) FROM team_email_opt_outs WHERE account_id = $1 AND team_id = $2 AND email_group = 'attention'`,
+		o.dana.accountID, payments); n != 1 {
+		t.Errorf("Dana's Needs attention row is gone after she saved as a Team owner")
+	}
 	wantStatus(t, h.setTeamRole(o.blake, "contoso", payments, o.dana.accountID, api.TeamRoleMember, nil), http.StatusOK)
 	if got := h.myTeamEmail(o.dana, payments); got.Receives != receives(false, true, false) || len(got.Locked) != 0 {
 		t.Errorf("Dana as Team member again: %+v", got)
@@ -168,6 +179,40 @@ func TestMyTeamEmail(t *testing.T) {
 	o.addDana()
 	if got := h.myTeamEmail(o.dana, payments).Receives; got != receives(true, true, true) {
 		t.Errorf("Dana rejoined Payments: %+v", got)
+	}
+}
+
+// TestMyTeamEmailNeedsEveryGroup: a body that leaves out a group is
+// refused, naming what's missing, rather than turning it off.
+func TestMyTeamEmailNeedsEveryGroup(t *testing.T) {
+	// The bodies don't match openapi.yaml, so the harness mustn't refuse
+	// them first.
+	h := newHarness(t, harnessOptions{invalidRequests: true})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	payments := h.createTeam(avery, "contoso", "Payments").Id
+	for body, missing := range map[string]string{
+		`{"digest": false}`:                    "routine, attention",
+		`{"digest": false, "attention": true}`: "routine",
+		`{}`:                                   "digest, routine, attention",
+	} {
+		res := h.call(avery, http.MethodPut, teamEmailOf(payments)+"/me", json.RawMessage(body))
+		wantError(t, res, http.StatusBadRequest, "bad_request")
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+":") {
+			t.Errorf("%s: message %q doesn't name %s", body, msg, missing)
+		}
+	}
+	if n := h.count(`SELECT count(*) FROM team_email_opt_outs`); n != 0 {
+		t.Errorf("a refused body wrote %d Opt-outs", n)
+	}
+	if got := h.myTeamEmail(avery, payments).Receives; got != receives(true, true, true) {
+		t.Errorf("after refused bodies: %+v", got)
+	}
+	// With all three, it's saved.
+	wantStatus(t, h.call(avery, http.MethodPut, teamEmailOf(payments)+"/me",
+		json.RawMessage(`{"digest": false, "routine": true, "attention": true}`)), http.StatusOK)
+	if got := h.myTeamEmail(avery, payments).Receives; got != receives(false, true, true) {
+		t.Errorf("after a whole body: %+v", got)
 	}
 }
 
