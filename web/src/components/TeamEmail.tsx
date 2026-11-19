@@ -5,6 +5,7 @@ import { Fragment, useState } from "react";
 
 import {
   ApiError,
+  type ExtraAddressAllowedDomains,
   type MyTeamEmail,
   type MyTeamEmailList,
   type TeamEmail,
@@ -21,6 +22,13 @@ import {
   setTeamExtraAddress,
   teamEmailQuery,
 } from "../api/queries";
+import {
+  allowedHelp,
+  blockedNote,
+  domainProblem,
+  noDomainsNote,
+  noneAllowed,
+} from "../extraAddresses";
 import {
   describeDigestSchedule,
   teamEmailGroupKinds,
@@ -344,7 +352,7 @@ export function TeamEmailCard({
           teamName={teamName}
           addresses={e.extraAddresses}
           limit={e.extraAddressLimit ?? 20}
-          domain={e.extraAddressDomain ?? null}
+          allowed={e.allowedDomains ?? { anyDomain: false, domains: [] }}
         />
       )}
     </Card>
@@ -505,15 +513,15 @@ function ExtraAddresses({
   teamName,
   addresses,
   limit,
-  domain,
+  allowed,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
   addresses: TeamExtraAddress[];
   limit: number;
-  /** The only domain they may be in, or null while there's no Mail connection. */
-  domain: string | null;
+  /** The domains they may be in. */
+  allowed: ExtraAddressAllowedDomains;
 }) {
   return (
     <section
@@ -537,7 +545,7 @@ function ExtraAddresses({
           orgSlug={orgSlug}
           teamId={teamId}
           teamName={teamName}
-          domain={domain}
+          allowed={allowed}
           full={addresses.length >= limit}
         />
       </div>
@@ -568,7 +576,6 @@ function ExtraAddresses({
                 teamId={teamId}
                 teamName={teamName}
                 address={a}
-                domain={domain}
               />
             ))}
           </ul>
@@ -579,13 +586,7 @@ function ExtraAddresses({
 }
 
 /** What an extra address gets, or why it gets nothing, and its last email. */
-function ExtraAddressStatus({
-  address,
-  domain,
-}: {
-  address: TeamExtraAddress;
-  domain: string | null;
-}) {
+function ExtraAddressStatus({ address }: { address: TeamExtraAddress }) {
   if (address.blocked === "member") {
     return (
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-fg-2">
@@ -598,9 +599,7 @@ function ExtraAddressStatus({
     return (
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-fg-2">
         <Pill tone="danger">Blocked: domain not allowed</Pill>
-        {domain === null
-          ? "Gets nothing until an Organization admin sets up the Mail connection."
-          : `Gets nothing: extra addresses must be at ${domain}.`}
+        {blockedNote}
       </p>
     );
   }
@@ -637,13 +636,11 @@ function ExtraAddressRow({
   teamId,
   teamName,
   address,
-  domain,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
   address: TeamExtraAddress;
-  domain: string | null;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -713,7 +710,7 @@ function ExtraAddressRow({
           <span className="text-[13.5px] font-semibold [overflow-wrap:break-word]">
             <AddressText address={label} />
           </span>
-          <ExtraAddressStatus address={address} domain={domain} />
+          <ExtraAddressStatus address={address} />
         </div>
         {groups.map((g) => (
           <div
@@ -771,13 +768,13 @@ function AddExtraAddress({
   orgSlug,
   teamId,
   teamName,
-  domain,
+  allowed,
   full,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
-  domain: string | null;
+  allowed: ExtraAddressAllowedDomains;
   /** Whether the Team has as many as it may. */
   full: boolean;
 }) {
@@ -826,7 +823,12 @@ function AddExtraAddress({
         setOpen(o);
       }}
       trigger={
-        <Button size="sm" icon={Plus} disabled={full || domain === null}>
+        <Button
+          size="sm"
+          icon={Plus}
+          disabled={full || noneAllowed(allowed)}
+          title={noneAllowed(allowed) ? noDomainsNote : undefined}
+        >
           Add an address
         </Button>
       }
@@ -840,10 +842,9 @@ function AddExtraAddress({
             setProblem("Enter one email address, such as it-team@contoso.example.");
             return;
           }
-          if (domain !== null && a.slice(a.lastIndexOf("@") + 1).toLowerCase() !== domain) {
-            setProblem(
-              `Use an address at ${domain}, the domain Lookout sends from, such as a distribution list there.`,
-            );
+          const outside = domainProblem(allowed, a);
+          if (outside) {
+            setProblem(outside);
             return;
           }
           setProblem(undefined);
@@ -862,22 +863,14 @@ function AddExtraAddress({
       }
     >
       <div className="flex flex-col gap-4">
-        <Field
-          label="Email address"
-          help={
-            domain === null
-              ? undefined
-              : `Must be at ${domain}, the domain of the Mail connection’s sender mailbox.`
-          }
-          error={fieldError}
-        >
+        <Field label="Email address" help={allowedHelp(allowed)} error={fieldError}>
           <Input
             // Not type=email: the browser would refuse some addresses before
             // the dialog could say why, in its own words.
             inputMode="email"
             autoComplete="off"
             spellCheck={false}
-            placeholder={domain === null ? "it-team@contoso.example" : `it-team@${domain}`}
+            placeholder={`it-team@${allowed.domains.at(0) ?? "contoso.example"}`}
             value={address}
             onChange={(e) => {
               setAddress(e.target.value);

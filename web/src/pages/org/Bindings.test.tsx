@@ -113,6 +113,7 @@ const binding: RotationBinding = {
   },
   invalidReason: null,
   extraRecipients: [],
+  blockedExtraRecipients: [],
   state: "active",
   failingSince: null,
   brokenAt: null,
@@ -199,7 +200,7 @@ describe("creating a Rotation binding", () => {
     expect(field("Key Vault secret name")).toHaveValue("contoso-payroll-api-client-secret");
     expect(field("Heads-up offset (days)")).toHaveValue("45");
     expect(field("Rotation threshold (days)")).toHaveValue("30");
-    expect(field("Extra recipients")).toHaveValue("oncall@contoso.example");
+    expect(field("Extra addresses")).toHaveValue("oncall@contoso.example");
 
     // Inline validation, with the same rules as the API.
     await userEvent.clear(field("Rotation threshold (days)"));
@@ -349,6 +350,68 @@ describe("a Rotation binding", () => {
     expect(await within(card).findByRole("status")).toHaveTextContent("Rotation queued.");
     expect(confirm).not.toBeInTheDocument();
     expect(forced).toEqual([binding.id]);
+  });
+
+  it("marks an extra address outside the allowed domains Blocked", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          bindings: [
+            {
+              ...binding,
+              extraRecipients: ["oncall@contoso.example", "vendor@fabrikam.example"],
+              blockedExtraRecipients: ["vendor@fabrikam.example"],
+            },
+          ],
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const card = await screen.findByRole("listitem", {
+      name: "Rotation binding contoso-payroll-api-client-secret",
+    });
+    const list = within(card).getByRole("list", {
+      name: "Extra addresses of contoso-payroll-api-client-secret",
+    });
+    expect(
+      within(list).getByRole("listitem", { name: "oncall@contoso.example" }),
+    ).not.toHaveTextContent("Blocked");
+    expect(
+      within(list).getByRole("listitem", { name: "vendor@fabrikam.example" }),
+    ).toHaveTextContent("vendor@fabrikam.exampleBlocked: domain not allowed");
+    expect(card).toHaveTextContent(/Gets nothing: its domain isn’t one of the allowed domains/);
+  });
+
+  it("shows the server's refusal of an extra address under its field", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail()),
+      handlers.createRotationBindingFails(
+        400,
+        "domain_not_allowed",
+        "fabrikam.example isn't an allowed domain for Contoso. Ask an Organization admin to add it under Administration › Email.",
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    const field = within(form).getByRole("textbox", { name: "Extra addresses" });
+    await userEvent.type(field, "vendor@fabrikam.example");
+    const create = within(form).getByRole("button", { name: "Create and rotate" });
+    await userEvent.click(create);
+    await waitFor(() => {
+      expect(field).toHaveAccessibleDescription(/fabrikam\.example isn't an allowed domain/);
+    });
+    expect(create).toBeDisabled();
+    // Changing the addresses clears it.
+    await userEvent.clear(field);
+    expect(field).not.toHaveAccessibleDescription(/allowed domain for Contoso/);
+    expect(create).toBeEnabled();
   });
 
   it("says when it's failing, and offers nothing to change to those who can't", async () => {
@@ -901,7 +964,7 @@ describe("the app registration default", () => {
     expect(form).not.toHaveTextContent("Leave it at");
 
     await userEvent.type(field("Default vault URI"), "https://contoso-payments.vault.azure.net/");
-    await userEvent.type(field("Default extra recipients"), "oncall@contoso.example");
+    await userEvent.type(field("Default extra addresses"), "oncall@contoso.example");
     const save = within(form).getByRole("button", { name: "Save the app registration default" });
     expect(save).toBeEnabled();
     await userEvent.click(save);

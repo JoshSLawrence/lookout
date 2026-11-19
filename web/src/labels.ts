@@ -269,6 +269,7 @@ const auditActionLabels: Record<string, string> = {
   "organization.digest_extra_address_removed": "Organization digest extra address removed",
   "organization.digest_extra_schedule_changed":
     "Organization digest extra addresses' schedule changed",
+  "organization.extra_address_settings_changed": "Allowed domains changed",
   "app_registration.dropped": "App registration dropped",
   "note.edited": "Note edited",
   "app_registration.claimed": "Claimed",
@@ -279,6 +280,7 @@ const auditActionLabels: Record<string, string> = {
   "claim_request.cancelled": "Claim request cancelled",
   "rotation_binding.created": "Rotation binding created",
   "rotation_binding.updated": "Rotation binding changed",
+  "rotation_binding.extra_address_added": "Rotation binding extra address added",
   "rotation_binding.rotation_forced": "Rotation forced",
   "rotation_binding.rotated": "Rotated",
   "rotation_binding.rotation_failed": "Rotation failed",
@@ -338,6 +340,45 @@ function describeReceives(receives: unknown): string {
 function text(details: Record<string, unknown>, key: string): string {
   const v = details[key];
   return typeof v === "string" ? v : "";
+}
+
+/**
+ * Describes a change to the Allowed domains and the Notification contact:
+ * "Allowed fabrikam.example, and removed tailspin.example, blocking 2
+ * extra addresses".
+ */
+function describeExtraAddressSettingsChange(d: Record<string, unknown>): string {
+  const side = (v: unknown) => {
+    const o = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+    const domains = Array.isArray(o.domains)
+      ? o.domains.filter((x): x is string => typeof x === "string")
+      : [];
+    return {
+      any: o.anyDomain === true,
+      domains,
+      contact: typeof o.notificationContact === "string" ? o.notificationContact : "",
+    };
+  };
+  const from = side(d.from);
+  const to = side(d.to);
+  const parts: string[] = [];
+  const added = to.domains.filter((x) => !from.domains.includes(x));
+  const removed = from.domains.filter((x) => !to.domains.includes(x));
+  if (added.length > 0) parts.push(`allowed ${added.join(", ")}`);
+  if (removed.length > 0) parts.push(`removed ${removed.join(", ")}`);
+  if (from.any !== to.any) parts.push(to.any ? "allowed any domain" : "turned off Any domain");
+  if (from.contact !== to.contact) {
+    parts.push(
+      to.contact === ""
+        ? "removed the Notification contact"
+        : `set the Notification contact to ${to.contact}`,
+    );
+  }
+  const what = parts.length > 0 ? parts.join(", and ") : "changed the allowed domains";
+  const sentence = what.charAt(0).toUpperCase() + what.slice(1);
+  const blocked = typeof d.blocked === "number" ? d.blocked : 0;
+  if (blocked === 0) return sentence;
+  return `${sentence}, blocking ${String(blocked)} extra ${blocked === 1 ? "address" : "addresses"}`;
 }
 
 /** Describes an audit entry in a sentence, from its action and details. */
@@ -437,6 +478,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Removed ${text(d, "address")} from the Organization digest`;
     case "organization.digest_extra_schedule_changed":
       return `Set the Organization digest to extra addresses to ${describeDigest(d.to)}`;
+    case "organization.extra_address_settings_changed":
+      return describeExtraAddressSettingsChange(d);
     case "note.edited":
       if (text(d, "bindingId")) {
         return `Edited the Note on the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
@@ -470,6 +513,8 @@ export function describeAuditEntry(e: AuditEntry): string {
         : `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}`;
     case "rotation_binding.updated":
       return `Changed the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
+    case "rotation_binding.extra_address_added":
+      return `Added ${text(d, "address")} to the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
     case "rotation_binding.rotation_forced":
       return `Forced a rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}`;
     case "rotation_binding.rotated":

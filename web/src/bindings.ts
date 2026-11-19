@@ -61,7 +61,7 @@ export function vaultUriProblem(uri: string): string | undefined {
 }
 
 /**
- * Splits what people type as extra recipients, one per line or separated
+ * Splits what people type as extra addresses, one per line or separated
  * by commas, into addresses.
  */
 export function parseRecipients(text: string): string[] {
@@ -71,10 +71,21 @@ export function parseRecipients(text: string): string[] {
     .filter((s) => s !== "");
 }
 
-/** Why the extra recipients won't do, or undefined if they will. */
+/**
+ * The error codes about a binding's, or an app registration default's,
+ * extra addresses, which their field shows.
+ */
+export const extraAddressCodes = [
+  "invalid_extra_recipients",
+  "domain_not_allowed",
+  "is_organization_member",
+  "no_allowed_domains",
+];
+
+/** Why the extra addresses won't do, or undefined if they will. */
 export function recipientsProblem(addresses: string[]): string | undefined {
   const bad = addresses.find((a) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a));
   if (bad !== undefined) return `“${bad}” isn’t an email address, such as someone@contoso.example.`;
-  if (addresses.length > 20) return "Name at most 20 extra recipients.";
+  if (addresses.length > 20) return "Name at most 20 extra addresses.";
   return undefined;
 }

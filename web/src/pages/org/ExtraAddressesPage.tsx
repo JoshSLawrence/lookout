@@ -37,7 +37,15 @@ import {
   useToast,
 } from "../../components/ui";
 import { sameSchedule, type Schedule } from "../../digests";
+import {
+  allowedHelp,
+  blockedNote,
+  domainProblem,
+  noDomainsNote,
+  noneAllowed,
+} from "../../extraAddresses";
 import { describeDigestSchedule } from "../../labels";
+import { ExtraAddressSettingsCards } from "./ExtraAddressSettings";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** What each version of the Organization digest is, as the tab names it. */
@@ -65,68 +73,73 @@ const head = [
 /**
  * The Email page's Extra addresses tab, for Organization admins only: the
  * mailboxes with no Lookout Account that get the Organization digest, each
- * the Member or the Admin version, and the one schedule they share. The
- * Email page shows it to Organization admins only, and the server refuses
- * anyone else.
+ * the Member or the Admin version, and the one schedule they share; and
+ * the Allowed domains every extra address must be in, and the Notification
+ * contact (ExtraAddressSettingsCards). The Email page shows it to
+ * Organization admins only, and the server refuses anyone else.
  */
 export function ExtraAddressesPage() {
   const orgSlug = useOrgSlug();
   const extra = useQuery(organizationDigestExtraQuery(orgSlug));
   const x = extra.data;
   return (
-    <Card
-      region
-      title="Organization digest"
-      pills={x && <CadencePill cadence={x.schedule.cadence} />}
-      actions={x && <EditSchedule orgSlug={orgSlug} saved={x} />}
-      description={
-        <>
-          Send the Organization digest to mailboxes with no Lookout Account, such as a distribution
-          list or a shared mailbox. They share one schedule, in the Organization’s time zone
-          {x ? `: ${describeDigestSchedule(x.schedule)}` : "."}
-          {x?.schedule.nextDigestAt && (
-            <>
-              {" "}
-              Next: <Time at={x.schedule.nextDigestAt} timeZone={x.schedule.timeZone} />.
-            </>
-          )}
-        </>
-      }
-      footer={
-        x && (
+    <div className="flex flex-col gap-5">
+      <Card
+        region
+        title="Organization digest"
+        pills={x && <CadencePill cadence={x.schedule.cadence} />}
+        actions={x && <EditSchedule orgSlug={orgSlug} saved={x} />}
+        description={
           <>
-            <AddAddress orgSlug={orgSlug} extra={x} />
-            <span className="text-xs text-fg-2">
-              <span className="tabular-nums">
-                {x.addresses.length} of {x.limit}
-              </span>
-              . The Admin version adds connection problems and links only Organization admins can
-              open.
-            </span>
+            Send the Organization digest to mailboxes with no Lookout Account, such as a
+            distribution list or a shared mailbox. They share one schedule, in the Organization’s
+            time zone
+            {x ? `: ${describeDigestSchedule(x.schedule)}` : "."}
+            {x?.schedule.nextDigestAt && (
+              <>
+                {" "}
+                Next: <Time at={x.schedule.nextDigestAt} timeZone={x.schedule.timeZone} />.
+              </>
+            )}
           </>
-        )
-      }
-    >
-      <ErrorAlert error={extra.error} />
-      {extra.isPending && (
-        <Table head={head} label="Extra addresses">
-          <SkeletonRows columns={head.length} />
-        </Table>
-      )}
-      {x?.addresses.length === 0 && (
-        <p className="text-sm text-fg-2">
-          No extra addresses yet. Members who sign in turn the Organization digest on for
-          themselves, on their Notifications page.
-        </p>
-      )}
-      {x && x.addresses.length > 0 && (
-        <Table head={head} label="Extra addresses">
-          {x.addresses.map((a) => (
-            <AddressRow key={a.id} orgSlug={orgSlug} address={a} domain={x.domain} />
-          ))}
-        </Table>
-      )}
-    </Card>
+        }
+        footer={
+          x && (
+            <>
+              <AddAddress orgSlug={orgSlug} extra={x} />
+              <span className="text-xs text-fg-2">
+                <span className="tabular-nums">
+                  {x.addresses.length} of {x.limit}
+                </span>
+                . The Admin version adds connection problems and links only Organization admins can
+                open.
+              </span>
+            </>
+          )
+        }
+      >
+        <ErrorAlert error={extra.error} />
+        {extra.isPending && (
+          <Table head={head} label="Extra addresses">
+            <SkeletonRows columns={head.length} />
+          </Table>
+        )}
+        {x?.addresses.length === 0 && (
+          <p className="text-sm text-fg-2">
+            No extra addresses yet. Members who sign in turn the Organization digest on for
+            themselves, on their Notifications page.
+          </p>
+        )}
+        {x && x.addresses.length > 0 && (
+          <Table head={head} label="Extra addresses">
+            {x.addresses.map((a) => (
+              <AddressRow key={a.id} orgSlug={orgSlug} address={a} />
+            ))}
+          </Table>
+        )}
+      </Card>
+      <ExtraAddressSettingsCards orgSlug={orgSlug} />
+    </div>
   );
 }
 
@@ -201,22 +214,12 @@ function EditSchedule({ orgSlug, saved }: { orgSlug: string; saved: Organization
 }
 
 /** When Lookout last emailed an address, or why it gets nothing. */
-function LastSent({
-  address,
-  domain,
-}: {
-  address: OrganizationDigestExtraAddress;
-  domain: string | null;
-}) {
+function LastSent({ address }: { address: OrganizationDigestExtraAddress }) {
   if (address.blocked === "domain") {
     return (
       <span className="flex flex-col items-start gap-1">
         <Pill tone="danger">Blocked: domain not allowed</Pill>
-        <span className="text-xs text-fg-2">
-          {domain === null
-            ? "Gets nothing until the Mail connection is set up."
-            : `Gets nothing: extra addresses must be at ${domain}.`}
-        </span>
+        <span className="text-xs whitespace-normal text-fg-2">{blockedNote}</span>
       </span>
     );
   }
@@ -237,11 +240,9 @@ function LastSent({
 function AddressRow({
   orgSlug,
   address,
-  domain,
 }: {
   orgSlug: string;
   address: OrganizationDigestExtraAddress;
-  domain: string | null;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -308,7 +309,9 @@ function AddressRow({
             ref={versionSelect}
             aria-label={`Version for ${label}`}
             value={change.isPending ? change.variables : address.version}
-            disabled={change.isPending || remove.isPending}
+            // A blocked address gets nothing, so which version is moot until
+            // its domain is allowed again.
+            disabled={address.blocked !== undefined || change.isPending || remove.isPending}
             onChange={(e) => {
               const v = e.target.value as OrganizationDigestExtraVersion;
               if (v === "admin") {
@@ -351,7 +354,7 @@ function AddressRow({
           >
             <Callout tone="warning">{adminWarning}</Callout>
           </Dialog>
-          <LastSent address={address} domain={domain} />
+          <LastSent address={address} />
         </Cell>
         <Cell className="text-right whitespace-nowrap">
           <ConfirmDialog
@@ -389,7 +392,7 @@ function AddAddress({ orgSlug, extra }: { orgSlug: string; extra: OrganizationDi
   const queryClient = useQueryClient();
   const toast = useToast();
   const group = useId();
-  const { domain } = extra;
+  const allowed = extra.allowedDomains;
   const [open, setOpen] = useState(false);
   const [address, setAddress] = useState("");
   const [version, setVersion] = useState<OrganizationDigestExtraVersion>("member");
@@ -436,7 +439,8 @@ function AddAddress({ orgSlug, extra }: { orgSlug: string; extra: OrganizationDi
         <Button
           size="sm"
           icon={Plus}
-          disabled={extra.addresses.length >= extra.limit || domain === null}
+          disabled={extra.addresses.length >= extra.limit || noneAllowed(allowed)}
+          title={noneAllowed(allowed) ? noDomainsNote : undefined}
         >
           Add an address
         </Button>
@@ -451,10 +455,9 @@ function AddAddress({ orgSlug, extra }: { orgSlug: string; extra: OrganizationDi
             setProblem("Enter one email address, such as it-leadership@contoso.example.");
             return;
           }
-          if (domain !== null && a.slice(a.lastIndexOf("@") + 1).toLowerCase() !== domain) {
-            setProblem(
-              `Use an address at ${domain}, the domain Lookout sends from, such as a distribution list there.`,
-            );
+          const outside = domainProblem(allowed, a);
+          if (outside) {
+            setProblem(outside);
             return;
           }
           setProblem(undefined);
@@ -473,23 +476,13 @@ function AddAddress({ orgSlug, extra }: { orgSlug: string; extra: OrganizationDi
       }
     >
       <div className="flex flex-col gap-4">
-        <Field
-          label="Email address"
-          help={
-            domain === null
-              ? undefined
-              : `Must be at ${domain}, the domain of the Mail connection’s sender mailbox.`
-          }
-          error={fieldError}
-        >
+        <Field label="Email address" help={allowedHelp(allowed)} error={fieldError}>
           <Input
             // Not type=email, as for a Team's extra address.
             inputMode="email"
             autoComplete="off"
             spellCheck={false}
-            placeholder={
-              domain === null ? "it-leadership@contoso.example" : `it-leadership@${domain}`
-            }
+            placeholder={`it-leadership@${allowed.domains.at(0) ?? "contoso.example"}`}
             value={address}
             onChange={(e) => {
               setAddress(e.target.value);

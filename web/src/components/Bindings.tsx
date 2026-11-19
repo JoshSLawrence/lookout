@@ -25,12 +25,14 @@ import {
 } from "../api/queries";
 import {
   defaultKeyVaultSecretName,
+  extraAddressCodes,
   keyVaultSecretNameProblem,
   parseRecipients,
   recipientsProblem,
   vaultUriProblem,
   whyNotRotatable,
 } from "../bindings";
+import { blockedNote } from "../extraAddresses";
 import { bindingStateLabel, describeCleanup, describeExpiry } from "../labels";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { ExpiryPill } from "./AppRegistrationParts";
@@ -432,12 +434,12 @@ function BindingCard({
                 ]
               : []),
             {
-              term: "Extra recipients",
+              term: "Extra addresses",
               detail:
                 b.extraRecipients.length === 0 ? (
                   <span className="text-fg-3">None</span>
                 ) : (
-                  b.extraRecipients.join(", ")
+                  <ExtraAddressList binding={b} />
                 ),
             },
             {
@@ -469,6 +471,27 @@ function BindingCard({
 }
 
 /** Why a binding isn't rotating as it should, if it isn't. */
+/**
+ * A binding's extra addresses, one a line, each outside the Allowed
+ * domains marked Blocked: it stays on the binding and gets nothing.
+ */
+function ExtraAddressList({ binding: b }: { binding: RotationBinding }) {
+  const blocked = (a: string) => b.blockedExtraRecipients.includes(a);
+  return (
+    <>
+      <ul aria-label={`Extra addresses of ${b.keyVaultSecretName}`} className="flex flex-col gap-1">
+        {b.extraRecipients.map((a) => (
+          <li key={a} aria-label={a} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="[overflow-wrap:anywhere]">{a}</span>
+            {blocked(a) && <Pill tone="danger">Blocked: domain not allowed</Pill>}
+          </li>
+        ))}
+      </ul>
+      {b.extraRecipients.some(blocked) && <p className="mt-1 text-xs text-fg-2">{blockedNote}</p>}
+    </>
+  );
+}
+
 function BindingProblems({ binding: b }: { binding: RotationBinding }) {
   const problems: ReactNode[] = [];
   if (b.state === "failing" && b.lastError) {
@@ -1093,6 +1116,13 @@ function BindingForm({
   if (note.length > NOTE_MAX_LENGTH)
     errors.note = [`Notes are up to ${String(NOTE_MAX_LENGTH)} characters.`];
   if (save.error instanceof ValidationFailedError) addViolations(errors, save.error.violations);
+  // What the server says about the extra addresses goes under their field,
+  // until they're changed.
+  const addressError =
+    save.error instanceof ApiError && extraAddressCodes.includes(save.error.code)
+      ? save.error.message
+      : undefined;
+  if (addressError && !errors.extraRecipients) errors.extraRecipients = [addressError];
   const invalid = Object.keys(errors).length > 0;
   const secretExists =
     save.error instanceof ApiError && save.error.code === "key_vault_secret_exists";
@@ -1227,15 +1257,16 @@ function BindingForm({
         />
       </div>
       <Field
-        label="Extra recipients"
+        label="Extra addresses"
         error={errorOf(errors.extraRecipients)}
-        help="Addresses, besides the Team’s members, that hear when it rotates or fails. Separate them with commas."
+        help="Mailboxes with no Lookout Account, such as a vendor’s distribution list, that hear when it rotates or fails, besides the Team’s members. Each must be in one of the allowed domains. Separate them with commas."
       >
         <Textarea
           rows={2}
           value={recipients}
           onChange={(ev) => {
             setRecipients(ev.target.value);
+            if (addressError) save.reset();
           }}
         />
       </Field>
@@ -1289,7 +1320,7 @@ function BindingForm({
           />
         </Callout>
       )}
-      {!(save.error instanceof ValidationFailedError) && !secretExists && (
+      {!(save.error instanceof ValidationFailedError) && !secretExists && !addressError && (
         <ErrorAlert error={save.error} />
       )}
     </DialogForm>
@@ -1357,7 +1388,7 @@ function AppDefaultRow({
       `heads-up ${String(saved.overrides.headsUpOffsetDays)} days`,
     saved.overrides.deletionWarningOffsetDays &&
       `deletion warning ${String(saved.overrides.deletionWarningOffsetDays)} days`,
-    saved.extraRecipients.length > 0 && `extra recipients ${saved.extraRecipients.join(", ")}`,
+    saved.extraRecipients.length > 0 && `extra addresses ${saved.extraRecipients.join(", ")}`,
   ].filter(Boolean);
   return (
     <div className="mt-3 flex items-start gap-3 rounded-md border border-border bg-surface px-3.5 py-2.5 text-[13px] shadow-sm">
@@ -1458,6 +1489,11 @@ function AppDefaultForm({
   const recipientProblem = recipientsProblem(parseRecipients(recipients));
   if (recipientProblem) errors.extraRecipients = [recipientProblem];
   if (save.error instanceof ValidationFailedError) addViolations(errors, save.error.violations);
+  const addressError =
+    save.error instanceof ApiError && extraAddressCodes.includes(save.error.code)
+      ? save.error.message
+      : undefined;
+  if (addressError && !errors.extraRecipients) errors.extraRecipients = [addressError];
   const invalid = Object.keys(errors).length > 0;
   const blank = (key: keyof Days) => `Organization default: ${String(org[key].days)}`;
 
@@ -1548,21 +1584,22 @@ function AppDefaultForm({
         />
       </div>
       <Field
-        label="Default extra recipients"
+        label="Default extra addresses"
         error={errorOf(errors.extraRecipients)}
-        help="Optional. Separate them with commas."
+        help="Optional. Each must be in one of the allowed domains. Separate them with commas."
       >
         <Textarea
           rows={2}
           value={recipients}
           onChange={(ev) => {
             setRecipients(ev.target.value);
+            if (addressError) save.reset();
           }}
         />
       </Field>
-      {!(save.error instanceof ValidationFailedError) && save.error instanceof ApiError && (
-        <ErrorAlert error={save.error} />
-      )}
+      {!(save.error instanceof ValidationFailedError) &&
+        save.error instanceof ApiError &&
+        !addressError && <ErrorAlert error={save.error} />}
     </DialogForm>
   );
 }

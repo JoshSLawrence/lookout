@@ -833,13 +833,13 @@ export interface paths {
          *     characters, with only printable ASCII before the @. 409
          *     `already_listed`: the Team has it already, ignoring case. 409
          *     `limit_reached`: the Team has 20. 400 `domain_not_allowed`: not in
-         *     the domain of the Mail connection's sender mailbox, the only one
-         *     allowed; 409 `no_mail_connection` while there's no Mail connection.
-         *     409 `is_organization_member`: it's an Organization member's email
-         *     or UPN, ignoring a +tag, so they should join the Team or set up a
-         *     Subscription; it's checked after the domain. 429 `rate_limited`, with
-         *     `Retry-After`: you added 20 extra addresses in this Organization in
-         *     the last hour.
+         *     one of the Organization's Allowed domains; 409 `no_allowed_domains`
+         *     while it has none. 409 `is_organization_member`: it's an
+         *     Organization member's email or UPN, ignoring a +tag, so they should
+         *     join the Team or set up a Subscription; it's checked after the
+         *     domain. 429 `rate_limited`, with `Retry-After`: you added 20 extra
+         *     addresses in this Organization in the last hour, to Teams, the
+         *     Organization digest and Rotation bindings together.
          */
         post: operations["addTeamExtraAddress"];
         delete?: never;
@@ -1359,9 +1359,10 @@ export interface paths {
          *     It's refused as an extra address on a Team is, in the same order:
          *     400 `invalid_address`; 429 `rate_limited`, with `Retry-After`, at
          *     20 extra addresses added in this Organization in the last hour, to
-         *     Teams and the Organization digest together; 409 `already_listed`;
-         *     409 `limit_reached` at 20; 409 `no_mail_connection`; 400
-         *     `domain_not_allowed`; 409 `is_organization_member`.
+         *     Teams, the Organization digest and Rotation bindings together; 409
+         *     `already_listed`; 409 `limit_reached` at 20; 409
+         *     `no_allowed_domains`; 400 `domain_not_allowed`; 409
+         *     `is_organization_member`.
          */
         post: operations["addOrganizationDigestExtraAddress"];
         delete?: never;
@@ -1881,6 +1882,16 @@ export interface paths {
          *     `urn:uuid:` URN, or as 32 hex digits. One Lookout
          *     didn't write answers 409 `key_vault_secret_exists` unless
          *     `overwriteExisting` confirms it may be overwritten.
+         *
+         *     `extraRecipients` are the binding's extra addresses, under the same
+         *     guardrails as a Team's, checked before the vault: 400
+         *     `invalid_extra_recipients` if one isn't one bare email address, 400
+         *     `domain_not_allowed` or 409 `no_allowed_domains` for the
+         *     Organization's Allowed domains, 409 `is_organization_member`, and
+         *     429 `rate_limited`, with `Retry-After`, past 20 added in an hour
+         *     across Teams, the Organization digest and Rotation bindings. Each
+         *     gets a first notice, unless Lookout sent it one in the last 24
+         *     hours, and each addition is audited.
          */
         post: operations["createRotationBinding"];
         delete?: never;
@@ -1903,7 +1914,9 @@ export interface paths {
          *     creating one. A new vault or Key Vault secret name is pre-checked,
          *     including the checks of an existing Key Vault secret, and a rotation
          *     is queued so the new Key Vault secret holds the current value. Team owners of the claiming Team, and Organization
-         *     admins, can.
+         *     admins, can. Only the extra addresses it didn't have are checked
+         *     and get a first notice: one it had stays, even outside the Allowed
+         *     domains, and is listed in `blockedExtraRecipients`.
          */
         put: operations["updateRotationBinding"];
         post?: never;
@@ -2044,9 +2057,13 @@ export interface paths {
          * Set the app registration default
          * @description Replaces the app registration default: a template that pre-fills
          *     the app registration's new Rotation bindings with a vault, overrides
-         *     and extra recipients. Every field is optional, and it never names a
+         *     and extra addresses. Every field is optional, and it never names a
          *     Key Vault secret. The vault URI and overrides follow the same rules
-         *     as a binding's. Leaving everything empty clears it. Team owners of
+         *     as a binding's. An extra address it didn't have must be in one of
+         *     the Allowed domains (400 `domain_not_allowed`, 409
+         *     `no_allowed_domains`) and not an Organization member's (409
+         *     `is_organization_member`), as a binding's must; it sends nothing.
+         *     Leaving everything empty clears it. Team owners of
          *     the claiming Team, and Organization admins, can.
          */
         put: operations["setAppRegistrationDefault"];
@@ -2236,6 +2253,51 @@ export interface paths {
          *     answers 409.
          */
         post: operations["cancelMembershipRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/extra-address-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the Organization's Allowed domains and Notification contact
+         * @description Organization admins only; anyone else gets 403 `forbidden`. The
+         *     Allowed domains are the email domains extra addresses may be in, on
+         *     Teams, the Organization digest and Rotation bindings. They start as
+         *     the domain of the Mail connection's sender mailbox (`senderDomain`).
+         *     `suggestions` are the domains the Organization's members' email
+         *     addresses and UPNs are in, with how many members use each; Lookout
+         *     never adds one by itself.
+         */
+        get: operations["getExtraAddressSettings"];
+        /**
+         * Change the Organization's Allowed domains and Notification contact
+         * @description Organization admins only; anyone else gets 403 `forbidden`. Each
+         *     domain is matched exactly, ignoring case, against the part of an
+         *     address after its @: no wildcards, and a subdomain is a domain of
+         *     its own. `anyDomain` lets every domain through. With no domains and
+         *     not `anyDomain`, no extra address may be added, and none is emailed.
+         *
+         *     Extra addresses outside the new domains stay where they are, marked
+         *     `blocked`, and get nothing from now. `wouldBlock` says how many the
+         *     change stops emailing: with `dryRun`, Lookout saves nothing and only
+         *     says so. A change is audited; saving the same again records nothing.
+         *
+         *     400 `invalid_domain`: not a domain, such as contoso.example. 400
+         *     `too_many_domains`: more than 50. 400 `invalid_address`: the
+         *     Notification contact isn't one email address, under the same rules
+         *     as an extra address. It need not be in an Allowed domain: Lookout
+         *     never emails it.
+         */
+        put: operations["setExtraAddressSettings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3143,12 +3205,61 @@ export interface components {
             extraAddresses?: components["schemas"]["TeamExtraAddress"][];
             /** @description How many extra addresses the Team may have. Only with `extraAddresses`. */
             extraAddressLimit?: number;
+            allowedDomains?: components["schemas"]["ExtraAddressAllowedDomains"];
+        };
+        /**
+         * @description The email domains extra addresses may be in: exactly one of
+         *     `domains`, ignoring case, or any domain with `anyDomain`. With
+         *     neither, none may be added.
+         */
+        ExtraAddressAllowedDomains: {
+            anyDomain: boolean;
+            domains: string[];
+        };
+        /** @description The Organization's Allowed domains and Notification contact, for Organization admins. */
+        ExtraAddressSettings: {
+            /** @description Whether every domain is allowed. */
+            anyDomain: boolean;
+            /** @description The Allowed domains, lower-case, in the order they were saved. */
+            domains: string[];
+            /** @description The address readers of an extra address may write to, such as a shared admin mailbox, or null for none. */
+            notificationContact: string | null;
             /**
-             * @description The only domain extra addresses may be in: the Mail connection's
-             *     sender mailbox's. null while the Organization has no Mail
-             *     connection, when none may be added. Only with `extraAddresses`.
+             * @description The domains the Organization's members' email addresses and UPNs
+             *     are in, most used first, Allowed ones included.
              */
-            extraAddressDomain?: string | null;
+            suggestions: components["schemas"]["ExtraAddressDomainSuggestion"][];
+            /** @description The domain of the Mail connection's sender mailbox, or null while there's no Mail connection. */
+            senderDomain: string | null;
+        };
+        ExtraAddressDomainSuggestion: {
+            domain: string;
+            /** @description How many Organization members' email address or UPN is in it. */
+            members: number;
+        };
+        SetExtraAddressSettingsRequest: {
+            anyDomain: boolean;
+            /** @description Bare domains, such as contoso.example. Lookout lower-cases them, drops a leading @ and repeats, and keeps at most 50. */
+            domains: string[];
+            /** @description One email address, or empty or null for none. */
+            notificationContact?: string | null;
+            /**
+             * @description Save nothing; only say what the change would block.
+             * @default false
+             */
+            dryRun: boolean;
+        };
+        ExtraAddressSettingsChange: {
+            anyDomain: boolean;
+            domains: string[];
+            notificationContact: string | null;
+            /**
+             * @description How many extra addresses, on Teams, the Organization digest and
+             *     Rotation bindings, the change stops emailing: inside the Allowed
+             *     domains before it and outside them after. An address on two
+             *     lists counts twice.
+             */
+            wouldBlock: number;
         };
         /** @description An extra address on a Team's email, for a mailbox with no Lookout Account. */
         TeamExtraAddress: {
@@ -3162,11 +3273,10 @@ export interface components {
             /** @description The last email Lookout sent, or tried to send, to it as one of the Team's extra addresses, or null if none yet. */
             lastDelivery: components["schemas"]["ExtraAddressDelivery"] | null;
             /**
-             * @description Why it gets nothing, if it doesn't. `domain`: it isn't in the
-             *     domain of the Mail connection's sender mailbox, or there's no
-             *     Mail connection. `member`: it's now one of the Team's members'
-             *     email or UPN, so that member's own choices apply. Left out
-             *     otherwise.
+             * @description Why it gets nothing, if it doesn't. `domain`: it isn't in one of
+             *     the Organization's Allowed domains. `member`: it's now one of the
+             *     Team's members' email or UPN, so that member's own choices
+             *     apply. Left out otherwise.
              * @enum {string}
              */
             blocked?: "domain" | "member";
@@ -3247,12 +3357,7 @@ export interface components {
             addresses: components["schemas"]["OrganizationDigestExtraAddress"][];
             /** @description How many extra addresses the Organization digest may have. */
             limit: number;
-            /**
-             * @description The only domain extra addresses may be in: the Mail connection's
-             *     sender mailbox's. null while the Organization has no Mail
-             *     connection, when none may be added.
-             */
-            domain: string | null;
+            allowedDomains: components["schemas"]["ExtraAddressAllowedDomains"];
         };
         /** @description An extra address on the Organization digest, for a mailbox with no Lookout Account. */
         OrganizationDigestExtraAddress: {
@@ -3266,9 +3371,8 @@ export interface components {
             /** @description The last email Lookout sent, or tried to send, to it as one of the Organization digest's extra addresses, or null if none yet. */
             lastDelivery: components["schemas"]["ExtraAddressDelivery"] | null;
             /**
-             * @description Why it gets nothing, if it doesn't. `domain`: it isn't in the
-             *     domain of the Mail connection's sender mailbox, or there's no
-             *     Mail connection. Left out otherwise.
+             * @description Why it gets nothing, if it doesn't. `domain`: it isn't in one of
+             *     the Organization's Allowed domains. Left out otherwise.
              * @enum {string}
              */
             blocked?: "domain";
@@ -3992,7 +4096,7 @@ export interface components {
          * @example contoso-payroll-api-client-secret
          */
         KeyVaultSecretName: string;
-        /** @description Email addresses that hear about the binding's events, besides the claiming Team's members. */
+        /** @description Extra addresses that hear about the binding's events, besides the claiming Team's members. */
         ExtraRecipients: string[];
         RotationOverrides: {
             overrides: components["schemas"]["RotationOverride"][];
@@ -4101,7 +4205,14 @@ export interface components {
             effective: components["schemas"]["EffectiveValues"] | null;
             /** @description Why its values no longer meet the Organization defaults or the Entra tenant's policy, if they don't. */
             invalidReason: string | null;
+            /** @description Its extra addresses, which get every email about it. */
             extraRecipients: string[];
+            /**
+             * @description Those of `extraRecipients` outside the Organization's Allowed
+             *     domains, which get nothing until a domain is allowed or they're
+             *     removed.
+             */
+            blockedExtraRecipients: string[];
             state: components["schemas"]["BindingState"];
             /** Format: date-time */
             failingSince: string | null;
@@ -7234,6 +7345,7 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
             502: components["responses"]["KeyVaultFailed"];
         };
     };
@@ -7273,6 +7385,7 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
             502: components["responses"]["KeyVaultFailed"];
         };
     };
@@ -7715,6 +7828,65 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getExtraAddressSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings, with suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtraAddressSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setExtraAddressSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetExtraAddressSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The settings as saved, or as they would be with `dryRun`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtraAddressSettingsChange"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     getMailConnection: {

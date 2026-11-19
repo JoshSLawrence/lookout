@@ -59,7 +59,7 @@ function managed(extraAddresses: TeamExtraAddress[]): TeamEmail {
     ],
     extraAddresses,
     extraAddressLimit: 20,
-    extraAddressDomain: "contoso.example",
+    allowedDomains: { anyDomain: false, domains: ["contoso.example"] },
   };
 }
 
@@ -114,7 +114,7 @@ describe("A Team's extra addresses", () => {
     expect(first).toHaveTextContent("Gets 1 of 3. Last sent");
     expect(paused).toHaveTextContent("Paused. Gets nothing. Not emailed yet.");
     expect(blocked).toHaveTextContent(
-      "Blocked: domain not allowedGets nothing: extra addresses must be at contoso.example.",
+      "Blocked: domain not allowedGets nothing: its domain isn’t one of the allowed domains, which Organization admins choose under Administration › Email.",
     );
     const digest = within(first).getByRole("switch", {
       name: "Team digest to it-stakeholders@contoso.example",
@@ -200,7 +200,7 @@ describe("A Team's extra addresses", () => {
     expect(within(dialog).getByRole("checkbox", { name: /Needs attention/ })).not.toBeChecked();
     const field = within(dialog).getByRole("textbox", { name: "Email address" });
     expect(field).toHaveAccessibleDescription(
-      "Must be at contoso.example, the domain of the Mail connection’s sender mailbox.",
+      "Must be at contoso.example. Organization admins choose the allowed domains.",
     );
     await userEvent.type(field, "Service-Desk@contoso.example");
     await userEvent.click(within(dialog).getByRole("checkbox", { name: /Routine updates/ }));
@@ -250,7 +250,9 @@ describe("A Team's extra addresses", () => {
     await userEvent.clear(field);
     await userEvent.type(field, "ops@fabrikam.example");
     await userEvent.click(add);
-    expect(field).toHaveAccessibleDescription(/Use an address at contoso\.example/);
+    expect(field).toHaveAccessibleDescription(
+      /fabrikam\.example isn’t an allowed domain\. Ask an Organization admin to add it under Administration › Email\./,
+    );
     expect(posted).toBe(0);
 
     await userEvent.clear(field);
@@ -274,16 +276,51 @@ describe("A Team's extra addresses", () => {
     expect(await within(card).findByRole("button", { name: "Add an address" })).toBeDisabled();
   });
 
-  it("says why an address gets nothing while there's no Mail connection", async () => {
+  it("says why an address gets nothing while no domain is allowed", async () => {
     useTeam({
       ...managed([{ ...stakeholders, blocked: "domain" }]),
-      extraAddressDomain: undefined,
+      allowedDomains: { anyDomain: false, domains: [] },
     });
     const card = await openCard();
-    expect(await within(card).findByRole("button", { name: "Add an address" })).toBeDisabled();
-    expect(within(card).getByRole("listitem", { name: stakeholders.address })).toHaveTextContent(
-      "Gets nothing until an Organization admin sets up the Mail connection.",
+    const add = await within(card).findByRole("button", { name: "Add an address" });
+    expect(add).toBeDisabled();
+    expect(add).toHaveAttribute("title", expect.stringMatching(/No domain is allowed/));
+    const row = within(card).getByRole("listitem", { name: stakeholders.address });
+    expect(row).toHaveTextContent("Blocked: domain not allowed");
+    // Its switches are off limits until its domain is allowed again.
+    for (const s of within(row).getAllByRole("switch")) expect(s).toBeDisabled();
+  });
+
+  it("takes an address in any of the allowed domains, or any with Any domain", async () => {
+    const sent: string[] = [];
+    useTeam({
+      ...managed([]),
+      allowedDomains: { anyDomain: false, domains: ["contoso.example", "fabrikam.example"] },
+    });
+    server.use(
+      handlers.addTeamExtraAddress(
+        { extraAddress: { ...stakeholders, address: "ops@Fabrikam.example" }, noticeSent: true },
+        (r) => {
+          void r.json().then((b: { address: string }) => sent.push(b.address));
+        },
+      ),
     );
+    const card = await openCard();
+    await userEvent.click(await within(card).findByRole("button", { name: "Add an address" }));
+    const dialog = await screen.findByRole("dialog");
+    const field = within(dialog).getByRole("textbox", { name: "Email address" });
+    expect(field).toHaveAccessibleDescription(
+      "Must be at contoso.example or fabrikam.example. Organization admins choose the allowed domains.",
+    );
+    await userEvent.type(field, "ops@eu.fabrikam.example");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add address" }));
+    expect(field).toHaveAccessibleDescription(/eu\.fabrikam\.example isn’t an allowed domain/);
+    await userEvent.clear(field);
+    await userEvent.type(field, "ops@Fabrikam.example");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add address" }));
+    await waitFor(() => {
+      expect(sent).toEqual(["ops@Fabrikam.example"]);
+    });
   });
 
   it("removes an address after asking", async () => {

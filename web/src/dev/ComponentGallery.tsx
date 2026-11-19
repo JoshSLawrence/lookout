@@ -22,6 +22,7 @@ import {
   Card,
   Cell,
   Checkbox,
+  Chip,
   ConfirmDialog,
   DefinitionList,
   Dialog,
@@ -46,6 +47,7 @@ import {
   Skeleton,
   SkeletonRows,
   StatCard,
+  SuggestionChip,
   Switch,
   TabCount,
   TabNav,
@@ -88,6 +90,7 @@ export function ComponentGallery() {
       <Tables />
       <Fields />
       <Switches />
+      <Chips />
       <Callouts />
       <EmptyStates />
       <Loadings />
@@ -343,6 +346,58 @@ function Switches() {
       </Demo>
       <Demo label="locked">
         <Switch label="Needs attention" checked locked="Always on for Team owners" />
+      </Demo>
+    </Section>
+  );
+}
+
+function Chips() {
+  const [domains, setDomains] = useState(["contoso.example", "contoso.onmicrosoft.example"]);
+  const suggested = ["fabrikam.example", "tailspin.example"].filter((d) => !domains.includes(d));
+  return (
+    <Section
+      title="Chips"
+      description="Values in a short list someone builds, each removable, and suggestions to add with one press."
+    >
+      <Demo label="removable, with a note">
+        <ul aria-label="Allowed domains" className="flex flex-wrap gap-1.5">
+          {domains.map((d, i) => (
+            <li key={d}>
+              <Chip
+                note={i === 0 ? "sender" : undefined}
+                removeLabel={`Remove ${d}`}
+                onRemove={() => {
+                  setDomains(domains.filter((x) => x !== d));
+                }}
+              >
+                {d}
+              </Chip>
+            </li>
+          ))}
+        </ul>
+      </Demo>
+      <Demo label="fixed, disabled">
+        <Chip>contoso.example</Chip>
+        <Chip removeLabel="Remove fabrikam.example" onRemove={() => undefined} disabled>
+          fabrikam.example
+        </Chip>
+      </Demo>
+      <Demo label="suggestions">
+        {suggested.map((d) => (
+          <SuggestionChip
+            key={d}
+            note={d === "fabrikam.example" ? "3 members" : "1 member"}
+            label={`Add ${d}`}
+            onAdd={() => {
+              setDomains([...domains, d]);
+            }}
+          >
+            {d}
+          </SuggestionChip>
+        ))}
+        <SuggestionChip note="2 members" onAdd={() => undefined} disabled>
+          partner.example
+        </SuggestionChip>
       </Demo>
     </Section>
   );
