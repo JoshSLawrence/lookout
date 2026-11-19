@@ -188,9 +188,38 @@ type TeamDigest struct {
 	// CanManage is whether the member can change them, and send the
 	// digest on demand: a Team owner of the Team or an Organization admin.
 	CanManage bool
-	// Recipients is how many people it goes to: the Team's members with an
-	// email address who haven't opted out of it (package optout).
+	// Recipients is how many recipients it goes to: MembersReceiving and,
+	// for a Team owner or Organization admin, ExtraAddresses.
 	Recipients int
+	// Members counts the Team's members Lookout can email: those with an
+	// email address or UPN.
+	Members int
+	// MembersReceiving counts those of them who haven't opted out of it
+	// (package optout).
+	MembersReceiving int
+	// ExtraAddresses counts the Team's extra addresses that get it (package
+	// extraaddress), which only its Team owners and Organization admins
+	// see: for anyone else it's 0, and Recipients leaves them out.
+	ExtraAddresses int
+
+	counts dbq.CountTeamDigestRecipientsRow
+}
+
+// recipients is who the Team digest goes to, as the Deliverer resolves
+// them, counting extra addresses only for someone who can see them.
+func recipients(n dbq.CountTeamDigestRecipientsRow, canManage bool) (members, membersReceiving, extra, total int) {
+	members, membersReceiving = int(n.Members), int(n.MembersReceiving)
+	if canManage {
+		extra = int(n.ExtraAddresses)
+	}
+	return members, membersReceiving, extra, membersReceiving + extra
+}
+
+// withRecipients sets d's counts from what it counted, and whether the reader can
+// manage the Team, which decides whether it counts extra addresses.
+func (d *TeamDigest) withRecipients(canManage bool) {
+	d.CanManage = canManage
+	d.Members, d.MembersReceiving, d.ExtraAddresses, d.Recipients = recipients(d.counts, canManage)
 }
 
 // TeamDigest returns one of the Organization's Teams' Team digest
@@ -208,7 +237,7 @@ func (s *Service) TeamDigest(ctx context.Context, m tenancy.Membership, teamID u
 	if err != nil {
 		return TeamDigest{}, err
 	}
-	d.CanManage = m.IsAdmin() || (team.MyRole != nil && tenancy.TeamRole(*team.MyRole) == tenancy.TeamRoleOwner)
+	d.withRecipients(m.IsAdmin() || (team.MyRole != nil && tenancy.TeamRole(*team.MyRole) == tenancy.TeamRoleOwner))
 	return d, nil
 }
 
@@ -228,7 +257,7 @@ func (s *Service) teamDigest(ctx context.Context, q *dbq.Queries, orgID, teamID 
 	if err != nil {
 		return TeamDigest{}, fmt.Errorf("count the Team digest's recipients: %w", err)
 	}
-	d := TeamDigest{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: tz, Recipients: int(n)}
+	d := TeamDigest{Settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), TimeZone: tz, counts: n}
 	d.NextAt = s.nextAt(d.Settings, tz)
 	return d, nil
 }
@@ -303,7 +332,7 @@ func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamI
 	if err != nil {
 		return TeamDigest{}, err
 	}
-	out.CanManage = true
+	out.withRecipients(true)
 	return out, nil
 }
 

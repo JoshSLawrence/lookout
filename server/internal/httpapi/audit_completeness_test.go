@@ -133,6 +133,9 @@ var auditRules = map[string]auditRule{
 	// One entry for each group that changes.
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me (Team digest off)":     writes(actsInTeamRole, audit.TeamEmailOptOutChanged),
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me (Needs attention off)": writes(actsInTeamRole, audit.TeamEmailOptOutChanged),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses":               writes(actsAsTeamManager, audit.TeamExtraAddressAdded),
+	"PATCH /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}":  writes(actsAsTeamManager, audit.TeamExtraAddressChanged),
+	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}": writes(actsAsTeamManager, audit.TeamExtraAddressRemoved),
 
 	"POST /api/v1/orgs/{orgSlug}/invitations":                       writes(actsAsAdmin, audit.InvitationSent),
 	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend": writes(actsAsAdmin, audit.InvitationResent),

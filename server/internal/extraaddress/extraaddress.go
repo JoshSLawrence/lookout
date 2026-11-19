@@ -1,0 +1,536 @@
+// Package extraaddress manages a Team's Extra addresses (GLOSSARY.md):
+// email addresses its Team owners, or Organization admins, add so that a
+// mailbox with no Account, such as a distribution list or a shared
+// mailbox, gets the Team's email.
+//
+// Each address has the three switches a Team member has, one for each
+// group of the Team's email (notify.GroupOf), set by a Team owner because
+// the address can't sign in. A new one gets only the Team digest, and any
+// of them may have Needs attention off: the Team's Team owners always get
+// it, so a problem still reaches someone who can act on it. Package notify
+// sends to them (notify.TeamExtraAddresses).
+//
+// Lookout sends through the Organization's own Mail connection, in its
+// name, so the addresses are guarded:
+//
+//   - Only the Team's Team owners and Organization admins see them, add
+//     them, switch them and remove them, checked here under the
+//     Organization's lock.
+//   - An address is one bare email address, of at most 254 characters,
+//     stored as typed and compared ignoring case, at most once on a Team.
+//   - Its part before the @ is printable ASCII, so no zero-width or
+//     right-to-left character can make it read as another address.
+//   - It's in the domain of the Mail connection's sender mailbox, the only
+//     domain allowed, which package notify checks again when it sends.
+//   - It isn't an Organization member's email or UPN, ignoring a +tag:
+//     anyone who can sign in joins the Team, or sets up their own
+//     Subscription, and controls their own email. One whose owner joins
+//     the Organization later keeps getting the email until a Team owner
+//     removes it, unless they join the Team: then their own choices
+//     apply.
+//   - A Team has at most MaxPerTeam, and each Account adds at most
+//     AdditionsPerWindow in an Organization per AdditionWindow, counted
+//     from the audit log.
+//   - Each new address gets one first notice (notify.KindExtraAddressAdded)
+//     saying who added it, by role, what it will get and who can remove it,
+//     unless the Organization sent it one in the last NoticeWindow.
+//   - Each add, change and removal is audited, in the Team's Activity.
+package extraaddress
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/optout"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// The guardrails' numbers.
+const (
+	// MaxPerTeam is how many extra addresses a Team may have: a few lists,
+	// not a hundred people one by one.
+	MaxPerTeam = 20
+	// MaxAddressLength is the longest address, in characters.
+	MaxAddressLength = 254
+	// AdditionsPerWindow is how many extra addresses an Account may add in
+	// an Organization per AdditionWindow, across its Teams.
+	AdditionsPerWindow = 20
+	AdditionWindow     = time.Hour
+	// NoticeWindow is how long after a first notice to an address the
+	// Organization sends it no other.
+	NoticeWindow = 24 * time.Hour
+)
+
+// additionActions are the audit actions AdditionsPerWindow counts.
+var additionActions = []string{string(audit.TeamExtraAddressAdded)}
+
+// Errors.
+var (
+	// ErrInvalidAddress means the address isn't one bare email address of
+	// at most MaxAddressLength characters.
+	ErrInvalidAddress = errors.New("not one email address")
+	// ErrUnprintableAddress means the part before the @ has a character
+	// other than printable ASCII, such as a zero-width space or a
+	// right-to-left mark, which could make it read as another address.
+	ErrUnprintableAddress = errors.New("not printable ASCII before the @")
+	// ErrLimitReached means the Team has MaxPerTeam extra addresses.
+	ErrLimitReached = errors.New("the Team has as many extra addresses as it may")
+	// ErrNoMailConnection means the Organization has no Mail connection,
+	// so no domain is allowed for extra addresses yet.
+	ErrNoMailConnection = errors.New("the Organization has no Mail connection")
+	// ErrNotFound means the Team has no such extra address.
+	ErrNotFound = errors.New("no such extra address")
+)
+
+// AlreadyListedError means the Team already has the address, ignoring
+// case, as Address.
+type AlreadyListedError struct{ Address string }
+
+func (e *AlreadyListedError) Error() string {
+	return e.Address + " is already one of the Team's extra addresses"
+}
+
+// OrganizationMemberError means the address is an Organization member's
+// email or UPN.
+type OrganizationMemberError struct{ Address string }
+
+func (e *OrganizationMemberError) Error() string {
+	return e.Address + " is an Organization member's address"
+}
+
+// DomainNotAllowedError means the address isn't in Allowed, the domain of
+// the Mail connection's sender mailbox.
+type DomainNotAllowedError struct{ Domain, Allowed string }
+
+func (e *DomainNotAllowedError) Error() string {
+	return fmt.Sprintf("%s isn't an allowed domain: extra addresses must be at %s", e.Domain, e.Allowed)
+}
+
+// RateLimitedError means the Account has added AdditionsPerWindow extra
+// addresses in the Organization in the last AdditionWindow. It may add
+// another after RetryAfter.
+type RateLimitedError struct{ RetryAfter time.Duration }
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("added %d extra addresses in %s", AdditionsPerWindow, AdditionWindow)
+}
+
+// Blocked is why an extra address gets nothing, if it doesn't.
+type Blocked string
+
+// The reasons.
+const (
+	// BlockedNone is an address that gets what its switches say.
+	BlockedNone Blocked = ""
+	// BlockedDomain is an address outside the domain of the Mail
+	// connection's sender mailbox, or any address while the Organization
+	// has no Mail connection.
+	BlockedDomain Blocked = "domain"
+	// BlockedMember is an address that is now one of the Team's members'
+	// email or UPN: the member's own choices apply.
+	BlockedMember Blocked = "member"
+)
+
+// Delivery is the last email Lookout sent, or tried to send, to an
+// address as one of the Team's extra addresses.
+type Delivery struct {
+	// Status is a notify delivery status, such as notify.StatusSent.
+	Status string
+	// At is when it was sent, or last tried.
+	At time.Time
+}
+
+// Address is one of a Team's extra addresses.
+type Address struct {
+	ID       uuid.UUID
+	Address  string
+	Receives optout.Receives
+	AddedAt  time.Time
+	// LastDelivery is nil until Lookout has emailed it.
+	LastDelivery *Delivery
+	Blocked      Blocked
+}
+
+// Team is a Team's extra addresses, as its Team owners and Organization
+// admins see them.
+type Team struct {
+	Addresses []Address
+	// Domain is the only domain they may be in, the Mail connection's
+	// sender mailbox's, or "" while the Organization has no Mail
+	// connection.
+	Domain string
+}
+
+// Service reads and changes Teams' extra addresses for the HTTP API.
+type Service struct {
+	pool     *pgxpool.Pool
+	q        *dbq.Queries
+	recorder *notify.Recorder
+}
+
+// New returns a Service that records first notices through recorder.
+func New(pool *pgxpool.Pool, recorder *notify.Recorder) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), recorder: recorder}
+}
+
+// List returns a Team's extra addresses, by address. Only the Team's Team
+// owners and Organization admins may: anyone else gets
+// tenancy.ErrForbidden.
+func (s *Service) List(ctx context.Context, m tenancy.Membership, teamID uuid.UUID) (Team, error) {
+	team, err := s.q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Team{}, tenancy.ErrTeamNotFound
+	}
+	if err != nil {
+		return Team{}, fmt.Errorf("read Team: %w", err)
+	}
+	if !m.IsAdmin() && (team.MyRole == nil || tenancy.TeamRole(*team.MyRole) != tenancy.TeamRoleOwner) {
+		return Team{}, tenancy.ErrForbidden
+	}
+	domain, err := allowedDomain(ctx, s.q, m.OrgID)
+	if err != nil {
+		return Team{}, err
+	}
+	rows, err := s.q.ListTeamExtraAddresses(ctx, dbq.ListTeamExtraAddressesParams{OrganizationID: m.OrgID, TeamID: teamID})
+	if err != nil {
+		return Team{}, fmt.Errorf("list the Team's extra addresses: %w", err)
+	}
+	out := Team{Addresses: make([]Address, len(rows)), Domain: domain}
+	for i, r := range rows {
+		a := Address{
+			ID: r.ID, Address: r.Address, AddedAt: r.CreatedAt,
+			Receives: optout.Receives{Digest: r.ReceivesDigest, Routine: r.ReceivesRoutine, Attention: r.ReceivesAttention},
+		}
+		if r.LastStatus != nil {
+			at := r.LastUpdatedAt
+			if r.LastSentAt != nil {
+				at = r.LastSentAt
+			}
+			a.LastDelivery = &Delivery{Status: *r.LastStatus, At: *at}
+		}
+		switch {
+		case r.IsTeamMember:
+			a.Blocked = BlockedMember
+		case domain == "" || notify.AddressDomain(r.Address) != domain:
+			a.Blocked = BlockedDomain
+		}
+		out.Addresses[i] = a
+	}
+	return out, nil
+}
+
+// allowedDomain is the domain of the Organization's Mail connection's
+// sender mailbox, or "" if it has none.
+func allowedDomain(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (string, error) {
+	sender, err := q.GetMailConnectionSender(ctx, orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the Mail connection's sender mailbox: %w", err)
+	}
+	return notify.AddressDomain(sender), nil
+}
+
+// Clean checks that raw is one bare email address of at most
+// MaxAddressLength characters, whose part before the @ is printable ASCII,
+// and returns it trimmed.
+func Clean(raw string) (string, error) {
+	a, err := mail.ParseAddress(raw)
+	if err != nil || utf8.RuneCountInString(a) > MaxAddressLength || !strings.Contains(a, "@") {
+		return "", ErrInvalidAddress
+	}
+	for _, r := range a[:strings.LastIndex(a, "@")] {
+		if r < '!' || r > '~' {
+			return "", ErrUnprintableAddress
+		}
+	}
+	return a, nil
+}
+
+// Added is what adding an extra address did.
+type Added struct {
+	Address Address
+	// NoticeSent is whether Lookout is sending it the first notice: it
+	// doesn't when the Organization sent it one in the last NoticeWindow.
+	NoticeSent bool
+}
+
+// Add adds an extra address to a Team's email, getting the groups in
+// receives, and sends it the first notice. Only the Team's Team owners and
+// Organization admins may (tenancy.ErrForbidden). It fails, changing
+// nothing, with ErrInvalidAddress or ErrUnprintableAddress,
+// *RateLimitedError, *AlreadyListedError, ErrLimitReached,
+// ErrNoMailConnection or *DomainNotAllowedError, or
+// *OrganizationMemberError, in that order: the domain first, so the
+// member check can't tell anyone whether an address outside the domain is
+// a member's. A member's address matches ignoring a +tag: dana+x@ is
+// Dana's.
+func (s *Service) Add(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, raw string, receives optout.Receives) (Added, error) {
+	address, err := Clean(raw)
+	if err != nil {
+		return Added{}, err
+	}
+	key := strings.ToLower(address)
+	var out Added
+	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		access, err := lockManager(ctx, q, m, teamID)
+		if err != nil {
+			return err
+		}
+		recent, err := q.GetRecentExtraAddressAdditions(ctx, dbq.GetRecentExtraAddressAdditionsParams{
+			OrganizationID: m.OrgID, AccountID: m.AccountID, Actions: additionActions, WindowSecs: int32(AdditionWindow / time.Second),
+		})
+		if err != nil {
+			return fmt.Errorf("count the extra addresses you added recently: %w", err)
+		}
+		if recent.Added >= AdditionsPerWindow {
+			return &RateLimitedError{RetryAfter: time.Duration(recent.RetryAfterSeconds) * time.Second}
+		}
+		listed, err := q.GetTeamExtraAddressByKey(ctx, dbq.GetTeamExtraAddressByKeyParams{OrganizationID: m.OrgID, TeamID: teamID, AddressKey: key})
+		if err == nil {
+			return &AlreadyListedError{Address: listed.Address}
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read the Team's extra addresses: %w", err)
+		}
+		n, err := q.CountTeamExtraAddresses(ctx, dbq.CountTeamExtraAddressesParams{OrganizationID: m.OrgID, TeamID: teamID})
+		if err != nil {
+			return fmt.Errorf("count the Team's extra addresses: %w", err)
+		}
+		if n >= MaxPerTeam {
+			return ErrLimitReached
+		}
+		domain, err := allowedDomain(ctx, q, m.OrgID)
+		if err != nil {
+			return err
+		}
+		if domain == "" {
+			return ErrNoMailConnection
+		}
+		if d := notify.AddressDomain(address); d != domain {
+			return &DomainNotAllowedError{Domain: d, Allowed: domain}
+		}
+		member, err := q.IsOrganizationMemberAddress(ctx, dbq.IsOrganizationMemberAddressParams{OrganizationID: m.OrgID, AddressKey: key})
+		if err != nil {
+			return fmt.Errorf("check the Organization's members' addresses: %w", err)
+		}
+		if member {
+			return &OrganizationMemberError{Address: address}
+		}
+
+		row, err := q.InsertTeamExtraAddress(ctx, dbq.InsertTeamExtraAddressParams{
+			OrganizationID: m.OrgID, TeamID: teamID, Address: address, AddressKey: key,
+			ReceivesDigest: receives.Digest, ReceivesRoutine: receives.Routine, ReceivesAttention: receives.Attention,
+			AddedBy: &m.AccountID,
+		})
+		if err != nil {
+			return fmt.Errorf("add the extra address: %w", err)
+		}
+		notices, err := q.CountRecentExtraAddressNotices(ctx, dbq.CountRecentExtraAddressNoticesParams{
+			OrganizationID: m.OrgID, AddressKey: key, WindowSecs: int32(NoticeWindow / time.Second),
+		})
+		if err != nil {
+			return fmt.Errorf("check for a recent notice to the extra address: %w", err)
+		}
+		out.NoticeSent = notices == 0
+		if out.NoticeSent {
+			data, err := s.notice(ctx, q, m, access, address, receives)
+			if err != nil {
+				return err
+			}
+			if _, err := s.recorder.Record(ctx, tx, m.OrgID, notify.Event{
+				Kind: notify.KindExtraAddressAdded, Addresses: []string{address}, Data: data,
+			}); err != nil {
+				return fmt.Errorf("send the extra address its first notice: %w", err)
+			}
+		}
+		if err := audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        access.ManagerActor(),
+			Action:       audit.TeamExtraAddressAdded,
+			TargetType:   audit.TargetTeam,
+			TargetID:     teamID.String(),
+			Related:      audit.ForTeam(teamID),
+			Details: map[string]any{
+				"team": access.TeamName(), "extraAddressId": row.ID, "address": address, "receives": receivesDetails(receives),
+				"noticeSent": out.NoticeSent,
+			},
+		}); err != nil {
+			return err
+		}
+		out.Address = Address{ID: row.ID, Address: row.Address, Receives: receives, AddedAt: row.CreatedAt}
+		return nil
+	})
+	if err != nil {
+		return Added{}, err
+	}
+	return out, nil
+}
+
+// notice is the first notice's data, for address, which access's Account
+// added to its Team, getting receives.
+func (s *Service) notice(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess,
+	address string, receives optout.Receives,
+) (notify.ExtraAddressAddedData, error) {
+	data := notify.ExtraAddressAddedData{
+		OrganizationName: m.Name, TeamName: access.TeamName(), TeamID: access.TeamID().String(), Address: address,
+		ByOrganizationAdmin: access.TeamRole() != tenancy.TeamRoleOwner,
+		Digest:              receives.Digest, Routine: receives.Routine, Attention: receives.Attention,
+	}
+	if !receives.Digest {
+		return data, nil
+	}
+	st, err := q.GetTeamDigestSettings(ctx, dbq.GetTeamDigestSettingsParams{OrganizationID: m.OrgID, TeamID: access.TeamID()})
+	if err != nil {
+		return data, fmt.Errorf("read the Team digest settings: %w", err)
+	}
+	tz, err := q.GetOrganizationTimeZone(ctx, m.OrgID)
+	if err != nil {
+		return data, fmt.Errorf("read the Organization's time zone: %w", err)
+	}
+	data.DigestSchedule = describeSchedule(st.Cadence, int(st.SendMinute), time.Weekday(st.Weekday), tz)
+	return data, nil
+}
+
+// describeSchedule says when a Team digest goes out, for the first notice:
+// "Weekly, on Mondays at 08:00 (Europe/London)".
+func describeSchedule(cadence string, minute int, weekday time.Weekday, tz string) string {
+	at := fmt.Sprintf("%02d:%02d (%s)", minute/60, minute%60, tz)
+	switch cadence {
+	case "daily":
+		return "Daily, at " + at
+	case "weekly":
+		return fmt.Sprintf("Weekly, on %ss at %s", weekday, at)
+	}
+	return "Only when a Team owner sends it: its schedule is off"
+}
+
+// Change sets which groups of a Team's email one of its extra addresses
+// gets. Only the Team's Team owners and Organization admins may
+// (tenancy.ErrForbidden); ErrNotFound means the Team has no such address.
+// A change is audited; saving the same again records nothing.
+func (s *Service) Change(ctx context.Context, m tenancy.Membership, teamID, id uuid.UUID, receives optout.Receives) (Address, error) {
+	var out Address
+	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		access, err := lockManager(ctx, q, m, teamID)
+		if err != nil {
+			return err
+		}
+		old, err := q.GetTeamExtraAddress(ctx, dbq.GetTeamExtraAddressParams{OrganizationID: m.OrgID, TeamID: teamID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read the extra address: %w", err)
+		}
+		before := receivesOf(old)
+		row := old
+		if before != receives {
+			if row, err = q.UpdateTeamExtraAddress(ctx, dbq.UpdateTeamExtraAddressParams{
+				OrganizationID: m.OrgID, TeamID: teamID, ID: id,
+				ReceivesDigest: receives.Digest, ReceivesRoutine: receives.Routine, ReceivesAttention: receives.Attention,
+			}); err != nil {
+				return fmt.Errorf("change the extra address: %w", err)
+			}
+			if err := audit.Record(ctx, q, audit.Entry{
+				Organization: &m.OrgID,
+				Actor:        access.ManagerActor(),
+				Action:       audit.TeamExtraAddressChanged,
+				TargetType:   audit.TargetTeam,
+				TargetID:     teamID.String(),
+				Related:      audit.ForTeam(teamID),
+				Details: map[string]any{
+					"team": access.TeamName(), "extraAddressId": id, "address": old.Address,
+					"from": receivesDetails(before), "to": receivesDetails(receives),
+				},
+			}); err != nil {
+				return err
+			}
+		}
+		out = Address{ID: row.ID, Address: row.Address, Receives: receivesOf(row), AddedAt: row.CreatedAt}
+		return nil
+	})
+	return out, err
+}
+
+// Remove removes one of a Team's extra addresses, which gets nothing more
+// from it at once. Only the Team's Team owners and Organization admins may
+// (tenancy.ErrForbidden); ErrNotFound means the Team has no such address.
+// It's audited.
+func (s *Service) Remove(ctx context.Context, m tenancy.Membership, teamID, id uuid.UUID) error {
+	return s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		access, err := lockManager(ctx, q, m, teamID)
+		if err != nil {
+			return err
+		}
+		row, err := q.DeleteTeamExtraAddress(ctx, dbq.DeleteTeamExtraAddressParams{OrganizationID: m.OrgID, TeamID: teamID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("remove the extra address: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        access.ManagerActor(),
+			Action:       audit.TeamExtraAddressRemoved,
+			TargetType:   audit.TargetTeam,
+			TargetID:     teamID.String(),
+			Related:      audit.ForTeam(teamID),
+			Details: map[string]any{
+				"team": access.TeamName(), "extraAddressId": id, "address": row.Address, "receives": receivesDetails(receivesOf(row)),
+			},
+		})
+	})
+}
+
+// lockManager locks the Team, as tenancy.LockTeam does, and fails with
+// tenancy.ErrForbidden unless m's Account is one of its Team owners or an
+// Organization admin.
+func lockManager(ctx context.Context, q *dbq.Queries, m tenancy.Membership, teamID uuid.UUID) (tenancy.TeamAccess, error) {
+	access, err := tenancy.LockTeam(ctx, q, m, teamID)
+	if err != nil {
+		return tenancy.TeamAccess{}, err
+	}
+	if !access.CanManage() {
+		return tenancy.TeamAccess{}, tenancy.ErrForbidden
+	}
+	return access, nil
+}
+
+func receivesOf(r dbq.TeamExtraAddress) optout.Receives {
+	return optout.Receives{Digest: r.ReceivesDigest, Routine: r.ReceivesRoutine, Attention: r.ReceivesAttention}
+}
+
+// receivesDetails is r as the audit log records it.
+func receivesDetails(r optout.Receives) map[string]bool {
+	return map[string]bool{"digest": r.Digest, "routine": r.Routine, "attention": r.Attention}
+}
+
+func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := fn(tx, s.q.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}

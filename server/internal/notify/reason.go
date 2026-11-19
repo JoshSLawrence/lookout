@@ -25,6 +25,10 @@ const (
 	// ReasonTeamRecipient is an extra address a Team owner added to a
 	// Rotation binding's Recipients.
 	ReasonTeamRecipient ReasonKind = "team_recipient"
+	// ReasonTeamAddress is one of the extra addresses a Team owner, or an
+	// Organization admin, added to the Team's email (TeamExtraAddresses),
+	// and the first notice that tells it so.
+	ReasonTeamAddress ReasonKind = "team_address"
 	// ReasonSubscription is one of the recipient's own Subscriptions. It
 	// never names a Team.
 	ReasonSubscription ReasonKind = "subscription"
@@ -44,7 +48,7 @@ const (
 
 // Reasons are every reason but ReasonNone, as the database allows them.
 var Reasons = []ReasonKind{
-	ReasonTeamMember, ReasonTeamOwner, ReasonTeamRecipient, ReasonSubscription, ReasonOrganizationAdmin,
+	ReasonTeamMember, ReasonTeamOwner, ReasonTeamRecipient, ReasonTeamAddress, ReasonSubscription, ReasonOrganizationAdmin,
 	ReasonOrganizationDigest, ReasonInvitee, ReasonRequester, ReasonTest,
 }
 
@@ -72,6 +76,8 @@ func explicitReason(k Kind) ReasonKind {
 		return ReasonTest
 	case KindOrganizationDigest:
 		return ReasonOrganizationDigest
+	case KindExtraAddressAdded:
+		return ReasonTeamAddress
 	case KindRotated, KindRotationFailed, KindDeleted, KindBrokenBinding, KindDeletedInEntra,
 		KindHeadsUp, KindDeletionWarning:
 		// Rotation bindings' extra recipients.
@@ -83,8 +89,9 @@ func explicitReason(k Kind) ReasonKind {
 
 // explicitTeamName is the Team an event's data names, for its explicit
 // addresses' reason: the Team that claims a Rotation binding's app
-// registration, whose Team owners added its Recipients, or the Team a
-// Membership request asked to join.
+// registration, whose Team owners added its Recipients, the Team a
+// Membership request asked to join, or the Team whose extra addresses a
+// first notice's address joined.
 func explicitTeamName(raw []byte) string {
 	var d struct {
 		TeamName string `json:"teamName"`
@@ -126,6 +133,19 @@ func (r Reason) view(organization string) reasonView {
 		return reasonView{
 			Because: fmt.Sprintf("because a Team owner of the %s Team added this address to its Recipients", team),
 			Advice:  fmt.Sprintf("Ask a Team owner to change the %s Team’s Recipients.", team),
+		}
+	case ReasonTeamAddress:
+		// It can't sign in, so it's told who can remove it, by role: anyone
+		// on a distribution list may read it.
+		if team == "" {
+			return reasonView{
+				Because: "because this address is one of a Team’s extra addresses",
+				Advice:  fmt.Sprintf("To stop these emails, ask an Organization admin of %s to remove it.", organization),
+			}
+		}
+		return reasonView{
+			Because: fmt.Sprintf("because this address is one of the %s Team’s extra addresses", team),
+			Advice:  fmt.Sprintf("To stop these emails, ask a Team owner of the %s Team or an Organization admin of %s to remove it.", team, organization),
 		}
 	case ReasonSubscription:
 		return reasonView{Because: "because one of your Subscriptions matched it"}

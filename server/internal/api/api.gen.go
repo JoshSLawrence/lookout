@@ -292,6 +292,33 @@ func (e DigestWeekday) Valid() bool {
 	}
 }
 
+// Defines values for ExtraAddressDeliveryStatus.
+const (
+	ExtraAddressDeliveryStatusFailed  ExtraAddressDeliveryStatus = "failed"
+	ExtraAddressDeliveryStatusPending ExtraAddressDeliveryStatus = "pending"
+	ExtraAddressDeliveryStatusSending ExtraAddressDeliveryStatus = "sending"
+	ExtraAddressDeliveryStatusSent    ExtraAddressDeliveryStatus = "sent"
+	ExtraAddressDeliveryStatusUnknown ExtraAddressDeliveryStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ExtraAddressDeliveryStatus enum.
+func (e ExtraAddressDeliveryStatus) Valid() bool {
+	switch e {
+	case ExtraAddressDeliveryStatusFailed:
+		return true
+	case ExtraAddressDeliveryStatusPending:
+		return true
+	case ExtraAddressDeliveryStatusSending:
+		return true
+	case ExtraAddressDeliveryStatusSent:
+		return true
+	case ExtraAddressDeliveryStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvitationStatus.
 const (
 	InvitationStatusAccepted InvitationStatus = "accepted"
@@ -360,6 +387,7 @@ const (
 	NotificationDeliveryEventKindDeletionWarning            NotificationDeliveryEventKind = "deletion_warning"
 	NotificationDeliveryEventKindExpired                    NotificationDeliveryEventKind = "expired"
 	NotificationDeliveryEventKindExpiryWarning              NotificationDeliveryEventKind = "expiry_warning"
+	NotificationDeliveryEventKindExtraAddressAdded          NotificationDeliveryEventKind = "extra_address_added"
 	NotificationDeliveryEventKindHeadsUp                    NotificationDeliveryEventKind = "heads_up"
 	NotificationDeliveryEventKindInvitation                 NotificationDeliveryEventKind = "invitation"
 	NotificationDeliveryEventKindMailConnectionTest         NotificationDeliveryEventKind = "mail_connection_test"
@@ -396,6 +424,8 @@ func (e NotificationDeliveryEventKind) Valid() bool {
 		return true
 	case NotificationDeliveryEventKindExpiryWarning:
 		return true
+	case NotificationDeliveryEventKindExtraAddressAdded:
+		return true
 	case NotificationDeliveryEventKindHeadsUp:
 		return true
 	case NotificationDeliveryEventKindInvitation:
@@ -422,6 +452,7 @@ const (
 	NotificationDeliveryReasonOrganizationDigest NotificationDeliveryReason = "organization_digest"
 	NotificationDeliveryReasonRequester          NotificationDeliveryReason = "requester"
 	NotificationDeliveryReasonSubscription       NotificationDeliveryReason = "subscription"
+	NotificationDeliveryReasonTeamAddress        NotificationDeliveryReason = "team_address"
 	NotificationDeliveryReasonTeamMember         NotificationDeliveryReason = "team_member"
 	NotificationDeliveryReasonTeamOwner          NotificationDeliveryReason = "team_owner"
 	NotificationDeliveryReasonTeamRecipient      NotificationDeliveryReason = "team_recipient"
@@ -440,6 +471,8 @@ func (e NotificationDeliveryReason) Valid() bool {
 	case NotificationDeliveryReasonRequester:
 		return true
 	case NotificationDeliveryReasonSubscription:
+		return true
+	case NotificationDeliveryReasonTeamAddress:
 		return true
 	case NotificationDeliveryReasonTeamMember:
 		return true
@@ -817,6 +850,24 @@ func (e TeamEmailGroup) Valid() bool {
 	}
 }
 
+// Defines values for TeamExtraAddressBlocked.
+const (
+	TeamExtraAddressBlockedDomain TeamExtraAddressBlocked = "domain"
+	TeamExtraAddressBlockedMember TeamExtraAddressBlocked = "member"
+)
+
+// Valid indicates whether the value is a known member of the TeamExtraAddressBlocked enum.
+func (e TeamExtraAddressBlocked) Valid() bool {
+	switch e {
+	case TeamExtraAddressBlockedDomain:
+		return true
+	case TeamExtraAddressBlockedMember:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TeamRole.
 const (
 	TeamRoleMember TeamRole = "member"
@@ -1085,6 +1136,15 @@ type AccountSummary struct {
 	Email       *string            `json:"email"`
 	Id          openapi_types.UUID `json:"id"`
 	Username    *string            `json:"username"`
+}
+
+// AddTeamExtraAddressRequest defines model for AddTeamExtraAddressRequest.
+type AddTeamExtraAddressRequest struct {
+	// Address One bare email address, such as it-team@contoso.example.
+	Address string `json:"address"`
+
+	// Receives Which groups of a Team's email a Team member gets.
+	Receives *TeamEmailReceives `json:"receives,omitempty"`
 }
 
 // AddTeamMemberRequest defines model for AddTeamMemberRequest.
@@ -1762,7 +1822,7 @@ type DigestCadence string
 
 // DigestSent A digest sent now, on its way.
 type DigestSent struct {
-	// Recipients How many people it's going to.
+	// Recipients How many recipients it's going to. For a Team digest that counts its extra addresses, each one recipient however many people read it.
 	Recipients int `json:"recipients"`
 
 	// To Who a digest sent now goes to: `recipients`, everyone the scheduled
@@ -1878,6 +1938,18 @@ type Error struct {
 	// Example: You're not signed in. Sign in and try again.
 	Message string `json:"message"`
 }
+
+// ExtraAddressDelivery An email Lookout sent, or tried to send, to an extra address.
+type ExtraAddressDelivery struct {
+	// At When it was sent, or last tried.
+	At time.Time `json:"at"`
+
+	// Status As an email delivery's `status`.
+	Status ExtraAddressDeliveryStatus `json:"status"`
+}
+
+// ExtraAddressDeliveryStatus As an email delivery's `status`.
+type ExtraAddressDeliveryStatus string
 
 // ExtraRecipients Email addresses that hear about the binding's events, besides the claiming Team's members.
 type ExtraRecipients = []string
@@ -2223,7 +2295,8 @@ type NotificationDelivery struct {
 	// the first recipient path that reached them. `team_member`,
 	// `team_owner`: a Team member, or Team owner, of the Team the event
 	// names. `team_recipient`: an extra address in a Rotation
-	// binding's Recipients. `subscription`: one of their own
+	// binding's Recipients. `team_address`: one of the Team's own
+	// extra addresses. `subscription`: one of their own
 	// Subscriptions, or, for an email sent before Teams stopped having
 	// Subscriptions, perhaps a Team's; which, and what it matches,
 	// isn't said, since a Subscription's rules belong to its owner.
@@ -2258,7 +2331,8 @@ type NotificationDeliveryEventKind string
 // the first recipient path that reached them. `team_member`,
 // `team_owner`: a Team member, or Team owner, of the Team the event
 // names. `team_recipient`: an extra address in a Rotation
-// binding's Recipients. `subscription`: one of their own
+// binding's Recipients. `team_address`: one of the Team's own
+// extra addresses. `subscription`: one of their own
 // Subscriptions, or, for an email sent before Teams stopped having
 // Subscriptions, perhaps a Team's; which, and what it matches,
 // isn't said, since a Subscription's rules belong to its owner.
@@ -3056,10 +3130,23 @@ type TeamDigest struct {
 	// CanManage Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin.
 	CanManage bool `json:"canManage"`
 
+	// ExtraAddresses How many of the Team's extra addresses get it: those with the
+	// Team digest on, in the domain of the Mail connection's sender
+	// mailbox, that aren't a Team member's own. Only Team owners and
+	// Organization admins see extra addresses, so for anyone else
+	// it's 0.
+	ExtraAddresses int `json:"extraAddresses"`
+
+	// Members How many Team members Lookout can email, those with an email address or UPN.
+	Members int `json:"members"`
+
+	// MembersReceiving How many of them haven't turned it off.
+	MembersReceiving int `json:"membersReceiving"`
+
 	// NextDigestAt When the next Team digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
-	// Recipients How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address who haven't turned it off.
+	// Recipients How many recipients it goes to, on its schedule or sent now to all its recipients: `membersReceiving` plus `extraAddresses`.
 	Recipients int `json:"recipients"`
 
 	// Time A time of day, as 24-hour HH:MM.
@@ -3098,6 +3185,18 @@ type TeamEmail struct {
 	// Choices Each Team member's choices, by name, read-only. Only Team owners
 	// and Organization admins get it; for anyone else it's left out.
 	Choices *[]TeamEmailChoice `json:"choices,omitempty"`
+
+	// ExtraAddressDomain The only domain extra addresses may be in: the Mail connection's
+	// sender mailbox's. null while the Organization has no Mail
+	// connection, when none may be added. Only with `extraAddresses`.
+	ExtraAddressDomain *string `json:"extraAddressDomain,omitempty"`
+
+	// ExtraAddressLimit How many extra addresses the Team may have. Only with `extraAddresses`.
+	ExtraAddressLimit *int `json:"extraAddressLimit,omitempty"`
+
+	// ExtraAddresses The Team's extra addresses, by address. Only Team owners and
+	// Organization admins get it; for anyone else it's left out.
+	ExtraAddresses *[]TeamExtraAddress `json:"extraAddresses,omitempty"`
 
 	// Members How many Team members Lookout can email, those with an email address or UPN.
 	Members int `json:"members"`
@@ -3140,6 +3239,44 @@ type TeamEmailReceives struct {
 	Attention bool `json:"attention"`
 	Digest    bool `json:"digest"`
 	Routine   bool `json:"routine"`
+}
+
+// TeamExtraAddress An extra address on a Team's email, for a mailbox with no Lookout Account.
+type TeamExtraAddress struct {
+	AddedAt time.Time `json:"addedAt"`
+
+	// Address As it was added. Lookout compares it ignoring case.
+	Address string `json:"address"`
+
+	// Blocked Why it gets nothing, if it doesn't. `domain`: it isn't in the
+	// domain of the Mail connection's sender mailbox, or there's no
+	// Mail connection. `member`: it's now one of the Team's members'
+	// email or UPN, so that member's own choices apply. Left out
+	// otherwise.
+	Blocked *TeamExtraAddressBlocked `json:"blocked,omitempty"`
+	Id      openapi_types.UUID       `json:"id"`
+
+	// LastDelivery The last email Lookout sent, or tried to send, to it as one of the Team's extra addresses, or null if none yet.
+	LastDelivery *ExtraAddressDelivery `json:"lastDelivery"`
+
+	// Receives Which groups of a Team's email a Team member gets.
+	Receives TeamEmailReceives `json:"receives"`
+}
+
+// TeamExtraAddressBlocked Why it gets nothing, if it doesn't. `domain`: it isn't in the
+// domain of the Mail connection's sender mailbox, or there's no
+// Mail connection. `member`: it's now one of the Team's members'
+// email or UPN, so that member's own choices apply. Left out
+// otherwise.
+type TeamExtraAddressBlocked string
+
+// TeamExtraAddressAdded defines model for TeamExtraAddressAdded.
+type TeamExtraAddressAdded struct {
+	// ExtraAddress An extra address on a Team's email, for a mailbox with no Lookout Account.
+	ExtraAddress TeamExtraAddress `json:"extraAddress"`
+
+	// NoticeSent Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that in the last 24 hours.
+	NoticeSent bool `json:"noticeSent"`
 }
 
 // TeamList defines model for TeamList.
@@ -3377,6 +3514,9 @@ type ClientSecretId = openapi_types.UUID
 
 // EntraTenantId defines model for EntraTenantId.
 type EntraTenantId = openapi_types.UUID
+
+// ExtraAddressId defines model for ExtraAddressId.
+type ExtraAddressId = openapi_types.UUID
 
 // InvitationId defines model for InvitationId.
 type InvitationId = openapi_types.UUID
@@ -3911,6 +4051,12 @@ type SetTeamDigestJSONRequestBody = SetTeamDigestRequest
 // SendTeamDigestJSONRequestBody defines body for SendTeamDigest for application/json ContentType.
 type SendTeamDigestJSONRequestBody = SendDigestRequest
 
+// AddTeamExtraAddressJSONRequestBody defines body for AddTeamExtraAddress for application/json ContentType.
+type AddTeamExtraAddressJSONRequestBody = AddTeamExtraAddressRequest
+
+// SetTeamExtraAddressJSONRequestBody defines body for SetTeamExtraAddress for application/json ContentType.
+type SetTeamExtraAddressJSONRequestBody = TeamEmailReceives
+
 // SetMyTeamEmailJSONRequestBody defines body for SetMyTeamEmail for application/json ContentType.
 type SetMyTeamEmailJSONRequestBody = TeamEmailReceives
 
@@ -4192,6 +4338,15 @@ type ServerInterface interface {
 	// GetTeamEmail Get who gets a Team's email
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email)
 	GetTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// AddTeamExtraAddress Add an extra address to a Team's email
+	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses)
+	AddTeamExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// RemoveTeamExtraAddress Remove an extra address from a Team's email
+	// (DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId})
+	RemoveTeamExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, addressId ExtraAddressId)
+	// SetTeamExtraAddress Choose which of a Team's email an extra address gets
+	// (PATCH /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId})
+	SetTeamExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, addressId ExtraAddressId)
 	// SetMyTeamEmail Choose which of a Team's email you get
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me)
 	SetMyTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
@@ -7991,6 +8146,129 @@ func (siw *ServerInterfaceWrapper) GetTeamEmail(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// AddTeamExtraAddress operation middleware
+func (siw *ServerInterfaceWrapper) AddTeamExtraAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddTeamExtraAddress(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveTeamExtraAddress operation middleware
+func (siw *ServerInterfaceWrapper) RemoveTeamExtraAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "addressId" -------------
+	var addressId ExtraAddressId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "addressId", r.PathValue("addressId"), &addressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addressId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveTeamExtraAddress(w, r, orgSlug, teamId, addressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetTeamExtraAddress operation middleware
+func (siw *ServerInterfaceWrapper) SetTeamExtraAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "addressId" -------------
+	var addressId ExtraAddressId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "addressId", r.PathValue("addressId"), &addressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addressId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetTeamExtraAddress(w, r, orgSlug, teamId, addressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SetMyTeamEmail operation middleware
 func (siw *ServerInterfaceWrapper) SetMyTeamEmail(w http.ResponseWriter, r *http.Request) {
 
@@ -8569,6 +8847,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", wrapper.SendTeamDigest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email", wrapper.GetTeamEmail)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", wrapper.SetMyTeamEmail)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses", wrapper.AddTeamExtraAddress)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", wrapper.RemoveTeamExtraAddress)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", wrapper.SetTeamExtraAddress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/team-email", wrapper.ListMyTeamEmail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
@@ -16189,6 +16470,300 @@ func (response GetTeamEmail404JSONResponse) VisitGetTeamEmailResponse(w http.Res
 	return err
 }
 
+type AddTeamExtraAddressRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+	Body    *AddTeamExtraAddressJSONRequestBody
+}
+
+type AddTeamExtraAddressResponseObject interface {
+	VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error
+}
+
+type AddTeamExtraAddress201JSONResponse TeamExtraAddressAdded
+
+func (response AddTeamExtraAddress201JSONResponse) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamExtraAddress400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddTeamExtraAddress400JSONResponse) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamExtraAddress401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddTeamExtraAddress401JSONResponse) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamExtraAddress403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AddTeamExtraAddress403JSONResponse) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamExtraAddress404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AddTeamExtraAddress404JSONResponse) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamExtraAddress409JSONResponse struct{ ConflictJSONResponse }
+
+func (response AddTeamExtraAddress409JSONResponse) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamExtraAddress413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response AddTeamExtraAddress413JSONResponse) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddTeamExtraAddress429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response AddTeamExtraAddress429JSONResponse) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamExtraAddressRequestObject struct {
+	OrgSlug   OrgSlug        `json:"orgSlug"`
+	TeamId    TeamId         `json:"teamId"`
+	AddressId ExtraAddressId `json:"addressId"`
+}
+
+type RemoveTeamExtraAddressResponseObject interface {
+	VisitRemoveTeamExtraAddressResponse(w http.ResponseWriter) error
+}
+
+type RemoveTeamExtraAddress204Response struct {
+}
+
+func (response RemoveTeamExtraAddress204Response) VisitRemoveTeamExtraAddressResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveTeamExtraAddress400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveTeamExtraAddress400JSONResponse) VisitRemoveTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamExtraAddress401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveTeamExtraAddress401JSONResponse) VisitRemoveTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamExtraAddress403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveTeamExtraAddress403JSONResponse) VisitRemoveTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveTeamExtraAddress404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveTeamExtraAddress404JSONResponse) VisitRemoveTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamExtraAddressRequestObject struct {
+	OrgSlug   OrgSlug        `json:"orgSlug"`
+	TeamId    TeamId         `json:"teamId"`
+	AddressId ExtraAddressId `json:"addressId"`
+	Body      *SetTeamExtraAddressJSONRequestBody
+}
+
+type SetTeamExtraAddressResponseObject interface {
+	VisitSetTeamExtraAddressResponse(w http.ResponseWriter) error
+}
+
+type SetTeamExtraAddress200JSONResponse TeamExtraAddress
+
+func (response SetTeamExtraAddress200JSONResponse) VisitSetTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamExtraAddress400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetTeamExtraAddress400JSONResponse) VisitSetTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamExtraAddress401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetTeamExtraAddress401JSONResponse) VisitSetTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamExtraAddress403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetTeamExtraAddress403JSONResponse) VisitSetTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamExtraAddress404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetTeamExtraAddress404JSONResponse) VisitSetTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTeamExtraAddress413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetTeamExtraAddress413JSONResponse) VisitSetTeamExtraAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetMyTeamEmailRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	TeamId  TeamId  `json:"teamId"`
@@ -17698,6 +18273,15 @@ type StrictServerInterface interface {
 	// GetTeamEmail Get who gets a Team's email
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email)
 	GetTeamEmail(ctx context.Context, request GetTeamEmailRequestObject) (GetTeamEmailResponseObject, error)
+	// AddTeamExtraAddress Add an extra address to a Team's email
+	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses)
+	AddTeamExtraAddress(ctx context.Context, request AddTeamExtraAddressRequestObject) (AddTeamExtraAddressResponseObject, error)
+	// RemoveTeamExtraAddress Remove an extra address from a Team's email
+	// (DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId})
+	RemoveTeamExtraAddress(ctx context.Context, request RemoveTeamExtraAddressRequestObject) (RemoveTeamExtraAddressResponseObject, error)
+	// SetTeamExtraAddress Choose which of a Team's email an extra address gets
+	// (PATCH /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId})
+	SetTeamExtraAddress(ctx context.Context, request SetTeamExtraAddressRequestObject) (SetTeamExtraAddressResponseObject, error)
 	// SetMyTeamEmail Choose which of a Team's email you get
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me)
 	SetMyTeamEmail(ctx context.Context, request SetMyTeamEmailRequestObject) (SetMyTeamEmailResponseObject, error)
@@ -20305,6 +20889,103 @@ func (sh *strictHandler) GetTeamEmail(w http.ResponseWriter, r *http.Request, or
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetTeamEmailResponseObject); ok {
 		if err := validResponse.VisitGetTeamEmailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddTeamExtraAddress operation middleware
+func (sh *strictHandler) AddTeamExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request AddTeamExtraAddressRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	var body AddTeamExtraAddressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddTeamExtraAddress(ctx, request.(AddTeamExtraAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddTeamExtraAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddTeamExtraAddressResponseObject); ok {
+		if err := validResponse.VisitAddTeamExtraAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveTeamExtraAddress operation middleware
+func (sh *strictHandler) RemoveTeamExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, addressId ExtraAddressId) {
+	var request RemoveTeamExtraAddressRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+	request.AddressId = addressId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveTeamExtraAddress(ctx, request.(RemoveTeamExtraAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveTeamExtraAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveTeamExtraAddressResponseObject); ok {
+		if err := validResponse.VisitRemoveTeamExtraAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetTeamExtraAddress operation middleware
+func (sh *strictHandler) SetTeamExtraAddress(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId, addressId ExtraAddressId) {
+	var request SetTeamExtraAddressRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+	request.AddressId = addressId
+
+	var body SetTeamExtraAddressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetTeamExtraAddress(ctx, request.(SetTeamExtraAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetTeamExtraAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetTeamExtraAddressResponseObject); ok {
+		if err := validResponse.VisitSetTeamExtraAddressResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

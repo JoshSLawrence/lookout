@@ -200,6 +200,7 @@ func teamDigestJSON(d digest.TeamDigest) api.TeamDigest {
 	return api.TeamDigest{
 		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday),
 		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, CanManage: d.CanManage, Recipients: d.Recipients,
+		Members: d.Members, MembersReceiving: d.MembersReceiving, ExtraAddresses: d.ExtraAddresses,
 	}
 }
 

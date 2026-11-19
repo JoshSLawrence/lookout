@@ -1351,6 +1351,61 @@ export const teamEmailQuery = (orgSlug: string, teamId: string) =>
     retry: retryTransient,
   });
 
+/**
+ * Adds an extra address to a Team's email, getting the groups in
+ * receives. Only its Team owners and Organization admins can.
+ */
+export async function addTeamExtraAddress(
+  orgSlug: string,
+  teamId: string,
+  address: string,
+  receives: TeamEmailReceives,
+) {
+  return unwrap(
+    "Adding the address",
+    await api.POST("/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses", {
+      params: { path: { orgSlug, teamId } },
+      body: {
+        address,
+        receives: {
+          digest: receives.digest,
+          routine: receives.routine,
+          attention: receives.attention,
+        },
+      },
+    }),
+  );
+}
+
+/**
+ * Chooses which groups of a Team's email one of its extra addresses gets.
+ * It always sends all three, so what's saved is exactly what's shown.
+ */
+export async function setTeamExtraAddress(
+  orgSlug: string,
+  teamId: string,
+  addressId: string,
+  receives: TeamEmailReceives,
+) {
+  return unwrap(
+    "Saving what the address gets",
+    await api.PATCH("/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", {
+      params: { path: { orgSlug, teamId, addressId } },
+      body: { digest: receives.digest, routine: receives.routine, attention: receives.attention },
+    }),
+  );
+}
+
+/** Removes one of a Team's extra addresses. */
+export async function removeTeamExtraAddress(orgSlug: string, teamId: string, addressId: string) {
+  check(
+    "Removing the address",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", {
+      params: { path: { orgSlug, teamId, addressId } },
+    }),
+  );
+}
+
 export const teamDigestQuery = (orgSlug: string, teamId: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams", teamId, "digest"],

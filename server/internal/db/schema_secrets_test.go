@@ -79,6 +79,7 @@ var classifiedColumns = map[string]string{
 	"sign_in_attempts.code_verifier":        transient + "PKCE verifier, useless without the authorization code, which is never stored; deleted with the row",
 	"river_job.unique_key":                  hashed + "River's hash of a job's unique arguments, which never hold a value",
 	"notification_deliveries.recipient_key": identifier + "a recipient's lowercased address",
+	"team_extra_addresses.address_key":      identifier + "a Team extra address, lowercased",
 	"notification_deliveries.reason":        notSecret + "why the recipient got the email: one of a fixed set of reasons, which a CHECK lists",
 	"notification_deliveries.reason_team":   identifier + "the name of the Team that reason names",
 

@@ -114,6 +114,9 @@ var specs = []spec{
 	{TeamDigestSent, GroupNotifications, RelTeam},
 	{OrganizationDigestSent, GroupNotifications, 0},
 	{TeamEmailOptOutChanged, GroupNotifications, RelTeam},
+	{TeamExtraAddressAdded, GroupNotifications, RelTeam},
+	{TeamExtraAddressChanged, GroupNotifications, RelTeam},
+	{TeamExtraAddressRemoved, GroupNotifications, RelTeam},
 
 	{AppRegistrationDropped, GroupAppRegistrations, relApp},
 	{NoteEdited, GroupAppRegistrations, relApp},

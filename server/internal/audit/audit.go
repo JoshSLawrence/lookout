@@ -235,6 +235,13 @@ type Filter struct {
 	// ClaimRequestsSeenBy, if set, leaves out the entries of claim
 	// requests that this member may not see. Other entries stay.
 	ClaimRequestsSeenBy *Viewer
+	// Without leaves out these actions' entries, which the reader may not
+	// see, such as a Team's extra addresses for a Team member who isn't
+	// one of its Team owners (TeamManagerActions). Other entries stay.
+	Without []Action
+	// WithoutDetails leaves out these details of each action's entries,
+	// which the reader may not see (TeamManagerDetails). The entries stay.
+	WithoutDetails map[Action][]string
 
 	// badActor is an actor SetActor couldn't read.
 	badActor bool
@@ -388,6 +395,14 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 		args["viewer_teams"] = append([]uuid.UUID{}, v.Teams...)
 		args["viewer"] = v.Account
 	}
+	if len(f.Without) > 0 {
+		// It only removes entries too.
+		without := make([]string, len(f.Without))
+		for i, a := range f.Without {
+			without[i] = string(a)
+		}
+		add("e.action <> ALL (@without_actions::text[])", "without_actions", without)
+	}
 
 	var actions []Action
 	switch {
@@ -438,7 +453,28 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 	if err != nil {
 		return Page{}, fmt.Errorf("read the audit log: %w", err)
 	}
+	for i, e := range entries {
+		keys := f.WithoutDetails[Action(e.Action)]
+		if len(keys) == 0 {
+			continue
+		}
+		if entries[i].Details, err = withoutKeys(e.Details, keys); err != nil {
+			return Page{}, fmt.Errorf("read audit entry %d: %w", e.ID, err)
+		}
+	}
 	return page(entries, size), nil
+}
+
+// withoutKeys is the JSON object details without keys.
+func withoutKeys(details []byte, keys []string) ([]byte, error) {
+	var d map[string]json.RawMessage
+	if err := json.Unmarshal(details, &d); err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		delete(d, k)
+	}
+	return json.Marshal(d)
 }
 
 // ListPlatform returns a page of the platform audit log: the entries for

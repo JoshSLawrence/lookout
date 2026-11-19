@@ -17,7 +17,6 @@ import {
   setOrganizationDigest,
   setTeamDigest,
   teamDigestQuery,
-  teamEmailQuery,
 } from "../api/queries";
 import { describeDigestSchedule } from "../labels";
 import { timeZoneOptions } from "../timeZones";
@@ -176,23 +175,38 @@ function people(n: number): string {
 }
 
 /**
+ * How many recipients a Team digest goes to: "recipients", not "people",
+ * since an extra address may be a list with many readers.
+ */
+function recipientsOf(n: number): string {
+  return n === 1 ? "1 recipient" : `${String(n)} recipients`;
+}
+
+function extraAddressesOf(n: number): string {
+  return n === 1 ? "1 extra address" : `${String(n)} extra addresses`;
+}
+
+/**
  * Send now: a button that opens a dialog to choose who the digest goes to,
  * everyone who receives it or just the signed-in person, and sends it.
- * recipients is how many people "Everyone who receives it" is, as the
- * server counts them, or null when they can only send it to themselves.
- * The send button and the toast say the same number.
+ * recipients is how many "Everyone who receives it" is, as the server
+ * counts them, or null when they can only send it to themselves. The send
+ * button and the toast say the same number, counted by count.
  */
 function SendDigestNow({
   digestName,
   recipients,
   audience,
+  count = people,
   send,
 }: {
   /** "Team digest" or "Organization digest". */
   digestName: string;
   recipients: number | null;
-  /** Who "Everyone who receives it" is, in place of a count of people. */
+  /** Who "Everyone who receives it" is, in place of a count. */
   audience?: ReactNode;
+  /** Says how many it goes to: "3 people", by default. */
+  count?: (n: number) => string;
   send: (to: DigestAudience) => Promise<DigestSent>;
 }) {
   const toast = useToast();
@@ -207,7 +221,7 @@ function SendDigestNow({
         title:
           sent.to === "self"
             ? `Sent the ${digestName} to you.`
-            : `Sent the ${digestName} to ${people(sent.recipients)}.`,
+            : `Sent the ${digestName} to ${count(sent.recipients)}.`,
         description: "It can take a minute or two to arrive.",
         tone: "success",
       });
@@ -248,7 +262,7 @@ function SendDigestNow({
             loadingLabel="Sending…"
           >
             {to === "recipients" && recipients !== null
-              ? `Send to ${people(recipients)}`
+              ? `Send to ${count(recipients)}`
               : "Send to me"}
           </Button>
         </>
@@ -273,7 +287,7 @@ function SendDigestNow({
               audience ??
               (recipients === 0
                 ? "Nobody receives it yet."
-                : `${people(recipients)}, as the scheduled digest goes.`)
+                : `${count(recipients)}, as the scheduled digest goes.`)
             }
             checked={to === "recipients"}
             disabled={!canSendToAll}
@@ -340,9 +354,8 @@ export function TeamDigestCard({
             <SendDigestNow
               digestName="Team digest"
               recipients={d.recipients}
-              audience={
-                <TeamDigestAudience orgSlug={orgSlug} teamId={teamId} recipients={d.recipients} />
-              }
+              audience={<TeamDigestAudience digest={d} />}
+              count={recipientsOf}
               send={(to) => sendTeamDigest(orgSlug, teamId, to)}
             />
             <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
@@ -364,7 +377,10 @@ export function TeamDigestCard({
         <div className="text-sm">
           <p className="text-fg-2">
             {describeDigestSchedule(d)}
-            {d.cadence !== "off" && " It goes to every Team member who hasn’t turned it off."}
+            {d.cadence !== "off" &&
+              (d.extraAddresses === 0
+                ? " It goes to every Team member who hasn’t turned it off."
+                : ` It goes to every Team member who hasn’t turned it off, and ${extraAddressesOf(d.extraAddresses)}.`)}
           </p>
           {d.nextDigestAt !== null && (
             <p className="mt-1.5 text-xs text-fg-3">
@@ -379,38 +395,37 @@ export function TeamDigestCard({
 
 /**
  * Who a Team's Team digest goes to, for Send now: the Team members who
- * haven't turned it off, of all those Lookout can email, both from who
- * gets the Team's email. recipients, the Team digest's own count, stands in
- * until that loads.
+ * haven't turned it off, of all those Lookout can email, and the extra
+ * addresses that get it, all from the Team digest's own counts, so they
+ * agree with the send button.
  */
-function TeamDigestAudience({
-  orgSlug,
-  teamId,
-  recipients,
-}: {
-  orgSlug: string;
-  teamId: string;
-  recipients: number;
-}) {
-  const email = useQuery(teamEmailQuery(orgSlug, teamId));
-  const nobody = <>Nobody receives this digest. Send it to yourself instead.</>;
-  if (!email.data) {
-    // Until it loads, or if it can't, the digest's own count.
-    return recipients === 0 ? nobody : <>{people(recipients)}, as the scheduled digest goes.</>;
-  }
-  // Both numbers from one answer, so they can't disagree.
-  const { members } = email.data;
-  const receiving = email.data.receiving.digest;
-  if (receiving === 0) return nobody;
+function TeamDigestAudience({ digest: d }: { digest: TeamDigest }) {
+  const { members, membersReceiving: receiving, extraAddresses: extra } = d;
+  if (receiving + extra === 0)
+    return <>Nobody receives this digest. Send it to yourself instead.</>;
+  const extras = extra === 0 ? "" : ` and ${extraAddressesOf(extra)}`;
   const off = members - receiving;
-  if (off <= 0) {
+  if (receiving === 0) {
+    const all = members === 1 ? "The Team’s only member" : `All ${String(members)} Team members`;
     return (
-      <>{members === 1 ? "The Team’s only member." : `All ${String(members)} Team members.`}</>
+      <>
+        {extraAddressesOf(extra)}.{members > 0 && ` ${all} turned the Team digest off.`}
+      </>
     );
   }
+  if (off <= 0) {
+    return (
+      <>
+        {members === 1 ? "The Team’s only member" : `All ${String(members)} Team members`}
+        {extras}.
+      </>
+    );
+  }
+  const who = extra === 0 ? "" : off === 1 ? " member" : " members";
   return (
     <>
-      {receiving} of the {members} Team members. {off} turned the Team digest off.
+      {receiving} of the {members} Team members{extras}. {off}
+      {who} turned the Team digest off.
     </>
   );
 }

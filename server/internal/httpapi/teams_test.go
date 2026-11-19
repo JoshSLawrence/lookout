@@ -783,10 +783,10 @@ func TestTransferTeamOwnershipRefusesAChangedPlan(t *testing.T) {
 }
 
 // teamManagementAttacks are the requests a member of the Organization who
-// can't manage the Team sends against it, with the Team member it targets.
-// Every operation that changes a Team must be here: see
-// TestTeamIsolationCoversEveryTeamChange.
-func teamManagementAttacks(teamID, victim, self uuid.UUID, name string) []struct {
+// can't manage the Team sends against it, with the Team member it targets
+// and one of its extra addresses. Every operation that changes a Team must
+// be here: see TestTeamIsolationCoversEveryTeamChange.
+func teamManagementAttacks(teamID, victim, self, extraAddress uuid.UUID, name string) []struct {
 	method, pattern, path string
 	body                  any
 } {
@@ -805,6 +805,11 @@ func teamManagementAttacks(teamID, victim, self uuid.UUID, name string) []struct
 		// Sending the Team digest now emails its members, or the sender.
 		{http.MethodPost, "/teams/{teamId}/digest/send", p + "/digest/send", api.SendDigestRequest{To: api.Recipients}},
 		{http.MethodPost, "/teams/{teamId}/digest/send", p + "/digest/send", api.SendDigestRequest{To: api.Self}},
+		// A Team's extra addresses get its email.
+		{http.MethodPost, "/teams/{teamId}/email/addresses", p + "/email/addresses", api.AddTeamExtraAddressRequest{Address: "attacker-list@contoso.example"}},
+		{http.MethodPatch, "/teams/{teamId}/email/addresses/{addressId}", p + "/email/addresses/" + extraAddress.String(),
+			api.TeamEmailReceives{Digest: true, Routine: true, Attention: true}},
+		{http.MethodDelete, "/teams/{teamId}/email/addresses/{addressId}", p + "/email/addresses/" + extraAddress.String(), nil},
 	}
 }
 
@@ -819,12 +824,20 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 	teamA := h.createTeam(o.blake, "contoso", "Team A").Id
 	teamB := h.createTeam(o.dana, "contoso", "Team B").Id
 	wantStatus(t, h.addTeamMember(o.dana, "contoso", teamB, mallory.accountID, api.TeamRoleMember), http.StatusCreated)
+	// Team B has an extra address.
+	var extraAddress uuid.UUID
+	if err := h.pool.QueryRow(t.Context(), `INSERT INTO team_extra_addresses (organization_id, team_id, address, address_key)
+		SELECT organization_id, id, 'team-b-list@contoso.example', 'team-b-list@contoso.example' FROM teams WHERE id = $1 RETURNING id`,
+		teamB).Scan(&extraAddress); err != nil {
+		t.Fatal(err)
+	}
 	teamState := func() string {
 		var s string
 		if err := h.pool.QueryRow(t.Context(), `SELECT jsonb_build_object(
 			'team', (SELECT to_jsonb(t) FROM teams t WHERE t.id = $1),
 			'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM team_members m WHERE m.team_id = $1),
 			'digest', (SELECT to_jsonb(d) FROM team_digest_settings d WHERE d.team_id = $1),
+			'extraAddresses', (SELECT jsonb_agg(x ORDER BY x.id) FROM team_extra_addresses x WHERE x.team_id = $1),
 			'audit', (SELECT count(*) FROM audit_entries WHERE target_id = $1::text)
 		)::text`, teamB).Scan(&s); err != nil {
 			t.Fatal(err)
@@ -842,7 +855,7 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 		{"Team member", mallory, o.dana.accountID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, a := range teamManagementAttacks(teamB, tc.victim, tc.attacker.accountID, "Team B") {
+			for _, a := range teamManagementAttacks(teamB, tc.victim, tc.attacker.accountID, extraAddress, "Team B") {
 				wantError(t, h.call(tc.attacker, a.method, a.path, a.body), http.StatusForbidden, "forbidden")
 			}
 		})
@@ -890,7 +903,7 @@ func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	attacked := map[string]bool{}
-	for _, a := range teamManagementAttacks(uuid.New(), uuid.New(), uuid.New(), "") {
+	for _, a := range teamManagementAttacks(uuid.New(), uuid.New(), uuid.New(), uuid.New(), "") {
 		attacked[a.method+" "+httpapi.OrgPrefix+"{orgSlug}"+a.pattern] = true
 	}
 	for route := range httpapi.TeamRoutes {

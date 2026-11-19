@@ -305,6 +305,31 @@ type OrphanData struct {
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
 
+// ExtraAddressAddedData is what the first notice to a Team's new extra
+// address says: that it was added, which groups of the Team's email it
+// will get, and, in its footer, who can remove it. Its text is fixed: it
+// names who added it by role, never by name, since anyone on a
+// distribution list may read it, and the only text anyone typed is the
+// Team's and the Organization's names.
+type ExtraAddressAddedData struct {
+	OrganizationName string `json:"organizationName"`
+	TeamName         string `json:"teamName"`
+	// TeamID is the Team's, so the Team page can find the notice's
+	// delivery as the address's last one.
+	TeamID  string `json:"teamId"`
+	Address string `json:"address"`
+	// ByOrganizationAdmin is whether an Organization admin who isn't one of
+	// the Team's Team owners added it.
+	ByOrganizationAdmin bool `json:"byOrganizationAdmin"`
+	// Digest, Routine and Attention are the groups it will get.
+	Digest    bool `json:"digest"`
+	Routine   bool `json:"routine"`
+	Attention bool `json:"attention"`
+	// DigestSchedule says when the Team digest goes out, such as "Weekly,
+	// on Mondays at 08:00 (Europe/London)", or that its schedule is off.
+	DigestSchedule string `json:"digestSchedule,omitempty"`
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -375,7 +400,7 @@ var funcs = map[string]any{
 // "Manage your notifications", under LOOKOUT_PUBLIC_BASE_URL: the
 // Notifications page of the Organization whose email it is, orgSlug, for a
 // recipient reached as one of its members. Someone who may not be a member
-// (an invitee, an extra address on a Rotation binding, a test email's
+// (an invitee, an extra address on a Team or a Rotation binding, a test email's
 // recipient), and any email whose Organization isn't known, gets the
 // Account page's list of every Organization's Notifications page instead,
 // rather than a page they may not be able to open.
@@ -384,7 +409,7 @@ func ManageNotificationsPath(k Kind, reason ReasonKind, orgSlug string) string {
 		return accountNotificationsPath
 	}
 	switch reason {
-	case ReasonInvitee, ReasonTeamRecipient, ReasonTest:
+	case ReasonInvitee, ReasonTeamRecipient, ReasonTeamAddress, ReasonTest:
 		return accountNotificationsPath
 	}
 	return "/o/" + url.PathEscape(orgSlug) + "/notifications"
@@ -471,6 +496,7 @@ var kinds = map[Kind]kind{
 	KindOrphanReported:          parse("orphan_reported", func() any { return &OrphanData{} }),
 	KindTeamDigest:              parse("digest", func() any { return &DigestData{} }),
 	KindOrganizationDigest:      parse("digest", func() any { return &DigestData{} }),
+	KindExtraAddressAdded:       parse("extra_address_added", func() any { return &ExtraAddressAddedData{} }),
 }
 
 // maxHTMLBytes is the most HTML an email that lists items may have: under

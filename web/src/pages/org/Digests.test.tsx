@@ -27,7 +27,11 @@ const weeklyDefault: TeamDigest = {
   timeZone: "Europe/London",
   nextDigestAt: "2026-11-23T08:00:00Z",
   canManage: true,
+  // Four Team members Lookout can email, one of whom turned it off.
   recipients: 3,
+  members: 4,
+  membersReceiving: 3,
+  extraAddresses: 0,
 };
 
 /** Four Team members Lookout can email, one of whom turned the Team digest off. */
@@ -129,12 +133,12 @@ describe("Team digest", () => {
       );
     });
     await userEvent.click(all);
-    // It says how many people it goes to before sending to all.
-    await userEvent.click(within(dialog).getByRole("button", { name: "Send to 3 people" }));
+    // It says how many recipients it goes to before sending to all.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send to 3 recipients" }));
     await waitFor(() => {
       expect(sent).toEqual([{ to: "recipients" }]);
     });
-    expect(await screen.findByText("Sent the Team digest to 3 people.")).toBeInTheDocument();
+    expect(await screen.findByText("Sent the Team digest to 3 recipients.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     server.use(
@@ -154,7 +158,7 @@ describe("Team digest", () => {
   });
 
   it("says when nobody would get it, and can only be sent to you", async () => {
-    useTeam({ ...weeklyDefault, recipients: 0 }, payments, {
+    useTeam({ ...weeklyDefault, recipients: 0, membersReceiving: 0 }, payments, {
       ...fourMembers,
       receiving: { ...fourMembers.receiving, digest: 0 },
     });
@@ -170,7 +174,7 @@ describe("Team digest", () => {
   });
 
   it("says when every Team member would get it", async () => {
-    useTeam({ ...weeklyDefault, recipients: 4 }, payments, {
+    useTeam({ ...weeklyDefault, recipients: 4, membersReceiving: 4 }, payments, {
       ...fourMembers,
       receiving: { ...fourMembers.receiving, digest: 4 },
     });
@@ -183,7 +187,54 @@ describe("Team digest", () => {
       expect(all).toHaveAccessibleDescription("All 4 Team members.");
     });
     await userEvent.click(all);
-    expect(within(dialog).getByRole("button", { name: "Send to 4 people" })).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Send to 4 recipients" }),
+    ).toBeInTheDocument();
+  });
+
+  it("counts the extra addresses that get it, as recipients", async () => {
+    const extra = {
+      ...weeklyDefault,
+      members: 6,
+      membersReceiving: 5,
+      extraAddresses: 2,
+      recipients: 7,
+    };
+    useTeam(extra);
+    server.use(handlers.sendTeamDigest({ to: "recipients", recipients: 7 }));
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    expect(
+      await within(card).findByText(/hasn’t turned it off, and 2 extra addresses\./),
+    ).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole("button", { name: "Send now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
+    const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
+    expect(all).toHaveAccessibleDescription(
+      "5 of the 6 Team members and 2 extra addresses. 1 member turned the Team digest off.",
+    );
+    await userEvent.click(all);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send to 7 recipients" }));
+    expect(await screen.findByText("Sent the Team digest to 7 recipients.")).toBeInTheDocument();
+  });
+
+  it("goes to its extra addresses when every Team member turned it off", async () => {
+    useTeam({
+      ...weeklyDefault,
+      members: 2,
+      membersReceiving: 0,
+      extraAddresses: 1,
+      recipients: 1,
+    });
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
+    const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
+    expect(all).toBeEnabled();
+    expect(all).toHaveAccessibleDescription(
+      "1 extra address. All 2 Team members turned the Team digest off.",
+    );
   });
 
   it("says when the next one is due in its own time zone, as its schedule is", async () => {

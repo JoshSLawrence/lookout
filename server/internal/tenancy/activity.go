@@ -24,13 +24,16 @@ var ErrNoActivityAccess = errors.New("may not read this Activity")
 // TeamActivity returns a page of a Team's Activity that f keeps: the audit
 // entries related to the Team. Its Team members and Organization admins
 // can read it, under f, whatever Team f names (audit.ForTeamActivity).
+// Only its Team owners and Organization admins see the entries that name
+// its extra addresses (audit.TeamManagerActions), or count them
+// (audit.TeamManagerDetails).
 //
 // It fails with ErrTeamNotFound if the Organization has no such Team, and
 // ErrNoActivityAccess if the acting Account isn't on it and isn't an
 // Organization admin.
 func (s *Service) TeamActivity(ctx context.Context, m Membership, teamID uuid.UUID, f audit.Filter, before int64, size int32) (audit.Page, error) {
 	// Every claim request of the Team's is one its Team members may see.
-	return s.activity(ctx, m, f.ForTeamActivity(teamID), before, size, func(q *dbq.Queries, _ *audit.Filter) error {
+	return s.activity(ctx, m, f.ForTeamActivity(teamID), before, size, func(q *dbq.Queries, f *audit.Filter) error {
 		team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrTeamNotFound
@@ -40,6 +43,9 @@ func (s *Service) TeamActivity(ctx context.Context, m Membership, teamID uuid.UU
 		}
 		if team.MyRole == nil && !m.IsAdmin() {
 			return ErrNoActivityAccess
+		}
+		if !m.IsAdmin() && TeamRole(*team.MyRole) != TeamRoleOwner {
+			f.Without, f.WithoutDetails = audit.TeamManagerActions, audit.TeamManagerDetails
 		}
 		return nil
 	})

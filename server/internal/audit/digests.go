@@ -16,9 +16,12 @@ const (
 	// settings; from is null when they had never opted in.
 	OrganizationDigestChanged Action = "organization_digest.changed"
 	// TeamDigestSent is a Team owner, or an Organization admin, sending
-	// the Team's Team digest on demand. details.to is "recipients", the
-	// Team's members, or "self", the sender alone; details.recipients is
-	// how many people that is.
+	// the Team's Team digest on demand. details.to is "recipients",
+	// everyone who receives it, or "self", the sender alone;
+	// details.recipients is how many Team members that is (1 for self),
+	// and details.extraAddresses how many of the Team's extra addresses,
+	// which only its Team owners and Organization admins see
+	// (TeamManagerDetails).
 	TeamDigestSent Action = "team.digest_sent"
 	// OrganizationDigestSent is an Organization member sending the
 	// Organization digest on demand to themselves (details.to "self"), or
@@ -38,3 +41,33 @@ const (
 	// choice again records nothing.
 	TeamEmailOptOutChanged Action = "team.email_opt_out_changed"
 )
+
+// Actions on a Team's extra addresses (package extraaddress). Each targets
+// the Team, so it's in the Team's Activity, and is recorded as a Team
+// owner, or as an Organization admin acting as one. details.team is the
+// Team's name, details.extraAddressId the extra address's ID, and
+// details.address the address, as it was added.
+const (
+	// TeamExtraAddressAdded is an extra address added to a Team's email.
+	// details.receives is which groups it gets ({digest, routine,
+	// attention}), and details.noticeSent whether Lookout sent it the first
+	// notice: it doesn't when it sent the address one in the last day.
+	TeamExtraAddressAdded Action = "team.extra_address_added"
+	// TeamExtraAddressChanged is a change to which groups of a Team's email
+	// an extra address gets: details.from and details.to.
+	TeamExtraAddressChanged Action = "team.extra_address_changed"
+	// TeamExtraAddressRemoved is an extra address removed from a Team's
+	// email. details.receives is what it got until then.
+	TeamExtraAddressRemoved Action = "team.extra_address_removed"
+)
+
+// TeamManagerActions are the actions in a Team's Activity that only its
+// Team owners and Organization admins see: they name its extra addresses,
+// which nobody else may (Filter.Without).
+var TeamManagerActions = []Action{TeamExtraAddressAdded, TeamExtraAddressChanged, TeamExtraAddressRemoved}
+
+// TeamManagerDetails are the details of entries in a Team's Activity that
+// only its Team owners and Organization admins see, by action: how many of
+// its extra addresses a Team digest sent now went to
+// (Filter.WithoutDetails).
+var TeamManagerDetails = map[Action][]string{TeamDigestSent: {"extraAddresses"}}

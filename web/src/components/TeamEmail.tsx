@@ -1,17 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Lock } from "lucide-react";
-import { Fragment } from "react";
+import { Lock, Plus } from "lucide-react";
+import { Fragment, useState } from "react";
 
-import type {
-  MyTeamEmail,
-  MyTeamEmailList,
-  TeamEmail,
-  TeamEmailChoice,
-  TeamEmailGroup,
-  TeamEmailReceives,
+import {
+  ApiError,
+  type MyTeamEmail,
+  type MyTeamEmailList,
+  type TeamEmail,
+  type TeamEmailChoice,
+  type TeamEmailGroup,
+  type TeamEmailReceives,
+  type TeamExtraAddress,
 } from "../api/client";
-import { myTeamEmailQuery, setMyTeamEmail, teamEmailQuery } from "../api/queries";
+import {
+  addTeamExtraAddress,
+  myTeamEmailQuery,
+  removeTeamExtraAddress,
+  setMyTeamEmail,
+  setTeamExtraAddress,
+  teamEmailQuery,
+} from "../api/queries";
 import {
   describeDigestSchedule,
   teamEmailGroupKinds,
@@ -19,14 +28,23 @@ import {
   teamRoleLabel,
 } from "../labels";
 import {
+  Button,
+  Callout,
   Card,
   Cell,
+  Checkbox,
+  ConfirmDialog,
   DefinitionList,
+  Dialog,
+  DialogClose,
   ErrorAlert,
+  Field,
+  Input,
   Pill,
   Skeleton,
   Switch,
   Table,
+  Time,
   cx,
   linkStyles,
   useToast,
@@ -268,10 +286,12 @@ function TeamEmailRow({
 export function TeamEmailCard({
   orgSlug,
   teamId,
+  teamName,
   myId,
 }: {
   orgSlug: string;
   teamId: string;
+  teamName: string;
   /** The signed-in Account's id, to mark their own row. */
   myId: string | undefined;
 }) {
@@ -288,6 +308,7 @@ export function TeamEmailCard({
             Notifications page
           </Link>
           . Team owners always get Needs attention.
+          {e?.extraAddresses && " Extra addresses get what a Team owner switches on."}
         </>
       }
       className="mt-4"
@@ -316,6 +337,16 @@ export function TeamEmailCard({
             </p>
           </>
         ))}
+      {e?.extraAddresses && (
+        <ExtraAddresses
+          orgSlug={orgSlug}
+          teamId={teamId}
+          teamName={teamName}
+          addresses={e.extraAddresses}
+          limit={e.extraAddressLimit ?? 20}
+          domain={e.extraAddressDomain ?? null}
+        />
+      )}
     </Card>
   );
 }
@@ -435,5 +466,445 @@ function ChoiceValue({ choice, group }: { choice: TeamEmailChoice; group: TeamEm
     <span className="font-medium text-success-soft-fg">On</span>
   ) : (
     <span className="text-fg-3">Off</span>
+  );
+}
+
+/**
+ * The address column, the three switches and Remove, side by side once
+ * there's room. The switches and Remove take the width they need, the
+ * same in the header row and every address's, and the address the rest.
+ */
+const extraRowGrid =
+  "grid grid-cols-1 gap-x-3.5 gap-y-2.5 py-3 @min-[600px]:grid-cols-[minmax(0,1fr)_repeat(3,6rem)_4.5rem] @min-[600px]:items-center @min-[600px]:gap-y-2";
+
+/**
+ * An email address that breaks, when it must, before its @ rather than
+ * inside a word, and inside a part only if that part alone is too long.
+ */
+function AddressText({ address }: { address: string }) {
+  const at = address.lastIndexOf("@");
+  if (at <= 0) return <>{address}</>;
+  return (
+    <>
+      {address.slice(0, at)}
+      <wbr />
+      {address.slice(at)}
+    </>
+  );
+}
+
+/**
+ * A Team's extra addresses, for its Team owners and Organization admins:
+ * mailboxes with no Lookout Account that get the groups of the Team's
+ * email switched on for them. Each switch saves at once. Nobody else sees
+ * them, which the server enforces.
+ */
+function ExtraAddresses({
+  orgSlug,
+  teamId,
+  teamName,
+  addresses,
+  limit,
+  domain,
+}: {
+  orgSlug: string;
+  teamId: string;
+  teamName: string;
+  addresses: TeamExtraAddress[];
+  limit: number;
+  /** The only domain they may be in, or null while there's no Mail connection. */
+  domain: string | null;
+}) {
+  return (
+    <section
+      aria-labelledby={`extra-addresses-${teamId}`}
+      className="mt-5 border-t border-border pt-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <h3 id={`extra-addresses-${teamId}`} className="text-sm font-semibold text-fg">
+            Extra addresses{" "}
+            <span className="ml-1 text-xs font-normal text-fg-3 tabular-nums">
+              {addresses.length} of {limit}
+            </span>
+          </h3>
+          <p className="mt-0.5 text-[12.5px] text-fg-2">
+            For a distribution list or shared mailbox with no Lookout Account. Only Team owners and
+            Organization admins see these.
+          </p>
+        </div>
+        <AddExtraAddress
+          orgSlug={orgSlug}
+          teamId={teamId}
+          teamName={teamName}
+          domain={domain}
+          full={addresses.length >= limit}
+        />
+      </div>
+      {addresses.length === 0 ? (
+        <p className="mt-3 text-sm text-fg-2">
+          No extra addresses. Team members get its email without one.
+        </p>
+      ) : (
+        <div className="@container mt-2">
+          <div
+            aria-hidden
+            className={cx(
+              extraRowGrid,
+              "hidden py-2 text-xs font-medium text-fg-3 @min-[600px]:grid",
+            )}
+          >
+            <span>Address</span>
+            {groups.map((g) => (
+              <span key={g}>{teamEmailGroupLabel[g]}</span>
+            ))}
+            <span className="sr-only">Actions</span>
+          </div>
+          <ul aria-label="Extra addresses">
+            {addresses.map((a) => (
+              <ExtraAddressRow
+                key={a.id}
+                orgSlug={orgSlug}
+                teamId={teamId}
+                teamName={teamName}
+                address={a}
+                domain={domain}
+              />
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** What an extra address gets, or why it gets nothing, and its last email. */
+function ExtraAddressStatus({
+  address,
+  domain,
+}: {
+  address: TeamExtraAddress;
+  domain: string | null;
+}) {
+  if (address.blocked === "member") {
+    return (
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-fg-2">
+        <Pill tone="neutral">Now a Team member</Pill>
+        Their own choices apply.
+      </p>
+    );
+  }
+  if (address.blocked === "domain") {
+    return (
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-fg-2">
+        <Pill tone="danger">Blocked: domain not allowed</Pill>
+        {domain === null
+          ? "Gets nothing until an Organization admin sets up the Mail connection."
+          : `Gets nothing: extra addresses must be at ${domain}.`}
+      </p>
+    );
+  }
+  const on = groups.filter((g) => address.receives[g]).length;
+  const last = address.lastDelivery;
+  return (
+    <p className="text-[12.5px] text-fg-2">
+      {on === 0 ? "Paused. Gets nothing." : `Gets ${String(on)} of 3.`}{" "}
+      {last === null ? (
+        "Not emailed yet."
+      ) : last.status === "sent" ? (
+        <>
+          Last sent <Time at={last.at} />.
+        </>
+      ) : last.status === "failed" ? (
+        <span className="text-danger">Last email failed.</span>
+      ) : last.status === "unknown" ? (
+        "Last email may not have arrived."
+      ) : (
+        "Sending…"
+      )}
+    </p>
+  );
+}
+
+/** One change to one group of an extra address, and all three as they are with it. */
+interface ExtraChange {
+  group: TeamEmailGroup;
+  receives: TeamEmailReceives;
+}
+
+function ExtraAddressRow({
+  orgSlug,
+  teamId,
+  teamName,
+  address,
+  domain,
+}: {
+  orgSlug: string;
+  teamId: string;
+  teamName: string;
+  address: TeamExtraAddress;
+  domain: string | null;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
+  const mutationKey = ["orgs", orgSlug, "teams", teamId, "email", "addresses", address.id];
+  /** Puts receives in the cached list for this address, as the page shows it. */
+  const show = (receives: TeamEmailReceives) => {
+    queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
+      old?.extraAddresses
+        ? {
+            ...old,
+            extraAddresses: old.extraAddresses.map((x) =>
+              x.id === address.id ? { ...x, receives } : x,
+            ),
+          }
+        : old,
+    );
+  };
+  const refresh = () => {
+    // The Team digest's count of recipients changes too.
+    void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+  };
+  const save = useMutation({
+    mutationKey,
+    // One save at a time for each address, in the order they were made.
+    scope: { id: `team-extra-address-${address.id}` },
+    mutationFn: ({ receives }: ExtraChange) =>
+      setTeamExtraAddress(orgSlug, teamId, address.id, receives),
+    onMutate: async ({ receives }) => {
+      await queryClient.cancelQueries({ queryKey: emailKey });
+      const before = queryClient
+        .getQueryData<TeamEmail>(emailKey)
+        ?.extraAddresses?.find((x) => x.id === address.id)?.receives;
+      show(receives);
+      return { before };
+    },
+    onError: (_error, _change, context) => {
+      if (context?.before) show(context.before);
+    },
+    onSuccess: (_saved, { group, receives }) => {
+      toast.show({
+        title: `${teamEmailGroupLabel[group]} to ${address.address} turned ${receives[group] ? "on" : "off"}.`,
+        tone: "success",
+      });
+    },
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey }) === 1) refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () => removeTeamExtraAddress(orgSlug, teamId, address.id),
+    onSuccess: () => {
+      toast.show({
+        title: `Removed ${address.address}.`,
+        description: `It gets nothing more from the ${teamName} Team.`,
+        tone: "success",
+      });
+      refresh();
+    },
+  });
+  const blocked = address.blocked !== undefined;
+  const label = address.address;
+  return (
+    <li aria-label={label} className="border-t border-border first:border-t-0">
+      <div className={extraRowGrid}>
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-[13.5px] font-semibold [overflow-wrap:break-word]">
+            <AddressText address={label} />
+          </span>
+          <ExtraAddressStatus address={address} domain={domain} />
+        </div>
+        {groups.map((g) => (
+          <div
+            key={g}
+            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[600px]:flex"
+          >
+            <span aria-hidden className="min-w-0 text-[13px] text-fg @min-[600px]:hidden">
+              {teamEmailGroupLabel[g]}
+              <small className="block text-xs text-fg-3">{teamEmailGroupKinds[g]}</small>
+            </span>
+            <Switch
+              label={`${teamEmailGroupLabel[g]} to ${label}`}
+              labelHidden
+              checked={address.receives[g]}
+              disabled={blocked || remove.isPending}
+              onCheckedChange={(on) => {
+                save.mutate({ group: g, receives: { ...address.receives, [g]: on } });
+              }}
+            />
+          </div>
+        ))}
+        <div className="flex @min-[600px]:justify-end">
+          <ConfirmDialog
+            label="Remove"
+            size="xs"
+            triggerVariant="ghost"
+            triggerLabel={`Remove ${label}`}
+            confirmLabel={`Remove ${label}`}
+            description={`It stops getting the ${teamName} Team’s email at once. Lookout doesn’t email it to say so.`}
+            disabled={remove.isPending}
+            onConfirm={() => {
+              remove.mutate();
+            }}
+          />
+        </div>
+      </div>
+      {(save.error ?? remove.error) && (
+        <div className="-mt-1 pb-3">
+          <ErrorAlert error={save.error ?? remove.error} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The groups a new extra address starts with: the Team digest only. */
+const newAddressReceives: TeamEmailReceives = { digest: true, routine: false, attention: false };
+
+/**
+ * Add an address: a dialog for one email address and the groups it gets,
+ * the Team digest only to start. The server checks everything again; the
+ * dialog only catches what it can before sending.
+ */
+function AddExtraAddress({
+  orgSlug,
+  teamId,
+  teamName,
+  domain,
+  full,
+}: {
+  orgSlug: string;
+  teamId: string;
+  teamName: string;
+  domain: string | null;
+  /** Whether the Team has as many as it may. */
+  full: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [address, setAddress] = useState("");
+  const [receives, setReceives] = useState<TeamEmailReceives>(newAddressReceives);
+  const [problem, setProblem] = useState<string | undefined>();
+  const add = useMutation({
+    mutationFn: () => addTeamExtraAddress(orgSlug, teamId, address.trim(), receives),
+    onSuccess: (added) => {
+      toast.show({
+        title: `Added ${added.extraAddress.address}.`,
+        description: added.noticeSent
+          ? "Lookout is emailing it now, to say it was added and what it will get."
+          : "Lookout told it about this Team’s email in the last day, so it isn’t emailed again.",
+        tone: "success",
+      });
+      setOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+    },
+  });
+  // Errors about the address itself go under the field; others in an alert.
+  const fieldCodes = [
+    "invalid_address",
+    "already_listed",
+    "is_organization_member",
+    "domain_not_allowed",
+  ];
+  const fieldError =
+    problem ??
+    (add.error instanceof ApiError && fieldCodes.includes(add.error.code)
+      ? add.error.message
+      : undefined);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) {
+          setAddress("");
+          setReceives(newAddressReceives);
+        }
+        setProblem(undefined);
+        add.reset();
+        setOpen(o);
+      }}
+      trigger={
+        <Button size="sm" icon={Plus} disabled={full || domain === null}>
+          Add an address
+        </Button>
+      }
+      title={`Add an address to the ${teamName} Team’s email`}
+      description="For a distribution list or shared mailbox with no Lookout Account. People who sign in should join the Team instead, so they can choose for themselves."
+      form={{
+        label: "Add an extra address",
+        onSubmit: () => {
+          const a = address.trim();
+          if (!/^[^\s@<>,]+@[^\s@<>,]+$/.test(a)) {
+            setProblem("Enter one email address, such as it-team@contoso.example.");
+            return;
+          }
+          if (domain !== null && a.slice(a.lastIndexOf("@") + 1).toLowerCase() !== domain) {
+            setProblem(
+              `Use an address at ${domain}, the domain Lookout sends from, such as a distribution list there.`,
+            );
+            return;
+          }
+          setProblem(undefined);
+          add.mutate();
+        },
+      }}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button type="submit" variant="primary" loading={add.isPending} loadingLabel="Adding…">
+            Add address
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Field
+          label="Email address"
+          help={
+            domain === null
+              ? undefined
+              : `Must be at ${domain}, the domain of the Mail connection’s sender mailbox.`
+          }
+          error={fieldError}
+        >
+          <Input
+            // Not type=email: the browser would refuse some addresses before
+            // the dialog could say why, in its own words.
+            inputMode="email"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={domain === null ? "it-team@contoso.example" : `it-team@${domain}`}
+            value={address}
+            onChange={(e) => {
+              setAddress(e.target.value);
+              setProblem(undefined);
+            }}
+          />
+        </Field>
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-2 text-xs font-medium text-fg-2">It gets</legend>
+          {groups.map((g) => (
+            <Checkbox
+              key={g}
+              label={teamEmailGroupLabel[g]}
+              help={teamEmailGroupKinds[g]}
+              checked={receives[g]}
+              onChange={(e) => {
+                setReceives({ ...receives, [g]: e.target.checked });
+              }}
+            />
+          ))}
+        </fieldset>
+        <Callout tone="info">
+          Lookout emails this address once now, to say it was added, what it will get and who can
+          remove it.
+        </Callout>
+        {fieldError === undefined && <ErrorAlert error={add.error} />}
+      </div>
+    </Dialog>
   );
 }

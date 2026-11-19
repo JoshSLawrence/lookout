@@ -30,9 +30,10 @@ type Recipient struct {
 	// email's footer says.
 	Reason Reason
 	// TeamID is the Team whose path found them, if it's a Team's: its
-	// members (TeamMembers), or the extra addresses its Team owners added
-	// to one of its Rotation bindings (ExplicitAddresses). A Team member's
-	// Opt-out removes them from these paths only (Deliverer).
+	// members (TeamMembers), the extra addresses its Team owners added to
+	// one of its Rotation bindings (ExplicitAddresses), or its own extra
+	// addresses (TeamExtraAddresses). A Team member's Opt-out removes them
+	// from these paths only (Deliverer).
 	TeamID *uuid.UUID
 }
 
@@ -52,7 +53,7 @@ type ExplicitAddresses struct{}
 // Resolve implements Resolver.
 func (ExplicitAddresses) Resolve(_ context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
 	reason := Reason{Kind: explicitReason(Kind(ev.Kind))}
-	if reason.Kind == ReasonTeamRecipient || reason.Kind == ReasonRequester {
+	if reason.Kind == ReasonTeamRecipient || reason.Kind == ReasonRequester || reason.Kind == ReasonTeamAddress {
 		reason.TeamName = explicitTeamName(ev.Data)
 	}
 	out := make([]Recipient, 0, len(ev.Addresses))
@@ -156,13 +157,53 @@ func (r Subscribers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]R
 	return out, nil
 }
 
+// TeamExtraAddresses resolves the extra addresses of the Team the event
+// names (Event.TeamMembersOf) that receive the event's group (GroupOf), in
+// the event's own Organization only. A kind in no group reaches none, and
+// neither does an address that is now one of the Team's members' email or
+// UPN: the member path reaches them, under their own choices.
+type TeamExtraAddresses struct {
+	Q *dbq.Queries
+}
+
+// Resolve implements Resolver.
+func (r TeamExtraAddresses) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]Recipient, error) {
+	group := GroupOf(Kind(ev.Kind))
+	if ev.ToTeamMembersOf == nil || group == GroupNone {
+		return nil, nil
+	}
+	rows, err := r.Q.ListTeamExtraAddressRecipients(ctx, dbq.ListTeamExtraAddressRecipientsParams{
+		OrganizationID: ev.OrganizationID, TeamID: *ev.ToTeamMembersOf, EmailGroup: string(group),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the Team's extra addresses: %w", err)
+	}
+	out := make([]Recipient, len(rows))
+	for i, row := range rows {
+		out[i] = Recipient{Address: row.Address, Reason: Reason{Kind: ReasonTeamAddress, TeamName: row.TeamName}, TeamID: ev.ToTeamMembersOf}
+	}
+	return out, nil
+}
+
 // Resolvers returns every recipient path Lookout has: explicit addresses,
-// Organization admins, Team owners, Team members and Subscribers. The api
-// and worker commands deliver through them. A person on several paths gets
-// the first one's reason.
+// Organization admins, Team owners, Team members, Subscribers and Team
+// extra addresses. The api and worker commands deliver through them. A
+// person on several paths gets the first one's reason, so a Team's extra
+// address that another path also reaches, such as a Rotation binding's
+// extra address, gets that path's.
 func Resolvers(pool *pgxpool.Pool) []Resolver {
 	q := dbq.New(pool)
-	return []Resolver{ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}, TeamMembers{Q: q}, Subscribers{Q: q}}
+	return []Resolver{
+		ExplicitAddresses{}, OrganizationAdmins{Q: q}, TeamOwners{Q: q}, TeamMembers{Q: q}, Subscribers{Q: q},
+		TeamExtraAddresses{Q: q},
+	}
+}
+
+// AddressDomain is the domain of an email address, the part after its last
+// @, ignoring case as mailboxes' domains do.
+func AddressDomain(address string) string {
+	a := addressKey(address)
+	return a[strings.LastIndex(a, "@")+1:]
 }
 
 // addressKey identifies a person by address: mailboxes ignore case.
@@ -271,6 +312,37 @@ func (d *Deliverer) withoutOptOuts(ctx context.Context, ev dbq.NotificationEvent
 	return out, nil
 }
 
+// withinSenderDomain is rs without the Team extra addresses
+// (ReasonTeamAddress) outside the domain of the Organization's Mail
+// connection's sender mailbox, the only domain they may be in, or without
+// every one of them if it has no Mail connection. Package extraaddress
+// refuses such an address when it's added; this checks again as Lookout
+// sends, so a new sender mailbox stops the email to addresses outside its
+// domain at once.
+func (d *Deliverer) withinSenderDomain(ctx context.Context, log *slog.Logger, ev dbq.NotificationEvent, rs []Recipient) ([]Recipient, error) {
+	isExtra := func(r Recipient) bool { return r.Reason.Kind == ReasonTeamAddress }
+	if !slices.ContainsFunc(rs, isExtra) {
+		return rs, nil
+	}
+	allowed := ""
+	sender, err := d.q.GetMailConnectionSender(ctx, ev.OrganizationID)
+	switch {
+	case err == nil:
+		allowed = AddressDomain(sender)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, fmt.Errorf("read the Mail connection's sender mailbox for notification event %s: %w", ev.ID, err)
+	}
+	out := make([]Recipient, 0, len(rs))
+	for _, r := range rs {
+		if isExtra(r) && (allowed == "" || AddressDomain(r.Address) != allowed) {
+			log.InfoContext(ctx, "not emailing an extra address outside the Mail connection's sender domain", "recipient", r.Address)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // Deliverer delivers recorded events.
 type Deliverer struct {
 	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL. Every email's footer links
@@ -355,6 +427,10 @@ func (d *Deliverer) deliver(ctx context.Context, eventID uuid.UUID, final bool, 
 	// person, and dropping that one afterwards would also drop the email
 	// another path, such as their own Subscription, asked for.
 	all, err = d.withoutOptOuts(ctx, ev, all)
+	if err != nil {
+		return err
+	}
+	all, err = d.withinSenderDomain(ctx, log, ev, all)
 	if err != nil {
 		return err
 	}

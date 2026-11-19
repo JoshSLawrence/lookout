@@ -3,9 +3,11 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/optout"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -73,8 +75,130 @@ func (s *Server) GetTeamEmail(ctx context.Context, req api.GetTeamEmailRequestOb
 			}
 		}
 		out.Choices = &choices
+
+		// Only Team owners and Organization admins see extra addresses,
+		// as package extraaddress checks again.
+		x, err := s.ExtraAddresses.List(ctx, m, req.TeamId)
+		switch {
+		case errors.Is(err, tenancy.ErrForbidden):
+			// Their role changed since: they get what a Team member does.
+			out.CanManage, out.Choices = false, nil
+			return out, nil
+		case err != nil:
+			return optOutFailure(err, teamNotFound)
+		}
+		addresses := make([]api.TeamExtraAddress, len(x.Addresses))
+		for i, a := range x.Addresses {
+			addresses[i] = extraAddressJSON(a)
+		}
+		limit := extraaddress.MaxPerTeam
+		out.ExtraAddresses, out.ExtraAddressLimit = &addresses, &limit
+		if x.Domain != "" {
+			out.ExtraAddressDomain = &x.Domain
+		}
 	}
 	return out, nil
+}
+
+// AddTeamExtraAddress implements POST
+// /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses.
+func (s *Server) AddTeamExtraAddress(ctx context.Context, req api.AddTeamExtraAddressRequestObject) (api.AddTeamExtraAddressResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A new extra address gets only the Team digest unless told otherwise.
+	receives := optout.Receives{Digest: true}
+	if r := req.Body.Receives; r != nil {
+		receives = optout.Receives{Digest: r.Digest, Routine: r.Routine, Attention: r.Attention}
+	}
+	added, err := s.ExtraAddresses.Add(ctx, m, req.TeamId, req.Body.Address, receives)
+	if err != nil {
+		return extraAddressFailure(err, m)
+	}
+	return api.AddTeamExtraAddress201JSONResponse{ExtraAddress: extraAddressJSON(added.Address), NoticeSent: added.NoticeSent}, nil
+}
+
+// SetTeamExtraAddress implements PATCH
+// /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}.
+func (s *Server) SetTeamExtraAddress(ctx context.Context, req api.SetTeamExtraAddressRequestObject) (api.SetTeamExtraAddressResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	receives := optout.Receives{Digest: req.Body.Digest, Routine: req.Body.Routine, Attention: req.Body.Attention}
+	a, err := s.ExtraAddresses.Change(ctx, m, req.TeamId, req.AddressId, receives)
+	if err != nil {
+		return extraAddressFailure(err, m)
+	}
+	return api.SetTeamExtraAddress200JSONResponse(extraAddressJSON(a)), nil
+}
+
+// RemoveTeamExtraAddress implements DELETE
+// /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}.
+func (s *Server) RemoveTeamExtraAddress(ctx context.Context, req api.RemoveTeamExtraAddressRequestObject) (api.RemoveTeamExtraAddressResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ExtraAddresses.Remove(ctx, m, req.TeamId, req.AddressId); err != nil {
+		return extraAddressFailure(err, m)
+	}
+	return api.RemoveTeamExtraAddress204Response{}, nil
+}
+
+func extraAddressJSON(a extraaddress.Address) api.TeamExtraAddress {
+	out := api.TeamExtraAddress{Id: a.ID, Address: a.Address, Receives: receivesJSON(a.Receives), AddedAt: a.AddedAt}
+	if d := a.LastDelivery; d != nil {
+		out.LastDelivery = &api.ExtraAddressDelivery{Status: api.ExtraAddressDeliveryStatus(d.Status), At: d.At}
+	}
+	if a.Blocked != extraaddress.BlockedNone {
+		b := api.TeamExtraAddressBlocked(a.Blocked)
+		out.Blocked = &b
+	}
+	return out
+}
+
+// extraAddressFailure is failure, knowing package extraaddress's errors
+// too, in m's Organization.
+func extraAddressFailure(err error, m tenancy.Membership) (apiError, error) {
+	if e, ok := errors.AsType[*extraaddress.AlreadyListedError](err); ok {
+		return apiError{status: http.StatusConflict, code: "already_listed",
+			message: e.Address + " is already one of this Team's extra addresses. Change what it gets in its row instead."}, nil
+	}
+	if e, ok := errors.AsType[*extraaddress.OrganizationMemberError](err); ok {
+		return apiError{status: http.StatusConflict, code: "is_organization_member",
+			message: e.Address + " is an Organization member. Add them to the Team, or they can set up their own Subscription."}, nil
+	}
+	if e, ok := errors.AsType[*extraaddress.DomainNotAllowedError](err); ok {
+		return apiError{status: http.StatusBadRequest, code: "domain_not_allowed", message: fmt.Sprintf(
+			"%s isn't an allowed domain for %s. Extra addresses must be at %s, the domain of the Mail connection's sender mailbox: use a distribution list or shared mailbox there.",
+			e.Domain, m.Name, e.Allowed)}, nil
+	}
+	if e, ok := errors.AsType[*extraaddress.RateLimitedError](err); ok {
+		wait := max(int(e.RetryAfter.Seconds()), 1)
+		return apiError{status: http.StatusTooManyRequests, code: "rate_limited", retryAfter: wait, message: fmt.Sprintf(
+			"You've added %d extra addresses in the last hour. Try again in %d minutes.", extraaddress.AdditionsPerWindow, (wait+59)/60)}, nil
+	}
+	switch {
+	case errors.Is(err, extraaddress.ErrUnprintableAddress):
+		return apiError{status: http.StatusBadRequest, code: "invalid_address",
+			message: "Use only plain letters, digits and punctuation before the @: the address has a character such as a zero-width space, " +
+				"a right-to-left mark or an accented letter, which can make it look like another address. Retype it, or copy it from the mailbox's settings."}, nil
+	case errors.Is(err, extraaddress.ErrInvalidAddress):
+		return apiError{status: http.StatusBadRequest, code: "invalid_address",
+			message: fmt.Sprintf("That isn't one email address of at most %d characters, such as it-team@contoso.example.", extraaddress.MaxAddressLength)}, nil
+	case errors.Is(err, extraaddress.ErrLimitReached):
+		return apiError{status: http.StatusConflict, code: "limit_reached", message: fmt.Sprintf(
+			"A Team can have %d extra addresses. Remove one first, or use a distribution list.", extraaddress.MaxPerTeam)}, nil
+	case errors.Is(err, extraaddress.ErrNoMailConnection):
+		return apiError{status: http.StatusConflict, code: "no_mail_connection", message: fmt.Sprintf(
+			"%s has no Mail connection yet, so Lookout can't email extra addresses. Ask an Organization admin to set one up under Administration › Email.", m.Name)}, nil
+	case errors.Is(err, extraaddress.ErrNotFound):
+		return apiError{status: http.StatusNotFound, code: "extra_address_not_found",
+			message: "This Team has no such extra address: someone may have removed it. Reload the page."}, nil
+	}
+	return failure(err, teamNotFound)
 }
 
 func myTeamEmailJSON(t optout.MyTeam) api.MyTeamEmail {
@@ -117,6 +241,9 @@ func optOutFailure(err error, notFound string) (apiError, error) {
 	return failure(err, notFound)
 }
 
-func (e apiError) VisitListMyTeamEmailResponse(w http.ResponseWriter) error { return e.visit(w) }
-func (e apiError) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error  { return e.visit(w) }
-func (e apiError) VisitGetTeamEmailResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitListMyTeamEmailResponse(w http.ResponseWriter) error        { return e.visit(w) }
+func (e apiError) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error         { return e.visit(w) }
+func (e apiError) VisitGetTeamEmailResponse(w http.ResponseWriter) error           { return e.visit(w) }
+func (e apiError) VisitAddTeamExtraAddressResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitSetTeamExtraAddressResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitRemoveTeamExtraAddressResponse(w http.ResponseWriter) error { return e.visit(w) }

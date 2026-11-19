@@ -110,7 +110,7 @@ func TestTextFrame(t *testing.T) {
 			}
 			flat := strings.Join(strings.Fields(footer), " ")
 			for _, want := range []string{
-				"Lookout sent this to " + sampleTo + " through ",
+				"Lookout sent this to " + msg.To + " through ",
 				"’s Mail connection",
 				"Manage your notifications: " + sampleBaseURL + ManageNotificationsPath(s.kind, sampleReason(s).Kind, sampleOrgSlug),
 				"Open Lookout: " + sampleBaseURL,

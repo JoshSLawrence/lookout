@@ -27,6 +27,9 @@ const digest: TeamDigest = {
   nextDigestAt: "2026-11-23T08:00:00Z",
   canManage: true,
   recipients: 2,
+  members: 2,
+  membersReceiving: 2,
+  extraAddresses: 0,
 };
 
 const counts: Omit<TeamEmail, "canManage" | "choices"> = {

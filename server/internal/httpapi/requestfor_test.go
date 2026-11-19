@@ -285,6 +285,28 @@ func (o *matrixOrg) freshTeam() api.Team {
 	return team
 }
 
+// freshExtraAddressName is an address no Team has, in the domain of the
+// Organization's Mail connection's sender mailbox, so a Team may add it.
+func (o *matrixOrg) freshExtraAddressName() string {
+	o.s.n++
+	return fmt.Sprintf("list-%d@%s.example", o.s.n, o.slug)
+}
+
+// freshExtraAddress is a new extra address on team, with the Team digest
+// only, as a new one starts. It's written straight to the database, so it
+// counts towards no one's additions.
+func (o *matrixOrg) freshExtraAddress() uuid.UUID {
+	h := o.s.h
+	h.t.Helper()
+	address := o.freshExtraAddressName()
+	var id uuid.UUID
+	if err := h.pool.QueryRow(h.t.Context(), `INSERT INTO team_extra_addresses (organization_id, team_id, address, address_key)
+		VALUES ($1, $2, $3, lower($3)) RETURNING id`, o.id, o.team.Id, address).Scan(&id); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
 // freshTeamMember is a new member who is a Team member of team.
 func (o *matrixOrg) freshTeamMember() uuid.UUID {
 	h := o.s.h
@@ -690,6 +712,17 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/email", nil)
 	},
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me": setMyTeamEmail(api.TeamEmailReceives{Digest: false, Routine: true, Attention: true}),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/teams/"+tg.o.team.Id.String()+"/email/addresses",
+			api.AddTeamExtraAddressRequest{Address: tg.o.freshExtraAddressName()})
+	},
+	"PATCH /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}": func(tg target) opRequest {
+		return tg.at(http.MethodPatch, "/teams/"+tg.o.team.Id.String()+"/email/addresses/"+tg.o.freshExtraAddress().String(),
+			api.TeamEmailReceives{Digest: false, Routine: true, Attention: true})
+	},
+	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}": func(tg target) opRequest {
+		return tg.at(http.MethodDelete, "/teams/"+tg.o.team.Id.String()+"/email/addresses/"+tg.o.freshExtraAddress().String(), nil)
+	},
 
 	"GET /api/v1/orgs/{orgSlug}/invitations": orgStatic(http.MethodGet, "/invitations", nil),
 	"POST /api/v1/orgs/{orgSlug}/invitations": func(tg target) opRequest {

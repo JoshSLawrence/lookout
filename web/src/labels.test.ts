@@ -295,6 +295,80 @@ describe("digests sent now", () => {
   });
 });
 
+describe("Team extra addresses", () => {
+  const entry = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-18T09:30:00Z",
+    action,
+    actor: {
+      type: "account",
+      account: { id: "a0a0a0a0-0000-4000-8000-000000000002", displayName: "Blake Rivera" },
+    },
+    actingRole: "team_owner",
+    target: { type: "team", id: "b0b0b0b0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: "b0b0b0b0-0000-4000-8000-000000000001",
+    entraTenantId: null,
+    details,
+  });
+  const address = "it-stakeholders@contoso.example";
+
+  it("counts a Team digest's extra addresses only where the entry has them", () => {
+    const sent = { team: "Payments", to: "recipients", recipients: 5 };
+    // As a Team owner or Organization admin reads it.
+    expect(describeAuditEntry(entry("team.digest_sent", { ...sent, extraAddresses: 2 }))).toBe(
+      "Sent the Team digest of Payments now, to its 7 recipients",
+    );
+    // As a Team member reads it: the server leaves the count out.
+    expect(describeAuditEntry(entry("team.digest_sent", sent))).toBe(
+      "Sent the Team digest of Payments now, to its 5 recipients",
+    );
+  });
+
+  it("names each action", () => {
+    expect(auditActionLabel("team.extra_address_added")).toBe("Extra address added");
+    expect(auditActionLabel("team.extra_address_changed")).toBe("Extra address changed");
+    expect(auditActionLabel("team.extra_address_removed")).toBe("Extra address removed");
+  });
+
+  it("says which address, which Team, and what it gets", () => {
+    expect(
+      describeAuditEntry(
+        entry("team.extra_address_added", {
+          team: "Payments",
+          address,
+          receives: { digest: true, routine: false, attention: false },
+        }),
+      ),
+    ).toBe(`Added ${address} to the email of Payments (Team digest)`);
+    expect(
+      describeAuditEntry(
+        entry("team.extra_address_changed", {
+          team: "Payments",
+          address,
+          from: { digest: true, routine: false, attention: false },
+          to: { digest: false, routine: true, attention: true },
+        }),
+      ),
+    ).toBe(
+      `Changed what ${address} gets of the email of Payments: Routine updates, Needs attention`,
+    );
+    expect(
+      describeAuditEntry(
+        entry("team.extra_address_changed", {
+          team: "Payments",
+          address,
+          to: { digest: false, routine: false, attention: false },
+        }),
+      ),
+    ).toBe(`Changed what ${address} gets of the email of Payments: nothing`);
+    expect(
+      describeAuditEntry(entry("team.extra_address_removed", { team: "Payments", address })),
+    ).toBe(`Removed ${address} from the email of Payments`);
+  });
+});
+
 describe("Team email turned on or off", () => {
   const changed = (details: Record<string, unknown>): AuditEntry => ({
     id: "1",

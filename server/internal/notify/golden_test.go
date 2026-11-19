@@ -25,7 +25,7 @@ const goldenDir = "testdata/golden"
 // sample set into.
 const samplesEnv = "LOOKOUT_EMAIL_SAMPLES"
 
-// renderSample renders s as the Deliverer would for sampleTo, with its
+// renderSample renders s as the Deliverer would for sampleRecipient(s), with its
 // reason (sampleReason).
 func renderSample(t *testing.T, s sample) mail.Message {
 	t.Helper()
@@ -33,7 +33,7 @@ func renderSample(t *testing.T, s sample) mail.Message {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(s.kind, raw, sampleTo, sampleReason(s), sampleBaseURL, sampleOrgSlug, sampleNow)
+	msg, err := render(s.kind, raw, sampleRecipient(s), sampleReason(s), sampleBaseURL, sampleOrgSlug, sampleNow)
 	if err != nil {
 		t.Fatalf("render %s: %v", s.name, err)
 	}

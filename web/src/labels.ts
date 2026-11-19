@@ -103,6 +103,7 @@ export const deliveryReasonLabel: Record<NonNullable<NotificationDelivery["reaso
   team_member: "Team member",
   team_owner: "Team owner",
   team_recipient: "Recipient",
+  team_address: "Extra address",
   subscription: "Subscription",
   organization_admin: "Organization admin",
   organization_digest: "Organization digest",
@@ -131,6 +132,7 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   deletion_warning: "Deletion warning",
   expiry_warning: "Expiry warning",
   expired: "Expired",
+  extra_address_added: "Extra address added",
 };
 
 /** How the UI names what Lookout is doing about a connection's client secret. */
@@ -257,6 +259,9 @@ const auditActionLabels: Record<string, string> = {
   "organization_digest.changed": "Organization digest changed",
   "team.digest_sent": "Team digest sent now",
   "team.email_opt_out_changed": "Team email turned on or off",
+  "team.extra_address_added": "Extra address added",
+  "team.extra_address_changed": "Extra address changed",
+  "team.extra_address_removed": "Extra address removed",
   "organization_digest.sent": "Organization digest sent now",
   "app_registration.dropped": "App registration dropped",
   "note.edited": "Note edited",
@@ -309,6 +314,19 @@ export function auditOutcome(action: string): { label: string; tone: "danger" | 
     default:
       return null;
   }
+}
+
+/**
+ * Which groups of a Team's email an extra address gets, as an audit entry
+ * records them: "Team digest, Needs attention", or "nothing".
+ */
+function describeReceives(receives: unknown): string {
+  if (typeof receives !== "object" || receives === null) return "nothing";
+  const r = receives as Record<string, unknown>;
+  const on = (["digest", "routine", "attention"] as const)
+    .filter((g) => r[g] === true)
+    .map((g) => teamEmailGroupLabel[g]);
+  return on.length === 0 ? "nothing" : on.join(", ");
 }
 
 function text(details: Record<string, unknown>, key: string): string {
@@ -399,6 +417,12 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Sent the Organization digest now, ${describeDigestAudience(d)}`;
     case "team.email_opt_out_changed":
       return `Turned ${d.receiving === true ? "on" : "off"} ${teamEmailGroupInSentence[text(d, "group")] ?? text(d, "group")} from ${text(d, "team")}`;
+    case "team.extra_address_added":
+      return `Added ${text(d, "address")} to the email of ${text(d, "team")} (${describeReceives(d.receives)})`;
+    case "team.extra_address_changed":
+      return `Changed what ${text(d, "address")} gets of the email of ${text(d, "team")}: ${describeReceives(d.to)}`;
+    case "team.extra_address_removed":
+      return `Removed ${text(d, "address")} from the email of ${text(d, "team")}`;
     case "note.edited":
       if (text(d, "bindingId")) {
         return `Edited the Note on the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
@@ -714,7 +738,11 @@ const weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "F
 /** Who a digest sent now went to, as its audit entry records it. */
 function describeDigestAudience(d: Record<string, unknown>): string {
   if (d.to === "self") return "to themselves";
-  const n = typeof d.recipients === "number" ? d.recipients : 0;
+  // A Team digest's extra addresses are recorded apart, and only its Team
+  // owners and Organization admins get that count.
+  const n =
+    (typeof d.recipients === "number" ? d.recipients : 0) +
+    (typeof d.extraAddresses === "number" ? d.extraAddresses : 0);
   return `to its ${plural(n, "recipient")}`;
 }
 

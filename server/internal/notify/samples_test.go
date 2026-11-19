@@ -286,7 +286,42 @@ func samples() []sample {
 		// A Team owner sent a Team digest whose schedule is off to
 		// themselves: no cadence, and no next digest.
 		{"team_digest_on_demand_off", KindTeamDigest, offScheduleDigest()},
+		// The first notice to a Team's new extra address: as it starts,
+		// with only the Team digest; with every group, added by an
+		// Organization admin; and with nothing on.
+		{"extra_address_added", KindExtraAddressAdded, extraAddressAdded},
+		{"extra_address_added_everything", KindExtraAddressAdded, extraAddressEverything},
+		{"extra_address_added_nothing", KindExtraAddressAdded, extraAddressNothing},
 	}
+}
+
+// The first notice to a Team's extra address, sent to sampleExtraAddress.
+var (
+	extraAddressAdded = ExtraAddressAddedData{
+		OrganizationName: "Contoso", TeamName: "Payments", TeamID: "00000000-0000-4000-8000-000000000001",
+		Address: sampleExtraAddress, Digest: true, DigestSchedule: "Weekly, on Mondays at 08:00 (Europe/London)",
+	}
+	extraAddressEverything = ExtraAddressAddedData{
+		OrganizationName: "Contoso", TeamName: "Payments", TeamID: "00000000-0000-4000-8000-000000000001",
+		Address: sampleExtraAddress, ByOrganizationAdmin: true, Digest: true, Routine: true, Attention: true,
+		DigestSchedule: "Only when a Team owner sends it: its schedule is off",
+	}
+	extraAddressNothing = ExtraAddressAddedData{
+		OrganizationName: "Contoso", TeamName: "Payments", TeamID: "00000000-0000-4000-8000-000000000001",
+		Address: sampleExtraAddress,
+	}
+)
+
+// sampleExtraAddress is the extra address the first notices go to.
+const sampleExtraAddress = "it-stakeholders@contoso.example"
+
+// sampleRecipient is who s is addressed to: sampleTo, or the extra address
+// a first notice names, so its footer and its body agree.
+func sampleRecipient(s sample) string {
+	if d, ok := s.data.(ExtraAddressAddedData); ok {
+		return d.Address
+	}
+	return sampleTo
 }
 
 // offScheduleDigest is the sample Team digest with its schedule off, as
@@ -340,6 +375,8 @@ func sampleReason(s sample) Reason {
 		return Reason{Kind: ReasonTeamOwner, TeamName: "Payments"}
 	case KindMembershipRequestDecided:
 		return Reason{Kind: ReasonRequester, TeamName: "Payments"}
+	case KindExtraAddressAdded:
+		return Reason{Kind: ReasonTeamAddress, TeamName: "Payments"}
 	default:
 		return Reason{Kind: ReasonTeamMember, TeamName: "Payments"}
 	}

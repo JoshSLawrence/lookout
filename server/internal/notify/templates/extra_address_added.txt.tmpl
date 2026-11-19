@@ -1,0 +1,23 @@
+{{define "title"}}This address was added to the {{.TeamName}} Team’s email{{end}}
+
+{{- define "body" -}}
+{{if .ByOrganizationAdmin -}}
+An Organization admin of {{.OrganizationName}} added {{.Address}} to the {{.TeamName}} Team’s email in Lookout, which tracks and rotates {{.OrganizationName}}’s app registration client secrets.
+{{- else -}}
+A Team owner of the {{.TeamName}} Team at {{.OrganizationName}} added {{.Address}} to the Team’s email in Lookout, which tracks and rotates {{.OrganizationName}}’s app registration client secrets.
+{{- end}}
+{{- if or .Digest .Routine .Attention}}
+
+It will get:
+
+{{deflist
+  (and .Digest (row "Team digest" "text" .DigestSchedule))
+  (and .Routine (row "Routine updates" "text" "Heads-up, Rotated, Deletion warning and Deleted, as Lookout rotates and cleans up client secrets"))
+  (and .Attention (row "Needs attention" "text" "Rotation failed, Broken binding, Deleted in Entra, orphaned client secrets, and client secrets expiring or expired"))}}
+{{- else}}
+
+It gets nothing for now: every group of the Team’s email is turned off for it.
+{{- end}}
+
+Nobody needs to do anything. Links in these emails open Lookout and need a sign-in.
+{{- end}}

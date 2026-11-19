@@ -1,0 +1,23 @@
+{{define "preheader"}}
+{{- if .ByOrganizationAdmin}}An Organization admin of {{.OrganizationName}}{{else}}A Team owner of the {{.TeamName}} Team{{end}} added {{.Address}} to the Team’s email in Lookout.
+{{- end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "info" "Extra address") (printf "%s Team" .TeamName))}}
+{{template "title" (printf "This address was added to the %s Team’s email" .TeamName)}}
+{{- if .ByOrganizationAdmin}}
+{{template "lede" (rich (printf "An Organization admin of %s added " .OrganizationName) (strong .Address) " to the " (strong .TeamName) (printf " Team’s email in Lookout, which tracks and rotates %s’s app registration client secrets." .OrganizationName))}}
+{{- else}}
+{{template "lede" (rich "A Team owner of the " (strong .TeamName) (printf " Team at %s added " .OrganizationName) (strong .Address) (printf " to the Team’s email in Lookout, which tracks and rotates %s’s app registration client secrets." .OrganizationName))}}
+{{- end}}
+{{- if or .Digest .Routine .Attention}}
+{{template "lede" "It will get:"}}
+{{template "deftable" (deftable "What this address gets"
+  (and .Digest (row "Team digest" "text" .DigestSchedule))
+  (and .Routine (row "Routine updates" "text" "Heads-up, Rotated, Deletion warning and Deleted, as Lookout rotates and cleans up client secrets"))
+  (and .Attention (row "Needs attention" "text" "Rotation failed, Broken binding, Deleted in Entra, orphaned client secrets, and client secrets expiring or expired")))}}
+{{- else}}
+{{template "lede" "It gets nothing for now: every group of the Team’s email is turned off for it."}}
+{{- end}}
+{{template "note" "Nobody needs to do anything. Links in these emails open Lookout and need a sign-in."}}
+{{- end}}

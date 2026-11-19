@@ -363,6 +363,9 @@ describe("a Team page", () => {
         nextDigestAt: null,
         canManage,
         recipients: 3,
+        members: 3,
+        membersReceiving: 3,
+        extraAddresses: 0,
       }),
     );
   }
