@@ -7,7 +7,7 @@ export const teamTabs = ["members", "app-registrations", "notifications", "activ
  * Tabs the Team page had, and the tab that has their content now: the
  * Digest tab became Notifications, and links to it live on in email.
  */
-const renamedTabs: Record<string, TeamTab> = { digest: "notifications" };
+const renamedTabs = new Map<unknown, TeamTab>([["digest", "notifications"]]);
 
 /** A tab of the Team page. */
 export type TeamTab = (typeof teamTabs)[number];
@@ -28,9 +28,7 @@ export interface TeamSearch extends AuditFilters {
  * else.
  */
 export function validateTeamSearch(search: Record<string, unknown>): TeamSearch {
-  const tab =
-    teamTabs.find((t) => t === search.tab) ??
-    (typeof search.tab === "string" ? renamedTabs[search.tab] : undefined);
+  const tab = teamTabs.find((t) => t === search.tab) ?? renamedTabs.get(search.tab);
   if (tab === undefined) return {};
   if (tab !== "activity") return { tab };
   return { tab, ...teamActivityFilters(search) };

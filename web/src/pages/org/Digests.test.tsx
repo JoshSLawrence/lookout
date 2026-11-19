@@ -132,6 +132,21 @@ describe("Team digest", () => {
     expect(await screen.findByText("Sent the Team digest to you.")).toBeInTheDocument();
   });
 
+  it("says when the next one is due in its own time zone, as its schedule is", async () => {
+    useTeam(weeklyDefault);
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    await within(card).findByText(/Mondays at 08:00, Europe\/London\./);
+    const next = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Europe/London",
+    }).format(new Date(weeklyDefault.nextDigestAt ?? ""));
+    expect(card).toHaveTextContent(`Next: ${next} GMT`);
+    const form = await openDigestTab();
+    expect(form).toHaveTextContent(`The next one is due ${next} GMT`);
+  });
+
   it("can't be sent now by those who can't manage it", async () => {
     useTeam(
       { ...weeklyDefault, canManage: false },

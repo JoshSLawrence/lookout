@@ -191,7 +191,7 @@ func allEmails(t *testing.T) []renderedEmail {
 	t.Helper()
 	var out []renderedEmail
 	for _, s := range samples() {
-		out = append(out, renderedEmail{s.name, renderSample(t, s), ManageNotificationsPath(s.kind, sampleOrgSlug)})
+		out = append(out, renderedEmail{s.name, renderSample(t, s), ManageNotificationsPath(s.kind, sampleReason(s).Kind, sampleOrgSlug)})
 	}
 	for _, g := range componentGalleries {
 		out = append(out, renderedEmail{galleryFile(g), renderGallery(t, g), sampleManagePath})

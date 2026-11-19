@@ -373,16 +373,26 @@ var funcs = map[string]any{
 
 // ManageNotificationsPath is where every email's footer links to as
 // "Manage your notifications", under LOOKOUT_PUBLIC_BASE_URL: the
-// Notifications page of the Organization whose email it is, orgSlug. An
-// Invitation goes to someone who may not be a member yet, so its footer,
-// and any email whose Organization isn't known, links to the Account page's
-// list of every Organization's Notifications page instead.
-func ManageNotificationsPath(k Kind, orgSlug string) string {
+// Notifications page of the Organization whose email it is, orgSlug, for a
+// recipient reached as one of its members. Someone who may not be a member
+// (an invitee, an extra address on a Rotation binding, a test email's
+// recipient), and any email whose Organization isn't known, gets the
+// Account page's list of every Organization's Notifications page instead,
+// rather than a page they may not be able to open.
+func ManageNotificationsPath(k Kind, reason ReasonKind, orgSlug string) string {
 	if orgSlug == "" || k == KindInvitation {
-		return "/account#notifications"
+		return accountNotificationsPath
+	}
+	switch reason {
+	case ReasonInvitee, ReasonTeamRecipient, ReasonTest:
+		return accountNotificationsPath
 	}
 	return "/o/" + url.PathEscape(orgSlug) + "/notifications"
 }
+
+// accountNotificationsPath is the Account page's list of every
+// Organization's Notifications page.
+const accountNotificationsPath = "/account#notifications"
 
 // FailingAfter is how many rotations of a Rotation binding may fail in a
 // row before it's failing, as bindings.MaxFailures is. A binding is also
@@ -533,7 +543,7 @@ func render(k Kind, raw []byte, to string, reason Reason, baseURL, orgSlug strin
 	if r, ok := data.(reasoner); ok {
 		why = r.reason(why)
 	}
-	manage := ManageNotificationsPath(k, orgSlug)
+	manage := ManageNotificationsPath(k, reason.Kind, orgSlug)
 	body := func(data any) (text, html string, err error) {
 		view := emailView{
 			Subject: subj, To: to, Reason: why, OrganizationName: org.OrganizationName,

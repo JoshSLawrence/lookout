@@ -2,22 +2,56 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
 
 import { orgQuery } from "../../api/queries";
-import { PageHeader, TabNav, pageWidth, tabStyles } from "../../components/ui";
+import {
+  ErrorAlert,
+  Loading,
+  PageHeader,
+  TabNav,
+  linkStyles,
+  pageWidth,
+  tabStyles,
+} from "../../components/ui";
+import { AdminsOnly } from "./MembersPage";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
  * The Organization's email, for its Organization admins: how Lookout sends
  * it, on the Mail connection tab, and what it sent, on the Deliveries tab.
- * Each tab is a route of its own, so a link can open either.
+ * Each tab is a route of its own, so a link can open either. Anyone else is
+ * told so, and the page asks the API for nothing it would refuse.
  */
 export function EmailLayout() {
   const orgSlug = useOrgSlug();
   const org = useQuery(orgQuery(orgSlug));
+  // Nothing for admins only until the role is known.
+  if (!org.data) {
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <PageHeader title="Email" />
+        <ErrorAlert error={org.error} />
+        {!org.isError && <Loading />}
+      </main>
+    );
+  }
+  if (org.data.role !== "admin") {
+    return (
+      <AdminsOnly title="Email">
+        <p>
+          Only Organization admins can see how {org.data.name} sends notification email, and what it
+          sent. What Lookout emails you is on your{" "}
+          <Link to="/o/$orgSlug/notifications" params={{ orgSlug }} className={linkStyles}>
+            Notifications
+          </Link>{" "}
+          page.
+        </p>
+      </AdminsOnly>
+    );
+  }
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Email"
-        description={`How ${org.data?.name ?? "this Organization"} sends notification email, and what it sent.`}
+        description={`How ${org.data.name} sends notification email, and what it sent.`}
         className="mb-0"
       />
       <div className="border-b border-border">

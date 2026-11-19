@@ -51,6 +51,7 @@ import {
   Table,
   Tabs,
   Textarea,
+  Time,
   Tooltip,
   linkStyles,
   tabStyles,
@@ -401,6 +402,25 @@ function TabsDemo() {
           { value: "subs", label: "Subscriptions", content: <p>No Subscriptions.</p> },
         ]}
       />
+      <p className="mt-6 text-sm text-fg-2">
+        A row wider than its container scrolls sideways, and fades out at the end with tabs past it.
+      </p>
+      <div className="mt-2 max-w-[260px] border-b border-border">
+        <TabNav label="Routed tabs that scroll" className="mt-0">
+          <a href="#members" className={`${tabStyles} active`} aria-current="page">
+            Members
+          </a>
+          <a href="#apps" className={tabStyles}>
+            App registrations
+          </a>
+          <a href="#notifications" className={tabStyles}>
+            Notifications
+          </a>
+          <a href="#activity" className={tabStyles}>
+            Activity
+          </a>
+        </TabNav>
+      </div>
     </Section>
   );
 }
@@ -524,6 +544,10 @@ function Layouts() {
           items={[
             { term: "Entra tenant", detail: "Contoso production" },
             { term: "Next expiry", detail: "16 Nov 2026, 09:46" },
+            {
+              term: "Next digest, in its time zone",
+              detail: <Time at="2026-11-23T08:00:00Z" timeZone="Europe/London" />,
+            },
           ]}
         />
       </div>

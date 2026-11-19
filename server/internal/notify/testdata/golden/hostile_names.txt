@@ -12,5 +12,5 @@ Lookout sent this to blake@contoso.example through Contoso <R&D>
 "Labs"’s Mail connection because an Organization admin sent a test email
 to this address.
 Manage your notifications:
-https://lookout.contoso.example/o/contoso/notifications
+https://lookout.contoso.example/account#notifications
 Open Lookout: https://lookout.contoso.example

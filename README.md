@@ -234,8 +234,8 @@ digest** covers the whole Organization; each member opts in on the
 Organization's **Notifications** page, with their own cadence, time and time
 zone. That page gathers everything Lookout emails them about the
 Organization: their Organization digest, the Team digests of the Teams
-they're on, and their Subscriptions; every email's footer links to it. Each
-digest starts with
+they're on, and their Subscriptions; the footer of the email they get as
+members links to it. Each digest starts with
 **Needs attention**: what needs someone now, as things stand when it's built
 (failing, Broken and paused Rotation bindings, unmanaged client secrets that
 have expired or expire before the next digest, orphaned client secrets left

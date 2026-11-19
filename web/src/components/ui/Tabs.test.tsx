@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { edgeFade } from "./edgeFade";
 import { Tabs } from "./Tabs";
 
 const tabs = [
@@ -69,5 +70,49 @@ describe("Tabs", () => {
     render(<Tabs label="Team" tabs={tabs} />);
     await userEvent.click(screen.getByRole("tab", { name: "Subscriptions" }));
     expect(screen.getByRole("tabpanel")).toHaveTextContent("No Subscriptions.");
+  });
+});
+
+describe("a tab row wider than the page", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("fades out at the end with tabs hidden past it, and at both ends once scrolled", () => {
+    // jsdom lays nothing out, so the row reports its size as a phone's.
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe() {
+          this.callback();
+        }
+        disconnect() {
+          // Nothing to stop.
+        }
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(425);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(358);
+    render(<Tabs label="Team" tabs={tabs} />);
+    const list = screen.getByRole("tablist", { name: "Team" });
+    expect(list).toHaveAttribute("data-hidden-edges", "end");
+    expect(list.style.maskImage).toBe(edgeFade("end")?.maskImage);
+
+    list.scrollLeft = 30;
+    fireEvent.scroll(list);
+    expect(list).toHaveAttribute("data-hidden-edges", "both");
+    list.scrollLeft = 67;
+    fireEvent.scroll(list);
+    expect(list).toHaveAttribute("data-hidden-edges", "start");
+  });
+
+  it("doesn't fade a row that fits", () => {
+    render(<Tabs label="Team" tabs={tabs} />);
+    const list = screen.getByRole("tablist", { name: "Team" });
+    expect(list).not.toHaveAttribute("data-hidden-edges");
+    expect(list.style.maskImage).toBe("");
+    expect(edgeFade(undefined)).toBeUndefined();
   });
 });

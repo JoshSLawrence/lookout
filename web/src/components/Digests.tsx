@@ -156,15 +156,19 @@ function TimeZoneSelect({
   );
 }
 
-/** Says when a digest next goes out, if it's on. */
-function NextDigest({ at }: { at: string | null }) {
+/**
+ * Says when a digest next goes out, if it's on, in the time zone its
+ * schedule is in.
+ */
+function NextDigest({ at, timeZone }: { at: string | null; timeZone: string }) {
   return (
     <p className="mt-3 text-sm text-fg-2">
       {at === null ? (
         "It’s off."
       ) : (
         <>
-          The next one is due <Time at={at} />, unless it would have nothing to report.
+          The next one is due <Time at={at} timeZone={timeZone} />, unless it would have nothing to
+          report.
         </>
       )}
     </p>
@@ -370,7 +374,7 @@ export function TeamDigestCard({
           </p>
           {d.nextDigestAt !== null && (
             <p className="mt-1.5 text-xs text-fg-3">
-              Next: <Time at={d.nextDigestAt} />
+              Next: <Time at={d.nextDigestAt} timeZone={d.timeZone} />
             </p>
           )}
         </div>
@@ -436,7 +440,7 @@ function TeamDigestForm({
           </Button>
         )}
       </div>
-      <NextDigest at={saved.nextDigestAt} />
+      <NextDigest at={saved.nextDigestAt} timeZone={saved.timeZone} />
       <ErrorAlert error={save.error} />
     </form>
   );
@@ -569,7 +573,7 @@ function TeamDigestLine({ orgSlug, team }: { orgSlug: string; team: MyTeam }) {
               {d.nextDigestAt !== null && (
                 <>
                   {" "}
-                  Next: <Time at={d.nextDigestAt} />
+                  Next: <Time at={d.nextDigestAt} timeZone={d.timeZone} />
                 </>
               )}
             </>
@@ -637,7 +641,7 @@ function OrganizationDigestForm({
           Save
         </Button>
       </div>
-      <NextDigest at={saved.nextDigestAt} />
+      <NextDigest at={saved.nextDigestAt} timeZone={saved.timeZone} />
       <ErrorAlert error={save.error} />
     </form>
   );

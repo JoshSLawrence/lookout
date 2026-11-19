@@ -84,9 +84,9 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
   expect(testEmail.Subject).toBe(`Lookout test email for ${org.name}`);
   expect(testEmail.From.Address).toBe(sender);
   expectBranded(testEmail);
-  // Its footer's "Manage your notifications" opens the Organization's
-  // Notifications page.
-  expect(testEmail.HTML).toContain(`href="${baseURL ?? ""}/o/${org.slug}/notifications"`);
+  // Its recipient may not be a member, so its footer's "Manage your
+  // notifications" opens the Account page, not the Organization's.
+  expect(testEmail.HTML).toContain(`href="${baseURL ?? ""}/account#notifications"`);
 
   // The worker delivers the Invitation email through the pipeline.
   const invitee = `invitee-${org.suffix}@fabrikam.example`;

@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { CSRF_HEADER } from "../../api/client";
-import { contoso, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
+import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -266,5 +267,32 @@ describe("Email deliveries", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe(to);
     });
+  });
+
+  it("tells someone who isn't an Organization admin so, and asks the API for nothing", async () => {
+    const asked: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      http.get("*/api/v1/orgs/:orgSlug/mail-connection", ({ request }) => {
+        asked.push(request.url);
+        return new HttpResponse(null, { status: 403 });
+      }),
+      http.get("*/api/v1/orgs/:orgSlug/notification-deliveries", ({ request }) => {
+        asked.push(request.url);
+        return new HttpResponse(null, { status: 403 });
+      }),
+    );
+    renderApp("/o/fabrikam/email/deliveries");
+    expect(await screen.findByRole("heading", { name: "Email", level: 1 })).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Only Organization admins can see how Fabrikam sends/),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("main")).getByRole("link", { name: "Notifications" }),
+    ).toHaveAttribute("href", "/o/fabrikam/notifications");
+    expect(screen.queryByRole("navigation", { name: "Email" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(asked).toEqual([]);
   });
 });

@@ -397,24 +397,32 @@ func TestOrphanReportedTemplate(t *testing.T) {
 	}
 }
 
-// TestManageNotificationsPath: the footer links to the Notifications page
-// of the email's Organization, except an Invitation's, whose recipient may
-// not be a member yet, and an email whose Organization isn't known, which
-// link to the Account page's list of Notifications pages.
+// TestManageNotificationsPath: the footer links a recipient reached as a
+// member to the Notifications page of the email's Organization, and anyone
+// who may not be a member (an invitee, a Rotation binding's extra address, a
+// test email's recipient), or an email whose Organization isn't known, to
+// the Account page's list of Notifications pages.
 func TestManageNotificationsPath(t *testing.T) {
 	for _, tc := range []struct {
-		kind Kind
-		slug string
-		want string
+		kind   Kind
+		reason ReasonKind
+		slug   string
+		want   string
 	}{
-		{KindRotated, "contoso", "/o/contoso/notifications"},
-		{KindOrganizationDigest, "fabrikam-labs", "/o/fabrikam-labs/notifications"},
-		{KindMailConnectionTest, "contoso", "/o/contoso/notifications"},
-		{KindInvitation, "contoso", "/account#notifications"},
-		{KindRotated, "", "/account#notifications"},
+		{KindRotated, ReasonTeamMember, "contoso", "/o/contoso/notifications"},
+		{KindRotated, ReasonSubscription, "contoso", "/o/contoso/notifications"},
+		{KindRotationFailed, ReasonOrganizationAdmin, "contoso", "/o/contoso/notifications"},
+		{KindOrganizationDigest, ReasonOrganizationDigest, "fabrikam-labs", "/o/fabrikam-labs/notifications"},
+		{KindMembershipRequestDecided, ReasonRequester, "contoso", "/o/contoso/notifications"},
+		{KindTeamDigest, ReasonNone, "contoso", "/o/contoso/notifications"},
+		{KindRotated, ReasonTeamRecipient, "contoso", "/account#notifications"},
+		{KindMailConnectionTest, ReasonTest, "contoso", "/account#notifications"},
+		{KindInvitation, ReasonInvitee, "contoso", "/account#notifications"},
+		{KindInvitation, ReasonNone, "contoso", "/account#notifications"},
+		{KindRotated, ReasonTeamMember, "", "/account#notifications"},
 	} {
-		if got := ManageNotificationsPath(tc.kind, tc.slug); got != tc.want {
-			t.Errorf("ManageNotificationsPath(%s, %q) = %q, want %q", tc.kind, tc.slug, got, tc.want)
+		if got := ManageNotificationsPath(tc.kind, tc.reason, tc.slug); got != tc.want {
+			t.Errorf("ManageNotificationsPath(%s, %q, %q) = %q, want %q", tc.kind, tc.reason, tc.slug, got, tc.want)
 		}
 	}
 }

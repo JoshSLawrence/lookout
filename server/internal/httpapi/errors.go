@@ -112,7 +112,7 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrInvalidSyncInterval, http.StatusBadRequest, "invalid_sync_interval", fmt.Sprintf(
 			"Set a sync interval of %d to %d seconds.", tenancy.MinSyncIntervalSeconds, tenancy.MaxSyncIntervalSeconds)},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
-		{mailconn.ErrNotConfigured, http.StatusNotFound, "mail_connection_not_configured", "This Organization has no Mail connection yet. Set one up on the Mail connection page first."},
+		{mailconn.ErrNotConfigured, http.StatusNotFound, "mail_connection_not_configured", "This Organization has no Mail connection yet. Set one up on the Email page's Mail connection tab first."},
 		{mailconn.ErrClientSecretRequired, http.StatusBadRequest, "client_secret_required", "Enter a client secret of the app registration: a new Mail connection needs one."},
 		{mailconn.ErrInvalidClientSecret, http.StatusBadRequest, "invalid_client_secret", "Paste the client secret's value, on one line, as Entra showed it when you created it."},
 		{mailconn.ErrInvalidSender, http.StatusBadRequest, "invalid_sender_mailbox", "Enter the shared mailbox's address, such as lookout@contoso.example."},

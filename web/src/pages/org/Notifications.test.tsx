@@ -7,6 +7,15 @@ import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
+/** A moment as Time shows it in a time zone, less the zone's name. */
+function inZone(at: string, timeZone: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone,
+  }).format(new Date(at));
+}
+
 const payments = "7e7e7e7e-0000-4000-8000-000000000001";
 const identity = "7e7e7e7e-0000-4000-8000-000000000002";
 const operations = "7e7e7e7e-0000-4000-8000-000000000003";
@@ -25,8 +34,9 @@ const teamDigests: Record<string, TeamDigest> = {
     cadence: "weekly",
     time: "08:00",
     weekday: "monday",
-    timeZone: "UTC",
-    nextDigestAt: "2026-11-23T08:00:00Z",
+    timeZone: "America/New_York",
+    // 08:00 in New York.
+    nextDigestAt: "2026-11-23T13:00:00Z",
     canManage: true,
     recipients: 3,
   },
@@ -93,6 +103,10 @@ describe("the Notifications page", () => {
     expect(await within(digest).findByRole("form", { name: "Organization digest" })).toBeVisible();
     expect(within(digest).getByText("Weekly", { selector: "span" })).toBeInTheDocument();
     expect(within(digest).getByRole("button", { name: "Send now" })).toBeInTheDocument();
+    // Its next one, in your own time zone for it.
+    expect(digest).toHaveTextContent(
+      `The next one is due ${inZone("2026-11-23T08:00:00Z", "Europe/London")} GMT`,
+    );
 
     // The Team digests of this Organization's Teams only, read-only, each
     // linking to its Team's Notifications tab.
@@ -108,8 +122,13 @@ describe("the Notifications page", () => {
     );
     expect(paymentsLine).toHaveTextContent("Team owner");
     expect(
-      await within(paymentsLine).findByText(/Team digest: Mondays at 08:00, UTC\./),
+      await within(paymentsLine).findByText(/Team digest: Mondays at 08:00, America\/New_York\./),
     ).toBeInTheDocument();
+    // Next is in the digest's time zone too, beside its schedule, whatever
+    // the browser's.
+    expect(paymentsLine).toHaveTextContent(
+      `Next: ${inZone("2026-11-23T13:00:00Z", "America/New_York")} EST`,
+    );
     expect(await within(identityLine).findByText(/Team digest: It’s off\./)).toBeInTheDocument();
     expect(identityLine).toHaveTextContent("Team member");
     expect(within(teams).queryByRole("button")).toBeNull();

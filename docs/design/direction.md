@@ -70,7 +70,7 @@ Font: **Inter Variable** via `@fontsource-variable/inter` (bundled, no CDN), wit
 | Nav group label | 11 / 16 | 600, uppercase, `0.06em` | |
 | Code / IDs | 0.86em mono | 400 | `font-mono` |
 
-Numbers in tables use `font-variant-numeric: tabular-nums`. Dates render as `16 Nov 2026, 09:46` (`Intl.DateTimeFormat` with `dateStyle: "medium", timeStyle: "short"`) with the ISO value in `datetime` and a tooltip for the full timestamp; relative text (`40 s ago`) only in addition, never instead.
+Numbers in tables use `font-variant-numeric: tabular-nums`. Dates render as `16 Nov 2026, 09:46` (`Intl.DateTimeFormat` with `dateStyle: "medium", timeStyle: "short"`) with the ISO value in `datetime` and a tooltip for the full timestamp. `Time` takes an optional IANA `timeZone` for a moment that sits beside a schedule set in that zone, such as a digest's next send: it then shows the moment in that zone and names it (`23 Nov 2026, 08:00 GMT`, the zone's short name from `timeZoneName: "short"`), and the tooltip stays in the browser's; relative text (`40 s ago`) only in addition, never instead.
 
 ### 2.3 Spacing and radius
 
@@ -140,7 +140,7 @@ Bottom-right, 360px, `--surface` + border + `--shadow-md`, icon by tone, title +
 
 ### Tabs
 
-One component for both routed (TanStack `Link`) and local (`role="tab"`) tabs: 13.5px/500, 2px accent bar under the active tab inset 8px, optional count pill, arrow-key navigation for the local variant, overflow scroll with no fade (the sidebar removes the twelve-tab case; the Team page has four).
+One component for both routed (TanStack `Link`) and local (`role="tab"`) tabs: 13.5px/500, 2px accent bar under the active tab inset 8px, optional count pill, arrow-key navigation for the local variant, overflow scroll, with the row fading out (a 32px `mask-image` gradient, so it works on any background) at each end that has tabs hidden past it, so a row wider than a phone shows that it scrolls (the sidebar removes the twelve-tab case; the Team page has four).
 
 ### Callouts
 

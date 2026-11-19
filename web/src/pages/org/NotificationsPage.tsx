@@ -21,7 +21,7 @@ import { useOrgSlug } from "./useOrgSlug";
  * whoever owns them: a Team's on the Team, the Organization's under
  * Administration, which Organization admins are pointed to. The Subscribe
  * shortcuts open it with a new Subscription in the URL, pre-filled, and
- * every email's footer links here.
+ * the footer of every email to a member links here.
  */
 export function NotificationsPage() {
   const orgSlug = useOrgSlug();
