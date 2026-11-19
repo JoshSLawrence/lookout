@@ -6,6 +6,8 @@ import type { ReactNode } from "react";
 import type {
   AppRegistrationSummary,
   ClaimRequest,
+  ConnectionAttention,
+  ConnectionCounts,
   MembershipRequest,
   Team,
 } from "../../api/client";
@@ -19,6 +21,7 @@ import {
 } from "../../api/queries";
 import { CountValue, ExpiredCount, ExpiringCount } from "../../components/TeamCounts";
 import {
+  Callout,
   Cell,
   EmptyState,
   ErrorAlert,
@@ -58,11 +61,16 @@ export function OrgHomePage() {
   const orgSlug = useOrgSlug();
   const org = useQuery(orgQuery(orgSlug));
   const teams = useQuery(yourTeamsQuery(orgSlug));
-  // One call counts both Organization sections.
-  const summary = useQuery(appRegistrationSummaryQuery(orgSlug, {}));
+  // OrgLayout shows this page only once the Organization has loaded.
+  const isAdmin = org.data?.role === "admin";
+  // One call counts both Organization sections and, for an Organization
+  // admin, what stops the connections.
+  const summary = useQuery({
+    ...appRegistrationSummaryQuery(orgSlug, { includeConnections: isAdmin }),
+    enabled: org.data !== undefined,
+  });
   if (!org.data) return null;
 
-  const isAdmin = org.data.role === "admin";
   // Whether the Account is a Team owner, once its Teams have loaded. If
   // they don't, its Requests count is its own.
   const ownsATeam = teams.data
@@ -88,8 +96,95 @@ export function OrgHomePage() {
         title={org.data.name}
         description="What needs attention in your Teams and across this Organization’s Entra tenants. Open a count for the list behind it."
       />
+      {isAdmin && <ConnectionsCallout orgSlug={orgSlug} connections={summary.data?.connections} />}
       {isAdmin ? [attention, organization, yourTeams] : [yourTeams, attention, organization]}
     </main>
+  );
+}
+
+// --- Connection problems ----------------------------------------------------
+
+/**
+ * What stops a connection, in a sentence, naming it: an Entra connection by
+ * its Entra tenant's display name, or its tenant ID if that's empty.
+ */
+function problemSentence({ connection, name, tenantId, problem }: ConnectionAttention): string {
+  const tenant = name || tenantId;
+  const it =
+    connection === "mail"
+      ? "the Mail connection"
+      : tenant
+        ? `the Entra connection of ${tenant}`
+        : "an Entra connection";
+  const It = it.charAt(0).toUpperCase() + it.slice(1);
+  switch (problem) {
+    case "sync_failed":
+      return `${It} can’t sync, so its numbers below may be out of date.`;
+    case "write_insufficient":
+      return `${It} can’t read every app registration (Write mode Insufficient), so Lookout can’t sync it.`;
+    case "client_secret_unreadable":
+      return `Lookout can’t read the client secret of ${it}, so it doesn’t work.`;
+    case "self_rotation_failing":
+      return `Self-rotation of ${it} is failing.`;
+    case "client_secret_expired":
+      return `The client secret of ${it} has expired, so it doesn’t work.`;
+  }
+}
+
+/**
+ * For an Organization admin, what stops the Organization's Entra
+ * connections and Mail connection now, as its Organization digest lists it
+ * as danger: the longest-standing problem, how many more connections have
+ * one, and where to act on them. Nothing when there's no such problem, or
+ * the counts didn't load, which the cards say.
+ */
+function ConnectionsCallout({
+  orgSlug,
+  connections,
+}: {
+  orgSlug: string;
+  connections: ConnectionCounts | undefined;
+}) {
+  if (!connections?.first) return null;
+  const { total, withProblems, mailHasProblems, first } = connections;
+  const more = withProblems - 1;
+  const entra = withProblems > (mailHasProblems ? 1 : 0) && (
+    <Link
+      key="entra"
+      to="/o/$orgSlug/entra-tenants"
+      params={{ orgSlug }}
+      className={`font-medium ${linkStyles}`}
+    >
+      Open Entra tenants
+    </Link>
+  );
+  const mail = mailHasProblems && (
+    <Link
+      key="mail"
+      to="/o/$orgSlug/mail"
+      params={{ orgSlug }}
+      className={`font-medium ${linkStyles}`}
+    >
+      Open the Mail connection
+    </Link>
+  );
+
+  return (
+    <Callout
+      tone="danger"
+      title={`${String(withProblems)} of ${counted(total, "connection")} ${withProblems === 1 ? "has a problem" : "have problems"}`}
+      className="mb-5"
+    >
+      <p>
+        {problemSentence(first)}
+        {more > 0 &&
+          ` ${more === 1 ? "1 more connection has a problem" : `${String(more)} more connections have problems`} too.`}
+      </p>
+      {/* The first problem's page first. */}
+      <p className="mt-1 flex flex-wrap gap-x-4">
+        {first.connection === "mail" ? [mail, entra] : [entra, mail]}
+      </p>
+    </Callout>
   );
 }
 

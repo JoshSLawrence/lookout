@@ -139,6 +139,51 @@ func (e ClaimRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionAttentionConnection.
+const (
+	Entra ConnectionAttentionConnection = "entra"
+	Mail  ConnectionAttentionConnection = "mail"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionAttentionConnection enum.
+func (e ConnectionAttentionConnection) Valid() bool {
+	switch e {
+	case Entra:
+		return true
+	case Mail:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectionAttentionProblem.
+const (
+	ConnectionAttentionProblemClientSecretExpired    ConnectionAttentionProblem = "client_secret_expired"
+	ConnectionAttentionProblemClientSecretUnreadable ConnectionAttentionProblem = "client_secret_unreadable"
+	ConnectionAttentionProblemSelfRotationFailing    ConnectionAttentionProblem = "self_rotation_failing"
+	ConnectionAttentionProblemSyncFailed             ConnectionAttentionProblem = "sync_failed"
+	ConnectionAttentionProblemWriteInsufficient      ConnectionAttentionProblem = "write_insufficient"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionAttentionProblem enum.
+func (e ConnectionAttentionProblem) Valid() bool {
+	switch e {
+	case ConnectionAttentionProblemClientSecretExpired:
+		return true
+	case ConnectionAttentionProblemClientSecretUnreadable:
+		return true
+	case ConnectionAttentionProblemSelfRotationFailing:
+		return true
+	case ConnectionAttentionProblemSyncFailed:
+		return true
+	case ConnectionAttentionProblemWriteInsufficient:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectionProblem.
 const (
 	ConnectionProblemAppNotFound            ConnectionProblem = "app_not_found"
@@ -1189,6 +1234,17 @@ type AppRegistrationPage struct {
 type AppRegistrationSummary struct {
 	AppRegistrations AppRegistrationCounts `json:"appRegistrations"`
 	ClientSecrets    ClientSecretCounts    `json:"clientSecrets"`
+
+	// Connections What stops the Organization's Entra connections and Mail connection
+	// now, for its Organization admins: of the problems an Organization
+	// admin's Organization digest lists, as of now, those it marks as
+	// danger. An Entra tenant whose last sync failed, or whose Entra
+	// connection's Write mode is Insufficient; and a connection whose
+	// client secret Lookout can't read, whose self-rotation is failing,
+	// or whose client secret has expired. An orphaned client secret on a
+	// connection's app registration, and a client secret that only
+	// expires soon, aren't counted.
+	Connections      *ConnectionCounts     `json:"connections,omitempty"`
 	EntraTenants     EntraTenantCounts     `json:"entraTenants"`
 	RotationBindings RotationBindingCounts `json:"rotationBindings"`
 }
@@ -1481,6 +1537,51 @@ type ClientSecretUnreadable struct {
 // ClientSecretValue The value of a client secret of the connection's app registration.
 // Lookout stores it encrypted and never returns it.
 type ClientSecretValue = string
+
+// ConnectionAttention The longest-standing problem, as the digest ranks them. Absent when
+// there's none.
+type ConnectionAttention struct {
+	// At Since when, or, for an expired client secret, when it expired.
+	At         time.Time                     `json:"at"`
+	Connection ConnectionAttentionConnection `json:"connection"`
+
+	// Name The Entra tenant's display name for an Entra connection, and empty for the Mail connection.
+	Name    string                     `json:"name"`
+	Problem ConnectionAttentionProblem `json:"problem"`
+
+	// TenantId The Entra tenant's ID, for an Entra connection only.
+	TenantId *openapi_types.UUID `json:"tenantId,omitempty"`
+}
+
+// ConnectionAttentionConnection defines model for ConnectionAttention.Connection.
+type ConnectionAttentionConnection string
+
+// ConnectionAttentionProblem defines model for ConnectionAttention.Problem.
+type ConnectionAttentionProblem string
+
+// ConnectionCounts What stops the Organization's Entra connections and Mail connection
+// now, for its Organization admins: of the problems an Organization
+// admin's Organization digest lists, as of now, those it marks as
+// danger. An Entra tenant whose last sync failed, or whose Entra
+// connection's Write mode is Insufficient; and a connection whose
+// client secret Lookout can't read, whose self-rotation is failing,
+// or whose client secret has expired. An orphaned client secret on a
+// connection's app registration, and a client secret that only
+// expires soon, aren't counted.
+type ConnectionCounts struct {
+	// First The longest-standing problem, as the digest ranks them. Absent when
+	// there's none.
+	First *ConnectionAttention `json:"first,omitempty"`
+
+	// MailHasProblems Whether the Mail connection is one of `withProblems`.
+	MailHasProblems bool `json:"mailHasProblems"`
+
+	// Total The connections there are, an Entra connection for each Entra tenant and the Mail connection if there is one.
+	Total int `json:"total"`
+
+	// WithProblems Of `total`, those with at least one problem.
+	WithProblems int `json:"withProblems"`
+}
 
 // ConnectionProblem Why an Entra connection doesn't work, or null if it does.
 // `client_secret_unreadable` means Lookout can't decrypt the stored
@@ -3269,6 +3370,10 @@ type GetAppRegistrationSummaryParams struct {
 
 	// ExpiringWithinDays How many days ahead a client secret counts as expiring.
 	ExpiringWithinDays *int `form:"expiringWithinDays,omitempty" json:"expiringWithinDays,omitempty"`
+
+	// IncludeConnections Count the connections' problems too, in `connections`. Only for
+	// an Organization admin, without `teamId`; ignored otherwise.
+	IncludeConnections *bool `form:"includeConnections,omitempty" json:"includeConnections,omitempty"`
 }
 
 // ListAppRegistrationsParams defines parameters for ListAppRegistrations.
@@ -4435,6 +4540,19 @@ func (siw *ServerInterfaceWrapper) GetAppRegistrationSummary(w http.ResponseWrit
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expiringWithinDays"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expiringWithinDays", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "includeConnections" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "includeConnections", r.URL.Query(), &params.IncludeConnections, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "includeConnections"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "includeConnections", Err: err})
 		}
 		return
 	}

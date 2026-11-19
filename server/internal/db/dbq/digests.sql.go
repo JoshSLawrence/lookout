@@ -72,6 +72,21 @@ func (q *Queries) ClaimTeamDigestRun(ctx context.Context, arg ClaimTeamDigestRun
 	return id, err
 }
 
+const countConnections = `-- name: CountConnections :one
+SELECT ((SELECT count(*) FROM entra_tenants t WHERE t.organization_id = $1)
+    + (SELECT count(*) FROM mail_connections m WHERE m.organization_id = $1))::integer AS total
+`
+
+// How many connections ListConnectionAttention looks at in an
+// Organization: an Entra connection for each of its Entra tenants, and its
+// Mail connection, if it has one.
+func (q *Queries) CountConnections(ctx context.Context, organizationID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countConnections, organizationID)
+	var total int32
+	err := row.Scan(&total)
+	return total, err
+}
+
 const countOrganizationDigestRecipients = `-- name: CountOrganizationDigestRecipients :one
 SELECT count(*)::integer
 FROM organization_digest_settings s
@@ -411,45 +426,53 @@ func (q *Queries) GetTeamDigestTarget(ctx context.Context, arg GetTeamDigestTarg
 }
 
 const listConnectionAttention = `-- name: ListConnectionAttention :many
-SELECT 'entra'::text AS connection, t.display_name::text AS name, 'sync_failed'::text AS problem,
-    t.last_sync_error_at::timestamptz AS at, ''::text AS subject
-FROM entra_tenants t
-WHERE t.organization_id = $1 AND t.last_sync_error_at IS NOT NULL
-  AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at)
-UNION ALL
-SELECT 'entra', t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), ''
-FROM entra_tenants t
-WHERE t.organization_id = $1 AND t.write_mode = 'insufficient'
-UNION ALL
-SELECT 'entra', t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at, ''
-FROM entra_tenants t
-WHERE t.organization_id = $1 AND t.client_secret_unreadable_at IS NOT NULL
-UNION ALL
-SELECT 'mail', '', 'client_secret_unreadable', m.client_secret_unreadable_at, ''
-FROM mail_connections m
-WHERE m.organization_id = $1 AND m.client_secret_unreadable_at IS NOT NULL
-UNION ALL
-SELECT r.connection, coalesce(t.display_name, ''), 'self_rotation_failing', r.failing_since, ''
-FROM connection_self_rotations r
-LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
-WHERE r.organization_id = $1 AND r.failing_since IS NOT NULL
-UNION ALL
-SELECT r.connection, coalesce(t.display_name, ''),
-    CASE WHEN r.end_at < $2::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at, ''
-FROM connection_self_rotations r
-LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
-WHERE r.organization_id = $1 AND r.end_at IS NOT NULL AND r.end_at < $3::timestamptz
-UNION ALL
-SELECT CASE WHEN a.is_mail_connection THEN 'mail' ELSE 'entra' END,
-    CASE WHEN a.is_mail_connection THEN '' ELSE t.display_name END, 'orphaned_client_secret', o.found_at,
-    coalesce(s.display_name, s.key_id::text)
-FROM orphaned_client_secrets o
-JOIN client_secret_view s ON s.app_registration_id = o.app_registration_id AND s.key_id = o.key_id
-JOIN app_registration_view a ON a.id = o.app_registration_id
-JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id AND t.organization_id = a.organization_id
-WHERE o.organization_id = $1 AND a.organization_id = $1
-  AND s.orphaned AND a.deleted_in_entra_at IS NULL AND (a.is_entra_connection OR a.is_mail_connection)
-ORDER BY 4, 1, 2
+WITH problems AS (
+    SELECT 'mail'::text AS connection, NULL::uuid AS tenant_id, ''::text AS name,
+        'client_secret_unreadable'::text AS problem, m.client_secret_unreadable_at::timestamptz AS at, ''::text AS subject
+    FROM mail_connections m
+    WHERE m.organization_id = $1 AND m.client_secret_unreadable_at IS NOT NULL
+    UNION ALL
+    SELECT 'entra', t.tenant_id, t.display_name, 'sync_failed', t.last_sync_error_at, ''
+    FROM entra_tenants t
+    WHERE t.organization_id = $1 AND t.last_sync_error_at IS NOT NULL
+      AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at)
+    UNION ALL
+    SELECT 'entra', t.tenant_id, t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), ''
+    FROM entra_tenants t
+    WHERE t.organization_id = $1 AND t.write_mode = 'insufficient'
+    UNION ALL
+    SELECT 'entra', t.tenant_id, t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at, ''
+    FROM entra_tenants t
+    WHERE t.organization_id = $1 AND t.client_secret_unreadable_at IS NOT NULL
+    UNION ALL
+    SELECT r.connection, CASE WHEN r.connection = 'entra' THEN r.entra_tenant_id END,
+        coalesce(t.display_name, ''), 'self_rotation_failing', r.failing_since, ''
+    FROM connection_self_rotations r
+    LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
+    WHERE r.organization_id = $1 AND r.failing_since IS NOT NULL
+    UNION ALL
+    SELECT r.connection, CASE WHEN r.connection = 'entra' THEN r.entra_tenant_id END, coalesce(t.display_name, ''),
+        CASE WHEN r.end_at < $2::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at, ''
+    FROM connection_self_rotations r
+    LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
+    WHERE r.organization_id = $1 AND r.end_at IS NOT NULL AND r.end_at < $3::timestamptz
+    UNION ALL
+    SELECT CASE WHEN a.is_mail_connection THEN 'mail' ELSE 'entra' END,
+        CASE WHEN a.is_mail_connection THEN NULL ELSE t.tenant_id END,
+        CASE WHEN a.is_mail_connection THEN '' ELSE t.display_name END, 'orphaned_client_secret', o.found_at,
+        coalesce(s.display_name, s.key_id::text)
+    FROM orphaned_client_secrets o
+    JOIN client_secret_view s ON s.app_registration_id = o.app_registration_id AND s.key_id = o.key_id
+    JOIN app_registration_view a ON a.id = o.app_registration_id
+    JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id AND t.organization_id = a.organization_id
+    WHERE o.organization_id = $1 AND a.organization_id = $1
+      AND s.orphaned AND a.deleted_in_entra_at IS NULL AND (a.is_entra_connection OR a.is_mail_connection)
+)
+SELECT p.connection::text AS connection, p.tenant_id, p.name::text AS name,
+    p.problem::text AS problem, p.at::timestamptz AS at, p.subject::text AS subject,
+    (CASE p.problem WHEN 'orphaned_client_secret' THEN 5 WHEN 'client_secret_expiring' THEN 6 ELSE 1 END)::integer AS severity
+FROM problems p
+ORDER BY severity, p.at, p.connection, p.name
 `
 
 type ListConnectionAttentionParams struct {
@@ -460,10 +483,12 @@ type ListConnectionAttentionParams struct {
 
 type ListConnectionAttentionRow struct {
 	Connection string
+	TenantID   *uuid.UUID
 	Name       string
 	Problem    string
 	At         time.Time
 	Subject    string
+	Severity   int32
 }
 
 // What's wrong with an Organization's Entra connections and Mail
@@ -474,10 +499,20 @@ type ListConnectionAttentionRow struct {
 // before a time (until); and, under either Orphan handling, each orphaned
 // client secret still on a connection's app registration in Entra, which
 // attention_orphaned_client_secret_view leaves out with the rest of the
-// connections' client secrets. name is the Entra tenant's display name,
-// empty for the Mail connection; at is since when, or when it expires;
-// subject is an orphaned client secret's display name, or its key ID, and
-// empty for every other problem.
+// connections' client secrets. The admin's Organization digest lists them
+// with until its next one; the Overview's connection callout, with until
+// now, so it shows only what's wrong already. tenant_id is the Entra
+// tenant's, NULL for the Mail connection; name is its display name, empty
+// for the Mail connection; at is since when, or when it expires; subject
+// is an orphaned client secret's display name, or its key ID, and empty
+// for every other problem. severity ranks each on ListDigestAttention's
+// scale (1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned, 6
+// expiring): a connection that can't sync, write, be read or
+// authenticate, or whose self-rotation is failing, stops what depends on
+// it, alongside a Broken binding; an orphaned client secret on its app
+// registration is with the other orphaned client secrets; and one whose
+// client secret only expires soon is with the other expiring client
+// secrets. Most severe first, then soonest.
 func (q *Queries) ListConnectionAttention(ctx context.Context, arg ListConnectionAttentionParams) ([]ListConnectionAttentionRow, error) {
 	rows, err := q.db.Query(ctx, listConnectionAttention, arg.OrganizationID, arg.Now, arg.Until)
 	if err != nil {
@@ -489,10 +524,12 @@ func (q *Queries) ListConnectionAttention(ctx context.Context, arg ListConnectio
 		var i ListConnectionAttentionRow
 		if err := rows.Scan(
 			&i.Connection,
+			&i.TenantID,
 			&i.Name,
 			&i.Problem,
 			&i.At,
 			&i.Subject,
+			&i.Severity,
 		); err != nil {
 			return nil, err
 		}
