@@ -256,12 +256,14 @@ func (s *Scheduler) schedule(ctx context.Context, t *target, now time.Time) bool
 
 // send sends a batch of due digests (batches) in one transaction, and
 // returns how many it sent. The versions of one Organization's digest to
-// its extra addresses first lock the Organization, as changing an
-// address's version does (tenancy.LockAsAdmin), so every version reads
-// its addresses with no change in between: an address switched from one
-// version to the other gets one of them for the period, never both or
-// neither. If any digest of the batch fails, none of it is recorded, and
-// the next run tries them all again.
+// its extra addresses are one batch, so they're read in one transaction
+// holding a KEY SHARE lock on the Organization, which changing an
+// address's version waits for (tenancy.LockAsAdmin locks it FOR UPDATE):
+// an address switched from one version to the other gets one of them for
+// the period, never both or neither. The first period's insert takes that
+// lock anyway, through its foreign key; send takes it first, explicitly,
+// so the batch doesn't depend on that. If any digest of the batch fails,
+// none of it is recorded, and the next run tries them all again.
 func (s *Scheduler) send(ctx context.Context, batch []target, now time.Time) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

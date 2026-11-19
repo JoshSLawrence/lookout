@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -531,14 +532,16 @@ func TestOrganizationDigestExtraSchedule(t *testing.T) {
 	}
 }
 
-// TestExtraDigestWaitsForAVersionChange: the scheduler sends one
-// Organization's versions under its lock, the one changing an address's
-// version takes, so a change in flight finishes first, and the address
-// gets the version it was changed to, once: never both, nor neither.
-func TestExtraDigestWaitsForAVersionChange(t *testing.T) {
+// TestExtraDigestVersionChangeBetweenVersions: an address switched from
+// the Member version to the Admin one while the scheduler is between the
+// two (it sends the Admin version first) gets exactly one of them for the
+// period, never both, nor neither. The scheduler sends one Organization's
+// versions in one transaction, so the change waits for it.
+func TestExtraDigestVersionChangeBetweenVersions(t *testing.T) {
 	sc := newExtraScene(t)
 	o, h := sc.bindingsOrg, sc.h
-	wantStatus(t, h.addOrgExtraAddress(o.avery, "it-leadership@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
+	const switched = "it-leadership@contoso.example"
+	wantStatus(t, h.addOrgExtraAddress(o.avery, switched, api.OrganizationDigestExtraVersionMember), http.StatusCreated)
 	wantStatus(t, h.addOrgExtraAddress(o.avery, "identity-admins@contoso.example", api.OrganizationDigestExtraVersionAdmin), http.StatusCreated)
 	hrID := o.hr.Id
 	id := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
@@ -547,46 +550,66 @@ func TestExtraDigestWaitsForAVersionChange(t *testing.T) {
 	h.eventAt(id, sc.sendAt.Add(-time.Minute))
 	sc.clock.Set(sc.sendAt.Add(3 * time.Minute))
 
-	// A version change, as the API makes it: the Organization's lock, then
-	// the change, not yet committed.
-	change, err := h.pool.Begin(t.Context())
+	// Widen the gap between the versions: the Member version's claim, the
+	// second, sleeps before it inserts its period. The change is made on
+	// the Owner pool, since the App pool has one connection, which the
+	// scheduler holds: on it, the change would wait for the connection,
+	// not for the scheduler's locks.
+	owner := h.db.Owner
+	for _, q := range []string{
+		`CREATE FUNCTION test_slow_member_claim() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN NEW; END $$`,
+		`CREATE TRIGGER test_slow_member_claim BEFORE INSERT ON digest_runs FOR EACH ROW
+			WHEN (NEW.extra_version = 'member') EXECUTE FUNCTION test_slow_member_claim()`,
+	} {
+		if _, err := owner.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, q := range []string{
+			`DROP TRIGGER IF EXISTS test_slow_member_claim ON digest_runs`,
+			`DROP FUNCTION IF EXISTS test_slow_member_claim()`,
+		} {
+			if _, err := owner.Exec(context.WithoutCancel(t.Context()), q); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.digests.Run(t.Context())
+		done <- err
+	}()
+	// The Admin version has been read; the Member version's claim sleeps.
+	time.Sleep(500 * time.Millisecond)
+	// The change, as the API makes it: the Organization's lock, then the
+	// new version.
+	change, err := owner.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = change.Rollback(t.Context()) }()
+	defer func() { _ = change.Rollback(context.WithoutCancel(t.Context())) }()
 	if _, err := change.Exec(t.Context(), `SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, o.orgID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := change.Exec(t.Context(), `UPDATE organization_digest_extra_addresses SET version = 'admin'
-		WHERE organization_id = $1 AND address_key = 'it-leadership@contoso.example'`, o.orgID); err != nil {
+		WHERE organization_id = $1 AND address_key = $2`, o.orgID, switched); err != nil {
 		t.Fatal(err)
-	}
-	type result struct {
-		n   int
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		n, err := h.digests.Run(t.Context())
-		done <- result{n, err}
-	}()
-	select {
-	case r := <-done:
-		t.Fatalf("the scheduler sent %d digests (%v) while a version change was in flight", r.n, r.err)
-	case <-time.After(500 * time.Millisecond):
 	}
 	if err := change.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	r := <-done
-	if r.err != nil || r.n != 1 {
-		t.Fatalf("sent %d digests (%v), want the Admin version alone", r.n, r.err)
+	if err := <-done; err != nil {
+		t.Fatalf("run the digest scheduler: %v", err)
 	}
-	if _, to := h.extraDigests(); len(to) != 1 || len(to[0]) != 2 {
-		t.Errorf("the digests went to %v, want both addresses in the Admin version", to)
+	_, to := h.extraDigests()
+	n := 0
+	for _, addresses := range to {
+		n += len(slices.DeleteFunc(slices.Clone(addresses), func(a string) bool { return a != switched }))
 	}
-	if runs := h.extraRuns(o.orgID, "member"); len(runs) != 1 || !strings.HasSuffix(runs[0], " empty") {
-		t.Errorf("the Member version's periods: %q, want one, empty", runs)
+	if n != 1 {
+		t.Errorf("%s got %d digests for the period, want exactly 1: the digests went to %v", switched, n, to)
 	}
 }
 
