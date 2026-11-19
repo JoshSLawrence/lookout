@@ -4,7 +4,9 @@
 //     the change. It writes a notification_events row and inserts the River
 //     job that delivers it, so neither lands without the other.
 //  2. The worker runs that job (Worker), and the Deliverer resolves the
-//     event's recipients through every Resolver, deduplicates them so each
+//     event's recipients through every Resolver, drops the Team paths to
+//     Team members who opted out of the event's group (GroupOf), then
+//     deduplicates them so each
 //     person receives the event at most once, renders the email from its
 //     text and HTML templates, and sends it through the Organization's Mail
 //     connection. Each send is recorded in notification_deliveries, which

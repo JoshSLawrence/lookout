@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,11 @@ type Recipient struct {
 	// Reason is why the path that found them reaches them, which the
 	// email's footer says.
 	Reason Reason
+	// TeamID is the Team whose path found them, if it's a Team's: its
+	// members (TeamMembers), or the extra addresses its Team owners added
+	// to one of its Rotation bindings (ExplicitAddresses). A Team member's
+	// Opt-out removes them from these paths only (Deliverer).
+	TeamID *uuid.UUID
 }
 
 // Resolver finds some of an event's recipients. Each recipient path, such
@@ -39,6 +45,8 @@ type Resolver interface {
 
 // ExplicitAddresses resolves the addresses an event names, such as an
 // Invitation's, with the reason its kind names them for (explicitReason).
+// An event that goes to a Team's members names its Rotation bindings'
+// extra addresses, which are that Team's path.
 type ExplicitAddresses struct{}
 
 // Resolve implements Resolver.
@@ -49,7 +57,7 @@ func (ExplicitAddresses) Resolve(_ context.Context, ev dbq.NotificationEvent) ([
 	}
 	out := make([]Recipient, 0, len(ev.Addresses))
 	for _, a := range ev.Addresses {
-		out = append(out, Recipient{Address: a, Reason: reason})
+		out = append(out, Recipient{Address: a, Reason: reason, TeamID: ev.ToTeamMembersOf})
 	}
 	return out, nil
 }
@@ -117,7 +125,7 @@ func (r TeamMembers) Resolve(ctx context.Context, ev dbq.NotificationEvent) ([]R
 	}
 	out := make([]Recipient, len(rows))
 	for i, row := range rows {
-		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: Reason{Kind: ReasonTeamMember, TeamName: row.TeamName}}
+		out[i] = Recipient{Address: row.Address, AccountID: &row.ID, Reason: Reason{Kind: ReasonTeamMember, TeamName: row.TeamName}, TeamID: ev.ToTeamMembersOf}
 	}
 	return out, nil
 }
@@ -215,6 +223,54 @@ func Dedupe(rs []Recipient) []Recipient {
 	return out
 }
 
+// withoutOptOuts is rs without the Team paths that reach a Team member who
+// opted out of the event's group (GroupOf) for the event's Team: the
+// member themselves on the members path, and any extra address on one of
+// the Team's Rotation bindings that is their email or UPN, ignoring case,
+// so a Team owner can't override a member's choice by listing their
+// address. It leaves every other path to them: their own Subscriptions,
+// the Organization admin path, the Team owner path, and explicit
+// addresses of events that don't go to a Team's members, such as a Team
+// digest someone sends to themselves.
+func (d *Deliverer) withoutOptOuts(ctx context.Context, ev dbq.NotificationEvent, rs []Recipient) ([]Recipient, error) {
+	group := GroupOf(Kind(ev.Kind))
+	if group == GroupNone || ev.ToTeamMembersOf == nil {
+		return rs, nil
+	}
+	team := *ev.ToTeamMembersOf
+	onTeamPath := func(r Recipient) bool { return r.TeamID != nil && *r.TeamID == team }
+	if !slices.ContainsFunc(rs, onTeamPath) {
+		return rs, nil
+	}
+	rows, err := d.q.ListTeamEmailOptOuts(ctx, dbq.ListTeamEmailOptOutsParams{
+		OrganizationID: ev.OrganizationID, TeamID: team, EmailGroup: string(group),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the Opt-outs of notification event %s: %w", ev.ID, err)
+	}
+	if len(rows) == 0 {
+		return rs, nil
+	}
+	accounts := map[uuid.UUID]bool{}
+	addresses := map[string]bool{}
+	for _, row := range rows {
+		accounts[row.ID] = true
+		for _, a := range []*string{row.Email, row.Upn} {
+			if a != nil && addressKey(*a) != "" {
+				addresses[addressKey(*a)] = true
+			}
+		}
+	}
+	out := make([]Recipient, 0, len(rs))
+	for _, r := range rs {
+		if onTeamPath(r) && ((r.AccountID != nil && accounts[*r.AccountID]) || addresses[addressKey(r.Address)]) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // Deliverer delivers recorded events.
 type Deliverer struct {
 	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL. Every email's footer links
@@ -294,6 +350,13 @@ func (d *Deliverer) deliver(ctx context.Context, eventID uuid.UUID, final bool, 
 			return fmt.Errorf("resolve recipients of notification event %s: %w", ev.ID, err)
 		}
 		all = append(all, rs...)
+	}
+	// Opt-outs come out before Dedupe: Dedupe keeps one path for each
+	// person, and dropping that one afterwards would also drop the email
+	// another path, such as their own Subscription, asked for.
+	all, err = d.withoutOptOuts(ctx, ev, all)
+	if err != nil {
+		return err
 	}
 	for _, r := range Dedupe(all) {
 		if err := d.q.InsertNotificationDelivery(ctx, dbq.InsertNotificationDeliveryParams{

@@ -373,6 +373,12 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", func(*orgFixture) any {
 		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
 	}),
+	// Opt-outs: a member's own Teams' email, and who gets a Team's.
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/team-email", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/email", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", func(*orgFixture) any {
+		return api.TeamEmailReceives{Digest: false, Routine: false, Attention: true}
+	}),
 	// A member's own Organization digest: the request names no
 	// Organization's objects, so only the slug can reach another one.
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-digest", nil),
@@ -909,6 +915,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 		"ClaimRoutes": httpapi.ClaimRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
 		"BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
 		"DigestRoutes": httpapi.DigestRoutes, "ActivityRoutes": httpapi.ActivityRoutes,
+		"TeamEmailRoutes": httpapi.TeamEmailRoutes,
 	} {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
@@ -1001,6 +1008,8 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'teamDigests', (SELECT jsonb_agg(d ORDER BY d.team_id) FROM team_digest_settings d WHERE d.organization_id = $1),
 		'organizationDigests', (SELECT jsonb_agg(d ORDER BY d.account_id) FROM organization_digest_settings d WHERE d.organization_id = $1),
 		'digestRuns', (SELECT jsonb_agg(r ORDER BY r.id) FROM digest_runs r WHERE r.organization_id = $1),
+		'teamEmailOptOuts', (SELECT jsonb_agg(o ORDER BY o.team_id, o.account_id, o.email_group) FROM team_email_opt_outs o
+			WHERE o.organization_id = $1),
 		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1),
 		'connectionSelfRotations', (SELECT jsonb_agg(c ORDER BY c.id) FROM connection_self_rotations c WHERE c.organization_id = $1),
 		'rotationPendingClientSecrets', (SELECT jsonb_agg(p ORDER BY p.binding_id, p.key_id) FROM rotation_pending_client_secrets p

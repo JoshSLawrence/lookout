@@ -101,12 +101,15 @@ WHERE t.organization_id = @organization_id AND t.id = @team_id;
 
 -- name: CountTeamDigestRecipients :one
 -- How many people a Team's Team digest goes to: its Team members with an
--- address, as ListTeamMemberRecipients resolves them.
+-- address, as ListTeamMemberRecipients resolves them, who haven't opted
+-- out of it (ListTeamEmailOptOuts), as the Deliverer drops them.
 SELECT count(*)::integer
 FROM team_members
 JOIN accounts ON accounts.id = team_members.account_id
 WHERE team_members.organization_id = @organization_id AND team_members.team_id = @team_id
-  AND coalesce(accounts.email, accounts.upn) IS NOT NULL;
+  AND coalesce(accounts.email, accounts.upn) IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM team_email_opt_outs o
+      WHERE o.team_id = team_members.team_id AND o.account_id = team_members.account_id AND o.email_group = 'digest');
 
 -- name: GetOrganizationDigestTarget :one
 -- An Organization member's Organization digest, as

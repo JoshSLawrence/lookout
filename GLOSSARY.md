@@ -56,7 +56,7 @@ _Avoid_: Group, squad
 A Team member who can manage the Team's membership, claim and release app registrations, and configure rotation. Every Team has at least one Team owner.
 
 **Team member**:
-A user who belongs to a Team, can edit notes on the Team's app registrations, and receives their notifications by default. Someone becomes one when a Team owner adds them, or approves their Membership request.
+A user who belongs to a Team, can edit notes on the Team's app registrations, and receives their notifications unless they opt out. Someone becomes one when a Team owner adds them, or approves their Membership request.
 
 **Membership request**:
 An Organization member's request to join a Team as a Team member. It waits for one of that Team's Team owners, or an Organization admin, to approve or deny it.
@@ -160,10 +160,10 @@ A value that applies when a Team doesn't set its own. It can be **Locked** so th
 ## Notifications
 
 **Notification event**:
-Something that happens to a client secret that people can be emailed about: **Heads-up**, **Rotated**, **Deletion warning** and **Deleted** for managed client secrets, and **Expiry warning** and **Expired** for unmanaged ones.
+Something that happens to a client secret that people can be emailed about: **Heads-up**, **Rotated**, **Deletion warning** and **Deleted** for managed client secrets, and **Expiry warning** and **Expired** for unmanaged ones. **Routine updates** are those Lookout handles itself: Heads-up, Rotated, Deletion warning and Deleted. **Needs attention** emails are those someone must act on: Rotation failed, Broken binding, Deleted in Entra and an orphaned client secret left in Entra, and, for unmanaged client secrets, Expiry warning and Expired.
 
 **Recipient**:
-Someone the owning Team chooses to notify. By default this is every Team member, plus any extra addresses a Team owner adds.
+Someone the owning Team chooses to notify. By default this is every Team member who hasn't opted out, plus any extra addresses a Team owner adds.
 
 **Subscription**:
 A saved rule that belongs to an Account and chooses notification events by Entra tenant, Team, app registration, client secret and whether something is managed. Lookout matches it against each event when the event happens, and it decides which events its owner receives but never when they happen. Teams have no Subscriptions: a Team takes on app registrations by claiming them, and anyone who wants other email sets up their own Subscription.
@@ -172,12 +172,16 @@ _Avoid_: Watch, follow, alert rule, Team Subscription
 **Subscriber**:
 An Account that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
 
+**Opt-out**:
+A Team member's choice not to receive one group of a Team's email: its Team digest, its Routine updates or its Needs attention emails. It covers every way the Team reaches them, never their own Subscriptions, and ends when they leave the Team. A Team owner can't opt out of Needs attention.
+_Avoid_: Mute, unsubscribe, snooze
+
 **Digest**:
 A scheduled summary email: it lists what needs attention now, then summarises, as counts that link to Lookout, what happened since the last one and what is due before the next. It is always complete, so it counts events even if people were already emailed about them, and it is separate from Subscriptions. It can also be sent on demand, to its recipients or only to the person sending it, without moving its schedule: the next scheduled one still covers everything since the last scheduled one.
 _Avoid_: Report, newsletter
 
 **Team digest**:
-A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients. The Team's Team owners and Organization admins can send it on demand.
+A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Team members who haven't opted out of it. The Team's Team owners and Organization admins can send it on demand.
 
 **Organization digest**:
 A Digest that covers the whole Organization. Each Organization member chooses whether to receive it, and each member's is their own: its schedule, time zone and period. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it.

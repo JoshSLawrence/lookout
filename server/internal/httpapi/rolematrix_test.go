@@ -167,6 +167,18 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", variant: "to self", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", variant: "to its recipients", build: sendTeamDigestTo(api.Recipients),
 		expect: teamOwners},
+	// Opt-outs. Each member lists their own Teams' email; who gets a
+	// Team's email is for its Team members and Organization admins, and
+	// only Team owners and Organization admins see each member's choices
+	// (TestTeamEmailChoicesAreForManagers). Only a Team's own members
+	// choose, each for themselves, and a Team owner can't turn Needs
+	// attention off.
+	{op: "GET /api/v1/orgs/{orgSlug}/team-email", expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email", expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
+	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Team digest off", expect: inOrg(notTeamMember, allowed, allowed, notTeamMember)},
+	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Needs attention off",
+		build:  setMyTeamEmail(api.TeamEmailReceives{Digest: true, Routine: true, Attention: false}),
+		expect: inOrg(notTeamMember, allowed, ownerAlwaysReceives, notTeamMember)},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/invitations", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/invitations", expect: adminOnly},
@@ -307,8 +319,19 @@ var (
 	notRequester              = outcome{status: http.StatusForbidden, code: "not_requester"}
 	activityNotFound          = outcome{status: http.StatusNotFound, code: "activity_not_found"}
 	teamMemberRequired        = outcome{status: http.StatusForbidden, code: "team_member_required"}
+	notTeamMember             = outcome{status: http.StatusForbidden, code: "not_team_member"}
+	ownerAlwaysReceives       = outcome{status: http.StatusConflict, code: "team_owner_always_receives"}
 	notEntraOwner             = outcome{status: http.StatusForbidden, code: "not_entra_owner", refreshesFirst: true}
 )
+
+// setMyTeamEmail chooses, as the persona, which of a fresh Team's email it
+// gets. The Team owner persona owns the Team and the Team member persona is
+// on it, so each allowed request changes something.
+func setMyTeamEmail(body api.TeamEmailReceives) requestBuilder {
+	return func(tg target) opRequest {
+		return tg.at(http.MethodPut, "/teams/"+tg.o.freshTeam().Id.String()+"/email/me", body)
+	}
+}
 
 // decideOwn approves or denies the persona's own Membership request, if it
 // may ask to join a Team; otherwise a fresh member's.
@@ -518,7 +541,7 @@ func memberRouteLists(t *testing.T) map[string]map[string]bool {
 		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
 		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
 		"DigestRoutes": httpapi.DigestRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
-		"ActivityRoutes": httpapi.ActivityRoutes,
+		"ActivityRoutes": httpapi.ActivityRoutes, "TeamEmailRoutes": httpapi.TeamEmailRoutes,
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), "authz.go", nil, 0)
 	if err != nil {

@@ -726,8 +726,9 @@ export interface paths {
          * @description Team owners, and Organization admins for any Team. Sends what the
          *     next scheduled Team digest would say if it were due now: what
          *     happened since the last scheduled one, and what's due before the
-         *     next. `recipients` sends it to every Team member, as the scheduled
-         *     one goes; `self` only to the signed-in Account. It doesn't change
+         *     next. `recipients` sends it to every Team member who hasn't turned
+         *     it off, as the scheduled one goes; `self` only to the signed-in
+         *     Account, whatever they've turned off. It doesn't change
          *     the schedule: the next scheduled digest still goes out on time and
          *     covers everything since the last scheduled one. It works while the
          *     digest is off: then it covers up to the past week, counts what's due
@@ -737,9 +738,92 @@ export interface paths {
          *     Organization, and each digest may go to all its recipients 3 times
          *     an hour; past either it answers 429 with `Retry-After`. 409
          *     `no_email_address` means the Account has no address to send it to,
-         *     and `no_recipients` that no Team member has one.
+         *     and `no_recipients` that no Team member with one receives it.
          */
         post: operations["sendTeamDigest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get who gets a Team's email
+         * @description The Team's Team members and Organization admins; anyone else gets
+         *     403 `team_member_required`. How many Team members Lookout can
+         *     email, those with an email address or UPN, and how many of them get
+         *     each group of the Team's email, after their Opt-outs. Team owners
+         *     and Organization admins also get each Team member's choices, by
+         *     name, which only that member can change.
+         */
+        get: operations["getTeamEmail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose which of a Team's email you get
+         * @description The Team's own Team members, each for themselves; anyone else,
+         *     Organization admins included, gets 403 `not_team_member`. `false`
+         *     turns a group off (an Opt-out), and `true` turns it on again. A
+         *     Team owner always gets Needs attention: sending `attention: false`
+         *     as one gets 409 `team_owner_always_receives` and changes nothing,
+         *     and `attention: true` leaves a choice they made as a Team member
+         *     in place, to apply again if they become one. A body that leaves out
+         *     any of the three gets 400.
+         *     An Opt-out stops only the Team's own paths to you: its members, and
+         *     a Rotation binding's extra address that is your own. It never stops
+         *     your own Subscriptions, email to you as an Organization admin,
+         *     Membership requests and claim request decisions to Team owners, or a
+         *     Team digest you send yourself. Each group that changes is audited,
+         *     in the Team's Activity; saving the same choices again records
+         *     nothing. Leaving the Team clears them, so rejoining starts with
+         *     every group on.
+         */
+        put: operations["setMyTeamEmail"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/team-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what you get of your Teams' email
+         * @description Any member. Each Team the signed-in Account is on in the
+         *     Organization, by name, with their Team role, when its Team digest
+         *     goes out, which groups of its email they get, and which they can't
+         *     turn off. Every group is on until they turn it off.
+         */
+        get: operations["listMyTeamEmail"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2789,13 +2873,75 @@ export interface components {
             nextDigestAt: string | null;
             /** @description Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin. */
             canManage: boolean;
-            /** @description How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address. */
+            /** @description How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address who haven't turned it off. */
             recipients: number;
         };
         SetTeamDigestRequest: {
             cadence: components["schemas"]["DigestCadence"];
             time: components["schemas"]["TimeOfDay"];
             weekday: components["schemas"]["DigestWeekday"];
+        };
+        /**
+         * @description A group of a Team's email. `digest` is the Team digest. `routine`
+         *     is Routine updates, what Lookout did or is about to do itself:
+         *     Heads-up, Rotated, Deletion warning and Deleted. `attention` is
+         *     Needs attention, what someone has to act on: Rotation failed,
+         *     Broken binding, Deleted in Entra, an orphaned client secret left in
+         *     Entra, Expiry warning and Expired.
+         * @enum {string}
+         */
+        TeamEmailGroup: "digest" | "routine" | "attention";
+        /** @description Which groups of a Team's email a Team member gets. */
+        TeamEmailReceives: {
+            digest: boolean;
+            routine: boolean;
+            attention: boolean;
+        };
+        /** @description When a Team's Team digest goes out, in the Organization's time zone. */
+        TeamDigestSchedule: {
+            cadence: components["schemas"]["DigestCadence"];
+            time: components["schemas"]["TimeOfDay"];
+            weekday: components["schemas"]["DigestWeekday"];
+        };
+        /** @description A Team the signed-in Account is on, and which of its email they get. */
+        MyTeamEmail: {
+            team: components["schemas"]["TeamName"];
+            role: components["schemas"]["TeamRole"];
+            digest: components["schemas"]["TeamDigestSchedule"];
+            receives: components["schemas"]["TeamEmailReceives"];
+            /** @description The groups they can't turn off, which they always get. A Team owner always gets `attention`. */
+            locked: components["schemas"]["TeamEmailGroup"][];
+        };
+        MyTeamEmailList: {
+            timeZone: components["schemas"]["TimeZoneName"];
+            teams: components["schemas"]["MyTeamEmail"][];
+        };
+        /** @description How many Team members get each group of a Team's email. */
+        TeamEmailCounts: {
+            digest: number;
+            routine: number;
+            attention: number;
+        };
+        /** @description One Team member's choices about the Team's email. */
+        TeamEmailChoice: {
+            account: components["schemas"]["AccountName"];
+            role: components["schemas"]["TeamRole"];
+            receives: components["schemas"]["TeamEmailReceives"];
+            /** @description The groups they can't turn off. */
+            locked: components["schemas"]["TeamEmailGroup"][];
+        };
+        /** @description Who gets a Team's email. */
+        TeamEmail: {
+            /** @description How many Team members Lookout can email, those with an email address or UPN. */
+            members: number;
+            receiving: components["schemas"]["TeamEmailCounts"];
+            /** @description Whether the signed-in Account is a Team owner of the Team or an Organization admin, and so sees `choices`. */
+            canManage: boolean;
+            /**
+             * @description Each Team member's choices, by name, read-only. Only Team owners
+             *     and Organization admins get it; for anyone else it's left out.
+             */
+            choices?: components["schemas"]["TeamEmailChoice"][];
         };
         /** @description When the signed-in member's own Organization digest goes out to them. */
         OrganizationDigest: {
@@ -5194,6 +5340,94 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getTeamEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who gets the Team's email. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamEmail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setMyTeamEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamEmailReceives"];
+            };
+        };
+        responses: {
+            /** @description What you get of the Team's email now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTeamEmail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    listMyTeamEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your Teams, and what you get of their email. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTeamEmailList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listInvitations: {

@@ -27,3 +27,14 @@ const (
 	// how many people it went to.
 	OrganizationDigestSent Action = "organization_digest.sent"
 )
+
+// Actions on Team members' choices about their Teams' email.
+const (
+	// TeamEmailOptOutChanged is a Team member, or Team owner, turning one
+	// group of a Team's email off, or on again, for themselves (an
+	// Opt-out). It targets the Team, so it's in the Team's Activity.
+	// details.group is "digest", "routine" or "attention", and
+	// details.receiving whether they receive it now. Saving the same
+	// choice again records nothing.
+	TeamEmailOptOutChanged Action = "team.email_opt_out_changed"
+)
