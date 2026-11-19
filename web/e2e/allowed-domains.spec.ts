@@ -96,6 +96,24 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
       "contoso.example · sender",
       "fabrikam.example",
     ]);
+    // A domain in another script only in its ASCII form.
+    await field.fill("bücher.example");
+    await domains.getByRole("button", { name: "Add" }).click();
+    await expect(field).toHaveAccessibleDescription(/Use the domain’s ASCII form/);
+
+    // A domain too long for a phone's line wraps, its end in view.
+    const long = "payments-and-payroll-notifications.eu-west-1.long-subsidiary.fabrikam.example";
+    await field.fill(long);
+    await domains.getByRole("button", { name: "Add" }).click();
+    await expect(page.getByText(`Allowed ${long}.`)).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const chip = allowed.getByRole("listitem").filter({ hasText: long });
+    const box = await chip.boundingBox();
+    expect(box && box.x + box.width).toBeLessThanOrEqual(390);
+    expect(await chip.evaluate((li) => li.scrollWidth <= li.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await domains.getByRole("button", { name: `Remove ${long}` }).click();
+    await expect(page.getByText(`Removed ${long}.`)).toBeVisible();
 
     const contact = page
       .getByRole("region", { name: "Notification contact" })
