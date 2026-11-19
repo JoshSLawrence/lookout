@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import {
   ApiError,
@@ -277,6 +277,25 @@ function AddressRow({
   // Switching to the Admin version waits for a confirmation, as adding
   // with it warns; switching back to Member saves at once.
   const [confirmAdmin, setConfirmAdmin] = useState(false);
+  // The confirmation opens from the Select, not a trigger of its own, so
+  // focus goes back to the Select when it closes, or, while the Select is
+  // disabled saving the change, to the card's heading.
+  const versionSelect = useRef<HTMLSelectElement>(null);
+  const refocus = (event: Event) => {
+    event.preventDefault();
+    const select = versionSelect.current;
+    if (select?.isConnected && !select.disabled) {
+      select.focus();
+      return;
+    }
+    const heading =
+      select?.closest("section")?.querySelector<HTMLElement>("h2") ??
+      document.querySelector<HTMLElement>("main h1");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  };
   const label = address.address;
   return (
     <>
@@ -286,6 +305,7 @@ function AddressRow({
         </Cell>
         <Cell className="w-36">
           <Select
+            ref={versionSelect}
             aria-label={`Version for ${label}`}
             value={change.isPending ? change.variables : address.version}
             disabled={change.isPending || remove.isPending}
@@ -309,6 +329,7 @@ function AddressRow({
           <Dialog
             open={confirmAdmin}
             onOpenChange={setConfirmAdmin}
+            onCloseAutoFocus={refocus}
             title={`Send ${label} the Admin version?`}
             description="From its next digest, it gets what an Organization admin’s digest says: connection problems, and links only Organization admins can open."
             footer={

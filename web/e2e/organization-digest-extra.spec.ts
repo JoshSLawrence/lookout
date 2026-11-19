@@ -190,6 +190,7 @@ test("an Organization admin adds extra addresses to the Organization digest, whi
     await confirm.getByRole("button", { name: "Cancel" }).click();
     await expect(confirm).toHaveCount(0);
     await expect(toAdmin).toHaveValue("member");
+    await expect(toAdmin).toBeFocused();
 
     await toAdmin.selectOption("admin");
     await confirm.getByRole("button", { name: "Use the Admin version" }).click();

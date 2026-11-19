@@ -273,6 +273,58 @@ describe("The Organization digest's extra addresses", () => {
     });
   });
 
+  it("puts focus back on the version after the confirmation, or on the card while it saves", async () => {
+    useAdmin(extra([leadership]));
+    let release = () => {};
+    server.use(
+      http.patch(
+        "*/api/v1/orgs/:orgSlug/organization-digest/extra/addresses/:addressId",
+        () =>
+          new Promise<Response>((resolve) => {
+            release = () => {
+              resolve(HttpResponse.json({ ...leadership, version: "admin" }));
+            };
+          }),
+      ),
+    );
+    const card = await openTab();
+    const select = await within(card).findByRole("combobox", {
+      name: `Version for ${leadership.address}`,
+    });
+    const name = `Send ${leadership.address} the Admin version?`;
+
+    // Cancel, and Escape: back on the Select.
+    await userEvent.selectOptions(select, "admin");
+    await userEvent.click(
+      within(await screen.findByRole("dialog", { name })).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() => {
+      expect(select).toHaveFocus();
+    });
+    await userEvent.selectOptions(select, "admin");
+    await screen.findByRole("dialog", { name });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(select).toHaveFocus();
+    });
+
+    // Confirmed, the Select is disabled while it saves: the card's heading.
+    await userEvent.selectOptions(select, "admin");
+    await userEvent.click(
+      within(await screen.findByRole("dialog", { name })).getByRole("button", {
+        name: "Use the Admin version",
+      }),
+    );
+    await waitFor(() => {
+      expect(within(card).getByRole("heading", { name: "Organization digest" })).toHaveFocus();
+    });
+    expect(select).toBeDisabled();
+    release();
+    expect(
+      await screen.findByText(`${leadership.address} gets the Admin version.`),
+    ).toBeInTheDocument();
+  });
+
   it("switches an address back to the Member version without asking", async () => {
     useAdmin(extra([identity]));
     let patched: unknown;
