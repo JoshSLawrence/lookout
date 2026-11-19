@@ -1,8 +1,14 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
-import type { OrganizationDigest, TeamDigest } from "../../api/client";
+import type {
+  MyTeamEmailList,
+  OrganizationDigest,
+  TeamDigest,
+  TeamEmailReceives,
+} from "../../api/client";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -51,6 +57,27 @@ const teamDigests: Record<string, TeamDigest> = {
   },
 };
 
+/** What the Account gets of its two Teams' email in Contoso. */
+const yourTeamsEmail: MyTeamEmailList = {
+  timeZone: "America/New_York",
+  teams: [
+    {
+      team: { id: payments, name: "Payments" },
+      role: "owner",
+      digest: { cadence: "weekly", time: "08:00", weekday: "monday" },
+      receives: { digest: true, routine: true, attention: true },
+      locked: ["attention"],
+    },
+    {
+      team: { id: identity, name: "Identity" },
+      role: "member",
+      digest: { cadence: "off", time: "08:00", weekday: "monday" },
+      receives: { digest: false, routine: false, attention: true },
+      locked: [],
+    },
+  ],
+};
+
 /** The Notifications page's requests: the Account on two Teams in Contoso and one in Fabrikam. */
 function usePage(org = contoso) {
   server.use(
@@ -71,6 +98,7 @@ function usePage(org = contoso) {
     http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/digest", ({ params }) =>
       HttpResponse.json(teamDigests[String(params.teamId)]),
     ),
+    handlers.myTeamEmail(org === contoso ? yourTeamsEmail : { timeZone: "UTC", teams: [] }),
     handlers.mySubscriptions({ subscriptions: [] }),
   );
 }
@@ -108,10 +136,10 @@ describe("the Notifications page", () => {
       `The next one is due ${inZone("2026-11-23T08:00:00Z", "Europe/London")} GMT`,
     );
 
-    // The Team digests of this Organization's Teams only, read-only, each
-    // linking to its Team's Notifications tab.
+    // What you get of this Organization's Teams' email only, each Team
+    // linking to its Notifications tab.
     const teams = screen.getByRole("region", { name: "From your Teams" });
-    const list = await within(teams).findByRole("list", { name: "Your Teams’ digests" });
+    const list = await within(teams).findByRole("list", { name: "Your Teams" });
     const lines = within(list).getAllByRole("listitem");
     expect(lines.map((l) => l.getAttribute("aria-label"))).toEqual(["Payments", "Identity"]);
     const [paymentsLine, identityLine] = lines;
@@ -121,19 +149,16 @@ describe("the Notifications page", () => {
       `/o/contoso/teams/${payments}?tab=notifications`,
     );
     expect(paymentsLine).toHaveTextContent("Team owner");
-    expect(
-      await within(paymentsLine).findByText(/Team digest: Mondays at 08:00, America\/New_York\./),
-    ).toBeInTheDocument();
-    // Next is in the digest's time zone too, beside its schedule, whatever
-    // the browser's.
+    // When its Team digest goes out, in the Organization's time zone.
     expect(paymentsLine).toHaveTextContent(
-      `Next: ${inZone("2026-11-23T13:00:00Z", "America/New_York")} EST`,
+      "Team digest: Mondays at 08:00, America/New_York. You get everything.",
     );
-    expect(await within(identityLine).findByText(/Team digest: It’s off\./)).toBeInTheDocument();
     expect(identityLine).toHaveTextContent("Team member");
-    expect(within(teams).queryByRole("button")).toBeNull();
-    expect(within(teams).queryByRole("combobox")).toBeNull();
+    expect(identityLine).toHaveTextContent("Team digest: It’s off. 2 turned off.");
     expect(teams).not.toHaveTextContent("Operations");
+    expect(teams).toHaveTextContent(
+      "Always sent: Membership requests and Claim request decisions for Payments, because you’re a Team owner there.",
+    );
 
     // Your Subscriptions.
     expect(screen.getByRole("heading", { name: "Your Subscriptions", level: 2 })).toBeVisible();
@@ -143,10 +168,11 @@ describe("the Notifications page", () => {
 
   it("says when you're on no Team, and where to find one", async () => {
     usePage();
-    server.use(handlers.myTeams());
+    server.use(handlers.myTeamEmail({ timeZone: "UTC", teams: [] }));
     renderApp("/o/contoso/notifications");
     const teams = await screen.findByRole("region", { name: "From your Teams" });
     expect(await within(teams).findByText(/aren’t on any Team here/)).toBeInTheDocument();
+    expect(within(teams).queryByRole("switch")).toBeNull();
     expect(within(teams).getByRole("link", { name: "Find a Team" })).toHaveAttribute(
       "href",
       "/o/contoso/teams?mine=false",
@@ -170,5 +196,205 @@ describe("the Notifications page", () => {
     renderApp("/o/fabrikam/notifications");
     await screen.findByRole("region", { name: "Organization digest" });
     expect(screen.queryByRole("link", { name: "Defaults’ Notification timing" })).toBeNull();
+  });
+});
+
+describe("From your Teams", () => {
+  /**
+   * The Account's Teams' email as the server keeps it: GET answers with it,
+   * and each PUT saves to it, unless answer returns a response instead.
+   */
+  function useServerTeamEmail(
+    answer: (body: TeamEmailReceives) => Promise<Response | undefined> = () =>
+      Promise.resolve(undefined),
+  ) {
+    let saved = structuredClone(yourTeamsEmail);
+    const sent: { teamId: string; body: TeamEmailReceives }[] = [];
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/team-email", () => HttpResponse.json(saved)),
+      http.put("*/api/v1/orgs/:orgSlug/teams/:teamId/email/me", async ({ request, params }) => {
+        const body = (await request.json()) as TeamEmailReceives;
+        const teamId = String(params.teamId);
+        sent.push({ teamId, body });
+        const instead = await answer(body);
+        if (instead) return instead;
+        saved = {
+          ...saved,
+          teams: saved.teams.map((t) => (t.team.id === teamId ? { ...t, receives: body } : t)),
+        };
+        return HttpResponse.json(saved.teams.find((t) => t.team.id === teamId));
+      }),
+    );
+    return sent;
+  }
+
+  async function row(name: string) {
+    const teams = await screen.findByRole("region", { name: "From your Teams" });
+    return within(teams).findByRole("listitem", { name });
+  }
+
+  it("shows a switch for each group of each Team’s email, with its state", async () => {
+    usePage();
+    renderApp("/o/contoso/notifications");
+    const identityRow = await row("Identity");
+    const digest = within(identityRow).getByRole("switch", { name: "Team digest from Identity" });
+    const routine = within(identityRow).getByRole("switch", {
+      name: "Routine updates from Identity",
+    });
+    const attention = within(identityRow).getByRole("switch", {
+      name: "Needs attention from Identity",
+    });
+    expect(digest).not.toBeChecked();
+    expect(routine).not.toBeChecked();
+    expect(attention).toBeChecked();
+    expect(attention).toBeEnabled();
+    expect(attention).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("locks a Team owner’s Needs attention on, saying why", async () => {
+    usePage();
+    const sent = useServerTeamEmail();
+    renderApp("/o/contoso/notifications");
+    const paymentsRow = await row("Payments");
+    const attention = within(paymentsRow).getByRole("switch", {
+      name: "Needs attention from Payments",
+    });
+    expect(attention).toBeChecked();
+    expect(attention).toHaveAttribute("aria-disabled", "true");
+    expect(attention).toHaveAccessibleDescription("Always on for Team owners");
+    await userEvent.click(attention);
+    expect(attention).toBeChecked();
+    expect(sent).toEqual([]);
+    // A Team owner can still turn the others off.
+    expect(
+      within(paymentsRow).getByRole("switch", { name: "Routine updates from Payments" }),
+    ).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("shows a change at once, and saves it with all three groups", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    usePage();
+    const sent = useServerTeamEmail(async () => {
+      await held;
+      return undefined;
+    });
+    renderApp("/o/contoso/notifications");
+    const paymentsRow = await row("Payments");
+    const routine = within(paymentsRow).getByRole("switch", {
+      name: "Routine updates from Payments",
+    });
+    await userEvent.click(routine);
+    // Before the server answers.
+    expect(routine).not.toBeChecked();
+    expect(paymentsRow).toHaveTextContent("1 turned off.");
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { teamId: payments, body: { digest: true, routine: false, attention: true } },
+      ]);
+    });
+    release();
+    expect(
+      await screen.findByText("Routine updates from Payments turned off."),
+    ).toBeInTheDocument();
+    expect(routine).not.toBeChecked();
+  });
+
+  it("sends the other groups as they are now, so a second change keeps the first", async () => {
+    usePage();
+    const sent = useServerTeamEmail();
+    renderApp("/o/contoso/notifications");
+    const identityRow = await row("Identity");
+    await userEvent.click(
+      within(identityRow).getByRole("switch", { name: "Team digest from Identity" }),
+    );
+    await userEvent.click(
+      within(identityRow).getByRole("switch", { name: "Needs attention from Identity" }),
+    );
+    await waitFor(() => {
+      expect(sent.map((s) => s.body)).toEqual([
+        { digest: true, routine: false, attention: true },
+        { digest: true, routine: false, attention: false },
+      ]);
+    });
+    await waitFor(() => {
+      expect(identityRow).toHaveTextContent("2 turned off.");
+    });
+    expect(
+      within(identityRow).getByRole("switch", { name: "Team digest from Identity" }),
+    ).toBeChecked();
+  });
+
+  it("saves quick presses in order, so the last one wins", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // What the server saved, in the order it saved them. The first request
+    // is held, so a second one sent alongside it would be saved first.
+    const saved: boolean[] = [];
+    usePage();
+    const sent = useServerTeamEmail(async (body) => {
+      if (sent.length === 1) await held;
+      saved.push(body.routine);
+      return undefined;
+    });
+    renderApp("/o/contoso/notifications");
+    const paymentsRow = await row("Payments");
+    const routine = within(paymentsRow).getByRole("switch", {
+      name: "Routine updates from Payments",
+    });
+    await userEvent.click(routine);
+    await userEvent.click(routine);
+    // Both show at once, and the second waits for the first.
+    expect(routine).toBeChecked();
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    release();
+    await waitFor(() => {
+      expect(saved).toEqual([false, true]);
+    });
+    expect(sent.map((s) => s.body.routine)).toEqual([false, true]);
+    expect(await screen.findByText("Routine updates from Payments turned on.")).toBeInTheDocument();
+    expect(routine).toBeChecked();
+  });
+
+  it("goes back, and says why, when saving fails", async () => {
+    usePage();
+    const sent = useServerTeamEmail(() =>
+      Promise.resolve(
+        HttpResponse.json(
+          {
+            code: "team_owner_always_receives",
+            message:
+              "A Team owner always gets the Team’s Needs attention emails. Ask another Team owner to make you a Team member first.",
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    // Only the first load answers, so what shows after the failure is the
+    // page's own rollback, not a reload.
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/team-email", () => HttpResponse.json(yourTeamsEmail), {
+        once: true,
+      }),
+      http.get("*/api/v1/orgs/:orgSlug/team-email", () => new Promise<never>(() => {})),
+    );
+    renderApp("/o/contoso/notifications");
+    const identityRow = await row("Identity");
+    const attention = within(identityRow).getByRole("switch", {
+      name: "Needs attention from Identity",
+    });
+    await userEvent.click(attention);
+    expect(
+      await within(identityRow).findByText(/A Team owner always gets the Team’s Needs attention/),
+    ).toBeInTheDocument();
+    expect(attention).toBeChecked();
+    expect(sent).toHaveLength(1);
+    expect(screen.queryByText("Needs attention from Identity turned off.")).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import type { OrganizationDigest, Team, TeamDigest } from "../../api/client";
+import type { OrganizationDigest, Team, TeamDigest, TeamEmail } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import { describeDigest } from "../../labels";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
@@ -30,7 +30,22 @@ const weeklyDefault: TeamDigest = {
   recipients: 3,
 };
 
-function useTeam(digest: TeamDigest, team: Team = payments) {
+/** Four Team members Lookout can email, one of whom turned the Team digest off. */
+const fourMembers: TeamEmail = {
+  members: 4,
+  receiving: { digest: 3, routine: 4, attention: 4 },
+  canManage: true,
+  choices: [
+    {
+      account: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
+      role: "owner",
+      receives: { digest: true, routine: true, attention: true },
+      locked: ["attention"],
+    },
+  ],
+};
+
+function useTeam(digest: TeamDigest, team: Team = payments, email: TeamEmail = fourMembers) {
   server.use(
     handlers.getMe(testMeWithOrgs),
     handlers.getOrganization(contoso),
@@ -38,6 +53,7 @@ function useTeam(digest: TeamDigest, team: Team = payments) {
     handlers.teamMembers({ members: [] }),
     handlers.members({ members: [] }),
     handlers.teamDigest(digest),
+    handlers.teamEmail(email),
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
   );
 }
@@ -89,7 +105,7 @@ describe("Team digest", () => {
     expect(within(form).getByText(/Only Team owners and Organization admins/)).toBeInTheDocument();
   });
 
-  it("is sent now from its card, to all its recipients or just you", async () => {
+  it("is sent now from its card, to everyone who receives it or just you", async () => {
     const sent: unknown[] = [];
     useTeam(weeklyDefault);
     server.use(
@@ -101,12 +117,17 @@ describe("Team digest", () => {
     const card = await screen.findByRole("region", { name: "Team digest" });
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
     let dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
-    const all = within(dialog).getByRole("radio", { name: "All recipients" });
+    const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
     const me = within(dialog).getByRole("radio", { name: "Just me" });
     // Just me to start, so sending never emails everyone by default.
     expect(me).toBeChecked();
     expect(all).not.toBeChecked();
-    expect(all).toHaveAccessibleDescription("3 people, as the scheduled digest goes.");
+    // The server's count, which leaves out who turned the Team digest off.
+    await waitFor(() => {
+      expect(all).toHaveAccessibleDescription(
+        "3 of the 4 Team members. 1 turned the Team digest off.",
+      );
+    });
     await userEvent.click(all);
     // It says how many people it goes to before sending to all.
     await userEvent.click(within(dialog).getByRole("button", { name: "Send to 3 people" }));
@@ -130,6 +151,39 @@ describe("Team digest", () => {
       expect(sent).toEqual([{ to: "recipients" }, { to: "self" }]);
     });
     expect(await screen.findByText("Sent the Team digest to you.")).toBeInTheDocument();
+  });
+
+  it("says when nobody would get it, and can only be sent to you", async () => {
+    useTeam({ ...weeklyDefault, recipients: 0 }, payments, {
+      ...fourMembers,
+      receiving: { ...fourMembers.receiving, digest: 0 },
+    });
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
+    const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
+    expect(all).toBeDisabled();
+    expect(all).toHaveAccessibleDescription(
+      "Nobody receives this digest. Send it to yourself instead.",
+    );
+  });
+
+  it("says when every Team member would get it", async () => {
+    useTeam({ ...weeklyDefault, recipients: 4 }, payments, {
+      ...fourMembers,
+      receiving: { ...fourMembers.receiving, digest: 4 },
+    });
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
+    const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
+    await waitFor(() => {
+      expect(all).toHaveAccessibleDescription("All 4 Team members.");
+    });
+    await userEvent.click(all);
+    expect(within(dialog).getByRole("button", { name: "Send to 4 people" })).toBeInTheDocument();
   });
 
   it("says when the next one is due in its own time zone, as its schedule is", async () => {
@@ -206,6 +260,7 @@ describe("Organization digest", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(org),
       handlers.myTeams(),
+      handlers.myTeamEmail({ timeZone: "UTC", teams: [] }),
       handlers.mySubscriptions({ subscriptions: [] }),
     );
   }
@@ -293,7 +348,7 @@ describe("Organization digest", () => {
     );
     const dialog = await openSendNow();
     expect(within(dialog).getByRole("radio", { name: "Just me" })).toBeChecked();
-    await userEvent.click(within(dialog).getByRole("radio", { name: "All recipients" }));
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Everyone who receives it" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Send to 1 person" }));
     await waitFor(() => {
       expect(sent).toEqual([{ to: "recipients" }]);
@@ -304,7 +359,7 @@ describe("Organization digest", () => {
     useNotificationsPage();
     server.use(handlers.organizationDigest({ ...off, recipients: 0 }));
     const dialog = await openSendNow();
-    const all = within(dialog).getByRole("radio", { name: "All recipients" });
+    const all = within(dialog).getByRole("radio", { name: "Everyone who receives it" });
     expect(all).toBeDisabled();
     expect(all).toHaveAccessibleDescription("Nobody receives it yet.");
     expect(within(dialog).getByRole("radio", { name: "Just me" })).toBeChecked();

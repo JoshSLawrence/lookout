@@ -26,6 +26,7 @@ import {
   type SubscriptionRequest,
   type SubscriptionRule,
   type UpdateEntraTenantRequest,
+  type TeamEmailReceives,
   type TeamRole,
   type Violation,
 } from "./client";
@@ -1303,6 +1304,52 @@ export async function setOrphanHandling(orgSlug: string, handling: OrphanHandlin
     }),
   ).handling;
 }
+
+/**
+ * The signed-in Account's Teams in an Organization, and which groups of
+ * each Team's email they get.
+ */
+export const myTeamEmailQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "team-email"],
+    queryFn: async () =>
+      unwrap(
+        "Loading what you get of your Teams’ email",
+        await api.GET("/api/v1/orgs/{orgSlug}/team-email", { params: { path: { orgSlug } } }),
+      ),
+    retry: retryTransient,
+  });
+
+/**
+ * Chooses which groups of a Team's email the signed-in Team member gets.
+ * It always sends all three, so what's saved is exactly what they see.
+ */
+export async function setMyTeamEmail(orgSlug: string, teamId: string, receives: TeamEmailReceives) {
+  return unwrap(
+    "Saving what you get of the Team’s email",
+    await api.PUT("/api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", {
+      params: { path: { orgSlug, teamId } },
+      body: { digest: receives.digest, routine: receives.routine, attention: receives.attention },
+    }),
+  );
+}
+
+/**
+ * Who gets a Team's email: counts for its Team members, and each member's
+ * choices for its Team owners and Organization admins.
+ */
+export const teamEmailQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "email"],
+    queryFn: async () =>
+      unwrap(
+        "Loading who gets the Team’s email",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/email", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
 
 export const teamDigestQuery = (orgSlug: string, teamId: string) =>
   queryOptions({

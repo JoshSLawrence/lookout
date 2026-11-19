@@ -73,6 +73,7 @@ export function Table({
   head,
   label,
   maxHeight,
+  foot,
   className,
   children,
 }: {
@@ -83,6 +84,8 @@ export function Table({
    */
   label?: string;
   maxHeight?: string;
+  /** Rows under the body, such as totals: a tfoot on --surface-2. */
+  foot?: ReactNode;
   className?: string;
   children: ReactNode;
 }) {
@@ -134,6 +137,9 @@ export function Table({
         <tbody className="text-fg [&>tr:hover>td]:bg-surface-2/60 [&>tr+tr>td]:border-t [&>tr+tr>td]:border-border">
           {children}
         </tbody>
+        {foot !== undefined && (
+          <tfoot className="border-t border-border bg-surface-2 text-xs text-fg-2">{foot}</tfoot>
+        )}
       </table>
     </div>
   );

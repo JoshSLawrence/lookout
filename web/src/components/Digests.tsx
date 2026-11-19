@@ -1,27 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { Send } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import type {
   DigestAudience,
   DigestCadence,
   DigestSent,
   DigestWeekday,
-  MyTeam,
   OrganizationDigest,
   TeamDigest,
 } from "../api/client";
 import {
-  myTeamsQuery,
   organizationDigestQuery,
   sendOrganizationDigest,
   sendTeamDigest,
   setOrganizationDigest,
   setTeamDigest,
   teamDigestQuery,
+  teamEmailQuery,
 } from "../api/queries";
-import { teamRoleLabel } from "../labels";
+import { describeDigestSchedule } from "../labels";
 import { timeZoneOptions } from "../timeZones";
 import {
   Button,
@@ -37,8 +35,6 @@ import {
   Select,
   Skeleton,
   Time,
-  cx,
-  linkStyles,
   useToast,
 } from "./ui";
 
@@ -181,18 +177,22 @@ function people(n: number): string {
 
 /**
  * Send now: a button that opens a dialog to choose who the digest goes to,
- * all its recipients or just the signed-in person, and sends it. recipients
- * is how many people "All recipients" is, or null when they can only send
- * it to themselves. The send button says how many it goes to.
+ * everyone who receives it or just the signed-in person, and sends it.
+ * recipients is how many people "Everyone who receives it" is, as the
+ * server counts them, or null when they can only send it to themselves.
+ * The send button and the toast say the same number.
  */
 function SendDigestNow({
   digestName,
   recipients,
+  audience,
   send,
 }: {
   /** "Team digest" or "Organization digest". */
   digestName: string;
   recipients: number | null;
+  /** Who "Everyone who receives it" is, in place of a count of people. */
+  audience?: ReactNode;
   send: (to: DigestAudience) => Promise<DigestSent>;
 }) {
   const toast = useToast();
@@ -256,22 +256,6 @@ function SendDigestNow({
     >
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-2 text-xs font-medium text-fg-2">Send to</legend>
-        {recipients !== null && (
-          <Radio
-            name={group}
-            label="All recipients"
-            help={
-              recipients === 0
-                ? "Nobody receives it yet."
-                : `${people(recipients)}, as the scheduled digest goes.`
-            }
-            checked={to === "recipients"}
-            disabled={!canSendToAll}
-            onChange={() => {
-              setTo("recipients");
-            }}
-          />
-        )}
         <Radio
           name={group}
           label="Just me"
@@ -281,6 +265,23 @@ function SendDigestNow({
             setTo("self");
           }}
         />
+        {recipients !== null && (
+          <Radio
+            name={group}
+            label="Everyone who receives it"
+            help={
+              audience ??
+              (recipients === 0
+                ? "Nobody receives it yet."
+                : `${people(recipients)}, as the scheduled digest goes.`)
+            }
+            checked={to === "recipients"}
+            disabled={!canSendToAll}
+            onChange={() => {
+              setTo("recipients");
+            }}
+          />
+        )}
       </fieldset>
       <ErrorAlert error={sendNow.error} />
     </Dialog>
@@ -297,7 +298,7 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
     <Card
       region
       title="Team digest"
-      description="A summary email to every Team member: what needs attention in this Team’s claimed app registrations, then how much happened to them since the last one and how much is due before the next, each count linking to Lookout. It counts everything, even what people were already emailed about. It isn’t sent when there’s nothing to count and nothing needs attention."
+      description="A summary email to every Team member who hasn’t turned it off: what needs attention in this Team’s claimed app registrations, then how much happened to them since the last one and how much is due before the next, each count linking to Lookout. It counts everything, even what people were already emailed about. It isn’t sent when there’s nothing to count and nothing needs attention."
     >
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
@@ -311,16 +312,6 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
       )}
     </Card>
   );
-}
-
-/** When a digest goes out, in a sentence: "Mondays at 08:00, Europe/London." */
-function describeSchedule(
-  d: Pick<TeamDigest, "cadence" | "weekday" | "time" | "timeZone">,
-): string {
-  if (d.cadence === "off") return "It’s off.";
-  const day = weekdays.find(([v]) => v === d.weekday)?.[1] ?? d.weekday;
-  const when = d.cadence === "daily" ? "Every day" : `${day}s`;
-  return `${when} at ${d.time}, ${d.timeZone}.`;
 }
 
 /**
@@ -349,6 +340,9 @@ export function TeamDigestCard({
             <SendDigestNow
               digestName="Team digest"
               recipients={d.recipients}
+              audience={
+                <TeamDigestAudience orgSlug={orgSlug} teamId={teamId} recipients={d.recipients} />
+              }
               send={(to) => sendTeamDigest(orgSlug, teamId, to)}
             />
             <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
@@ -369,8 +363,8 @@ export function TeamDigestCard({
       ) : (
         <div className="text-sm">
           <p className="text-fg-2">
-            {describeSchedule(d)}
-            {d.cadence !== "off" && " It goes to every Team member."}
+            {describeDigestSchedule(d)}
+            {d.cadence !== "off" && " It goes to every Team member who hasn’t turned it off."}
           </p>
           {d.nextDigestAt !== null && (
             <p className="mt-1.5 text-xs text-fg-3">
@@ -380,6 +374,44 @@ export function TeamDigestCard({
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * Who a Team's Team digest goes to, for Send now: the Team members who
+ * haven't turned it off, of all those Lookout can email, both from who
+ * gets the Team's email. recipients, the Team digest's own count, stands in
+ * until that loads.
+ */
+function TeamDigestAudience({
+  orgSlug,
+  teamId,
+  recipients,
+}: {
+  orgSlug: string;
+  teamId: string;
+  recipients: number;
+}) {
+  const email = useQuery(teamEmailQuery(orgSlug, teamId));
+  const nobody = <>Nobody receives this digest. Send it to yourself instead.</>;
+  if (!email.data) {
+    // Until it loads, or if it can't, the digest's own count.
+    return recipients === 0 ? nobody : <>{people(recipients)}, as the scheduled digest goes.</>;
+  }
+  // Both numbers from one answer, so they can't disagree.
+  const { members } = email.data;
+  const receiving = email.data.receiving.digest;
+  if (receiving === 0) return nobody;
+  const off = members - receiving;
+  if (off <= 0) {
+    return (
+      <>{members === 1 ? "The Team’s only member." : `All ${String(members)} Team members.`}</>
+    );
+  }
+  return (
+    <>
+      {receiving} of the {members} Team members. {off} turned the Team digest off.
+    </>
   );
 }
 
@@ -490,98 +522,6 @@ function CadencePill({ cadence }: { cadence: DigestCadence }) {
     <Pill tone={cadence === "off" ? "neutral" : "success"} dot={cadence !== "off"}>
       {cadences.find(([v]) => v === cadence)?.[1]}
     </Pill>
-  );
-}
-
-/**
- * The Team digests a member receives in one Organization: one line for each
- * Team they're on, saying when it goes out and linking to the Team, whose
- * Team owners set it. Read-only: it's the Team's, not theirs.
- */
-export function YourTeamDigests({ orgSlug }: { orgSlug: string }) {
-  const myTeams = useQuery(myTeamsQuery);
-  const teams = myTeams.data?.filter((t) => t.organizationSlug === orgSlug);
-  return (
-    <Card
-      region
-      title="From your Teams"
-      description="Each Team you’re on emails its Team digest to every Team member. Its Team owners set it on the Team’s Notifications tab."
-    >
-      <ErrorAlert error={myTeams.error} />
-      {myTeams.isPending && (
-        <>
-          <span className="sr-only">Loading…</span>
-          <Skeleton className="h-4 w-3/5" />
-          <Skeleton className="mt-3 h-4 w-2/5" />
-        </>
-      )}
-      {teams?.length === 0 && (
-        <p className="text-sm text-fg-2">
-          You aren’t on any Team here, so no Team digest comes to you.{" "}
-          <Link
-            to="/o/$orgSlug/teams"
-            params={{ orgSlug }}
-            search={{ mine: false }}
-            className={linkStyles}
-          >
-            Find a Team
-          </Link>
-        </p>
-      )}
-      {teams && teams.length > 0 && (
-        <ul aria-label="Your Teams’ digests" className="-my-3">
-          {teams.map((t) => (
-            <TeamDigestLine key={t.team.id} orgSlug={orgSlug} team={t} />
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
-function TeamDigestLine({ orgSlug, team }: { orgSlug: string; team: MyTeam }) {
-  const digest = useQuery(teamDigestQuery(orgSlug, team.team.id));
-  const d = digest.data;
-  return (
-    <li
-      aria-label={team.team.name}
-      className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border py-3 first:border-t-0"
-    >
-      <div className="min-w-0 flex-[1_1_240px]">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Link
-            to="/o/$orgSlug/teams/$teamId"
-            params={{ orgSlug, teamId: team.team.id }}
-            search={{ tab: "notifications" }}
-            className={cx(linkStyles, "font-medium [overflow-wrap:anywhere]")}
-          >
-            {team.team.name}
-          </Link>
-          <span className="text-xs text-fg-3">{teamRoleLabel[team.role]}</span>
-        </div>
-        <p className="mt-0.5 text-sm text-fg-2">
-          {digest.isError ? (
-            "Couldn’t load its Team digest."
-          ) : d === undefined ? (
-            <>
-              <span className="sr-only">Loading…</span>
-              <Skeleton className="h-3.5 w-48" />
-            </>
-          ) : (
-            <>
-              Team digest: {describeSchedule(d)}
-              {d.nextDigestAt !== null && (
-                <>
-                  {" "}
-                  Next: <Time at={d.nextDigestAt} timeZone={d.timeZone} />
-                </>
-              )}
-            </>
-          )}
-        </p>
-      </div>
-      {d && <CadencePill cadence={d.cadence} />}
-    </li>
   );
 }
 

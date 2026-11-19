@@ -82,6 +82,7 @@ function useOrg() {
       recipients: 0,
     }),
     handlers.myTeams(),
+    handlers.myTeamEmail({ timeZone: "UTC", teams: [] }),
   );
 }
 

@@ -3,6 +3,8 @@ import type {
   AuditEntry,
   ClientSecret,
   ClaimRequest,
+  DigestCadence,
+  DigestWeekday,
   EntraTenant,
   Invitation,
   NotificationDelivery,
@@ -11,6 +13,7 @@ import type {
   RotationBinding,
   RotationOverride,
   SelfRotation,
+  TeamEmailGroup,
   TeamRole,
   WriteMode,
 } from "./api/client";
@@ -24,6 +27,40 @@ export const roleLabel: Record<Role, string> = {
 export const teamRoleLabel: Record<TeamRole, string> = {
   owner: "Team owner",
   member: "Team member",
+};
+
+/** How the UI names each group of a Team's email, in the glossary's words. */
+export const teamEmailGroupLabel: Record<TeamEmailGroup, string> = {
+  digest: "Team digest",
+  routine: "Routine updates",
+  attention: "Needs attention",
+};
+
+/** What each group of a Team's email holds, in a few words. */
+export const teamEmailGroupKinds: Record<TeamEmailGroup, string> = {
+  digest: "The scheduled summary",
+  routine: "Heads-up, Rotated, Deletion warning, Deleted",
+  attention: "Rotation failed, Broken binding, expiring client secrets",
+};
+
+/** When a digest goes out, in a sentence: "Mondays at 08:00, Europe/London." */
+export function describeDigestSchedule(d: {
+  cadence: DigestCadence;
+  weekday: DigestWeekday;
+  time: string;
+  timeZone: string;
+}): string {
+  if (d.cadence === "off") return "It’s off.";
+  const day = d.weekday.charAt(0).toUpperCase() + d.weekday.slice(1);
+  const when = d.cadence === "daily" ? "Every day" : `${day}s`;
+  return `${when} at ${d.time}, ${d.timeZone}.`;
+}
+
+/** Each group of a Team's email inside a sentence: "Turned off Routine updates". */
+const teamEmailGroupInSentence: Record<string, string> = {
+  digest: "the Team digest",
+  routine: "Routine updates",
+  attention: "Needs attention emails",
 };
 
 type TransferTeam = OwnershipTransfer["teams"][number];
@@ -219,6 +256,7 @@ const auditActionLabels: Record<string, string> = {
   "team.digest_changed": "Team digest changed",
   "organization_digest.changed": "Organization digest changed",
   "team.digest_sent": "Team digest sent now",
+  "team.email_opt_out_changed": "Team email turned on or off",
   "organization_digest.sent": "Organization digest sent now",
   "app_registration.dropped": "App registration dropped",
   "note.edited": "Note edited",
@@ -359,6 +397,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Sent the Team digest of ${text(d, "team")} now, ${describeDigestAudience(d)}`;
     case "organization_digest.sent":
       return `Sent the Organization digest now, ${describeDigestAudience(d)}`;
+    case "team.email_opt_out_changed":
+      return `Turned ${d.receiving === true ? "on" : "off"} ${teamEmailGroupInSentence[text(d, "group")] ?? text(d, "group")} from ${text(d, "team")}`;
     case "note.edited":
       if (text(d, "bindingId")) {
         return `Edited the Note on the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
