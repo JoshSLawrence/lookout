@@ -36,6 +36,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
@@ -281,6 +282,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
 		OptOuts:         optout.New(pool),
+		ExtraAddresses:  extraaddress.New(pool, recorder),
 		Orphans:         orphans.New(pool),
 		SignInStarts:    opts.signInStarts,
 		MemberSearches:  opts.memberSearches,

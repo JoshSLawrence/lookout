@@ -179,6 +179,12 @@ var roleMatrix = []matrixRow{
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Needs attention off",
 		build:  setMyTeamEmail(api.TeamEmailReceives{Digest: true, Routine: true, Attention: false}),
 		expect: inOrg(notTeamMember, allowed, ownerAlwaysReceives, notTeamMember)},
+	// A Team's extra addresses: only its Team owners and Organization
+	// admins add, switch and remove them, and only they see them
+	// (TestTeamExtraAddressesAreForManagers).
+	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses", expect: teamOwners},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", expect: teamOwners},
+	{op: "DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", expect: teamOwners},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/invitations", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/invitations", expect: adminOnly},

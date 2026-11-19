@@ -100,16 +100,29 @@ LEFT JOIN team_digest_settings s ON s.team_id = t.id
 WHERE t.organization_id = @organization_id AND t.id = @team_id;
 
 -- name: CountTeamDigestRecipients :one
--- How many people a Team's Team digest goes to: its Team members with an
--- address, as ListTeamMemberRecipients resolves them, who haven't opted
--- out of it (ListTeamEmailOptOuts), as the Deliverer drops them.
-SELECT count(*)::integer
-FROM team_members
-JOIN accounts ON accounts.id = team_members.account_id
-WHERE team_members.organization_id = @organization_id AND team_members.team_id = @team_id
-  AND coalesce(accounts.email, accounts.upn) IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM team_email_opt_outs o
-      WHERE o.team_id = team_members.team_id AND o.account_id = team_members.account_id AND o.email_group = 'digest');
+-- Who a Team's Team digest goes to, as the Deliverer resolves them:
+-- members, its Team members with an address, as ListTeamMemberRecipients
+-- resolves them; members_receiving, those of them who haven't opted out of
+-- it (ListTeamEmailOptOuts); and extra_addresses, its extra addresses with
+-- the Team digest on (ListTeamExtraAddressRecipients) in the domain of the
+-- Organization's Mail connection's sender mailbox, which the Deliverer
+-- also requires. An extra address that is a Team member's own isn't
+-- counted again.
+SELECT
+    (SELECT count(*) FROM team_members m JOIN accounts a ON a.id = m.account_id
+        WHERE m.organization_id = @organization_id AND m.team_id = @team_id
+          AND coalesce(a.email, a.upn) IS NOT NULL)::integer AS members,
+    (SELECT count(*) FROM team_members m JOIN accounts a ON a.id = m.account_id
+        WHERE m.organization_id = @organization_id AND m.team_id = @team_id
+          AND coalesce(a.email, a.upn) IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM team_email_opt_outs o
+              WHERE o.team_id = m.team_id AND o.account_id = m.account_id AND o.email_group = 'digest'))::integer AS members_receiving,
+    (SELECT count(*) FROM team_extra_addresses x
+        JOIN mail_connections c ON c.organization_id = x.organization_id
+        WHERE x.organization_id = @organization_id AND x.team_id = @team_id AND x.receives_digest
+          AND substring(x.address_key FROM '[^@]*$') = lower(substring(btrim(c.sender_mailbox) FROM '[^@]*$'))
+          AND NOT EXISTS (SELECT 1 FROM team_members m JOIN accounts a ON a.id = m.account_id
+              WHERE m.team_id = x.team_id AND x.address_key IN (lower(btrim(a.email)), lower(btrim(a.upn)))))::integer AS extra_addresses;
 
 -- name: GetOrganizationDigestTarget :one
 -- An Organization member's Organization digest, as

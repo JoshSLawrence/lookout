@@ -235,6 +235,10 @@ type Filter struct {
 	// ClaimRequestsSeenBy, if set, leaves out the entries of claim
 	// requests that this member may not see. Other entries stay.
 	ClaimRequestsSeenBy *Viewer
+	// Without leaves out these actions' entries, which the reader may not
+	// see, such as a Team's extra addresses for a Team member who isn't
+	// one of its Team owners (TeamManagerActions). Other entries stay.
+	Without []Action
 
 	// badActor is an actor SetActor couldn't read.
 	badActor bool
@@ -387,6 +391,14 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 			"OR e.actor_account_id = @viewer)", "claim_request_actions", claimRequests)
 		args["viewer_teams"] = append([]uuid.UUID{}, v.Teams...)
 		args["viewer"] = v.Account
+	}
+	if len(f.Without) > 0 {
+		// It only removes entries too.
+		without := make([]string, len(f.Without))
+		for i, a := range f.Without {
+			without[i] = string(a)
+		}
+		add("e.action <> ALL (@without_actions::text[])", "without_actions", without)
 	}
 
 	var actions []Action

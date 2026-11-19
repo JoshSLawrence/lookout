@@ -109,6 +109,10 @@ var TeamRoutes = map[string]bool{
 	// tenancy.LockTeam.
 	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest":       true,
 	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest/send": true,
+	// And package extraaddress these: a Team's extra addresses.
+	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/email/addresses":               true,
+	"PATCH " + OrgPrefix + "{orgSlug}/teams/{teamId}/email/addresses/{addressId}":  true,
+	"DELETE " + OrgPrefix + "{orgSlug}/teams/{teamId}/email/addresses/{addressId}": true,
 }
 
 // NoteRoutes are the Organization-scoped routes, as ServeMux patterns, that

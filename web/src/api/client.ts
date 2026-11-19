@@ -83,6 +83,7 @@ export type MyTeamEmail = Schemas["MyTeamEmail"];
 export type MyTeamEmailList = Schemas["MyTeamEmailList"];
 export type TeamEmail = Schemas["TeamEmail"];
 export type TeamEmailChoice = Schemas["TeamEmailChoice"];
+export type TeamExtraAddress = Schemas["TeamExtraAddress"];
 export type Subscription = Schemas["Subscription"];
 export type SubscriptionRule = Schemas["SubscriptionRule"];
 export type SubscriptionRequest = Schemas["SubscriptionRequest"];

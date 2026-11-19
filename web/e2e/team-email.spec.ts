@@ -157,7 +157,7 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
       "1 of the 2 Team members. 1 turned the Team digest off.",
     );
     await everyone.check();
-    await expect(dialog.getByRole("button", { name: "Send to 1 person" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Send to 1 recipient" })).toBeVisible();
     await page.keyboard.press("Escape");
   });
 

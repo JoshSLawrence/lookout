@@ -386,6 +386,25 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday, TimeZone: "Asia/Tokyo"}
 	}),
 	// Sending a digest now emails its recipients.
+	// A Team's extra addresses: adding one to another Organization's Team,
+	// or reaching its address through your own Team.
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses", func(to *orgFixture) any {
+		return api.AddTeamExtraAddressRequest{Address: "attacker-list@" + notify.AddressDomain(to.mail.SenderMailbox)}
+	}),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", func(*orgFixture) any {
+		return api.TeamEmailReceives{Digest: false, Routine: true, Attention: true}
+	}).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/email/addresses/" + to.extraAddressID.String(),
+			body: api.TeamEmailReceives{Digest: false, Routine: true, Attention: true}, want: []int{http.StatusNotFound},
+		}}
+	}),
+	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/teams/" + from.teamID.String() + "/email/addresses/" + to.extraAddressID.String(),
+			want: []int{http.StatusNotFound},
+		}}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", func(*orgFixture) any {
 		return api.SendDigestRequest{To: api.Recipients}
 	}),
@@ -570,6 +589,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{bindingId}", to.bindingID.String(),
 			"{keyId}", to.clientSecretKeyID.String(),
 			"{subscriptionId}", to.subscriptionID.String(),
+			"{addressId}", to.extraAddressID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
@@ -577,7 +597,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
 		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{membershipRequestId}") ||
 		strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
-		strings.Contains(path, "{subscriptionId}")
+		strings.Contains(path, "{subscriptionId}") || strings.Contains(path, "{addressId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -635,6 +655,9 @@ type orgFixture struct {
 	// The Organization admin's own Subscription, on the claimed app
 	// registration.
 	subscriptionID uuid.UUID
+	// One of the Team's extra addresses.
+	extraAddressID uuid.UUID
+	extraAddress   string
 }
 
 // subscriptionOn is a Subscription to Expired on the fixture's claimed app
@@ -671,7 +694,7 @@ func (f *orgFixture) secrets() []string {
 		f.joinTeamID.String(), f.joinTeamName, f.membershipRequestID.String(), f.joinMessage(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
-		f.subscriptionID.String(),
+		f.subscriptionID.String(), f.extraAddressID.String(), f.extraAddress,
 	}
 }
 
@@ -747,6 +770,12 @@ func TestOrganizationIsolation(t *testing.T) {
 		f.teamID = h.createTeam(f.admin, f.slug, f.teamName).Id
 		wantStatus(t, h.addTeamMember(f.admin, f.slug, f.teamID, f.memberID, api.TeamRoleOwner), http.StatusCreated)
 		h.setUpMail(f)
+		// The Team has an extra address, in the Mail connection's domain.
+		f.extraAddress = "list-" + f.slug + "@" + notify.AddressDomain(f.mail.SenderMailbox)
+		res := h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/teams/"+f.teamID.String()+"/email/addresses",
+			api.AddTeamExtraAddressRequest{Address: f.extraAddress})
+		wantStatus(t, res, http.StatusCreated)
+		f.extraAddressID = decode[api.TeamExtraAddressAdded](t, res).ExtraAddress.Id
 		// A second Team, which the member has asked to join. Bravo's member
 		// never signs in, so the request goes straight in.
 		f.joinTeamName = f.teamName + " Joiners"
@@ -1008,6 +1037,7 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'teamDigests', (SELECT jsonb_agg(d ORDER BY d.team_id) FROM team_digest_settings d WHERE d.organization_id = $1),
 		'organizationDigests', (SELECT jsonb_agg(d ORDER BY d.account_id) FROM organization_digest_settings d WHERE d.organization_id = $1),
 		'digestRuns', (SELECT jsonb_agg(r ORDER BY r.id) FROM digest_runs r WHERE r.organization_id = $1),
+		'teamExtraAddresses', (SELECT jsonb_agg(x ORDER BY x.id) FROM team_extra_addresses x WHERE x.organization_id = $1),
 		'teamEmailOptOuts', (SELECT jsonb_agg(o ORDER BY o.team_id, o.account_id, o.email_group) FROM team_email_opt_outs o
 			WHERE o.organization_id = $1),
 		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1),

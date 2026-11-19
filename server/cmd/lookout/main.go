@@ -32,6 +32,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
@@ -213,6 +214,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Digests:         digest.New(pool, recorder, cfg.PublicBaseURL, log),
 		Subscriptions:   subscriptions.New(pool, entraTenants),
 		OptOuts:         optout.New(pool),
+		ExtraAddresses:  extraaddress.New(pool, recorder),
 		Orphans:         orphans.New(pool),
 		SignInStarts:    httpapi.NewSignInStartLimiter(nil),
 		MemberSearches:  httpapi.NewMemberSearchLimiter(nil),

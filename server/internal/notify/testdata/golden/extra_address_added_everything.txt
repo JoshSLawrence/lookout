@@ -1,0 +1,29 @@
+Lookout · Contoso
+
+This address was added to the Payments Team’s email
+===================================================
+
+An Organization admin of Contoso added it-stakeholders@contoso.example
+to the Payments Team’s email in Lookout, which tracks and rotates
+Contoso’s app registration client secrets.
+
+It will get:
+
+  Team digest      Only when a Team owner sends it: its schedule is off
+  Routine updates  Heads-up, Rotated, Deletion warning and Deleted, as
+                   Lookout rotates and cleans up client secrets
+  Needs attention  Rotation failed, Broken binding, Deleted in Entra,
+                   orphaned client secrets, and client secrets expiring
+                   or expired
+
+Nobody needs to do anything. Links in these emails open Lookout and need
+a sign-in.
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because this address is one of the Payments Team’s extra
+addresses. To stop these emails, ask a Team owner of the Payments Team
+or an Organization admin of Contoso to remove it.
+Manage your notifications:
+https://lookout.contoso.example/account#notifications
+Open Lookout: https://lookout.contoso.example

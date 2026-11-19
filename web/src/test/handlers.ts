@@ -529,6 +529,34 @@ export const handlers = {
   teamEmail: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/email", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/email", 200, body),
 
+  addTeamExtraAddress: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses", "post", 201>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses", 201, body, onRequest),
+
+  setTeamExtraAddress: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}",
+      "patch",
+      200
+    >,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    json(
+      "patch",
+      "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}",
+      200,
+      body,
+      onRequest,
+    ),
+
+  removeTeamExtraAddress: (onRequest?: (r: Request, params: Record<string, string>) => void) =>
+    noContent(
+      "delete",
+      "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}",
+      onRequest,
+    ),
+
   organizationDigest: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest", "get", 200>,
     onRequest?: (r: Request, params: Record<string, string>) => void,

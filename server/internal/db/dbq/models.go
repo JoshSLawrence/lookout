@@ -567,6 +567,19 @@ type TeamEmailOptOut struct {
 	CreatedAt      time.Time
 }
 
+type TeamExtraAddress struct {
+	ID                uuid.UUID
+	OrganizationID    uuid.UUID
+	TeamID            uuid.UUID
+	Address           string
+	AddressKey        string
+	ReceivesDigest    bool
+	ReceivesRoutine   bool
+	ReceivesAttention bool
+	AddedBy           *uuid.UUID
+	CreatedAt         time.Time
+}
+
 type TeamMember struct {
 	TeamID         uuid.UUID
 	OrganizationID uuid.UUID

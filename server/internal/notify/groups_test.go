@@ -44,6 +44,7 @@ var notTeamEmail = map[notify.Kind]string{
 	notify.KindConnectionExpiryUnknown:    "goes to Organization admins",
 	notify.KindOrganizationDigest:         "each member opts in to their own",
 	notify.KindOrphanDeleted:              "emails no one: it's for digests only",
+	notify.KindExtraAddressAdded:          "goes once to the extra address just added, to say so",
 }
 
 // TestEveryKindHasAGroup: each kind a Team's members get is in the group

@@ -163,7 +163,11 @@ A value that applies when a Team doesn't set its own. It can be **Locked** so th
 Something that happens to a client secret that people can be emailed about: **Heads-up**, **Rotated**, **Deletion warning** and **Deleted** for managed client secrets, and **Expiry warning** and **Expired** for unmanaged ones. **Routine updates** are those Lookout handles itself: Heads-up, Rotated, Deletion warning and Deleted. **Needs attention** emails are those someone must act on: Rotation failed, Broken binding, Deleted in Entra and an orphaned client secret left in Entra, and, for unmanaged client secrets, Expiry warning and Expired.
 
 **Recipient**:
-Someone the owning Team chooses to notify. By default this is every Team member who hasn't opted out, plus any extra addresses a Team owner adds.
+Someone the owning Team's email goes to: every Team member who hasn't opted out, plus the Team's Extra addresses that get it.
+
+**Extra address**:
+An email address added so that a mailbox with no Account, such as a distribution list or a shared mailbox, gets a Team's email. A Team owner or Organization admin adds one to a Team, choosing which of its Team digest, Routine updates and Needs attention emails it gets (a new one gets only the Team digest), or to one Rotation binding, which gets that binding's events. It can't be an Organization member's email or UPN, and a Team's must be in the domain of the Mail connection's sender mailbox. Only the Team's Team owners and Organization admins see a Team's Extra addresses.
+_Avoid_: Extra recipient, CC, external recipient, guest
 
 **Subscription**:
 A saved rule that belongs to an Account and chooses notification events by Entra tenant, Team, app registration, client secret and whether something is managed. Lookout matches it against each event when the event happens, and it decides which events its owner receives but never when they happen. Teams have no Subscriptions: a Team takes on app registrations by claiming them, and anyone who wants other email sets up their own Subscription.
@@ -181,7 +185,7 @@ A scheduled summary email: it lists what needs attention now, then summarises, a
 _Avoid_: Report, newsletter
 
 **Team digest**:
-A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Team members who haven't opted out of it. The Team's Team owners and Organization admins can send it on demand.
+A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients: its Team members who haven't opted out of it, and its Extra addresses that get it. The Team's Team owners and Organization admins can send it on demand.
 
 **Organization digest**:
 A Digest that covers the whole Organization. Each Organization member chooses whether to receive it, and each member's is their own: its schedule, time zone and period. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it.

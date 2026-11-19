@@ -110,7 +110,7 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
   const everyone = dialog.getByRole("radio", { name: "Everyone who receives it" });
   await expect(everyone).toHaveAccessibleDescription("The Team’s only member.");
   await everyone.check();
-  await expect(dialog.getByRole("button", { name: "Send to 1 person" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Send to 1 recipient" })).toBeVisible();
   await dialog.getByRole("radio", { name: "Just me" }).check();
   await dialog.getByRole("button", { name: "Send to me" }).click();
   await expect(page.getByText("Sent the Team digest to you.")).toBeVisible();

@@ -727,7 +727,8 @@ export interface paths {
          *     next scheduled Team digest would say if it were due now: what
          *     happened since the last scheduled one, and what's due before the
          *     next. `recipients` sends it to every Team member who hasn't turned
-         *     it off, as the scheduled one goes; `self` only to the signed-in
+         *     it off, and every extra address with it on, as the scheduled one
+         *     goes; `self` only to the signed-in
          *     Account, whatever they've turned off. It doesn't change
          *     the schedule: the next scheduled digest still goes out on time and
          *     covers everything since the last scheduled one. It works while the
@@ -738,7 +739,7 @@ export interface paths {
          *     Organization, and each digest may go to all its recipients 3 times
          *     an hour; past either it answers 429 with `Retry-After`. 409
          *     `no_email_address` means the Account has no address to send it to,
-         *     and `no_recipients` that no Team member with one receives it.
+         *     and `no_recipients` that no Team member with one, and no extra address, receives it.
          */
         post: operations["sendTeamDigest"];
         delete?: never;
@@ -761,7 +762,8 @@ export interface paths {
          *     email, those with an email address or UPN, and how many of them get
          *     each group of the Team's email, after their Opt-outs. Team owners
          *     and Organization admins also get each Team member's choices, by
-         *     name, which only that member can change.
+         *     name, which only that member can change, and the Team's extra
+         *     addresses, which nobody else sees.
          */
         get: operations["getTeamEmail"];
         put?: never;
@@ -805,6 +807,74 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an extra address to a Team's email
+         * @description Team owners, and Organization admins for any Team; anyone else gets
+         *     403 `forbidden`. An extra address is for a mailbox with no Lookout
+         *     Account, such as a distribution list or a shared mailbox. It gets
+         *     the groups of the Team's email in `receives`, only the Team digest
+         *     if it's left out. Lookout emails it once now, to say it was added,
+         *     what it gets and who can remove it, unless it emailed it that in
+         *     the last 24 hours (`noticeSent`). It's audited, in the Team's
+         *     Activity.
+         *
+         *     400 `invalid_address`: not one bare email address of at most 254
+         *     characters. 400 `domain_not_allowed`: not in the domain of the Mail
+         *     connection's sender mailbox, the only one allowed; 409
+         *     `no_mail_connection` while there's no Mail connection. 409
+         *     `already_listed`: the Team has it already, ignoring case. 409
+         *     `is_organization_member`: it's an Organization member's email or
+         *     UPN, so they should join the Team or set up a Subscription. 409
+         *     `limit_reached`: the Team has 20. 429 `rate_limited`, with
+         *     `Retry-After`: you added 20 extra addresses in this Organization in
+         *     the last hour.
+         */
+        post: operations["addTeamExtraAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an extra address from a Team's email
+         * @description Team owners, and Organization admins for any Team; anyone else gets
+         *     403 `forbidden`. It gets nothing more from the Team at once. It's
+         *     audited, in the Team's Activity.
+         */
+        delete: operations["removeTeamExtraAddress"];
+        options?: never;
+        head?: never;
+        /**
+         * Choose which of a Team's email an extra address gets
+         * @description Team owners, and Organization admins for any Team; anyone else gets
+         *     403 `forbidden`. Sets all three groups at once: a body that leaves
+         *     any out gets 400. Any of them may be off, Needs attention included,
+         *     since the Team's Team owners always get it. A change is audited, in
+         *     the Team's Activity; saving the same again records nothing.
+         */
+        patch: operations["setTeamExtraAddress"];
         trace?: never;
     };
     "/api/v1/orgs/{orgSlug}/team-email": {
@@ -2873,8 +2943,20 @@ export interface components {
             nextDigestAt: string | null;
             /** @description Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin. */
             canManage: boolean;
-            /** @description How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address who haven't turned it off. */
+            /** @description How many recipients it goes to, on its schedule or sent now to all its recipients: `membersReceiving` plus `extraAddresses`. */
             recipients: number;
+            /** @description How many Team members Lookout can email, those with an email address or UPN. */
+            members: number;
+            /** @description How many of them haven't turned it off. */
+            membersReceiving: number;
+            /**
+             * @description How many of the Team's extra addresses get it: those with the
+             *     Team digest on, in the domain of the Mail connection's sender
+             *     mailbox, that aren't a Team member's own. Only Team owners and
+             *     Organization admins see extra addresses, so for anyone else
+             *     it's 0.
+             */
+            extraAddresses: number;
         };
         SetTeamDigestRequest: {
             cadence: components["schemas"]["DigestCadence"];
@@ -2942,6 +3024,63 @@ export interface components {
              *     and Organization admins get it; for anyone else it's left out.
              */
             choices?: components["schemas"]["TeamEmailChoice"][];
+            /**
+             * @description The Team's extra addresses, by address. Only Team owners and
+             *     Organization admins get it; for anyone else it's left out.
+             */
+            extraAddresses?: components["schemas"]["TeamExtraAddress"][];
+            /** @description How many extra addresses the Team may have. Only with `extraAddresses`. */
+            extraAddressLimit?: number;
+            /**
+             * @description The only domain extra addresses may be in: the Mail connection's
+             *     sender mailbox's. null while the Organization has no Mail
+             *     connection, when none may be added. Only with `extraAddresses`.
+             */
+            extraAddressDomain?: string | null;
+        };
+        /** @description An extra address on a Team's email, for a mailbox with no Lookout Account. */
+        TeamExtraAddress: {
+            /** Format: uuid */
+            id: string;
+            /** @description As it was added. Lookout compares it ignoring case. */
+            address: string;
+            receives: components["schemas"]["TeamEmailReceives"];
+            /** Format: date-time */
+            addedAt: string;
+            /** @description The last email Lookout sent, or tried to send, to it as one of the Team's extra addresses, or null if none yet. */
+            lastDelivery: components["schemas"]["ExtraAddressDelivery"] | null;
+            /**
+             * @description Why it gets nothing, if it doesn't. `domain`: it isn't in the
+             *     domain of the Mail connection's sender mailbox, or there's no
+             *     Mail connection. `member`: it's now one of the Team's members'
+             *     email or UPN, so that member's own choices apply. Left out
+             *     otherwise.
+             * @enum {string}
+             */
+            blocked?: "domain" | "member";
+        };
+        /** @description An email Lookout sent, or tried to send, to an extra address. */
+        ExtraAddressDelivery: {
+            /**
+             * @description As an email delivery's `status`.
+             * @enum {string}
+             */
+            status: "pending" | "sending" | "sent" | "failed" | "unknown";
+            /**
+             * Format: date-time
+             * @description When it was sent, or last tried.
+             */
+            at: string;
+        };
+        AddTeamExtraAddressRequest: {
+            /** @description One bare email address, such as it-team@contoso.example. */
+            address: string;
+            receives?: components["schemas"]["TeamEmailReceives"];
+        };
+        TeamExtraAddressAdded: {
+            extraAddress: components["schemas"]["TeamExtraAddress"];
+            /** @description Whether Lookout is emailing it to say it was added. It doesn't when it emailed it that in the last 24 hours. */
+            noticeSent: boolean;
         };
         /** @description When the signed-in member's own Organization digest goes out to them. */
         OrganizationDigest: {
@@ -2973,7 +3112,7 @@ export interface components {
         /** @description A digest sent now, on its way. */
         DigestSent: {
             to: components["schemas"]["DigestAudience"];
-            /** @description How many people it's going to. */
+            /** @description How many recipients it's going to. For a Team digest that counts its extra addresses, each one recipient however many people read it. */
             recipients: number;
         };
         SetOrganizationDigestRequest: {
@@ -4048,14 +4187,15 @@ export interface components {
              * @description What the email is about.
              * @enum {string}
              */
-            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired";
+            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired" | "extra_address_added";
             recipient: string;
             /**
              * @description Why the email went to the recipient, which its footer says too:
              *     the first recipient path that reached them. `team_member`,
              *     `team_owner`: a Team member, or Team owner, of the Team the event
              *     names. `team_recipient`: an extra address in a Rotation
-             *     binding's Recipients. `subscription`: one of their own
+             *     binding's Recipients. `team_address`: one of the Team's own
+             *     extra addresses. `subscription`: one of their own
              *     Subscriptions, or, for an email sent before Teams stopped having
              *     Subscriptions, perhaps a Team's; which, and what it matches,
              *     isn't said, since a Subscription's rules belong to its owner.
@@ -4068,7 +4208,7 @@ export interface components {
              *     that was still unsent when Teams stopped having them.
              * @enum {string|null}
              */
-            reason: "team_member" | "team_owner" | "team_recipient" | "subscription" | "organization_admin" | "organization_digest" | "invitee" | "requester" | "test" | null;
+            reason: "team_member" | "team_owner" | "team_recipient" | "team_address" | "subscription" | "organization_admin" | "organization_digest" | "invitee" | "requester" | "test" | null;
             /** @description Empty if Lookout couldn't render the email. */
             subject: string;
             /**
@@ -4309,6 +4449,7 @@ export interface components {
         KeyId: string;
         ClaimRequestId: string;
         TeamId: string;
+        ExtraAddressId: string;
         MembershipRequestId: string;
         SubscriptionId: string;
         /**
@@ -5401,6 +5542,102 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    addTeamExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddTeamExtraAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description Added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamExtraAddressAdded"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    removeTeamExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+                addressId: components["parameters"]["ExtraAddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setTeamExtraAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+                addressId: components["parameters"]["ExtraAddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamEmailReceives"];
+            };
+        };
+        responses: {
+            /** @description The extra address, as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamExtraAddress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             413: components["responses"]["PayloadTooLarge"];
         };
     };

@@ -22,6 +22,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -86,6 +87,8 @@ type Server struct {
 	// OptOuts reads and changes Team members' Opt-outs of their Teams'
 	// email.
 	OptOuts *optout.Service
+	// ExtraAddresses reads and changes Teams' extra addresses.
+	ExtraAddresses *extraaddress.Service
 	// Orphans reads and changes the Organization's Orphan handling.
 	Orphans *orphans.Service
 	// SignInStarts, if set, rate-limits sign-in starts per client IP; see

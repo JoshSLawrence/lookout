@@ -5,7 +5,8 @@
 //     job that delivers it, so neither lands without the other.
 //  2. The worker runs that job (Worker), and the Deliverer resolves the
 //     event's recipients through every Resolver, drops the Team paths to
-//     Team members who opted out of the event's group (GroupOf), then
+//     Team members who opted out of the event's group (GroupOf) and the
+//     extra addresses outside the Mail connection's sender domain, then
 //     deduplicates them so each
 //     person receives the event at most once, renders the email from its
 //     text and HTML templates, and sends it through the Organization's Mail
@@ -145,6 +146,12 @@ const (
 	// Entra, as Orphan handling Delete does. No one is emailed about it at
 	// the time: it's recorded for the next digests only (DigestOnly).
 	KindOrphanDeleted Kind = "orphan_deleted"
+	// KindExtraAddressAdded is the first notice to an extra address: a Team
+	// owner or an Organization admin added it to a Team's email. It says
+	// which groups of the Team's email it will get, and who can remove it,
+	// by role, never by name. It goes to that address alone (Addresses),
+	// at most once a day (package extraaddress).
+	KindExtraAddressAdded Kind = "extra_address_added"
 )
 
 // digestOnlyKinds are the kinds no one is emailed about when they happen:
@@ -202,7 +209,9 @@ type Event struct {
 	// they are when it's delivered (TeamOwners).
 	TeamOwnersOf *uuid.UUID
 	// TeamMembersOf, if set, sends it to every Team member of that Team,
-	// Team owners included, as they are when it's delivered (TeamMembers).
+	// Team owners included, as they are when it's delivered (TeamMembers),
+	// and to the Team's extra addresses that receive its group
+	// (TeamExtraAddresses).
 	TeamMembersOf *uuid.UUID
 	// AppRegistrationID, if set, is the app registration the event is
 	// about, and KeyIDs the client secrets, by key ID. Subscriptions match

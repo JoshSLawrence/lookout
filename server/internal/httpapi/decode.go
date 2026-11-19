@@ -80,17 +80,47 @@ var presenceRequired = map[reflect.Type][]string{
 	reflect.TypeFor[api.TeamEmailReceives](): {"digest", "routine", "attention"},
 }
 
+// presenceRequiredIfSent are the request bodies with an optional object
+// that, once sent, must name each of its fields: by the object's field,
+// and the fields it must name. {"receives": {"digest": true}} would
+// otherwise turn off Routine updates and Needs attention.
+var presenceRequiredIfSent = map[reflect.Type]map[string][]string{
+	reflect.TypeFor[api.AddTeamExtraAddressRequest](): {"receives": {"digest", "routine", "attention"}},
+}
+
 // requirePresent fails if raw, the body decoded into v, leaves out a field
-// presenceRequired says v's type must name, or sends it as null.
+// presenceRequired or presenceRequiredIfSent says v's type must name, or
+// sends it as null.
 func requirePresent(raw json.RawMessage, v any) error {
 	t := reflect.TypeOf(v)
 	if t == nil || t.Kind() != reflect.Pointer {
 		return nil
 	}
+	if nested := presenceRequiredIfSent[t.Elem()]; len(nested) > 0 {
+		var present map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &present); err != nil {
+			return err
+		}
+		for field, fields := range nested {
+			sent, ok := present[field]
+			if !ok || bytes.Equal(bytes.TrimSpace(sent), []byte("null")) {
+				continue
+			}
+			if err := requireFields(sent, fields); err != nil {
+				return fmt.Errorf("%s: %w", field, err)
+			}
+		}
+	}
 	fields := presenceRequired[t.Elem()]
 	if len(fields) == 0 {
 		return nil
 	}
+	return requireFields(raw, fields)
+}
+
+// requireFields fails if the JSON object raw leaves out one of fields, or
+// sends it as null.
+func requireFields(raw json.RawMessage, fields []string) error {
 	var present map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &present); err != nil {
 		return err

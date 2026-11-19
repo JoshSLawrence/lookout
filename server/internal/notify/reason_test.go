@@ -161,6 +161,7 @@ func TestExplicitReasons(t *testing.T) {
 		KindMembershipRequestDecided: ReasonRequester,
 		KindMailConnectionTest:       ReasonTest,
 		KindOrganizationDigest:       ReasonOrganizationDigest,
+		KindExtraAddressAdded:        ReasonTeamAddress,
 		KindRotated:                  ReasonTeamRecipient,
 		KindRotationFailed:           ReasonTeamRecipient,
 		KindDeleted:                  ReasonTeamRecipient,

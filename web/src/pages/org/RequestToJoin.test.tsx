@@ -95,6 +95,9 @@ function teamPageExtras() {
       nextDigestAt: "2026-11-23T08:00:00Z",
       canManage: false,
       recipients: 3,
+      members: 3,
+      membersReceiving: 3,
+      extraAddresses: 0,
     }),
   ];
 }

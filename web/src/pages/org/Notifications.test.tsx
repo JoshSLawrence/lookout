@@ -45,6 +45,9 @@ const teamDigests: Record<string, TeamDigest> = {
     nextDigestAt: "2026-11-23T13:00:00Z",
     canManage: true,
     recipients: 3,
+    members: 3,
+    membersReceiving: 3,
+    extraAddresses: 0,
   },
   [identity]: {
     cadence: "off",
@@ -54,6 +57,9 @@ const teamDigests: Record<string, TeamDigest> = {
     nextDigestAt: null,
     canManage: false,
     recipients: 2,
+    members: 2,
+    membersReceiving: 2,
+    extraAddresses: 0,
   },
 };
 

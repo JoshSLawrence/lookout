@@ -245,10 +245,13 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 		if err != nil {
 			return Sent{}, fmt.Errorf("count the Team digest's recipients: %w", err)
 		}
-		if n == 0 {
+		// Only Team owners and Organization admins send it to everyone,
+		// and they see its extra addresses.
+		_, _, _, total := recipients(n, true)
+		if total == 0 {
 			return Sent{}, ErrNoRecipients
 		}
-		out.Recipients = int(n)
+		out.Recipients = total
 	}
 	if err := s.sender.sendNow(ctx, tx, q, t, s.Now(), to, sentBy); err != nil {
 		return Sent{}, err

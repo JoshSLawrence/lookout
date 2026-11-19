@@ -318,6 +318,7 @@ export function TeamPage() {
                         <TeamEmailCard
                           orgSlug={orgSlug}
                           teamId={teamId}
+                          teamName={t.name}
                           myId={me.data?.account.id}
                         />
                       )}
